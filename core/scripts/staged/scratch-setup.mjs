@@ -1,4 +1,4 @@
-// The set-up of a staged case's scratch project (scratch.mjs, the entrance beside this file; AGENTS.md, "Staged cases hold
+// The set-up of a staged case's scratch project (scratch.mjs, the entrance beside this file; core-changes/holders.md, "Staged cases hold
 // what no check reads"; #938): the names, the project the starter kit writes from a commit of the core with a small program
 // in it, its origin beside it and the stand-in's state for GitHub. The names are invented (floor rule 11) and every key is
 // built from pieces when a case is set (floor rule 8). Git and Node's own modules only.
@@ -75,6 +75,7 @@ export function carry(project, { submodule = false } = {}) {
   json.hooks.SessionStart[0].hooks[0].command = commands.start;
   json.hooks.PreToolUse[0].hooks[0].command = commands.helper;
   json.hooks.Stop[0].hooks[0].command = commands.stop;
+  json.hooks.Stop[0].hooks[1].command = commands.report;
   put(settings, `${JSON.stringify(json, null, 2)}\n`);
   if (submodule) {
     fs.writeFileSync(path.join(project, ".gitmodules"), `[submodule "lib"]\n\tpath = lib\n\turl = https://github.com/${OWNER}/library.git\n`);

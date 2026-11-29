@@ -16,6 +16,6 @@ permissions:
 
 jobs:
   signatures:
-    uses: HaakTuah/agent-core/.github/workflows/signatures.yml@ec5978ed97210c772a49ab9634953c1bf82be292
+    uses: HaakTuah/agent-core/.github/workflows/signatures.yml@9f135bebba75738e1d7da4310cecb56e1cef0dc4
     with:
       directory: "tools" # (in quotes: a folder named true or null is still a folder's name)
