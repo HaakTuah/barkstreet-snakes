@@ -1,0 +1,212 @@
+// The stalled lanes (roles/orchestrator.md, "A stalled lane"; core archive 200): run in a project's clone on every
+// wake of its orchestrator, it reads the repository's open pull requests (gh, page by page) and the time of each one's
+// newest commit, and prints those whose branch has had no push for longer than the given hours (HOURS unless --hours
+// says otherwise), oldest first, so that no session's word that a lane is "running" stands in for the clock, each
+// marked where its description holds no hand-off note (tasks/tools.md, "A change of tool loses nothing"; #306), the
+// line "Hand-off:" the fresh builder reads first, and where its newest commit that is no merge names no next step (tasks/tools.md, "Each
+// pushed commit names its next step"; #1505, point 1), the line "Next:" of that commit's message. Pull requests from a fork and Dependabot's own are no lanes and are
+// left out. Where the way the sessions run through reports their states (tasks/ways.md, "A session's state is read
+// where the way gives it"; #397), --states names a JSON file of each lane's pull request number or branch to its state,
+// one of STATES: a lane given there is printed by that state and never judged by the clock. Then it names each lane at
+// its fourth round of review or past it (tasks/reviews.md, point 6, "Loops end by themselves"; #1182), with the mend
+// and the files a finding of such a round names that are unchanged since an earlier round (review-rounds.mjs, loopOf).
+// It prints one line when none has stalled and one when none is in a loop, reads only, posts nothing and always exits
+// 0 where it could read: what to do with a stalled lane stays the orchestrator's. gh and Node's own modules.
+//
+//   node core/scripts/stalled.mjs [--hours N] [--repo owner/name] [--states <file>]
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { REPO } from "./core-cost.mjs";
+import { parseBounded } from "./guards.mjs";
+import { read } from "./queue.mjs";
+import { reviewEvents } from "./review-comments.mjs";
+import { LOOP, loopLines, loopOf, roundsOf } from "./review-rounds.mjs";
+import { timeOf } from "./moment.mjs";
+import { started } from "./started.mjs";
+
+// A description's hand-off note: a line that opens "Hand-off:", bare, bold, a heading or an item of a list.
+export const HAND_OFF = /^(?:[-*] |#{1,6} )?(?:\*\*)?Hand-off:/mu;
+export const handedOff = body => HAND_OFF.test(typeof body === "string" ? body : "");
+
+// A commit message's next step: a line that opens "Next:" and names something.
+export const NEXT = /^Next: *\S/mu;
+export const namesNext = message => NEXT.test(typeof message === "string" ? message : "");
+
+// How long a lane may go without a push before it counts as stalled, unless --hours says otherwise.
+export const HOURS = 3;
+
+// The states a way reports of a session, and how large a file of them may be.
+export const STATES = ["working", "blocked", "waiting"];
+const STATES_MAX = 1 << 20;
+
+// The states a way reported, as `text` gives them (a JSON object of a pull request's number or a branch to one of
+// STATES): a Map of each key to its state, or { problem } saying what is wrong and its mend.
+export function readStates(text) {
+  const mend = `Mend: write the file as one JSON object of each lane's pull request number or branch to ${STATES.slice(0, -1).join(", ")} or ${STATES.at(-1)}, as the way reports it, and no larger than ${STATES_MAX} bytes`;
+  if (typeof text !== "string" || text.length > STATES_MAX) return { problem: `the states given are no text, or past ${STATES_MAX} bytes. ${mend}` };
+  let value;
+  try { value = parseBounded(text); } catch (e) { return { problem: `the states given cannot be read as JSON (${plain(e.message).slice(0, 200)}). ${mend}` }; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { problem: `the states given are no JSON object. ${mend}` };
+  const out = new Map();
+  for (const [key, state] of Object.entries(value)) {
+    if (!STATES.includes(state)) return { problem: `the state of ${JSON.stringify(plain(key).slice(0, 200))} is ${JSON.stringify(state)?.slice(0, 200)}, none of ${STATES.join(", ")}. ${mend}` };
+    out.set(key, state);
+  }
+  return out;
+}
+
+// The states in the file at `file`, as readStates() reads them, or { problem } where the file cannot be read.
+export function statesIn(file) {
+  let text;
+  try { text = fs.statSync(file ?? "").size > STATES_MAX ? null : fs.readFileSync(file, "utf8"); } catch {
+    return { problem: `--states needs a file after it that can be read: ${plain(file ?? "(none)")}. Mend: give the path of the file the way's states were written to` };
+  }
+  return readStates(text);
+}
+
+// The state `states` (readStates()'s Map) gives a lane, by its number or its branch, or undefined.
+const stateOf = (p, states) => states?.get(String(p.number)) ?? (p.ref == null ? undefined : states?.get(String(p.ref)));
+
+// The lanes, as stalled() takes them, whose state the way reported (`states`), each with it, in their numbers' order.
+export function reported(pulls, states) {
+  return pulls.filter(p => p.own && stateOf(p, states)).map(p => ({ ...p, state: stateOf(p, states) })).sort((a, b) => a.number - b.number);
+}
+
+// The lanes, given as { number, title, ref, own (its branch is in this repository), at (its newest commit) }, that have
+// had no push for longer than `hours` at `now`, oldest first, each with how long it has waited; a lane whose state the
+// way reported (`states`) is never judged by the clock.
+export function stalled(pulls, now, hours, states = null) {
+  return pulls
+    .filter(p => p.own && !String(p.ref).startsWith("dependabot/") && timeOf(p.at) !== null && !stateOf(p, states))
+    .map(p => ({ ...p, waited: (now - timeOf(p.at)) / 3600000 }))
+    .filter(p => p.waited > hours)
+    .sort((a, b) => b.waited - a.waited);
+}
+
+// A title or a branch's name as it may be printed: no control characters.
+const plain = text => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+
+export function print(lanes, open, hours, given = []) {
+  const said = given.length ? [`As the way reports, not judged by the clock: ${given.length} of ${open} open`, ...given.map(l => `  #${l.number} ${plain(l.ref)}: ${l.state} (${plain(l.title)})`)] : [];
+  if (!lanes.length) return [`No lane stalled: ${open} open, none ${given.length ? "of the rest " : ""}without a push for over ${hours} h.`, ...said].join("\n");
+  return [`Stalled, no push for over ${hours} h: ${lanes.length} of ${open} open`,
+    ...lanes.map(l => `  #${l.number} ${plain(l.ref)}: ${l.waited.toFixed(1)} h since ${l.at} (${plain(l.title)})${handedOff(l.body) ? "" : "; no hand-off note"}${namesNext(l.message) ? "" : "; its newest commit that is no merge names no next step"}`), ...said].join("\n");
+}
+
+// Whether work went on in the last `hours` (a day by default) at `now`: a push to a pull request of the repository's
+// own (a fork's counts for nothing), or `latest`, the default branch's newest commit, a merge among them.
+export const goesOn = ({ pulls, latest = null, now, hours = 24 }) =>
+  [...pulls.filter(p => p.own).map(p => p.at), latest].some(at => timeOf(at) !== null && now - timeOf(at) < hours * 3600 * 1000);
+
+// The work standing still (roles/orchestrator.md, "Never held back in silence"; #471): the *progress file*'s next line,
+// as its readers read it (queue.mjs's `read`, given `closed`: a closed issue's line skipped, one held for the owner, or
+// waiting, outside its `after`, on anything open or on a hold, not taken), where no work went on (goesOn) and no notice is open (`notices`,
+// the titles of the open issues that the orchestrator's account opened; one that opens NOTICE is its word to the owner
+// that it holds builders back). The issue numbers that line names first, or null where the work goes on, a notice says
+// why it does not, or no line could be taken.
+export const NOTICE = "Builders held back for usage";
+export function standingStill({ queue, closed, pulls, notices, now, latest = null, hours = 24 }) {
+  if (notices.some(t => String(t).startsWith(NOTICE)) || goesOn({ pulls, latest, now, hours })) return null;
+  return read(String(queue ?? ""), closed).next?.issues ?? null;
+}
+
+// How many merge commits at a branch's head openPulls steps back over to find a commit's message that is no merge's.
+export const MERGES_SKIPPED = 10;
+
+// The open pull requests of `repo`, through `api` (gh api's route and --jq, as main gives it), page by page, since a
+// cloud session's gh cannot follow pages by itself: each { number, title, ref, sha, own, draft, body, labels, base,
+// trunk, at, message }, `base` the branch it merges into and `trunk` the repository's default branch, `at` the time of its newest commit and `message` the message of its newest commit that is no merge (a merge of
+// the base into the branch carries no next step; the first parent is followed, up to MERGES_SKIPPED merges back), where
+// its branch is in this repository. Also read by the scheduled look (look.mjs).
+export function openPulls(repo, api) {
+  const pulls = [];
+  for (let page = 1; page <= 50; page++) {
+    const rows = api(`repos/${repo}/pulls?state=open&per_page=100&page=${page}`,
+      ".[] | [.number, .title, .head.ref, .head.sha, ((.head.repo.full_name // \"\") | ascii_downcase), .draft, (.body // \"\"), [.labels[].name], (.base.ref // \"\"), (.base.repo.default_branch // \"\")] | @json")
+      .split("\n").filter(Boolean).map(l => parseBounded(l));
+    for (const [number, title, ref, sha, from, draft, body, labels, base, trunk] of rows) pulls.push({ number, title, ref, sha, own: from === repo.toLowerCase(), draft, body, labels, base, trunk });
+    if (rows.length < 100) break;
+  }
+  for (const p of pulls) {
+    if (!p.own || !/^[0-9a-f]{40}$/.test(p.sha)) continue;
+    let sha = p.sha;
+    for (let step = 0; step < MERGES_SKIPPED + 1; step++) {
+      let answer;
+      try { answer = api(`repos/${repo}/commits/${sha}`, '(.commit.committer.date // "") + " " + ((.parents | length) | tostring) + " " + (.parents[0].sha // "") + "\\n" + (.commit.message // "")'); } catch (e) {
+        if (step === 0) throw e;
+        break; // (a parent that cannot be read: the message read so far stands)
+      }
+      const [head, ...message] = answer.split("\n");
+      const [at, parents = "1", first = ""] = head.trim().split(" ");
+      if (step === 0) p.at = at;
+      p.message = message.join("\n");
+      if (!(Number(parents) >= 2) || !/^[0-9a-f]{40}$/.test(first)) break;
+      sha = first;
+    }
+  }
+  return pulls;
+}
+
+// The rows of a list GitHub gives a page at a time, through `api` as openPulls takes it, each row a line of JSON that
+// `jq` writes; up to `most` pages.
+export function paged(api, route, jq, most = 30) {
+  const rows = [];
+  for (let page = 1; page <= most; page++) {
+    const got = api(`${route}${route.includes("?") ? "&" : "?"}per_page=100&page=${page}`, jq).split("\n").filter(Boolean).map(l => parseBounded(l));
+    rows.push(...got);
+    if (got.length < 100) break;
+  }
+  return rows;
+}
+
+// The files changed from `sha` to `head` (git diff <sha> <head>), read from GitHub's comparison of the two, or null
+// where it cannot tell: `sha` is not behind `head` alone (a branch rewritten), or the comparison holds GitHub's most,
+// 300 files, or more. A file renamed counts under both its names.
+export function changedSince(repo, api, sha, head) {
+  let got;
+  try { got = parseBounded(api(`repos/${repo}/compare/${sha}...${head}`, '[.status, .behind_by, (.files | length), [.files[] | .filename, (.previous_filename // empty)]] | @json')); } catch { return null; }
+  const [status, behind, count, files] = Array.isArray(got) ? got : [];
+  return ["ahead", "identical"].includes(status) && behind === 0 && count < 300 && Array.isArray(files) ? new Set(files) : null;
+}
+
+// The lanes, as openPulls gives them, at round LOOP of review or past it (tasks/reviews.md, point 6, "Loops end by
+// themselves"; #1182), each with loopOf's answer, or a problem where its comments, commits or files could not be read.
+// The reviews counted are those review-record.mjs counts, posted by `owner`'s account or Codex's. Reads only.
+export function loops(repo, api, pulls, owner) {
+  const out = [];
+  for (const p of pulls.filter(p => p.own && !String(p.ref).startsWith("dependabot/") && /^[0-9a-f]{40}$/.test(p.sha))) {
+    try {
+      const user = '{login: .user.login, type: .user.type}';
+      const comments = paged(api, `repos/${repo}/issues/${p.number}/comments`, `.[] | {at: .created_at, user: ${user}, body} | @json`);
+      const inline = paged(api, `repos/${repo}/pulls/${p.number}/comments`, `.[] | {in_reply_to_id, at: .created_at, commit_id, original_commit_id, path, user: ${user}, body} | @json`);
+      const commits = paged(api, `repos/${repo}/pulls/${p.number}/commits`, ".[] | {sha, at: .commit.committer.date, parents: [.parents[] | {sha}]} | @json", 3);
+      const events = reviewEvents(comments, inline, owner);
+      if (roundsOf(events, commits).rounds < LOOP) continue;
+      const own = new Set(paged(api, `repos/${repo}/pulls/${p.number}/files`, ".[] | .filename | @json"));
+      const kept = events.map(e => ({ ...e, files: (e.files ?? []).filter(f => own.has(f)) }));
+      out.push({ number: p.number, title: p.title, ...loopOf(kept, commits, sha => changedSince(repo, api, sha, p.sha)) });
+    } catch (e) { out.push({ number: p.number, title: p.title, problem: String(e.message ?? e).split("\n")[0].slice(0, 200) }); }
+  }
+  return out;
+}
+
+function main(args) {
+  const fail = msg => { console.error(`FAIL: ${msg}`); process.exit(1); };
+  const at = args.indexOf("--repo"), h = args.indexOf("--hours"), st = args.indexOf("--states");
+  if (at >= 0 && !REPO.test(args[at + 1] ?? "")) fail("--repo needs owner/name after it");
+  const states = st >= 0 ? statesIn(args[st + 1]) : null;
+  if (states?.problem) fail(states.problem);
+  const hours = h >= 0 ? Number(args[h + 1]) : HOURS;
+  if (!(hours > 0 && hours <= 168)) fail("--hours needs a number of hours above 0 and up to 168 after it");
+  let repo = at >= 0 ? args[at + 1] : process.env.GITHUB_REPOSITORY;
+  if (!repo) try {
+    repo = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).trim())?.[1];
+  } catch { /* (no origin) */ }
+  if (!REPO.test(repo ?? "")) fail("the repository is not known: give --repo owner/name, or run in a clone of it");
+  const api = (path, jq) => execFileSync("gh", ["api", path, "--jq", jq], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 26 });
+  const pulls = openPulls(repo, api);
+  console.log(print(stalled(pulls, Date.now(), hours, states), pulls.length, hours, reported(pulls, states)));
+  console.log(loopLines(loops(repo, api, pulls, repo.split("/")[0]), plain));
+}
+
+if (started(import.meta.url)) main(process.argv.slice(2));
