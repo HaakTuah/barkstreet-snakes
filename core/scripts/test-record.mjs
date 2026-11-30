@@ -11,8 +11,8 @@
 // audit decides, never by coverage alone, and one whose faults are not counted yet is never proposed. A test that
 // failed for no reason is named, to be mended or removed. It reports and fails nothing.
 //
-// The runs are read from the workflow's own jobs through gh (each step that starts a test file the config names, as
-// the core's tests workflow does, one a step), or from JUnit reports a project's runner writes (each file one run;
+// The runs are read from the workflow's own jobs through gh (each step that starts a test file the config names, one
+// a step; the core's tests workflow runs most of its tests in one step, scripts/tests-run.mjs), or from JUnit reports a project's runner writes (each file one run;
 // each <testcase> counted under its "file", else its "classname").
 //
 //   node core/scripts/test-record.mjs [<config>] [--repo <owner>/<name> --workflow <file> [--count <n>]]
@@ -25,10 +25,13 @@ import { matcher } from "./select-matcher.mjs";
 import { notLinked, parseConfig, standing, survey, where } from "./shape.mjs";
 import { started } from "./started.mjs";
 import { median } from "./wait.mjs";
-import { parseBounded } from "./guards.mjs";
+import { loggedAlone, parseBounded } from "./guards.mjs";
 
 class Refused extends Error {}
 const refuse = (what, mend) => { throw new Refused(`${what}. Mend: ${mend}`); };
+// What shape.mjs reads for it (the config: held inside the project, through no link, and in its form), its refusal
+// taken as this script's own, its mend kept.
+const asOwn = read => { try { return read(); } catch (e) { const [what, mend] = String(e?.message).split(". Mend: "); if (mend === undefined) throw e; return refuse(what, mend); } };
 export const COUNT = 30;
 
 // ---- the runs ----
@@ -181,8 +184,8 @@ function main(argv) {
     opts[rest[i]] = rest[i + 1];
   }
   const rules = ["core-manifest.md", "AGENTS.md"].find(f => fs.existsSync(f)), at = named ?? where(rules ? fs.readFileSync(rules, "utf8") : "");
-  if (!fs.existsSync(notLinked(at))) refuse(`there is no shape check's config at ${at}`, "write it as the starter kit does, with the project's test files under \"tests\"");
-  const config = parseConfig(fs.readFileSync(at, "utf8"), at), now = standing(config);
+  if (!fs.existsSync(asOwn(() => notLinked(at)))) refuse(`there is no shape check's config at ${at}`, "write it as the starter kit does, with the project's test files under \"tests\"");
+  const config = asOwn(() => parseConfig(fs.readFileSync(at, "utf8"), at)), now = standing(config);
   let mutation = null;
   if (opts["--mutation"]) try { mutation = JSON.parse(fs.readFileSync(opts["--mutation"], "utf8")); } catch { refuse(`the mutation report ${opts["--mutation"]} could not be read as JSON`, "name the report of a whole run, in the mutation-testing-elements schema"); }
   const ids = [...survey(now.texts, config, now.tests).entries.keys()];
@@ -195,5 +198,5 @@ function main(argv) {
 
 if (started(import.meta.url)) {
   try { process.exitCode = main(process.argv.slice(2)); }
-  catch (e) { if (!(e instanceof Refused)) throw e; console.error(`FAIL: ${e.message}`); process.exitCode = 1; }
+  catch (e) { if (!(e instanceof Refused)) throw e; console.error(`FAIL: ${loggedAlone(e.message)}`); process.exitCode = 1; }
 }

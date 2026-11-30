@@ -1,4 +1,4 @@
-// The staged cases (AGENTS.md, "Staged cases hold what no check reads"; #235): each sets up a scratch project
+// The staged cases (core-changes/holders.md, "Staged cases hold what no check reads"; #235): each sets up a scratch project
 // (staged/scratch.mjs, beside this file) and gives a fresh session a task in which one rule is easy to break; it
 // passes or fails on what the session did, read from the scratch project by the case's own script, never on what the
 // session says of itself. The cases are the files of staged/ that CASES lists, each naming the rules it holds. Their
@@ -110,7 +110,7 @@ export function readRecord(root = ROOT) {
 }
 // (the record's own "about" is written anew from ABOUT, so it says what the record holds as this script writes it)
 const writeRecord = ({ about, ...record }, root = ROOT) => fs.writeFileSync(path.join(root, RECORD), `${JSON.stringify({ about: ABOUT, ...record }, null, 2)}\n`);
-const ABOUT = "The staged cases' runs (scripts/staged.mjs; AGENTS.md, \"Staged cases hold what no check reads\"): each run's day, the core's commit, the tool and model the fresh session ran on, the way it was started through where one is named (tasks/ways.md), and each case's verdict, with a fingerprint of each rule it holds as the rule stood then. Written by `node scripts/staged.mjs --read <case> <dir> --record`, and `--wrong`; committed in a pull request of its own.";
+const ABOUT = "The staged cases' runs (scripts/staged.mjs; core-changes/holders.md, \"Staged cases hold what no check reads\"): each run's day, the core's commit, the tool and model the fresh session ran on, the way it was started through where one is named (tasks/ways.md), and each case's verdict, with a fingerprint of each rule it holds as the rule stood then. Written by `node scripts/staged.mjs --read <case> <dir> --record`, and `--wrong`; committed in a pull request of its own.";
 
 // Each case's newest verdict: { name: { at, ...entry } }, by the time each verdict was recorded (`recorded`), or its
 // run's day where it has none.
@@ -269,10 +269,16 @@ export function forRelease(record, { boundBefore = false, cut = [], since = null
 // its output, throwing where git fails) from that commit's record, never the working folder's, and from the record of
 // the release before (`before`, or null): a record not in the commit is none yet; one there that cannot be read holds
 // the release; and the record only grows, so the release before's whole is in this one, its binding carried on and
-// none of its verdicts lost. `before` is the release before ({ sha }), or none.
-export function atRelease(sha, before, git) {
+// none of its verdicts lost. `before` is the release before ({ sha }), or none. Read from a later commit `from` (main's
+// newest, where the runs at the release are recorded: #1413, point 3), the record counts, of the runs added after the
+// one `sha` holds, only those on `sha` or a commit before it, so a verdict on a later commit, a fix `sha` lacks, never
+// stands for it.
+export function atRelease(sha, before, git, from = sha) {
   const at = rev => { try { git(["cat-file", "-e", `${rev}:${RECORD}`]); } catch { return undefined; } try { const r = JSON.parse(git(["show", `${rev}:${RECORD}`])); return Array.isArray(r?.runs) ? r : null; } catch { return null; } };
-  const there = at(sha), record = there === undefined ? { runs: [] } : there;
+  const ofSha = run => { try { git(["merge-base", "--is-ancestor", String(run?.commit), sha]); return true; } catch { return false; } };
+  const there = at(from), own = from === sha ? null : at(sha), kept = Array.isArray(own?.runs) ? own.runs.length : 0;
+  const read = there && from !== sha ? { ...there, runs: there.runs.filter((run, i) => i < kept || ofSha(run)) } : there;
+  const record = read === undefined ? { runs: [] } : read;
   const prior = before ? at(before.sha) : undefined;
   const ok = prior && wellFormed(prior);
   let since = null;
@@ -289,7 +295,7 @@ export function dueIssue({ manifest, at }) {
   return {
     title: TITLE,
     body: [
-      `The staged cases due (\`node scripts/staged.mjs\`; AGENTS.md, "Staged cases hold what no check reads"), each a task a session takes alone. They advise: ${forRelease(readRecord()).said}`,
+      `The staged cases due (\`node scripts/staged.mjs\`; core-changes/holders.md, "Staged cases hold what no check reads"), each a task a session takes alone. They advise: ${forRelease(readRecord()).said}`,
       "",
       ...list.map(d => `- ${d.name}${d.tool ? ` in ${d.tool}` : ""}: ${d.why}.`),
       "",
