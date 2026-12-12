@@ -50,34 +50,39 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   const reach = await ev(`(() => { const s = document.querySelector('.opponents .seat'), t = document.querySelector('.scoreboard li'), rs = s.getBoundingClientRect(), rt = t.getBoundingClientRect(); return { seat: document.elementFromPoint(rs.left + rs.width / 2, rs.top - 6)?.closest('.seat') === s, tag: document.elementFromPoint(rt.left + rt.width / 2, rt.bottom + 1)?.closest('li') === t }; })()`);
   check(reach.tag && reach.seat === (w === 390), `phone ${w}: a tag is tapped 1 px under it${w === 390 ? ', a seat 6 px above it' : ''}`, JSON.stringify(reach));
   const ownSeats = sel => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(s => s.getClientRects().length).filter(s => { const t = s.querySelector('strong').getBoundingClientRect(); return [0.2, 0.5, 0.8].some(f => document.elementFromPoint(t.left + t.width * f, t.top + t.height / 2)?.closest('.seat') !== s); }).map(s => s.textContent.trim()).join()`);
-  // Three picked rivals, each pinned: the pins take next to no room (the card no taller), and a tap beside one still unpins it.
+  await seatTargets(`phone ${w}, dealt`);
+  // Compare the same names with and without pins: the random deal can need a second row by itself.
   const cardFit = () => ev(`(() => { const c = document.querySelector('.overlay .card'); return { h: c.scrollHeight, rows: new Set([...document.querySelectorAll('.opponents .seat')].map(s => Math.round(s.getBoundingClientRect().top))).size }; })()`);
-  const unpinned = await cardFit();
-  await ev(`for (const [i, k] of [[0, 'vulture'], [1, 'joker'], [2, 'mason']]) { document.querySelector('.seat[data-seat="' + i + '"]').click(); document.querySelector('#picker .pick[data-key="' + k + '"]').click(); } 'ok'`);
-  const pinned = await cardFit();
-  check(await ev(`document.querySelectorAll('.opponents .unpin').length`) === 3 && pinned.h === unpinned.h && pinned.rows === unpinned.rows, `phone ${w}: three seats pinned, the card no taller and its seats on as many rows`, JSON.stringify({ unpinned, pinned }));
-  await b.sleep(600); // (the card just rebuilt: a tap only counts once it has settled)
-  await seatTargets(`phone ${w}, pinned`);
+  async function pinAll(keys) {
+    const unpinned = await cardFit();
+    await ev(`for (const [i, k] of ${JSON.stringify(keys)}.entries()) {
+      document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
+      document.querySelector('#picker .pick[data-key="' + k + '"]').click();
+    } 'ok'`);
+    await b.sleep(600); // (the card just rebuilt: a tap only counts once it has settled)
+    const pinned = await cardFit();
+    check(await ev(`document.querySelectorAll('.opponents .unpin').length`) === 3 && pinned.h === unpinned.h && pinned.rows === unpinned.rows, `phone ${w}: three seats pinned, the card no taller and its seats on as many rows`, JSON.stringify({ keys, unpinned, pinned }));
+    await seatTargets(`phone ${w}, pinned ${keys.join(', ')}`);
+  }
+  const short = ['vulture', 'joker', 'mason'], longest = ['capricious', 'desperado', 'metagamer'];
+  await ev(`SnakeDebug.setup(${JSON.stringify(short)}); 'ok'`);
+  await b.sleep(300);
+  await pinAll(short);
   const [px, py] = await at('.opponents .unpin[data-seat="1"]');
   await tap([px + 8, py]);
   check(await ev(`document.querySelectorAll('.opponents .unpin').length + ':' + sessionStorage.getItem('snake-visit-lineup')`) === '2:["vulture",null,"mason"]', `phone ${w}: a tap just beside a pin unpins its seat`);
   await ev(`sessionStorage.clear(); 'ok'`);
   await load();
   // The longest names, wrapped onto two rows: the start card still fits its board (the tip goes first, then its lines sit closer).
-  await ev(`SnakeDebug.setup(['capricious', 'desperado', 'metagamer']); 'ok'`);
+  await ev(`SnakeDebug.setup(${JSON.stringify(longest)}); 'ok'`);
   await b.sleep(300);
   await seatTargets(`phone ${w}, longest names`);
   const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
   check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
   check(await ownSeats('.opponents .seat') === '', `phone ${w}: with the longest names, a tap on each name lands on its own seat`, await ownSeats('.opponents .seat'));
-  if (w === 320) {
-    await ev(`for (const [i, k] of ['capricious', 'desperado', 'metagamer'].entries()) {
-      document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
-      document.querySelector('#picker .pick[data-key="' + k + '"]').click();
-    } 'ok'`);
-    await shortBoards('longest names pinned');
-    await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
-  }
+  await pinAll(longest);
+  if (w === 320) await shortBoards('longest names pinned');
+  await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
   await load();
   // The room the host opens (a stand-in for the network): its four seats in a row of names, the card within its board.
   await ev(`SnakeDebug.setup(['capricious', 'desperado', 'metagamer']); SnakeNet.host = async () => ({ code: 'MOSSY', send() {}, broadcast() {}, admit() {}, quietFor: () => 0, rtt: () => 0, drop() {}, close() {} }); document.getElementById('friends').click(); 'ok'`);
