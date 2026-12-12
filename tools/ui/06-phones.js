@@ -22,7 +22,7 @@ async function seatTargets(where) {
 
 // The shortest boards, upright with the browser bars showing, then sideways.
 async function shortBoards(where) {
-  for (const [width, height] of [[320, 440], [568, 320]]) {
+  for (const [width, height] of [[320, 440], [375, 440], [568, 320]]) {
     await b.viewport(width, height, { scale: 2, mobile: true });
     await b.sleep(300);
     await seatTargets(`phone ${width}x${height}, ${where}`);

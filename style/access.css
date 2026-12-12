@@ -23,6 +23,14 @@
   /* On the smallest boards, make room for two full rows by using the space
      around the card and its buttons. Leave the steering hint and both links. */
   @container (max-height: 350px) {
+    .overlay:has(.lobby:not([hidden]) .lobby-share:not([hidden])) {
+      padding-inline: 4px;
+      & .card { --pad-x: 10px; }
+      & #overlay-text { margin-bottom: 2px; }
+      & .lobby { gap: 4px; margin-bottom: 4px; }
+      & .lobby-status:empty { display: none; }
+      & #start { --call-y: 1.2; } /* (keep the pulse above the bottom edge) */
+    }
     .overlay:has(.opponents:not([hidden]) .seat, .lobby:not([hidden]) .lobby-share:not([hidden])) {
       padding-block: 4px;
       & .card { --pad-y: 6px; }
@@ -31,19 +39,19 @@
          are up. Use the compact spacing from the start, including on resize. */
       @container (max-height: 300px) {
         padding-block: 2px;
-        & .card h2 { font-size: 1.25rem; }
+        & .card h2 { font-size: 1.25rem; } /* (small-boards.css's title size even upright) */
         & :is(h2, #overlay-text, .opponents) { margin-bottom: 2px; }
         & .buttons { row-gap: 3px; }
         & .buttons .hint { margin-top: 0 !important; }
       }
-    }
-    .overlay:has(.lobby:not([hidden]) .lobby-share:not([hidden])) {
-      padding-inline: 4px;
-      & .card { --pad-x: 10px; }
-      & #overlay-text { margin-bottom: 2px; }
-      & .lobby { gap: 4px; margin-bottom: 4px; }
-      & .lobby-status:empty { display: none; }
-      & #start { --call-y: 1.2; } /* (keep the pulse above the bottom edge) */
+      /* At 375×440 the taller header leaves a 253 px board. Give the card
+         the room's width so neither the names nor the links wrap again. */
+      @container (height < 260px) {
+        padding-inline: 4px;
+        & .card { --pad-y: 4px; }
+        & .buttons { row-gap: 1px; }
+        & .lobby { gap: 2px; margin-bottom: 2px; }
+      }
     }
   }
   .scoreboard li { overflow: clip; overflow-clip-margin: 2px; }
