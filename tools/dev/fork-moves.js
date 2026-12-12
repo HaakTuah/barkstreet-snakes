@@ -47,10 +47,15 @@ function patchAI(text) {
   swap('!portalOut(sx, sy, d, 1)) return -1;', '!portalOut(sx, sy, d, 1) || globalThis.__forbid.portal.has(me.id)) return -1;');
   swap('spillWorth = f => Math.max(', 'spillWorth = f => globalThis.__forbid.grab.has(me.id) ? 0 : Math.max('); // (grab: dropped charges worth nothing to me)
   swap('if (me.dashes > 0) { const v', 'if (me.dashes > 0 && !globalThis.__forbid.dash.has(me.id)) { const v');
-  // (--forced: the move's price waived, so it's taken wherever it scores above the crawl)
-  swap('v += extra - (cost - Math.min(SURE_BACK * gain, cost * (1 - SURE_FLOOR))) * U;', 'v += extra - (globalThis.__force.any.has(me.id) && (flash ? globalThis.__force.dash.has(me.id) : (globalThis.__force.fly.has(me.id) && leapFly) || (globalThis.__force.now.has(me.id) && leapNow)) ? 0 : (cost - Math.min(SURE_BACK * gain, cost * (1 - SURE_FLOOR))) * U);');
-  // (power, 2u+: the plain jump or the plain flash forbidden, or the other forced: taken wherever it can go, priced at nothing)
-  swap('consider = (d, flash, v, price, extra, wait = 0, gain = 0) => {', 'consider = (d, flash, v, price, extra, wait = 0, gain = 0) => { const pk = flash ? (me.dashes > 0 ? \'\' : \'pdash\') : (me.leaps > 0 ? \'\' : \'pjump\'), pf = !!pk && globalThis.__force[pk].has(me.id); if (pk && globalThis.__forbid[pk].has(me.id)) v = null; if (pf) { price = 0; wait = 0; }');
+  // Waive both parts of the cost before the AI applies its style and sure-gain discounts.
+  // A forced plain power also beats any crawl. Other waived moves still have to outscore it.
+  swap('    const cost = (price *', `    const pk = flash ? (me.dashes > 0 ? '' : 'pdash') : (me.leaps > 0 ? '' : 'pjump');
+    if (pk && globalThis.__forbid[pk].has(me.id)) return;
+    const force = globalThis.__force, pf = pk && force[pk].has(me.id);
+    const waived = flash ? !pk && force.dash.has(me.id)
+      : (leapFly && force.fly.has(me.id)) || (pk && leapNow && force.now.has(me.id));
+    if (pf || waived) { price = 0; wait = 0; }
+$&`);
   swap('if (v > (bestPower ? bestPower.v : crawlScore + 1))', 'if (v > (bestPower ? bestPower.v : pf ? -Infinity : crawlScore + 1))');
   swap('me.flashIn === 0 && (dropping || d === crawlDir', 'me.flashIn === 0 && (dropping || globalThis.__force.pdash.has(me.id) || d === crawlDir');
   return text;
@@ -60,7 +65,7 @@ let rngState = 0;
 const rng = () => { rngState = (rngState + 0x6d2b79f5) >>> 0; let t = rngState; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const M = Object.create(Math); M.random = rng;
 const ctx = vm.createContext({ window: {}, console, Math: M });
-const empty = () => ({ fly: new Set(), now: new Set(), dash: new Set(), portal: new Set(), spit: new Set(), grab: new Set(), any: new Set(), pjump: new Set(), pdash: new Set() });
+const empty = () => ({ fly: new Set(), now: new Set(), dash: new Set(), portal: new Set(), spit: new Set(), grab: new Set(), pjump: new Set(), pdash: new Set() });
 ctx.__forbid = empty(); ctx.__force = empty();
 const gameFiles = require('../game-files.js'), files = gameFiles(root), read = f => fs.readFileSync(path.join(root, f), 'utf8');
 vm.runInContext(read('tuning.js'), ctx, { filename: 'tuning.js' });
@@ -125,16 +130,17 @@ for (let r = 0; r < ROUNDS; r++) {
       E.step(g);
       const s0 = cand.find(s => !used(g, s));
       if (!s0 || rng() > 0.05) continue; // (a twentieth of the chances, spread over the round)
+      const resume = rngState; // (keep the draw that picked this chance, whatever the forced play does)
       const id = s0.id, A = back(before), B = back(before), rA = before.rng;
-      rngState = rA; ctx.__force.any.add(id); ctx.__force[MOVE].add(id); E.step(B); ctx.__force = empty();
+      rngState = rA; ctx.__force[MOVE].add(id); E.step(B); ctx.__force = empty();
       const took = used(B, B.snakes[id]);
-      if (!took) { rngState = before.rng; continue; }
+      if (!took) { rngState = resume; continue; }
       const afterB = rngState; rngState = rA; E.step(A); const afterA = rngState;
       rngState = afterA; const oa = playOut(A); rngState = afterB; const ob = playOut(B);
       const a = oa.get(id), bb = ob.get(id);
       diffs.push({ place: a.place - bb.place, win: (bb.place === 1) - (a.place === 1), alive: (bb.alive - a.alive) / 1000, out5: (a.alive < 5000) - (bb.alive < 5000), len10: bb.len10 - a.len10, persona: g.snakes[id].name });
       forks++;
-      g = back(snap(g)); // (the main round goes on as it was)
+      rngState = resume; // (the main round goes on as it was)
       continue;
     }
     E.step(g);
