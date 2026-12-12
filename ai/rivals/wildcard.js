@@ -14,10 +14,10 @@ PERSONAS.wildcard = {
 const wildcardMix = (() => {
   const traits = {
     hungry: { food: 12, eat: 300, pellet: 3, contested: 1, hurry: 1.5 },
-    reckless: { margin: 2, headRisk: 450, zoneRisk: 30 },
+    reckless: { margin: 2, headRisk: 450, zoneRisk: 30, distance: -8 },
     hunter: { aggression: 0.6, hunt: { squeeze: 3, chase: 7, lead: 4 } },
     coward: { space: 2, territory: 0.6, margin: 10, headRisk: 1500, zoneRisk: 400, distance: 8 },
-    wallHugger: { thrill: 20 },
+    wallHugger: { thrill: 60 },
     territorial: { territory: 1.8, home: { ...PERSONAS.sovereign.w.home, max: 6 }, hunt: PERSONAS.sovereign.w.hunt },
     tailRider: { territory: 0.5, tail: 45 },
     showOff: { powers: { price: 0.35, risk: 350, everyWay: true } }, // (a discount on safe moves, never Star’s free hand)

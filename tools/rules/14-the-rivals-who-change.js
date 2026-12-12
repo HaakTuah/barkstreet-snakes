@@ -116,3 +116,26 @@
   check('a reckless Wildcard gambles over food when hungry, a timid or just greedy one backs off',
     !contest('reckless', 99999) && contest('reckless', 4000) && !contest('coward', 4000) && !contest('hungry', 4000));
 }
+
+{ // Keep the same two habits, power style and board. Only the third
+  // habit can change the first step.
+  const picks = (y, rival, meal, partner = 'hungry') => extra => {
+    const view = aiView({ me: aiMe(line(9, y, 5), 'right'), others: [rival],
+      food: meal ? [{ x: meal, y, kind: 'food', expires: 999 }] : [] });
+    const mix = ['showOff', partner];
+    if (extra) mix.push(extra);
+    return AI.decide(view, AI.PERSONAS.wildcard, { mix }, () => 0.75);
+  };
+  const far = aiRival(1, line(20, 12, 8), 'right');
+  const food = picks(1, far, 14, 'hunter'), wall = picks(1, far);
+  check('hungry follows the row of the apple instead of turning in for room', food() === D.down && food('hungry') === D.right);
+  check('a wall-hugger keeps by the edge even without an apple along it', wall() === D.down && wall('wallHugger') === D.right);
+  const meeting = picks(12, aiRival(1, line(19, 12, 5, 1), 'left'));
+  const passing = picks(12, aiRival(1, line(11, 9, 5, 1), 'left'));
+  check('a coward turns away from an approaching head', meeting() === D.right && meeting('coward') === D.up);
+  check('a reckless snake veers towards a passing head', passing() === D.right && passing('reckless') === D.up);
+  const tail = picks(12, aiRival(1, line(17, 14, 8), 'right'), 12, 'hunter');
+  const short = picks(12, aiRival(1, line(17, 14, 4), 'right'), 12, 'hunter');
+  check('a tail-rider turns off the path to the apple for a tail passing close by',
+    tail() === D.right && tail('tailRider') === D.down && short('tailRider') === D.right);
+}
