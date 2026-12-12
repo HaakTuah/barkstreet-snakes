@@ -11,7 +11,7 @@
 //   voices/<key>.js a voice's lines by moment, their Chinese (for Copycat, who
 //                   repeats what it hears in Chinese) and its punchlines, one
 //                   file per rival, in the order of SnakeAI's PERSONAS
-//   impressions.js  Capricious's impressions of the others, and their Chinese
+//   impressions.js  who opens the round, and Capricious's impressions in both languages
 //   talk.js         who may speak and when, the words, the bubbles and the
 //                   log, and the answers to a line (with their Chinese)
 //   moments.js      what each moment of a round makes them say, and the API

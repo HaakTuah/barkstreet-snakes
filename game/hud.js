@@ -50,10 +50,16 @@ tagsEl.addEventListener('click', e => {
 });
 // The note in a line (a banner, and what a screen reader hears).
 const youWords = s => s.alive ? yourPowerWords(s) : 'You’re out of this round.'; // (your powers, while you have a round to use them in)
-// (Who a rival is being now, where that changes: Capricious's mood.)
+// The current mood, model or round's habits, while a rival is playing.
 const nowWords = s => {
   if (!s.alive) return '';
   if (s.personaKey === 'capricious' && s.memory.mood) return ` Doing its best ${CAST[s.memory.mood].name} now.`;
+  if (s.personaKey === 'wildcard' && s.memory.mix) {
+    const words = { hungry: 'hungry', reckless: 'reckless', hunter: 'hunts', coward: 'timid', wallHugger: 'hugs walls',
+      territorial: 'guards a home', tailRider: 'rides tails', showOff: 'shows off' };
+    const list = s.memory.mix.map(t => words[t]), last = list.pop();
+    return ` This round: ${list.join(', ')} and ${last}.`;
+  }
   const model = s.personaKey === 'copycat' && theGame.snakes.find(o => o.id === s.memory.modelId && o.alive);
   if (model) return ` Copying ${isMe(model) ? 'you' : model.name}${s.memory.style ? `, playing as ${CAST[s.memory.style].name} does` : ''}.`; // (the style it reads from how its model plays: see styleOf in ai/moods.js)
   return '';

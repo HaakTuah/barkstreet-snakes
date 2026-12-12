@@ -22,7 +22,7 @@ You don't need to read the rules first: the game teaches each one when it first 
 | Start / start over | Enter or R (mid-round it asks first) | Play button |
 | Field guide | G | The open-book button, or **How to play** on the start screen |
 | Hall of Fame, Your story | H | Hall of Fame button (a trophy) |
-| A rival's note (how it plays) | Click its name tag | Tap its name tag |
+| A rival's note (including Wildcard’s habits this round) | Click its name tag | Tap its name tag |
 | Sound / music | M / N | 🔈 / ♪ buttons |
 | Watching speed | 1, 2, 4 | 1× 2× 4× buttons |
 

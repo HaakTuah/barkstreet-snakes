@@ -272,7 +272,7 @@ driver are in `ai/rivals/`, over the shared template in `ai/rivals.js` (`DRAB`, 
 | Drab | "Plays it safe and sensible. Nothing special." | | `DRAB`, the baseline |
 | Capricious | "Does impressions of all the others, by turns, in costume." | | its driver: `35-capricious-copycat-and-wildcard.md` |
 | Copycat | "Copies whoever leads: their colours, paled, and how they play. Party member." | | its driver: `35-capricious-copycat-and-wildcard.md` |
-| Wildcard | "A random mix of habits, new every round. Great hair." | | its driver: `35-capricious-copycat-and-wildcard.md` |
+| Wildcard | "Two or three wild habits a round. See its tag. Great hair." | | its driver: `35-capricious-copycat-and-wildcard.md` |
 
 Measured (part 7c): Mason's walls two thick (`doubled`: cells in a run of three or more lying beside the body), the
 chasers Joker leads into a crash (`lured`), and Mute's kills by boxing (`boxKills`: a rival dead on Mute's own body,
@@ -374,7 +374,7 @@ Each persona uses jumps and flashes its own way, through the same engine calls a
   (a plain jump over its own body for its own sake, where no rival could get to the landing before it's down, at the
   full price: `coil`; and its tail dropped as anyone's, once boxed in in the endgame, where 2h had it wait for a
   crash). **Star** is the addict (its habit: "Star"); **Capricious and Copycat** borrow the style of whoever they wear;
-  **Wildcard** draws one of the cast's at random each round, half the time (`randomWeights`); **Drab**, the baseline,
+  **Wildcard** draws one of the cast's at random half the time, apart from its habits (`wildcardMix`); **Drab**, the baseline,
   has none. **Metagamer**'s style is its counters (7c), read from what it has seen of the rivals about it, as its driver
   labels them: against a greedy one it races for food (½), against an evasive one it cuts the one it hunts (½), and
   with an aggressive one about it keeps a flash ready to escape (as Ghost: `keep` 2); a mix of them, all it has seen.

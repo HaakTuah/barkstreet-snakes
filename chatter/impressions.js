@@ -13,3 +13,15 @@ for (const key in VOICES) {
     return text;
   });
 }
+
+// Wildcard gets the first word as soon as it draws its mix, before the
+// first bite or flash could give it a different opening. Capricious in
+// costume keeps its own impression, even when it draws those habits too.
+function greetRound(alive, anyone) {
+  const wild = alive.find(s => s.personaKey === 'wildcard');
+  if (wild?.memory.mix && lastSaid[wild.id] == null) chatSay(wild, `mix.${wild.memory.mix[0]}`, null, true);
+  if (chatGame.tick === 6 || chatGame.tick === 20) {
+    const s = chatPick(alive.filter(a => lastSaid[a.id] == null));
+    if (s) chatSay(s, 'start', anyone(s));
+  }
+}
