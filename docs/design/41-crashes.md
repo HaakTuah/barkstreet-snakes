@@ -34,9 +34,9 @@ than everything, and length is your armour.
   Stars mark the stun. With motion on, the board shakes, your head wobbles and the stars circle.
 - *The sound:* for you, a hollow wooden bonk with a spring's boing and a twinkle (a failed flash's is bigger); someone
   else's crash is a dull thud.
-- *The lessons:* your first crash brings "Steer in a stun. Crashes kill at length 3 or in a trap." or "Steer in
-  a stun. At length 3 or in a trap, crashes kill." If you're down to 3, it's "Seeing stars? Steer — a crash at
-  length 3 ends you." The death card says why a crash was the end (the engine records it): "…at your smallest",
+- *The lessons:* your first crash brings "Stunned? Steer – crashes kill at length 3 or if stuck." or "Stunned?
+  Steer – crashes kill if stuck or at length 3." If you're down to 3, it's "See stars? Steer — the next crash at
+  length 3 kills." The death card says why a crash was the end (the engine records it): "…at your smallest",
   "…with nowhere to turn", "…, and it was longer", "…, the same length: both out".
 - *The Field guide's Steering row* names the controls, then says "The turn you choose while you see stars is your
   first move back." The Crashes row says "Hitting the edge, a hole or any snake (even yourself) normally costs up to

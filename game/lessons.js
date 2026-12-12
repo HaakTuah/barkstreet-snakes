@@ -169,8 +169,8 @@ const Lessons = {
       ['basic-steer', 'Steering', `${touchFirst ? 'Swipe to steer' : 'Steer with the arrow keys or WASD'}. The turn you choose while you see stars is your first move back.`],
       ['basic-crash', 'Crashes', `Hitting the edge, a hole or any snake (even yourself) normally costs up to ${TUNE.CRASH_LOSS} tail segments, leaving at least ${TUNE.MIN_LENGTH}. You’re out if you crash at length\u00a0${TUNE.MIN_LENGTH} or won’t have room to turn when the stun ends.`, {
         // (Keep "length 3" together. A lesson can wait in the queue while you grow again.)
-        youCrash: [`Steer in a stun. Crashes kill at length\u00a0${TUNE.MIN_LENGTH} or in a trap.`, `Steer in a stun. At length\u00a0${TUNE.MIN_LENGTH} or in a trap, crashes kill.`],
-        youCrashToThree: `Seeing stars? Steer — a crash at length\u00a0${TUNE.MIN_LENGTH} ends you.`,
+        youCrash: [`Stunned? Steer – crashes kill at length\u00a0${TUNE.MIN_LENGTH} or if stuck.`, `Stunned? Steer – crashes kill if stuck or at length\u00a0${TUNE.MIN_LENGTH}.`],
+        youCrashToThree: `See stars? Steer — the next crash at length\u00a0${TUNE.MIN_LENGTH} kills.`,
         youAtThree: ['Down to\u00a03. One more crash and you’re out.', 'At\u00a03 now. The next crash is the last.'],
       }],
       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
