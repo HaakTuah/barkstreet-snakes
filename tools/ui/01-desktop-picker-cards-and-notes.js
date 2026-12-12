@@ -128,8 +128,8 @@ check(p.book && p.tab === 'guide' && p.pageTop === 0, 'How to play opens the gui
   await ev(`SnakeDebug.game().snakes.find(s => s.personaKey === 'wildcard').memory.mix = ['hungry', 'hunter', 'showOff']; 'ok'`);
   await mouse(await nameAt('Wildcard'));
   p = await P();
-  const habits = 'This round: grabs food, hunts and shows off.';
-  check(p.note.includes(habits) && p.sr.includes(habits), 'the note shows the whole mix and a screen reader hears it', p.note);
+  const habits = 'This round: grabs food, hunts and dashes more often.';
+  check(p.note.includes(habits) && p.sr.includes(habits) && !p.note.includes('Tap its name') && p.sr.startsWith('Wildcard: This round:'), 'the note shows the whole mix and a screen reader hears it', p.note);
   await load();
 }
 

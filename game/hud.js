@@ -48,30 +48,39 @@ tagsEl.addEventListener('click', e => {
   if (noted === s) return closeNote();
   openNote(s);
 });
-// The note in a line (a banner, and what a screen reader hears).
 const youWords = s => s.alive ? yourPowerWords(s) : 'You’re out of this round.'; // (your powers, while you have a round to use them in)
-// The current mood, model or round's habits, while a rival is playing.
+// What the note says about them, and what changes as the round goes on.
 const nowWords = s => {
-  if (!s.alive) return '';
-  if (s.personaKey === 'capricious' && s.memory.mood) return ` Doing its best ${CAST[s.memory.mood].name} now.`;
-  if (s.personaKey === 'wildcard' && s.memory.mix) {
-    const words = { hungry: 'grabs food', reckless: 'takes risks', hunter: 'hunts', coward: 'keeps away', wallHugger: 'hugs walls',
-      territorial: 'guards a home', tailRider: 'rides tails', showOff: 'shows off' };
-    const list = s.memory.mix.map(t => words[t]), last = list.pop();
-    return ` This round: ${list.join(', ')} and ${last}.`;
+  if (isMe(s)) return { how: youWords(s), extra: '' };
+  let how = s.persona.blurb, extra = '';
+  // Its tag has already been tapped. Give the habits up front.
+  if (s.personaKey === 'wildcard') {
+    if (!s.alive || !s.memory.mix) how = 'Draws two or three habits each round. Its first boast gives one away.';
+    else {
+      const words = { hungry: 'grabs food', reckless: 'takes risks', hunter: 'hunts', coward: 'keeps away', wallHugger: 'hugs walls',
+        territorial: 'guards a home', tailRider: 'rides tails', showOff: 'dashes more often' };
+      const list = s.memory.mix.map(t => words[t]), last = list.pop();
+      how = `This round: ${list.join(', ')} and ${last}.`;
+    }
   }
-  const model = s.personaKey === 'copycat' && theGame.snakes.find(o => o.id === s.memory.modelId && o.alive);
-  if (model) return ` Copying ${isMe(model) ? 'you' : model.name}${s.memory.style ? `, playing as ${CAST[s.memory.style].name} does` : ''}.`; // (the style it reads from how its model plays: see styleOf in ai/moods.js)
-  return '';
+  if (s.alive) {
+    if (s.personaKey === 'capricious' && s.memory.mood) extra = ` Doing its best ${CAST[s.memory.mood].name} now.`;
+    const model = s.personaKey === 'copycat' && theGame.snakes.find(o => o.id === s.memory.modelId && o.alive);
+    if (model) extra = ` Copying ${isMe(model) ? 'you' : model.name}${s.memory.style ? `, playing as ${CAST[s.memory.style].name} does` : ''}.`; // (the style it reads from how its model plays: see styleOf in ai/moods.js)
+  }
+  return { how, extra };
 };
-const noteLine = s => isMe(s) ? youWords(s) : `${s.name}: ${s.persona.blurb}${nowWords(s)}${powerWords(s)}`;
+// The note in a line (a banner, and what a screen reader hears).
+const noteLine = s => {
+  const { how, extra } = nowWords(s);
+  return isMe(s) ? how : `${s.name}: ${how}${extra}${powerWords(s)}`;
+};
 function openNote(s) {
   closeNote();
   noted = s;
   noteEl.style.setProperty('--edge', isMe(s) ? Render.colorOf(s) : s.persona.ink || s.color);
   noteDot.style.background = dotColor(s);
   noteWho.textContent = isMe(s) ? 'You' : s.name;
-  noteHow.textContent = isMe(s) ? youWords(s) : s.persona.blurb;
   noteNowFor(s);
   noteEl.hidden = false;
   cardEl.classList.add('noting');
@@ -82,10 +91,11 @@ function openNote(s) {
 // What it holds now (kept up to date while the note's up: on your death's
 // card the round goes on).
 function noteNowFor(s) {
-  const now = isMe(s) ? '' : !s.alive ? 'Out of this round.' : (nowWords(s) + powerWords(s)).trim();
+  const { how, extra } = nowWords(s);
+  const now = isMe(s) ? '' : !s.alive ? 'Out of this round.' : (extra + powerWords(s)).trim();
   if (noteNow.textContent !== now) noteNow.textContent = now;
   if (noteNow.hidden !== !now) noteNow.hidden = !now; // (written only when it changes: this runs with the HUD)
-  if (isMe(s)) { const how = youWords(s); if (noteHow.textContent !== how) noteHow.textContent = how; }
+  if (noteHow.textContent !== how) noteHow.textContent = how;
 }
 // The card's own words again. Focus on its × isn't lost with it: from the
 // keyboard (byKey) it goes back to the name the note was asked for from,
