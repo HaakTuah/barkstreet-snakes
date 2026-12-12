@@ -1,35 +1,36 @@
 // -------------------------------------------------------------- phones
-// A tap anywhere down the middle of a 44 px target must still find that rival,
-// including at the row boundary and next to the sticky buttons (#791).
-async function seatTargets(where) {
-  const result = await ev(`(() => {
-    const card = document.querySelector('.overlay .card');
-    const seats = [...card.querySelectorAll('.seat')].filter(s => s.getClientRects().length);
-    const heights = seats.map(s => {
-      const t = s.querySelector('strong').getBoundingClientRect();
-      const x = t.left + t.width / 2, y = t.top + t.height / 2;
-      const hit = dy => document.elementFromPoint(x, y + dy)?.closest('.seat') === s;
-      let above = 0, below = 0;
-      while (above < 23 && hit(-above - 0.5)) above++;
-      while (below < 23 && hit(below + 0.5)) below++;
-      return above + below;
-    });
-    return { heights, over: card.scrollHeight - card.clientHeight };
-  })()`);
-  check(result.heights.length === 3 && Math.min(...result.heights) >= 44 && result.over <= 1,
-    where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
-}
-
-// The shortest boards, upright with the browser bars showing, then sideways.
-async function shortBoards(where) {
-  for (const [width, height] of [[320, 440], [375, 440], [568, 320]]) {
-    await b.viewport(width, height, { scale: 2, mobile: true });
-    await b.sleep(300);
-    await seatTargets(`phone ${width}x${height}, ${where}`);
-  }
-}
-
 for (const [w, h] of [[390, 844], [320, 640]]) {
+  // A tap anywhere down the middle of a 44 px target must still find that rival,
+  // including at the row boundary and next to the sticky buttons (#791).
+  async function seatTargets(where) {
+    const result = await ev(`(() => {
+      const card = document.querySelector('.overlay .card');
+      const seats = [...card.querySelectorAll('.seat')].filter(s => s.getClientRects().length);
+      const heights = seats.map(s => {
+        const t = s.querySelector('strong').getBoundingClientRect();
+        const x = t.left + t.width / 2, y = t.top + t.height / 2;
+        const hit = dy => document.elementFromPoint(x, y + dy)?.closest('.seat') === s;
+        let above = 0, below = 0;
+        while (above < 23 && hit(-above - 0.5)) above++;
+        while (below < 23 && hit(below + 0.5)) below++;
+        return above + below;
+      });
+      return { heights, over: card.scrollHeight - card.clientHeight };
+    })()`);
+    check(result.heights.length === 3 && Math.min(...result.heights) >= 44 && result.over <= 1,
+      where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
+  }
+
+  // The shortest boards, upright with the browser bars showing, then sideways.
+  async function shortBoards(where) {
+    for (const [width, height] of [[320, 440], [375, 440], [568, 320]]) {
+      await b.viewport(width, height, { scale: 2, mobile: true });
+      await b.sleep(300);
+      await seatTargets(`phone ${width}x${height}, ${where}`);
+    }
+    await b.viewport(w, h, { scale: 2, mobile: true });
+  }
+
   await b.viewport(w, h, { scale: 2, mobile: true });
   await load();
   const row = await ev(headerRows), named = w >= 371;
@@ -69,6 +70,14 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
   check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
   check(await ownSeats('.opponents .seat') === '', `phone ${w}: with the longest names, a tap on each name lands on its own seat`, await ownSeats('.opponents .seat'));
+  if (w === 320) {
+    await ev(`for (const [i, k] of ['capricious', 'desperado', 'metagamer'].entries()) {
+      document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
+      document.querySelector('#picker .pick[data-key="' + k + '"]').click();
+    } 'ok'`);
+    await shortBoards('longest names pinned');
+    await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
+  }
   await load();
   // The room the host opens (a stand-in for the network): its four seats in a row of names, the card within its board.
   await ev(`SnakeDebug.setup(['capricious', 'desperado', 'metagamer']); SnakeNet.host = async () => ({ code: 'MOSSY', send() {}, broadcast() {}, admit() {}, quietFor: () => 0, rtt: () => 0, drop() {}, close() {} }); document.getElementById('friends').click(); 'ok'`);
@@ -80,10 +89,7 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   const room = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, seats: document.querySelectorAll('#lobby-players li').length }; })()`);
   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
   check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));
-  if (w === 320) {
-    await shortBoards('host room');
-    await b.viewport(w, h, { scale: 2, mobile: true });
-  }
+  if (w === 320) await shortBoards('host room');
   await load();
   await tap(await at('#how'));
   p = await P();
@@ -136,12 +142,6 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
 // A small phone on its side (568x320): the friends card's code row, Join and all, within the card.
 await b.viewport(568, 320, { scale: 2, mobile: true });
 await load();
-await ev(`for (const [i, k] of ['capricious', 'desperado', 'metagamer'].entries()) {
-  document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
-  document.querySelector('#picker .pick[data-key="' + k + '"]').click();
-} 'ok'`);
-await shortBoards('longest names pinned');
-await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
 await ev(`document.getElementById('friends').click(); 'ok'`);
 await b.sleep(300);
 const joinRow = await ev(`(() => { const c = document.querySelector('.overlay .card').getBoundingClientRect(), j = document.querySelector('#lobby-join button').getBoundingClientRect(); return { over: Math.round(j.right - c.right) }; })()`);
