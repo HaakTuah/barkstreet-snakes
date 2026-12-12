@@ -29,16 +29,18 @@ than everything, and length is your armour.
   tail that'll have moved on makes room, a rival that crashed this tick too loses its tail at once, and a snake that's
   out this tick is all food. A cell another head is arriving in is that head's now, and counts the same way.
 - So a short snake plays the classic game; a long one can take a few knocks, and every bite counts.
-- *The cue:* the head lunges into what it hit and bounces back, chips of bark (or the other snake's colour) fly, a
-  "Bonk!" pops up, and for you a "-3" and a shake; its head wobbles and stars go round it while it's stunned.
+- *The cue:* the head lunges into what it hit and bounces back, chips of bark (or the other snake's colour) fly and
+  "Bonk!" pops up. You see how many segments you lost ("-1" from length 4, no number if a shield took the bump).
+  Stars mark the stun. With motion on, the board shakes, your head wobbles and the stars circle.
 - *The sound:* for you, a hollow wooden bonk with a spring's boing and a twinkle (a failed flash's is bigger); someone
   else's crash is a dull thud.
-- *The lessons:* your first crash, "Crashes cost tail. At length 3, or boxed in, one ends you." (or "That crash cost
-  tail. At length 3, or boxed in, you’re out."); down to 3, "Crashes cost tail. You’re at 3: the next one ends you." The death
-  card says why a crash was the end (the engine records it): "…at your smallest", "…with nowhere to turn", "…, and it
-  was longer", "…, the same length: both out".
-- *The Field guide's Crashes row:* "An edge, a snake or your own tail costs you tail. At 3, or boxed in, a crash ends
-  you."
+- *The lessons:* your first crash brings "Stunned? Steer – crashes kill at length 3 or if stuck." or "Stunned?
+  Steer – crashes kill if stuck or at length 3." If you're down to 3, it's "See stars? Steer — the next crash at
+  length 3 kills." The death card says why a crash was the end (the engine records it): "…at your smallest",
+  "…with nowhere to turn", "…, and it was longer", "…, the same length: both out".
+- *The Field guide's Steering row* names the controls, then says "The turn you choose while you see stars is your
+  first move back." The Crashes row says "Hitting the edge, a hole or any snake (even yourself) normally costs up to
+  3 tail segments, leaving at least 3. You’re out if you crash at length 3 or won’t have room to turn when the stun ends."
 - *The rivals* play by exactly the same rules: they steer clear of crashes, a stunned rival doesn't think until it can
   move again, and every rival has lines for crashing and losing its tail (some gloat when you bounce off them).
 
