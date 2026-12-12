@@ -11,7 +11,7 @@
 // The rounds are seeded (the same every run: --seed N plays others) and
 // their line-ups chosen, so every look a snake's memory sends crosses:
 // Sovereign's realm, Colonist's colonies and the site it's off to plant,
-// Capricious's moods, Copycat's model, Vulture's lure, a hunter's victim; and
+// Capricious's moods, Copycat's model, Wildcard's mix, Vulture's lure, a hunter's victim; and
 // a person called Sniper plays the rival of that name. It counts what
 // crossed: every kind of event the engine has (read from engine/) and
 // everything each said, every field of a tick (a snake's whenever it
@@ -232,7 +232,7 @@ function stage(game) {
   if (short('snake leaps')) { s.leaps = Math.min(T.LEAP_MAX, s.leaps + T.LEAP_CHARGES); return; } // (as a golden beetle gives them)
   if (short('snake dashes')) { s.dashes = Math.min(T.DASH_MAX, s.dashes + T.DASH_CHARGES); return; } // (a golden leaf)
   if (short('snake wrapUntil')) { s.wrapUntil = game.time + T.WRAP_MS; return; } // (and a golden mushroom)
-  const looks = { home: { x: h.x, y: h.y, radius: 3 }, colonies: [{ x: h.x, y: h.y, radius: 3, n: 1 }], site: { x: h.x, y: h.y }, mood: 'drab', moodChangedAt: game.time, modelId: o.id, style: 'sniper', victimId: o.id, lureId: o.id, desperate: !s.memory.desperate };
+  const looks = { home: { x: h.x, y: h.y, radius: 3 }, colonies: [{ x: h.x, y: h.y, radius: 3, n: 1 }], site: { x: h.x, y: h.y }, mood: 'drab', moodChangedAt: game.time, modelId: o.id, style: 'sniper', mix: ['hungry', 'reckless', 'hunter'], victimId: o.id, lureId: o.id, desperate: !s.memory.desperate };
   assert.deepEqual(Object.keys(looks).sort(), [...LOOKS].sort());
   const look = LOOKS.find(f => short(`memory ${f}`));
   if (look) { s.memory[look] = looks[look]; return; } // (a look its brain might have: whose realm, mood or model)
@@ -384,7 +384,7 @@ function protocolSamples() {
   const host = E.createGame({ humans, personas });
   const [a, b, c, d] = host.snakes, D = E.DIRS;
   host.tick = 12; host.time = 1440;
-  Object.assign(c.memory, { home: { x: 1, y: 2 }, colonies: [{ x: 3, y: 4 }], mood: 'sniper', moodChangedAt: 5, modelId: 1, victimId: 0, lureId: 0, site: { x: 5, y: 6 }, desperate: true });
+  Object.assign(c.memory, { home: { x: 1, y: 2 }, colonies: [{ x: 3, y: 4 }], mood: 'sniper', moodChangedAt: 5, modelId: 1, mix: ['coward', 'wallHugger'], victimId: 0, lureId: 0, site: { x: 5, y: 6 }, desperate: true });
   Object.assign(b, { autopilot: E.PERSONAS.drab, flight: { dir: D.up, over: [{ x: b.body[0].x, y: b.body[0].y - 1 }], land: { x: b.body[0].x, y: b.body[0].y - 2 }, gold: 1, ring: { x: b.body[0].x, y: b.body[0].y - 5, n: 5 } } });
   Object.assign(d, { alive: false, cause: 'starved', killer: 'hunger', killerId: null, diedAt: 1400, fatal: 'hunger' });
   host.food = [{ x: 3, y: 4, kind: 'beetle', expires: 500, dir: D.left, px: 4, py: 4, movedAt: 7, scared: true, gold: 1, digUntil: 30 },
@@ -547,6 +547,19 @@ const bad = wire(O.tick(g, { holesFrom: 0, tickLen: 120 }));
 bad.s[1][6] = { mood: 'constructor', colonies: 'not a list', home: 5, victimId: 'x' };
 O.apply(g, bad, E.DIRS);
 if (g.snakes[1].memory.mood || g.snakes[1].memory.colonies || g.snakes[1].memory.home || g.snakes[1].memory.victimId) { console.error('malformed memory got through'); process.exit(1); }
+// The note and the boast must see a real mix or none. A missing or
+// malformed mix clears the previous one, as when a mood ends.
+for (const mix of [undefined, null, 5, 'hunter', [], ['hungry'], ['hunter', 'reckless', 'hungry', 'wallHugger'],
+  ['hunter', 'hunter'], ['hunter', 'coward'], ['hunter', '<b>'], ['hunter', '../'], ['hunter', 'constructor'],
+  ['hunter', 3], ['hunter', 'x'.repeat(200)], ['hunter', ['hungry']]]) {
+  const good = ['territorial', 'wallHugger'];
+  bad.s[1][6] = { mix: good };
+  O.apply(g, bad, E.DIRS);
+  assert.deepEqual(g.snakes[1].memory.mix, good);
+  bad.s[1][6] = mix === undefined ? 0 : { mix };
+  O.apply(g, bad, E.DIRS);
+  assert.equal(g.snakes[1].memory.mix, null);
+}
 // Nor do squashes that name no snake or no cell on the board.
 bad.e = [['squash', 'x', 1, 1], ['squash', 1, -1, 1], ['squash', 1, 1, E.GRID], ['squash', 9, 1, 1], ['squash', 1, 3, 5]];
 O.apply(g, bad, E.DIRS);

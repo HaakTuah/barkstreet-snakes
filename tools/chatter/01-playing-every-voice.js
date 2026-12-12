@@ -123,3 +123,16 @@ for (const k of keys) {
   }
 }
 console.log('ok   every voice speaks up when pecked under, put out, starving, cut, squashing its own bead, when a beetle it cornered digs in and gets away, when you eat what the woodpecker knocked away from it, and when food burns or rots by it (and flashes, and the last apples, where it has lines)');
+
+{ // On the same tick as a golden apple, the brag must still come first.
+  for (const t of ['hungry', 'reckless', 'hunter', 'coward', 'wallHugger', 'territorial', 'tailRider', 'showOff']) {
+    const g = stage(['wildcard']), s = g.snakes[1];
+    s.memory.mix = [t, t === 'hungry' ? 'showOff' : 'hungry'];
+    const h = tick(g, [{ type: 'eat', kind: 'golden', snake: s }]);
+    check(h[0]?.s === s && VOICES.wildcard.mix[t].includes(h[0].text) && ZH[h[0].text], `Wildcard opens with its ${t} boast, with Chinese for Copycat`);
+    check(!says(tick(g, [], 50000), s, VOICES.wildcard.mix[t]), `no second ${t} boast after the line's rest`);
+  }
+  const g = stage(['capricious']), s = g.snakes[1];
+  Object.assign(s.memory, { mood: 'wildcard', moodChangedAt: g.time, mix: ['hungry', 'showOff'] });
+  check(says(tick(g), s, VOICES.wildcard.start.map(l => `*does its best Wildcard*: “${l}”`)), 'doing Wildcard, Capricious opens with its impression');
+}

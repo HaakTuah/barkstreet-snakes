@@ -210,7 +210,7 @@ function playRound(E, T, r, { seed, ahead, signs, saveAt, seats, withKey }, save
     p.golden += picked[s.id];
     if (s.alive) p.aliveMs += g.time;
     if (p.versus) p.versusWins = p.wins;
-    if (signs) { p.sig.foodShare += s.eaten / Math.max(1, food); p.sig.beadShare += s.pellets / Math.max(1, beads); }
+    if (signs) roundSigns.finish(p, s, food, beads);
   }
   total.timeSum += g.time;
   total.times.push(g.time);

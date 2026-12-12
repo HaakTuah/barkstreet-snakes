@@ -117,11 +117,7 @@ function update() {
   const nearest = (x, y, near) => chatGame.snakes.filter(o => o.alive).map(o => [o, Math.abs(o.body[0].x - x) + Math.abs(o.body[0].y - y)])
     .filter(([, k]) => k <= near).sort((a, b) => a[1] - b[1]).map(([o]) => o);
 
-  // Hello, round. One or two snakes speak up in the first seconds.
-  if (chatGame.tick === 6 || chatGame.tick === 20) {
-    const s = chatPick(alive.filter(a => !lastSaid[a.id]));
-    if (s) chatSay(s, 'start', anyone(s));
-  }
+  greetRound(alive, anyone);
 
   // (Likewise beetles digging in, whose hunter is whoever cornered it, and
   // food the woodpecker knocked aside, with the heads that were near it.)

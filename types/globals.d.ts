@@ -15,7 +15,7 @@ declare namespace Engine {
   interface Memory {
     home?: Cell | null; colonies?: Cell[] | null; mood?: string | null; moodChangedAt?: number | null;
     modelId?: number | null; style?: string | null; victimId?: number | null; lureId?: number | null; site?: Cell | null;
-    desperate?: boolean | null;
+    desperate?: boolean | null; mix?: string[] | null;
     /** The tick a rival asked to jump, and to flash, when it thought (plans). */
     power?: number | null; flash?: number | null;
     [k: string]: unknown;
@@ -182,7 +182,7 @@ interface Relays {
 
 interface Window {
   Peer?: PeerJS.PeerClass;
-  SnakeAI: { PERSONAS: Record<string, unknown> };
+  SnakeAI: { PERSONAS: Record<string, unknown>; validMix(value: unknown): boolean };
   SnakeRecords: { cleanName(text: unknown): string };
   TUNING: { GRID: number; SHRINK_MAX: number; SPIT_REACH: number; LEAP_MAX: number; DASH_MAX: number; SEASONS: Record<string, unknown> };
   // Made by these two files (their shapes are the files themselves).

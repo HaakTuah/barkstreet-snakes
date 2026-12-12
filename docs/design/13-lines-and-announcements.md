@@ -50,7 +50,8 @@ to name, and last words name their killer when they can ("Et tu, {who}?").
   (`DESPERATE_REST`), squashing its own bead 20 s (`CHOKE_REST`), a beetle that dug in 30 s (`DUG_REST`), food the
   woodpecker knocked aside 40 s (`KNOCKED_REST`), calling out an intruder 25 s (`INTRUDER_REST`), and its land on fire
   12 s and its land's rot 30 s (`LAND_ROT_REST`: "Land lines", below).
-- **Now and then:** one or two snakes speak up in the round's first seconds (`start`); after 3.5 s of quiet, small
+- **Now and then:** one or two snakes speak up in the round's first seconds (`start`). Wildcard opens with its first
+  habit (`mix`, "Wildcard" in `35-capricious-copycat-and-wildcard.md`). After 3.5 s of quiet, small
   talk (`idle`) has a 4% chance a tick; a plain apple gets a line 15% of the time, a plain jump 30% (a golden one
   always); whoever bumps says ouch (at the edge, its `edge` line) and whoever it bounced off gloats half the time;
   Vulture remarks on a death 60% of the time.

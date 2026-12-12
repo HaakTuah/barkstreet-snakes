@@ -291,6 +291,7 @@ const Lessons = {
     ]],
     ['Rivals who change', [
       ['capricious', 'Capricious', 'Does impressions of the others, every one before any again: their mark on its pink head, their line, their play.'],
+      ['wildcard', 'Wildcard', 'Draws two or three habits each round. Its first boast gives one away. While napping or watching, tap its name for the rest.'],
       ['copycat', 'Copycat', 'Shadows whoever leads, in a pale copy of their colours, and plays as it has watched them play.'],
     ]],
     ['Online', [

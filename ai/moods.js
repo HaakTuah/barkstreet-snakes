@@ -17,7 +17,7 @@ const MOOD_FORMS = {
   ouroboros: { ...PERSONAS.ouroboros.w, coil: { ...PERSONAS.ouroboros.w.coil, from: 7 } },
 };
 // What a driver remembers that's only its own: a new mood starts without it.
-const MOOD_MEMORY = ['home', 'colonies', 'site', 'nextSiteAt', 'planted', 'driftAt', 'victimId', 'lureId', 'obs', 'labels', 'w', 'modelId', 'style', 'watch', 'readAs', 'readSince'];
+const MOOD_MEMORY = ['home', 'colonies', 'site', 'nextSiteAt', 'planted', 'driftAt', 'victimId', 'lureId', 'obs', 'labels', 'w', 'mix', 'modelId', 'style', 'watch', 'readAs', 'readSince'];
 // Copycat's copies: its model's style's habits (the short forms, as
 // Capricious's), shadowing it as it goes: less pull to move the way it
 // moves than plain Copycat's, so the habits show.

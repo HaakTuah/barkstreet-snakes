@@ -3,6 +3,17 @@ addVoice('wildcard', {
   hungry: ["Very hungry. The hungriest. Nobody has ever been this hungry."],
   desperate: ['I’m taking all the food. All of it. Believe me.'],
   start: ['Hello, everybody. Tremendous crowd today.', 'I’m going to win. Bigly.'],
+  // The first habit on its tag is the one it brags about.
+  mix: {
+    hungry: ['This round I eat everything. All of it. Bigly.'],
+    reckless: ['No fear this round. None. Zero. Very brave.'],
+    hunter: ['This round I’m hunting. The best hunter. Ask anyone.'],
+    coward: ['Very careful this round. The most careful. Smart!'],
+    wallHugger: ['Edges this round. I love edges. Beautiful edges.'],
+    territorial: ['I’m building a home. A beautiful home. Keep out!'],
+    tailRider: ['I’ll be right behind you. Tremendous tails.'],
+    showOff: ['Jumps, dashes, all of it. The best show ever.'],
+  },
   idle: ['Nobody slithers better than me, believe me.', 'I have the best scales. Everybody says so.',
     'Many snakes are saying it.', 'Sad!', 'Fake apples!', '{who}? Total loser. Sad!'],
   eat: ['Tremendous snack. The best snack.', 'I only eat the best food. Everybody knows it.', 'Nobody eats like me. Nobody.'],
@@ -35,6 +46,14 @@ addVoice('wildcard', {
   wrap: ['Walls? Who needs walls? Not today.'],
   showoff: ['Showing off, {who}? I show off better.', 'Fast? I invented fast, {who}.'], // (answering Star)
 }, {
+  "This round I eat everything. All of it. Bigly.": "这一局我什么都吃。全部。超级多。",
+  "No fear this round. None. Zero. Very brave.": "这一局毫不害怕。一点也不。零。非常勇敢。",
+  "This round I’m hunting. The best hunter. Ask anyone.": "这一局我来狩猎。最好的猎手。随便问谁。",
+  "Very careful this round. The most careful. Smart!": "这一局非常小心。最小心的。聪明！",
+  "Edges this round. I love edges. Beautiful edges.": "这一局走边上。我爱边缘。美丽的边缘。",
+  "I’m building a home. A beautiful home. Keep out!": "我在建一个家。美丽的家。不许进来！",
+  "I’ll be right behind you. Tremendous tails.": "我就在你后面。了不起的尾巴。",
+  "Jumps, dashes, all of it. The best show ever.": "跳跃，冲刺，全都要。史上最好的表演。",
   "Global warming? Total hoax. Look at all this snow!": "全球变暖？纯属骗局。看看这么多雪！",
   "Beautiful weather. The best weather. Everyone says so.": "美丽的天气。最好的天气。大家都这么说。",
   "Nobody knows more about lightning than me.": "没人比我更懂闪电。",

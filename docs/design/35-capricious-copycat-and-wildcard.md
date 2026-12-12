@@ -1,8 +1,8 @@
 ## Capricious, Copycat and Wildcard
 
 Three rivals change who they are: Capricious by the moment, Copycat by whoever leads, Wildcard by the round. Each is a
-clear character with a tell. Capricious (PR #126) and Copycat (PR #142) are built as below; Wildcard's strong traits
-are still to build (entry 3b in `docs/PROGRESS.md`). Their text as proposed and built, with what was measured, is in
+clear character with a tell. Capricious (PR #126), Copycat (PR #142) and Wildcard (PR #870) are built as below.
+The earlier proposals and measures are in
 `docs/archive/design-rivals.md`. Elsewhere: their looks and a costume change (`03-the-snake-as-a-character.md`, "The
 rivals' looks", "Copycat in the flag's red", "Copycat's face", "Wildcard's hair" and "A costume change"); the rest of
 the cast (`39-the-rivals.md`).
@@ -58,12 +58,23 @@ the cast (`39-the-rivals.md`).
 
 ### Wildcard: a few strong traits each round, and you can see them
 
-To build (entry 3b's Wildcard part, in `docs/PROGRESS.md`). Today it draws every habit evenly from wide ranges once a
-round (`randomWeights` in `ai/rivals/wildcard.js`), so most rounds they average out into a muddled Drab.
-- Each round it draws two or three traits from a list (hungry, reckless, hunter, coward, wall-hugger, territorial,
-  tail-rider, show-off), each pushed to an extreme, with everything else plain, instead of an even draw of every habit.
-- Its name tag's note says the round's mix ("This round: hungry, reckless, hunts"), and its first line of the round
-  brags about it. Still a wildcard: you know what it is this round, never what it will be next.
+- **The draw.** On its first move Wildcard draws two or three habits, equally often, then draws each in turn from the
+  compatible habits left (`wildcardMix` in `ai/rivals/wildcard.js`). It keeps them for the round. Capricious doing
+  Wildcard draws afresh for the mood. The cast's occasional power style is a separate draw ("Every rival has a power
+  style" in `39-the-rivals.md`).
+- **The habits.** Over Drab's plain play, hungry chases food harder, reckless leaves little room and takes more risks
+  near heads, hunter pursues a victim, coward keeps clear of heads, wall-hugger skims walls and bodies, territorial
+  guards a home against intruders, tail-rider follows other snakes' tails, and show-off looks every way for a flash
+  and pays less for safe powers. It still minds its reserve. Only Star jumps any safe hurdle for the fun of it.
+  Hunger prices a head-on in the same apples as before, so wanting food more gives no extra nerve of its own.
+- **Which go together.** A coward is never reckless and never pursues a victim, a trespasser or a tail. Guarding a home
+  rules out chasing a victim or a tail across the board. Whichever comes first, the habits play the same.
+- **The tell.** Wildcard's first line brags about the first habit. Its name tag's note lists them all ("This round:
+  grabs food, takes risks and hunts."). The Field guide explains where to see the mix under Rivals who change. The guest gets
+  the same list in protocol 33 and clears it when the host does.
+- **How it shows in play.** `--with wildcard --signatures` compares rounds with and without each habit, and the rival
+  whose play it resembles. Incompatible habits limit the other draws, so this describes each mix in play rather than
+  isolating one habit's effect. Without a home there is no time at home to measure.
 
 ### The rules that stand, for all three
 
