@@ -15,7 +15,8 @@
 //   cards.js    the cards, the rivals' roll-call and the seats where you choose them
 //   hud.js      the scoreboard, the tags and the steering hint
 //   input.js    keys, touch and swipes, the buttons, and napping and waking
-//   friends.js  the Hall of Fame and the Field guide, and playing with friends online
+//   book.js     the Hall of Fame and the Field guide
+//   friends.js  playing with friends online
 //   screen.js   size and motion, the screen kept awake, the dev overlay, and the start
 
 const Engine = window.SnakeEngine;

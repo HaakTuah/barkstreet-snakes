@@ -98,7 +98,7 @@ lessons too, keeps these rules.
 
 ### The Field guide
 
-Every food, power and danger, in seven parts (`GUIDE_ROWS` in `game/friends.js`): **The basics** (Winning, Steering,
+Every food, power and danger, in seven parts (`GUIDE_ROWS` in `game/book.js`): **The basics** (Winning, Steering,
 Crashes, Hunger), **Food**, **Golden things**, **Your powers**, **The log** (with Weather, its sun, wind, rain, storm,
 snow and rainbow), **Rivals who change** and **Online** (Gone quiet: an AI steering for a quiet friend); its doors are
 below.

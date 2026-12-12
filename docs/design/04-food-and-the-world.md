@@ -228,7 +228,7 @@ beetles well, beetles carry more of the food (this section also holds what "Fewe
     place."
 - **The Field guide:** the Apple row says how many are on the log; the Beetles row tells the dig as a race (come straight
   at it and it's gone, so be nearer, or cut it off from its burrow), and the Burrows row the burrow a dig leaves and the
-  growing shut. Their words are in `game/friends.js`, written from the tuning.
+  growing shut. Their words are in `game/book.js`, written from the tuning.
 - **The voice:** a beetle that digs in and gets away: the rival that cornered it (the nearest head as it started, within
   6) says so as it goes under, at most every 30 s (Gobbler: "NO! My snack went DOWN!"; Mason: "Diggus escapus.";
   Desperado: "Varmint went to ground."; Mute *knocks on the bark, then shrugs*; Copycat: 深挖洞，广积粮！). One caught
