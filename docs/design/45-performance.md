@@ -18,6 +18,10 @@ On a mid-range phone the first visit should take **at most 2.5 seconds** from na
 tap Play on the start card. That card is the game's main content (`core/tasks/screens.md`, “Speed and waiting”).
 A button drawn before it works still leaves the player waiting.
 
+The game scripts use `defer` so the browser can fetch them together and still run them in page order.
+The card says “Loading…” until the last script sets up the board, then offers Play. A key or tap during
+loading cannot start a round or open the Field guide.
+
 - Take the median of five visits to the same Pages build, each in a fresh browser profile with no cached files,
   site data or service worker. Report all five. A failed load or tap fails the run.
 - Use the `phone4g` network in `tools/dev/audit/start.js` (70 ms latency, 9 Mbit/s down, 4 up). To simulate a
