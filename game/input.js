@@ -173,126 +173,132 @@ document.addEventListener('copy', e => {
   e.clipboardData.setData('text/html', text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]));
   e.preventDefault();
 });
-let shiftAlone = false;
-document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Shift') shiftAlone = false;
-  Sound.unlock();
-  tabbing = e.key === 'Tab';
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target === nameInput) {
-    if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
-    return;
-  }
-  if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
-  if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
-  // The powers: Space jumps; E (by where it sits, like WASD) or either Shift
-  // flashes. They're the keys you mash in a fight: a held one fires once,
-  // and they never start, wake or dismiss anything.
-  const pow = e.key === ' ' ? 'leap' : e.code === 'KeyE' || e.key === 'Shift' ? 'flash' : null;
-  if (pow) {
-    if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
-    e.preventDefault();
-    if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
-    if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
-    return;
-  }
-  if (!pickerEl.hidden) {
-    if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
-    return;
-  }
-  if (!recordsEl.hidden) {
-    if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
-    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
-    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
-    return;
-  }
-  const dir = KEYS[e.key] || CODES[e.code];
-  if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
-  // A held key repeats nothing, not even a focused button (holding Enter on
-  // Play would otherwise start the round and then skip its countdown).
-  if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
-  // Enter on a focused button belongs to the button.
-  if (e.key === 'Enter' && e.target.closest?.('button')) {
-    // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
-    // the speed buttons, a tag), in a round, they're the game's keys again.
-    if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
-    e.target.blur();
-  }
-  if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
-  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
-  else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
-    e.preventDefault();
-    const key = e.key === 'Enter' ? 'Enter' : 'R';
-    if (cardComing()) return; // (the result's card first)
-    if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
-    else if (state === 'paused' && askingStartOver) start();
-    else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
-    else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
-    else start({ aiOnly: false });
-  }
-  else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
-  else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
-  else if (e.key === 'm' || e.key === 'M') toggleMute();
-  else if (e.key === 'n' || e.key === 'N') toggleMusic();
-  else if (e.key === 'v' || e.key === 'V') toggleVoices();
-  else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
-  else if (e.key === '`' && DEV) perf.toggle();
-});
 
-// Swipes and taps, on the board always, and during a round anywhere on the
-// screen (over the countdown card too); the page never scrolls.
-// - A swipe steers: a turn registers once the finger has travelled half a
-//   cell (at least SWIPE_MIN_PX), without lifting, its way clearly the
-//   finger's (half again the other: a slant waits, until the finger has
-//   gone SWIPE_SURE times that far, when its main way counts). One touch
-//   chains turns, each after SWIPE_CHAIN_PX more, counted from where the
-//   finger turned. A fresh swipe the way you're going flashes; a finger
-//   that keeps going that way doesn't, nor does a second swipe the way the
-//   last one turned you, just after it lifted (POWER_AFTER_TURN_MS: the
-//   turn swiped twice, to make sure).
-// - A tap jumps: a touch that lifts without travelling (TAP_STILL_PX), or
-//   quickly (TAP_QUICK_MS) without travelling as far as a swipe (a finger
-//   rolls as it lifts), anywhere but a working button or a name tag. Held
-//   still for TAP_JUMP_MS, it jumps without waiting for the lift, but only
-//   with something to hop on the way: a thumb resting on the glass, ready
-//   to steer, isn't a jump. A touch that becomes a swipe never jumps (a
-//   jump its hold asked for that hasn't gone yet is taken back), and nor
-//   does a thumb that was resting while another one swiped (its jump is
-//   taken back too, if it's still resting). One that lifted first was a
-//   tap: a swipe after it leaves its jump be.
-// Every finger on the glass is its own: a thumb left resting doesn't block
-// the other, and can still steer once the other lifts. Buttons stay
-// buttons: during a round a swipe may start on one (the Go! in the middle
-// of the board, the header's), and once it's travelled it steers and the
-// button's click is swallowed; a short tap is still a click. But a card
-// that comes up by itself (your death's, the round's end) takes no touch
-// that began as it came up, nor one of a run of quick touches that did
-// (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
-// focuses the name field it offers (the phone's keyboard over the round).
 const swipes = new Map(); // touch id -> { x, y (the anchor), x0, y0 (where it touched), at, far (furthest from there), run (when its run of touches began), last, button, tapOnly, moved, tap, timer, held (when its hold asked for a jump that may not have gone yet) }
 const swiping = () => (state === 'running' || state === 'countdown') && playerAlive();
 const swipeMin = () => Math.max(TUNE.SWIPE_MIN_PX, (boardPx || 320) / GRID_SIZE * TUNE.SWIPE_CELLS); // (how far a fresh swipe goes before it counts)
 let touchAt = -Infinity, runFrom = -Infinity; // (the last touch, and when the run of quick touches it's in began)
 let lastSwipe = null; // the last swipe to register: { dir, sw (its touch), up (when it lifted; 0 while it's down), turn (it turned, not flashed) }
-document.addEventListener('touchstart', e => {
-  Sound.unlock();
-  const now = performance.now();
-  if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
-  touchAt = now;
-  if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
-  if (e.target.closest?.('input, a, #records, #picker')) return;
-  const button = e.target.closest?.('button:not(:disabled), [role="switch"], .chatter[aria-expanded] > :is(.chatlog, .chatter-head)'); // (the chatter's panel, held upright on a phone: a tap opens or folds it; its box's empty rest under the panel is the board's, a tap there a jump)
-  if (!button && !swiping() && !canvasEl.contains(e.target)) return;
-  const tapOnly = !!button && !swiping(); // (outside a round a button touch is a tap or a scroll, never a swipe)
-  const taps = !button && !e.target.closest?.('#scoreboard') && state === 'running' && playerAlive(); // (a tap here would be a jump)
-  for (const t of e.changedTouches) {
-    const sw = { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, at: now, far: 0, run: runFrom, last: null, button, tapOnly, moved: false, tap: taps, timer: 0, held: 0 };
-    if (taps) sw.timer = setTimeout(() => held(sw), TUNE.TAP_JUMP_MS);
-    swipes.set(t.identifier, sw);
-  }
-  if (swiping() && !button) e.preventDefault(); // (not on a button: its tap must still be a click)
-}, { passive: false });
+
+{
+  // A key or swipe can arrive while screen.js, which sets up the game, is still loading.
+  const onInput = (type, handle, options) => document.addEventListener(type, e => { if (theGame) handle(e); }, options);
+  let shiftAlone = false;
+  document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
+  onInput('keydown', e => {
+    if (e.key !== 'Shift') shiftAlone = false;
+    Sound.unlock();
+    tabbing = e.key === 'Tab';
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target === nameInput) {
+      if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
+      return;
+    }
+    if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
+    if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
+    // The powers: Space jumps; E (by where it sits, like WASD) or either Shift
+    // flashes. They're the keys you mash in a fight: a held one fires once,
+    // and they never start, wake or dismiss anything.
+    const pow = e.key === ' ' ? 'leap' : e.code === 'KeyE' || e.key === 'Shift' ? 'flash' : null;
+    if (pow) {
+      if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
+      e.preventDefault();
+      if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
+      if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
+      return;
+    }
+    if (!pickerEl.hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+      return;
+    }
+    if (!recordsEl.hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
+      else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
+      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
+      return;
+    }
+    const dir = KEYS[e.key] || CODES[e.code];
+    if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
+    // A held key repeats nothing, not even a focused button (holding Enter on
+    // Play would otherwise start the round and then skip its countdown).
+    if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
+    // Enter on a focused button belongs to the button.
+    if (e.key === 'Enter' && e.target.closest?.('button')) {
+      // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
+      // the speed buttons, a tag), in a round, they're the game's keys again.
+      if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
+      e.target.blur();
+    }
+    if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
+    if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
+    else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      const key = e.key === 'Enter' ? 'Enter' : 'R';
+      if (cardComing()) return; // (the result's card first)
+      if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
+      else if (state === 'paused' && askingStartOver) start();
+      else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
+      else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
+      else start({ aiOnly: false });
+    }
+    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
+    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
+    else if (e.key === 'm' || e.key === 'M') toggleMute();
+    else if (e.key === 'n' || e.key === 'N') toggleMusic();
+    else if (e.key === 'v' || e.key === 'V') toggleVoices();
+    else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
+    else if (e.key === '`' && DEV) perf.toggle();
+  });
+
+  // Swipes and taps, on the board always, and during a round anywhere on the
+  // screen (over the countdown card too); the page never scrolls.
+  // - A swipe steers: a turn registers once the finger has travelled half a
+  //   cell (at least SWIPE_MIN_PX), without lifting, its way clearly the
+  //   finger's (half again the other: a slant waits, until the finger has
+  //   gone SWIPE_SURE times that far, when its main way counts). One touch
+  //   chains turns, each after SWIPE_CHAIN_PX more, counted from where the
+  //   finger turned. A fresh swipe the way you're going flashes; a finger
+  //   that keeps going that way doesn't, nor does a second swipe the way the
+  //   last one turned you, just after it lifted (POWER_AFTER_TURN_MS: the
+  //   turn swiped twice, to make sure).
+  // - A tap jumps: a touch that lifts without travelling (TAP_STILL_PX), or
+  //   quickly (TAP_QUICK_MS) without travelling as far as a swipe (a finger
+  //   rolls as it lifts), anywhere but a working button or a name tag. Held
+  //   still for TAP_JUMP_MS, it jumps without waiting for the lift, but only
+  //   with something to hop on the way: a thumb resting on the glass, ready
+  //   to steer, isn't a jump. A touch that becomes a swipe never jumps (a
+  //   jump its hold asked for that hasn't gone yet is taken back), and nor
+  //   does a thumb that was resting while another one swiped (its jump is
+  //   taken back too, if it's still resting). One that lifted first was a
+  //   tap: a swipe after it leaves its jump be.
+  // Every finger on the glass is its own: a thumb left resting doesn't block
+  // the other, and can still steer once the other lifts. Buttons stay
+  // buttons: during a round a swipe may start on one (the Go! in the middle
+  // of the board, the header's), and once it's travelled it steers and the
+  // button's click is swallowed; a short tap is still a click. But a card
+  // that comes up by itself (your death's, the round's end) takes no touch
+  // that began as it came up, nor one of a run of quick touches that did
+  // (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
+  // focuses the name field it offers (the phone's keyboard over the round).
+  onInput('touchstart', e => {
+    Sound.unlock();
+    const now = performance.now();
+    if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
+    touchAt = now;
+    if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
+    if (e.target.closest?.('input, a, #records, #picker')) return;
+    const button = e.target.closest?.('button:not(:disabled), [role="switch"], .chatter[aria-expanded] > :is(.chatlog, .chatter-head)'); // (the chatter's panel, held upright on a phone: a tap opens or folds it; its box's empty rest under the panel is the board's, a tap there a jump)
+    if (!button && !swiping() && !canvasEl.contains(e.target)) return;
+    const tapOnly = !!button && !swiping(); // (outside a round a button touch is a tap or a scroll, never a swipe)
+    const taps = !button && !e.target.closest?.('#scoreboard') && state === 'running' && playerAlive(); // (a tap here would be a jump)
+    for (const t of e.changedTouches) {
+      const sw = { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, at: now, far: 0, run: runFrom, last: null, button, tapOnly, moved: false, tap: taps, timer: 0, held: 0 };
+      if (taps) sw.timer = setTimeout(() => held(sw), TUNE.TAP_JUMP_MS);
+      swipes.set(t.identifier, sw);
+    }
+    if (swiping() && !button) e.preventDefault(); // (not on a button: its tap must still be a click)
+  }, { passive: false });
+}
 // A tap: one jump (unless the finger travelled, or swiped, first).
 function tapped(sw) {
   if (!sw.tap) return;
@@ -394,6 +400,7 @@ document.addEventListener('touchcancel', endSwipe);
 const MOUSE_POWER = { 0: 'leap', 2: 'flash' }, MOUSE_BIT = { 0: 1, 1: 4, 2: 2 }; // (button -> power; button -> its bit in e.buttons)
 let mouseAt = -Infinity, mouseRun = -Infinity; // (the last mouse press, and when the run of quick presses it's in began)
 function mousePress(e) {
+  if (!theGame) return;
   if (e.pointerType !== 'mouse' || !(e.button in MOUSE_BIT)) return;
   if (e.type === 'pointermove' && !(e.buttons & MOUSE_BIT[e.button])) return; // (a chord's button let go)
   const now = performance.now();
@@ -414,7 +421,7 @@ document.addEventListener('mousedown', keepField);
 document.addEventListener('click', keepField, true);
 
 // Buttons. (ok: whether a click counts.)
-const click = (el, fn, ok = null) => el.addEventListener('click', e => { if (ok && !ok(e)) return; Sound.unlock(); Sound.play('ui'); fn(e); });
+const click = (el, fn, ok = null) => el.addEventListener('click', e => { if (!theGame || (ok && !ok(e))) return; Sound.unlock(); Sound.play('ui'); fn(e); });
 // A card that came up by itself takes no pointer's click for a moment, nor
 // one of a run of mouse presses that began then (keys are fine: Space never
 // presses its buttons unless you Tabbed to one).
@@ -442,7 +449,7 @@ click(watchBtn, () => {
 // button does (its buttons and links keep their own jobs).
 overlay.addEventListener('click', e => { if (performance.now() - touchAt < 800 && performance.now() - noteShutAt > 800 && state === 'paused' && !e.target.closest('button, a, input') && cardSettled(e)) wakes(); }); // (a touch's, just now, which Safari's clicks don't say: a mouse's click there stays nothing, as it was)
 click(pauseBtn, () => (state === 'paused' ? resume() : state === 'running' && !playerAlive() && shownCard?.reward && !overlay.classList.contains('hidden') ? hideCard() : napNow()));
-muteBtn.addEventListener('click', () => { Sound.unlock(); toggleMute(); }); // (its tap comes after the toggle: see toggleMute)
+muteBtn.addEventListener('click', () => { if (theGame) { Sound.unlock(); toggleMute(); } }); // (its tap comes after the toggle: see toggleMute)
 click(musicBtn, () => toggleMusic());
 click(voicesBtn, () => toggleVoices());
 click(speedEl, e => { const b = e.target.closest('button'); if (b) setSpeed(Number(b.dataset.speed)); });
@@ -530,6 +537,7 @@ function awayOnline() {
   }
 }
 window.addEventListener('blur', () => {
+  if (!theGame) return;
   power('letgo'); // (Space held as the window lost focus: its key-up never comes)
   if (online || !playerAlive() || pendingCard) return;
   napNow();

@@ -10,6 +10,7 @@
 window.SnakeVersion = {
   build: 'dev',
   news: [
+    { on: '2026-12-12', line: 'The game loads faster on your first visit.' },
     { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },
     { on: '2026-11-19', line: 'Rivals’ names are easier to tap on a phone.' },
     { on: '2026-11-19', line: 'Hall of Fame tabs stay put as you switch pages.' },
