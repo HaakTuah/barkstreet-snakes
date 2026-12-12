@@ -14,6 +14,9 @@
     "changes"
   ],
   "listed": {
+    "clock: engine/core.js: Math.random": {
+      "count": 1
+    },
     "function: ai/beetles.js#bugCrawl": {
       "lines": 43,
       "depth": 2,
@@ -3899,6 +3902,7 @@
     "global: tools/ui/08-update-between-rounds.js: stop": true,
     "global: tools/ui/08-update-between-rounds.js: there": true,
     "global: tools/ui/08-update-between-rounds.js: went": true,
+    "inside: tools -> engine: tools/seeded.js -> engine/luck.js": true,
     "process: tools/licences-test.js -> child_process": true,
     "process: tools/markup-test.js -> child_process": true,
     "process: tools/scope-test.js -> child_process": true,
