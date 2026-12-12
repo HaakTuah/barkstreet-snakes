@@ -54,7 +54,7 @@ const lastTick = (at, T) => at + Math.ceil(T.SPIT_REACH / T.SPIT_SPEED) - 1;
 // Could a single different crawl, chosen after the warning, avoid this hit?
 // An existence check, never used to play. Leave every other choice to the AI.
 function survives(game, snapshot, id, hit, tick, d, until) {
-  const g = game.restore(snapshot, id), target = g.snakes[hit];
+  const g = game.restore(snapshot, id), target = g.snakes[hit], at = g.snakes[id].cheek.spitAt;
   while (playing(g) && g.tick <= until) {
     if (g.tick === tick) {
       const h = target.body[0];
@@ -63,12 +63,15 @@ function survives(game, snapshot, id, hit, tick, d, until) {
       target.plannedTick = tick;
     }
     game.E.step(g);
+    // step advanced the tick. Earlier hits belong to a different shot.
     if (!target.alive || g.events.some(e => e.snake === target && e.type === 'crash' ||
-      e.type === 'spat' && e.snake.id === id && e.hit === hit)) return false;
+      g.tick > at && e.type === 'spat' && e.snake.id === id && e.hit === hit)) return false;
   }
   return g.tick > tick;
 }
 
+// REACTION_MS here measures time since the dots on the board. The
+// delayed AI view may still show an older line when a turn is possible.
 function dodge(game, snapshot, id, impact, until) {
   if (!impact || impact.ms - impact.since < game.T.REACTION_MS) return false;
   const g = game.restore(snapshot, id);
@@ -105,7 +108,9 @@ function replay(game, snapshot, id) {
     for (const e of g.events) if (e.snake === s) {
       if (e.type === 'crash') crash = true;
       if (e.type === 'spit') shot = facing;
-      if (e.type === 'spat' && e.hit >= 0) impact = received(e, g, T, heads, shot, marks);
+      // A previous shot can still hit during this countdown. Its flight
+      // ends before this release, whose own hit can happen on this tick.
+      if (shot && e.type === 'spat' && e.hit >= 0) impact = received(e, g, T, heads, shot, marks);
     }
   }
   return { released: !!shot, near: !!shot?.near, aligned: !!shot?.aligned, hit: !!impact,

@@ -100,3 +100,34 @@ test('only the trial carrier receives the longer approach, all three replays sta
   const otherCarrier = { ...trial, restore: snapshot => trial.restore(snapshot, target.id) };
   assert.deepEqual(replay(otherCarrier, snap, s.id), baseline);
 });
+
+test('an earlier mushroom can hit during the next countdown without scoring for it', () => {
+  const game = load(), { T, E } = game, g = game.start(123);
+  const [s, target] = g.snakes;
+  g.snakes.length = 2;
+  g.food.length = 0;
+  g.tick = T.OPENING_TICKS;
+  g.time = 40000;
+  for (const o of g.snakes) {
+    o.isPlayer = true;
+    o.dir = E.DIRS.right;
+    o.nextStarve = g.time + T.HUNGER_MS;
+  }
+  // The carrier turned down onto a new mushroom on its previous release tick.
+  s.body = [{ x: 5, y: 11 }, { x: 5, y: 10 }, { x: 4, y: 10 }];
+  s.dir = E.DIRS.down;
+  s.cheek = { power: T.SHRINK, spitAt: g.tick + T.CHEEK_TICKS - 1, left: 120 };
+  g.spits.push({ x: 7, y: 10, dir: E.DIRS.right, left: 3, by: s.id, power: T.SHRINK, wilt: 60 });
+  target.body = Array.from({ length: 5 }, (_, i) => ({ x: 8, y: 10 - i }));
+  target.dir = E.DIRS.down;
+  const saved = game.save(g);
+  E.step(g);
+  assert.ok(g.events.some(e => e.type === 'spat' && e.snake === s && e.hit === target.id));
+  const r = replay(game, saved, s.id);
+  assert.ok(r.released && !r.hit && !r.dodge);
+});
+
+test('a head walking onto the new shot on the release tick still counts', () => {
+  const r = crossing(4, 2);
+  assert.ok(r.released && r.hit && r.crossing && r.warned && r.dodge);
+});
