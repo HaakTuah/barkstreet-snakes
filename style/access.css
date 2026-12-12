@@ -20,9 +20,9 @@
     .opponents li:has(.seat), .lobby-players:has(.seat) li { margin-block: 0; }
     .lobby-players:has(.seat) { padding-block: 0; row-gap: 0; }
   }
-  /* On the smallest boards, make room for two full rows by using the space
-     around the card and its buttons. Leave the steering hint and both links. */
-  @container (max-height: 350px) {
+  /* Where names can wrap, use the space around the card and its buttons.
+     Even if a safe inset changes without a resize, keep both rows clear. */
+  @container (height < 375px) {
     .overlay:has(.lobby:not([hidden]) .lobby-share:not([hidden])) {
       padding-inline: 4px;
       & .card { --pad-x: 10px; }
