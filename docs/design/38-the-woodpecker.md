@@ -358,7 +358,7 @@ phone's address bar never resizes it.
 - **The banners,** each act's news as it starts, dressed in the woodpecker's orange (`game/core.js`, with their phone
   words in `FLAVOR.phone`): as it comes (`FLAVOR.woodpecker`), its first mark (`woodpeckerPecks`: "It's started
   pecking! Keep off its mark."), and the frenzy (`woodpeckerFrenzy`: "Sudden death! The woodpecker's in a frenzy.").
-- **The lessons** (`game/core.js`, told by `game/banners.js`):
+- **The lessons** (`game/lessons.js`):
   - once a round, as it comes, after its banner and only while you're alive: "The woodpecker's watching… Mind where it
     looks." (`youWatched`: its gaze is the tell);
   - once a round, at its first mark, the same way: "Food in the woodpecker's mark flies to the ring it shows." (the one idea you
@@ -371,7 +371,7 @@ phone's address bar never resizes it.
   - its first fight: "Little log left: now it pecks at snakes. Dodge!".
 - **Death:** the card's title is **Pecked!** (or "Drilled!") for a head in the patch, "Down the hole!" for one on a
   piece cut loose, and "Flattened!" for a hole you hit (`09-voice-and-copy.md`, "Death titles").
-- **The Field guide's** Woodpecker row (`game/book.js`, with a picture of an apple flying out of the mark to its
+- **The Field guide's** Woodpecker row (`game/lessons.js`, with a picture of an apple flying out of the mark to its
   ring) says when it comes, that it won't shut you in if it can help it, that a piece it cuts loose is shaded and falls
   with the strike, and where knocked food goes; the Holes, Beetles and Lost flags rows say the rest.
 

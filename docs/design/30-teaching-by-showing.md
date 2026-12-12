@@ -14,7 +14,7 @@ lesson names ("Controls anyone can guess" in `42-controls.md`).
 ### The narrator speaks less, and better
 
 Every banner goes through one queue (`toast()` in `game/toasts.js`; what a round says, and when, is
-`game/banners.js`), at one of four levels:
+`game/lessons.js`), at one of four levels:
 - **Round news** (`round`): what changes the round: first blood (or the first out), the last two, the woodpecker, the
   last apples, a flag or a capital the woodpecker took (the first of each in a round, for everyone, watchers too,
   chatter on or off), friends coming and going. It waits as long as it takes, and it's the only level that gets
@@ -98,7 +98,7 @@ lessons too, keeps these rules.
 
 ### The Field guide
 
-Every food, power and danger, in seven parts (`GUIDE_ROWS` in `game/book.js`): **The basics** (Winning, Steering,
+Every food, power and danger, in seven parts (`Lessons.rows` in `game/lessons.js`): **The basics** (Winning, Steering,
 Crashes, Hunger), **Food**, **Golden things**, **Your powers**, **The log** (with Weather, its sun, wind, rain, storm,
 snow and rainbow), **Rivals who change** and **Online** (Gone quiet: an AI steering for a quiet friend); its doors are
 below.
