@@ -4,6 +4,7 @@
 
 Word for word from "The polish lane" in `docs/PROGRESS.md`.
 
+- A finger has 44 px for each rival on the start card and in the host’s room, even on a phone held sideways (#791).
 - **The README, done** (PR #241; the owner, 31 October 2026: "Yes, expertly to both!"): `README.md` is for players, up to
   the game as it plays now; the developer part is in `docs/developing.md`. From here every entry keeps it current ("A
   change a player sees updates the README" in `CLAUDE.md`); 2v adds the update between rounds when it merges.

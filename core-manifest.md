@@ -16,6 +16,7 @@ Floor: whole. Modules: all.
 | *progress file* | `docs/PROGRESS.md` |
 | *report* | the PR's description |
 | *settling references* | "Rules that stand" in `AGENTS.md`, or the design section |
+| *game page* | [`docs/design/00-the-game.md`](docs/design/00-the-game.md) |
 | *descriptions* | the topic file in `docs/design/` and, for what a player sees, the README, the lesson, the Field guide row and the hints on screen |
 | *copies check* | `core/scripts/copies.mjs` with `checks/copies.json` |
 | *size marks* | `checks/sizes.json` |

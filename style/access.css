@@ -7,16 +7,58 @@
   button.small, .speed button, .tab, .close, button.icon { min-width: 44px; }
   .speed { gap: 10px; }
   .note-close { top: 0; right: 0; width: 36px; height: 36px; } /* (a fingertip's room, in the note's corner) */
-  .opponents .seat, .lobby-players .seat { min-height: 30px; }
-  .opponents .seat { position: relative; }
-  /* (a fingertip's 44 px: the seat and 7 px above and below it, nothing moved. Only where the names stay on one row: a
-     phone's seats are boxes that overlap, so with two rows, or in the room's grid, a seat's reach would take the name
-     above it) */
-  @container (min-width: 375px) { .opponents .seat::before { content: ''; position: absolute; inset: -7px 0; } }
+  /* Give each seat its own row height. A negative vertical margin lets a wrapped
+     name or the second row in a room take taps meant for the name above. */
+  .card .opponents .seat, .card .lobby-players .seat { min-height: 44px; margin-block: 0; }
+  @container (min-width: 375px) {
+    /* Keep the small pill, with its extra reach inside its own margins. */
+    .card .opponents .seat { position: relative; min-height: 30px; margin-block: 7px; }
+    .opponents .seat::before { content: ''; position: absolute; inset: -7px 0; }
+  }
+  @container (max-height: 490px) {
+    .opponents:has(.seat) { row-gap: 0; }
+    .opponents li:has(.seat), .lobby-players:has(.seat) li { margin-block: 0; }
+    .lobby-players:has(.seat) { padding-block: 0; row-gap: 0; }
+  }
+  /* Where names can wrap, use the space around the card and its buttons.
+     Even if a safe inset changes without a resize, keep both rows clear. */
+  @container (height < 375px) {
+    .overlay:has(.lobby:not([hidden]) .lobby-share:not([hidden])) {
+      padding-inline: 4px;
+      & .card { --pad-x: 10px; }
+      & #overlay-text { margin-bottom: 2px; }
+      & .lobby { gap: 4px; margin-bottom: 4px; }
+      /* The empty live region must already be present for its first announcement.
+         Let its flex gap stand in for the lobby's bottom margin. */
+      & .lobby:has(.lobby-status:empty) { margin-bottom: 0; }
+      & #start { --call-y: 1.2; } /* (keep the pulse above the bottom edge) */
+    }
+    .overlay:has(.opponents:not([hidden]) .seat, .lobby:not([hidden]) .lobby-share:not([hidden])) {
+      padding-block: 4px;
+      & .card { --pad-y: 6px; }
+      & .buttons { padding-block: 0; margin-top: 0; row-gap: 4px; }
+      /* Even a 260 px board has room for two rows when the browser bars
+         are up. Use the compact spacing from the start, including on resize. */
+      @container (max-height: 300px) {
+        padding-block: 2px;
+        & .card h2 { font-size: 1.25rem; } /* (small-boards.css's title size even upright) */
+        & :is(h2, #overlay-text, .opponents) { margin-bottom: 2px; }
+        & .buttons { row-gap: 3px; }
+        & .buttons .hint { margin-top: 0 !important; }
+      }
+      /* At 375×440 the taller header leaves a 253 px board. Give the card
+         the room's width so neither the names nor the links wrap again. */
+      @container (height < 260px) {
+        padding-inline: 4px;
+        & .card { --pad-y: 4px; }
+        & .buttons { row-gap: 1px; }
+        & .lobby { gap: 2px; margin-bottom: 2px; }
+      }
+    }
+  }
   .scoreboard li { overflow: clip; overflow-clip-margin: 2px; }
   .scoreboard li::before { content: ''; position: absolute; inset: -2px; } /* (a tag's tap reaches half the 4 px gap to its neighbours, so the tags have no dead strip between them: two rows can't both be 44 px high) */
   .opponents .unpin { min-height: 0; } /* (a seat's pin: as tall as its seat, by its padding, not a 44 px button's) */
-  .lobby-players .seat { margin: -4px 0; } /* (the lobby's: as tall, the row no taller than a friend's) */ /* (the start card's seats: a fingertip's room, without the card outgrowing a phone's board) */
 }
 
 /* Reduced motion: no pops, rises or rumbles; the information stays. */
