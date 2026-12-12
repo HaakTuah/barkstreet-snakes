@@ -11,6 +11,7 @@ window.SnakeVersion = {
   build: 'dev',
   news: [
     { on: '2026-12-12', line: 'The crash lesson tells you when to turn.' },
+    { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },
     { on: '2026-11-19', line: 'Rivals’ names are easier to tap on a phone.' },
     { on: '2026-11-19', line: 'Hall of Fame tabs stay put as you switch pages.' },
     { on: '2026-11-19', line: 'Field guide now covers weather and going quiet.' },

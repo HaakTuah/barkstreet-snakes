@@ -37,7 +37,8 @@
   .lobby-players .tag { margin-left: 0; white-space: nowrap; }
   /* (the seats as plain names, as the roll-call was, a dotted line under each saying it's a button: chips with
      their swap mark wrapped onto a second row and the card scrolled, 40 px at 320x640) */
-  .card .opponents .seat, .card .opponents .seat:not(:disabled):hover, .card .lobby-players .seat, .card .lobby-players .seat:not(:disabled):hover { min-height: 0; margin: -7px -5px; padding: 7px 5px; gap: 7px; background: none; } /* (a fingertip's height, without taking it from the card) */
+  .card .opponents .seat, .card .lobby-players .seat { min-height: 0; margin: -7px -5px; padding: 7px 5px; gap: 7px; }
+  .card .opponents .seat, .card .opponents .seat:not(:disabled):hover, .card .lobby-players .seat, .card .lobby-players .seat:not(:disabled):hover { background: none; }
   .opponents .seat strong, .lobby-players .seat strong { text-decoration: underline dotted var(--ink-soft) 1.5px; text-underline-offset: 3px; }
   .card .opponents .seat.chosen, .card .lobby-players .seat.chosen { box-shadow: none; } /* (chosen: its line drawn solid, in heartwood; a ring a fingertip tall crossed the words above) */
   .card .opponents .seat.chosen strong, .card .lobby-players .seat.chosen strong { text-decoration: underline solid var(--heartwood) 2px; }
