@@ -20,6 +20,15 @@ async function seatTargets(where) {
     where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
 }
 
+// The shortest boards, upright with the browser bars showing, then sideways.
+async function shortBoards(where) {
+  for (const [width, height] of [[320, 440], [568, 320]]) {
+    await b.viewport(width, height, { scale: 2, mobile: true });
+    await b.sleep(300);
+    await seatTargets(`phone ${width}x${height}, ${where}`);
+  }
+}
+
 for (const [w, h] of [[390, 844], [320, 640]]) {
   await b.viewport(w, h, { scale: 2, mobile: true });
   await load();
@@ -72,9 +81,7 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
   check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));
   if (w === 320) {
-    await b.viewport(568, 320, { scale: 2, mobile: true });
-    await b.sleep(300);
-    await seatTargets('phone on its side, host room');
+    await shortBoards('host room');
     await b.viewport(w, h, { scale: 2, mobile: true });
   }
   await load();
@@ -133,8 +140,7 @@ await ev(`for (const [i, k] of ['capricious', 'desperado', 'metagamer'].entries(
   document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
   document.querySelector('#picker .pick[data-key="' + k + '"]').click();
 } 'ok'`);
-await b.sleep(300);
-await seatTargets('phone on its side, longest names pinned');
+await shortBoards('longest names pinned');
 await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
 await ev(`document.getElementById('friends').click(); 'ok'`);
 await b.sleep(300);

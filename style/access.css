@@ -27,6 +27,15 @@
       padding-block: 4px;
       & .card { --pad-y: 6px; }
       & .buttons { padding-block: 0; margin-top: 0; row-gap: 4px; }
+      /* Even a 260 px board has room for two rows when the browser bars
+         are up. Use the compact spacing from the start, including on resize. */
+      @container (max-height: 300px) {
+        padding-block: 2px;
+        & .card h2 { font-size: 1.25rem; }
+        & :is(h2, #overlay-text, .opponents) { margin-bottom: 2px; }
+        & .buttons { row-gap: 3px; }
+        & .buttons .hint { margin-top: 0 !important; }
+      }
     }
     .overlay:has(.lobby:not([hidden]) .lobby-share:not([hidden])) {
       padding-inline: 4px;
