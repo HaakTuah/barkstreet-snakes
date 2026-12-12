@@ -1,5 +1,36 @@
 // -------------------------------------------------------------- phones
 for (const [w, h] of [[390, 844], [320, 640]]) {
+  // A tap anywhere down the middle of a 44 px target must still find that rival,
+  // including at the row boundary and next to the sticky buttons (#791).
+  async function seatTargets(where) {
+    const result = await ev(`(() => {
+      const card = document.querySelector('.overlay .card');
+      const seats = [...card.querySelectorAll('.seat')].filter(s => s.getClientRects().length);
+      const heights = seats.map(s => {
+        const t = s.querySelector('strong').getBoundingClientRect();
+        const x = t.left + t.width / 2, y = t.top + t.height / 2;
+        const hit = dy => document.elementFromPoint(x, y + dy)?.closest('.seat') === s;
+        let above = 0, below = 0;
+        while (above < 23 && hit(-above - 0.5)) above++;
+        while (below < 23 && hit(below + 0.5)) below++;
+        return above + below;
+      });
+      return { heights, over: card.scrollHeight - card.clientHeight };
+    })()`);
+    check(result.heights.length === 3 && Math.min(...result.heights) >= 44 && result.over <= 1,
+      where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
+  }
+
+  // The shortest boards, upright with the browser bars showing, then sideways.
+  async function shortBoards(where) {
+    for (const [width, height] of [[320, 440], [375, 440], [568, 320]]) {
+      await b.viewport(width, height, { scale: 2, mobile: true });
+      await b.sleep(300);
+      await seatTargets(`phone ${width}x${height}, ${where}`);
+    }
+    await b.viewport(w, h, { scale: 2, mobile: true });
+  }
+
   await b.viewport(w, h, { scale: 2, mobile: true });
   await load();
   const row = await ev(headerRows), named = w >= 371;
@@ -26,6 +57,7 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   const pinned = await cardFit();
   check(await ev(`document.querySelectorAll('.opponents .unpin').length`) === 3 && pinned.h === unpinned.h && pinned.rows === unpinned.rows, `phone ${w}: three seats pinned, the card no taller and its seats on as many rows`, JSON.stringify({ unpinned, pinned }));
   await b.sleep(600); // (the card just rebuilt: a tap only counts once it has settled)
+  await seatTargets(`phone ${w}, pinned`);
   const [px, py] = await at('.opponents .unpin[data-seat="1"]');
   await tap([px + 8, py]);
   check(await ev(`document.querySelectorAll('.opponents .unpin').length + ':' + sessionStorage.getItem('snake-visit-lineup')`) === '2:["vulture",null,"mason"]', `phone ${w}: a tap just beside a pin unpins its seat`);
@@ -34,18 +66,41 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   // The longest names, wrapped onto two rows: the start card still fits its board (the tip goes first, then its lines sit closer).
   await ev(`SnakeDebug.setup(['capricious', 'desperado', 'metagamer']); 'ok'`);
   await b.sleep(300);
+  await seatTargets(`phone ${w}, longest names`);
   const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
   check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
   check(await ownSeats('.opponents .seat') === '', `phone ${w}: with the longest names, a tap on each name lands on its own seat`, await ownSeats('.opponents .seat'));
+  // Compare the same three names before and after pinning, on one row and two.
+  for (const keys of [['vulture', 'joker', 'mason'], ['capricious', 'desperado', 'metagamer']]) {
+    await ev(`SnakeDebug.setup(${JSON.stringify(keys)}); 'ok'`);
+    await b.sleep(300);
+    const before = await cardFit();
+    await ev(`for (const [i, k] of ${JSON.stringify(keys)}.entries()) {
+      document.querySelector('.opponents .seat[data-seat="' + i + '"]').click();
+      document.querySelector('#picker .pick[data-key="' + k + '"]').click();
+    } 'ok'`);
+    await b.sleep(300);
+    const after = await cardFit();
+    check(await ev(`document.querySelectorAll('.opponents .unpin').length`) === 3 && after.h === before.h && after.rows === before.rows,
+      `phone ${w}: pinning ${keys.join(', ')} keeps the same rows and card height`, JSON.stringify({ before, after }));
+    await seatTargets(`phone ${w}, pinned ${keys.join(', ')}`);
+    if (w === 320) await shortBoards(`pinned ${keys.join(', ')}`);
+    await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
+  }
   await load();
   // The room the host opens (a stand-in for the network): its four seats in a row of names, the card within its board.
   await ev(`SnakeDebug.setup(['capricious', 'desperado', 'metagamer']); SnakeNet.host = async () => ({ code: 'MOSSY', send() {}, broadcast() {}, admit() {}, quietFor: () => 0, rtt: () => 0, drop() {}, close() {} }); document.getElementById('friends').click(); 'ok'`);
   await b.sleep(300);
   await ev(`document.getElementById('start').click(); 'ok'`);
   await wait(`!document.getElementById('lobby-players').hidden`);
+  await b.sleep(300); // (measure at full size after the card rises)
+  await seatTargets(`phone ${w}, host room`);
+  check(await ev(`document.querySelector('#lobby-status[role="status"]:empty')?.getClientRects().length === 1`),
+    `phone ${w}: the room's status is rendered before its first announcement`);
   const room = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, seats: document.querySelectorAll('#lobby-players li').length }; })()`);
   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
   check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));
+  if (w === 320) await shortBoards('host room');
   await load();
   await tap(await at('#how'));
   p = await P();
