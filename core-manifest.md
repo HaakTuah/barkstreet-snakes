@@ -26,6 +26,7 @@ Floor: whole. Modules: all.
 | *planning design* | the rivals' planning |
 | *hard work* | the AI's planning, the engine's rules and online sync (not a big-file split: its fingerprints and suites check it) |
 | *major version checks* | the full suites, and played through for what ships |
+| *quick check* | `scripts/test.sh rules online records sw` |
 | *other builders' checks* | `scripts/test.sh`, and `scripts/sim.sh` with the fingerprint for a change that should keep behaviour |
 | *computer players* | the rivals |
 | *measured players* | the rivals, each by name |
@@ -46,3 +47,4 @@ None set: no session slows work to save usage (`core/roles/orchestrator.md`, "Th
 
 ## Differences
 - "SECURITY.md" and "docs/threat-model.md": the game's own text; the core writes none of it where they stand.
+- The game has no runtime dependencies except PeerJS for online play (`AGENTS.md`, `docs/choices.md`).

@@ -10,12 +10,14 @@
 //
 //   core.js     the page's elements, words, the game's state and the loop
 //   round.js    a round: starting and ending; and its sounds
-//   banners.js  what a round says: the banners for its big moments, and the lessons
+//   banners.js  the board checks and first-out lines for banners
+//   lessons.js  the Field guide rows, lesson words and when a round announces each banner
 //   toasts.js   the banner itself: where it goes, how long it stays; the short cues beside it
 //   cards.js    the cards, the rivals' roll-call and the seats where you choose them
 //   hud.js      the scoreboard, the tags and the steering hint
 //   input.js    keys, touch and swipes, the buttons, and napping and waking
-//   friends.js  the Hall of Fame and the Field guide, and playing with friends online
+//   book.js     the Hall of Fame and the Field guide
+//   friends.js  playing with friends online
 //   screen.js   size and motion, the screen kept awake, the dev overlay, and the start
 
 const Engine = window.SnakeEngine;
@@ -109,9 +111,6 @@ const FLAVOR = {
     plentiful: ['A season of plenty!', 'Plenty on the log this round.'],
   },
   seasonMark: { lean: 'A lean season: less food this round.', plentiful: 'A season of plenty: more food this round.' }, // (its mark under the board, for the rest of the round: its tooltip and what a screen reader hears)
-  seasonRule: k => k === 'lean' // (one idea, 60 characters at most, as every lesson)
-    ? `Lean: ${inWords(Engine.seasonApples(k))} apple from 0:${Math.round(TUNE.BEETLE_FIRST_MS / 1000)}, fewer beetles, short meals.`
-    : `Plenty: ${inWords(Engine.seasonApples(k))} apples, more beetles. Mind the crowd.`,
   strike: ['Lightning! The bark’s on fire.', 'Crack! Fire on the bark.'],
   rainbow: ['A rainbow! And at its foot, something golden.', 'After the rain, a rainbow. Follow it to the gold.'],
   rainbowWatch: ['A rainbow! And at its foot, something golden.', 'After the rain, a rainbow. Gold at its foot.'],
@@ -124,40 +123,8 @@ const FLAVOR = {
   woodpecker: ['The woodpecker has landed. It’s sizing up the log.', 'A woodpecker, watching the log. Kik!'],
   woodpeckerPecks: ['It’s started pecking! Keep off its mark.', 'Rat-a-tat. The woodpecker’s at the log.'],
   woodpeckerFrenzy: ['Sudden death! The woodpecker’s in a frenzy.', 'Sudden death! Food’s running low, and the bird’s furious.'],
-  // The new rules, as they first happen to you in a round: one idea each, short.
-  // (A no-break space keeps "At 3" together: split, it reads as two statements.)
-  youCrash: ['Crashes cost tail. At length\u00a03, or boxed in, one ends you.', 'That crash cost tail. At length\u00a03, or boxed in, you’re out.'],
-  youCrashToThree: 'Crashes cost tail. You’re at\u00a03: the next one ends you.',
-  youAtThree: ['Down to\u00a03. One more crash and you’re out.', 'At\u00a03 now. The next crash is the last.'],
-  youAlight: ['On fire: 3 bites of tail, and at\u00a03 it ends you. Rain helps.', 'Burning, and losing bits of you. At\u00a03 it ends you.'],
-  youPeckedUnder: 'Pecking under you! Only your head can fall in.', // (a body over a fresh hole bridges it)
-  cutLoose: 'The shaded piece is cut loose and will fall. Get off it!', // (2s: the first mark that cuts a piece loose, or its strike)
-  outline: 'Cutting along the nicks: shaded falls, pale-ringed stays.', // (part 2: its first peck along an outline, the nicks showing the rest, the piece under a faint wash; 3+: whether it falls or stays, the next lessons)
-  isleStays: 'Pale ring: this piece stays. Dark streaks: it falls.', // (3+: the first mark that leaves an island standing, its solid pale rim)
-  fight: 'Little log left: now it pecks at snakes. Dodge!', // (part 2: its first fight, at the floor: a head in the ring at the strike crashes)
-  youSquash: 'Your own beads feed nobody.', // (round six B: your first own bead squashed)
-  youWatched: 'The woodpecker’s watching… Mind where it looks.', // (entry 6: as it comes, its gaze a tell: its first cut starts where it looked last)
-  youWoodpecker: 'Food in the woodpecker’s mark flies to the ring it shows.', // (once a round, as it starts pecking, once its own banner has had its time: the one idea you can act on, in one line on a phone; that it won't shut you in if it can help it is the Field guide's)
-  birdBeetle: 'The woodpecker eats beetles too.', // (round six B, 2m: the first beetle you see the bird eat, one that didn't get off its mark in time)
-  spillFirst: 'A snake knocked out drops its powers. Grab them!', // (round six B, part 6: the first spill anyone sees)
-  youSpill: s => `Spilled powers: now ${[s.leaps ? `${s.leaps} golden jump${s.leaps === 1 ? '' : 's'}` : '', s.dashes ? `${s.dashes} golden dash${s.dashes === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' and ')}.`, // (what you hold after the grab, not what it gave: full already, it gives nothing)
-  portalFollow: 'Anyone can follow you through a portal, for a moment.', // (round six B, part 5: the first time anyone follows anyone through a portal)
-  youDig: 'A cornered beetle digs in. Grab it before it’s gone!', // (the first one near enough your head to catch: see DIG_NEAR)
-  digBurrow: 'A beetle that digs in leaves a burrow behind.', // (the first burrow a dig leaves in a round, anywhere on the log, once the dig's own lesson is told)
-  digAndBurrow: 'A cornered beetle digs in, leaving a burrow.', // (the same, when the dig's lesson hasn't been told yet: most digs are far from you, so this one teaches both, the dig first)
-  burrowTaken: 'A new burrow by an old one: the old one grows shut.', // (the first burrow in a round that a dig near it starts growing shut, once the burrow's lesson is told: burrows keep BURROW_SPACING apart)
-  burrowHeal: 'Old burrows grow shut: beetles go in, none come out.', // (the stalest: the one unused longest, as the Field guide has it. The first one starting to grow shut in a round, once the burrow's lesson is told)
-  lostColony: 'The woodpecker took a flag: that colony’s lost.', // (a flag it pecks out, the first in a round; for watchers too)
-  lostCapital: 'The woodpecker took a capital: its realm moves.',
-  lastApples: 'The last apples are falling.',
-  // Your flash, ready and never used yet: the key, once a round (until you've flashed).
-  flashKey: touchFirst ? 'Your dash is ready: swipe the way you’re going.' : 'Your dash is ready: E, Shift, or the key you’re going.', // (what it does is the Field guide's: a lesson is 60 characters at most)
   // Beside the YOU arrow, as a round starts (until you steer).
   steerHint: touchFirst ? 'Swipe to steer' : 'Arrow keys to steer (or WASD)',
-  leapNothing: 'Nothing to jump. Jumps clear a snake, a hole or fire.',
-  leapEarly: `Too early: a jump waits ${TUNE.LEAP_WINDOW} moves, then gives up.`,
-  islandHop: touchFirst ? 'Tap to jump up to three cells: enough to clear that hole.' : 'Space jumps up to three cells: enough to clear that hole.', // (the first time you're boxed in with a jumpable hole: round six B's island jump)
-  powersFirst: 'Tap jumps. Swipe ahead dashes.', // (a short phone's first Go: steering is beside YOU. One line on a 320 px phone, so it fits between the heads)
   bothOut: ['Nobody slithered away from that one.', 'A draw, of sorts.', 'Both of you. At once.'],
   wakeBeat: 'Ready…',
   baked: ['Baking in the fire: worth 2, if you can take the heat.', 'Baked: worth 2. The catch: it’s in the fire.'],
@@ -165,40 +132,11 @@ const FLAVOR = {
   beetle: ['A beetle is out for a walk. It won’t get far.', 'A beetle is out. It runs from heads.'],
   goldBeetle: ['A golden beetle! Catch it for golden jumps.', 'A golden beetle: catch it, and jump far for free.'],
   goldBeetleWatch: ['A golden beetle! Whoever catches it jumps far.', 'A golden beetle is scuttling about.'],
-  youGoldBeetle: n => `Golden: ${n} long jump${n === 1 ? '' : 's'}, free. ${touchFirst ? 'Tap' : 'Space or a click'} to jump.`,
-  bridgeFirst: 'A snake across a hole is a bridge, until its tail passes.', // (the first time a snake lies across a hole near you: round six B's bridges)
-  youStamina: 'One stamina: jump or dash, your choice.', // (2u: the first plain jump or dash that leaves you tired, the spec's words; the ring round your head is the bar, and the looks are on every snake: see render/stamina.js)
-  youShield: 'Golden apple: full stamina and a shield for one bump.', // (2u+: your first golden apple; the bubble round your head is the shield: see render/shield.js)
-  youCharged: 'Meals top up stamina. Past full, it banks: you glow.', // (2u+: the first meal that banks some above the full bar, the glow on your snake while you read: see render/stamina.js)
-  youDashFirst: 'Golden dashes cut bodies two thick and put out fire.',
-  youCutFirst: 'A dash cuts through a thin body.', // (round six B: your first cut)
-  youFlashFailed: 'Too thick! A failed dash costs 5 off your tail.', // (your first failed flash)
-  neckCut: 'Snip! Too short to go on.', // (the first neck cut you see: a cut that left a snake fewer than 3 in front)
-  dropTail: 'Dash through your own tail to drop it.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
-  youDropTail: 'Tail dropped: lighter, and out of the pocket.', // (your first own cut)
   leaf: ['A golden leaf on the wind. Eat it for golden dashes.', 'A golden leaf blew onto the log: golden dashes, for the taking.'],
   leafWatch: ['A golden leaf on the wind: golden dashes, for whoever eats it.'],
-  youLeaf: n => `${n} golden dash${n === 1 ? '' : 'es'}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
   goldcap: ['A golden mushroom: eat it and the edges wrap.', 'A golden mushroom came up. Eat it: no edges for a while.'],
   goldcapWatch: ['A golden mushroom: no edges, for whoever eats it.'],
-  youGoldcap: s => `A golden mushroom: ${s} seconds with no edges.`,
-  wrapEnding: s => [`The edges are back in ${s} seconds.`, `Edges back in ${s} seconds.`],
   youSnip: name => `Snip! You cut ${name} in two.`,
-  youSnipped: name => `Snip. ${name} dashed right through you.`,
-  youBumped: 'Bumped in mid-air! Down you go.', // (round six B: your first bump in the air)
-  youGoldFly: touchFirst ? 'Hold your finger down to fly 5 cells. Steer to land!' : 'Hold the jump to fly 5 cells. Steer to land!', // (your first golden jump)
-  ringRace: 'A flier lands on its ring. Get there first and it’s out!', // (2y: the first time a flier's ring is in your reach before it comes down)
-  youRingRaced: 'A rival could get to your ring first. Steer away!', // (2y: the first time a rival could reach your ring before you're down)
-  leapNow: 'Press twice to jump now, anywhere.', // (the first time a flier comes down just ahead of you: you could have cut it off)
-  youMushroomSpit: 'Bleh! Steer to aim it: it flies straight ahead.', // (round six B: your first mushroom, which comes back up)
-  youSpitWet: 'Still wet: you slide over your own.', // (2x: the first time you spit one, as it lies)
-  youSpatOn: name => `Ptoo! ${name} got you. Steer to spit it back.`, // (the first time one hits your head)
-  youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
-  youStarvingSmall: 'Starving at\u00a03, with nothing to spare. Eat now.',
-  // A press that couldn't go (the first time each way, in a round): a jump, or a flash.
-  // (A flash has nowhere to go only over a crash: straight back in, or blown up at the edge or a hole.)
-  fizzle: { resting: 'Your jump needs a moment.', landing: 'Nowhere to land.' },
-  fizzleFlash: { resting: 'Your dash needs a moment.', landing: 'Nowhere to dash.' },
   newBest: n => `New best: ${n}!`,
   startOver: 'Start over?',
   startOverText: key => key ? `${key} again to start over; P, Esc or an arrow to keep going.` : 'This round’s gone if you do.',
@@ -518,7 +456,7 @@ function afterTick(dying, wasAlive) {
   Render.onTick(theGame.events);
   sounds(dying, wasAlive);
   updateHud();
-  announce(dying);
+  Lessons.announce(dying);
 
   // Everyone still alive finished ahead of the snakes that just died; if
   // nobody is, they share first place (a draw).
