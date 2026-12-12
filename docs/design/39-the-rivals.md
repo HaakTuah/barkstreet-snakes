@@ -272,7 +272,7 @@ driver are in `ai/rivals/`, over the shared template in `ai/rivals.js` (`DRAB`, 
 | Drab | "Plays it safe and sensible. Nothing special." | | `DRAB`, the baseline |
 | Capricious | "Does impressions of all the others, by turns, in costume." | | its driver: `35-capricious-copycat-and-wildcard.md` |
 | Copycat | "Copies whoever leads: their colours, paled, and how they play. Party member." | | its driver: `35-capricious-copycat-and-wildcard.md` |
-| Wildcard | "Two or three wild habits a round. See its tag. Great hair." | | its driver: `35-capricious-copycat-and-wildcard.md` |
+| Wildcard | "New habits each round. Tap its name as you nap or watch. Great hair." | | its driver: `35-capricious-copycat-and-wildcard.md` |
 
 Measured (part 7c): Mason's walls two thick (`doubled`: cells in a run of three or more lying beside the body), the
 chasers Joker leads into a crash (`lured`), and Mute's kills by boxing (`boxKills`: a rival dead on Mute's own body,

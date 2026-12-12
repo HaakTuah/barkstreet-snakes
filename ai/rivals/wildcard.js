@@ -2,7 +2,7 @@
 
 PERSONAS.wildcard = {
   name: 'Wildcard', color: '#b22234', look: 'wildcard', driver: 'wildcard', // (red, white and blue)
-  blurb: 'Two or three wild habits a round. See its tag. Great hair.',
+  blurb: 'New habits each round. Tap its name as you nap or watch. Great hair.',
   kill: ['Nobody knows how, least of all Wildcard.', 'A total accident. It’s calling it genius.'],
   win: ['Tremendous. Nobody wins like this.', 'A landslide. The biggest ever.', 'Four more rounds!'],
   w: DRAB, // until its first move
