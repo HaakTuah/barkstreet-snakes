@@ -10,7 +10,7 @@ pointer to the owner's words in the archive.
 
 The first open entry below is next. **The main lane is 2y++'s last step**, the first open entry that waits on nothing;
 3b++ and Wildcard's part of 3b wait on nothing either, in the queue's order (3c waits on 3b's Wildcard part, 3d on 3c),
-and entry 4, the teaching system, starts as a lane of its own once #783's steps 2 and 3 have merged. The polish lane and
+and entry 4, the teaching system, starts as a lane of its own once #783's step 3 merges. The polish lane and
 the workshop lane run beside it, each claimed by a draft PR. What is done: `docs/archive/progress-done/queue-done.md`.
 
 ## For the owner
@@ -42,11 +42,10 @@ main lane as an entry of its own.
 - #766, #767, #768 and #769, the owner's trials, each reporting to the core: a first-time player
   ([PR 864](https://github.com/HaakTuah/barkstreet-snakes/pull/864)), a public rule set, two rival entries measured
   side by side (the next two in the main lane, on different files) and the change probe.
-- #783, the cleaning lane from the code audit, each step its own small PR with behaviour proven unchanged: next,
-  step 2 ([PR 860](https://github.com/HaakTuah/barkstreet-snakes/pull/860)), `game/friends.js` split as a pure move,
-  then (3) one teaching file for each rule's lesson words, guide row
-  and trigger, checked that each lesson has its row; (4) the controller's round flags into their own per-round object,
-  and the event switches into tables. Steps 2 and 3 go before entry 4 starts. Step 5 is entry 8c.
+- #783, the cleaning lane from the code audit, each step its own small PR with behaviour proven unchanged.
+  Next is step 3, one teaching file for each rule's lesson words, guide row and trigger, with a check that each
+  lesson has its row. Step 4 moves the controller's round flags into their own per-round object and the event
+  switches into tables. Step 5 is entry 8c.
 - **The file-by-file review** and **the shared core**: their specs are in `docs/handoff/queue-specs.md` under the same
   titles.
 - #835, time the fast suites and name a quick check in the manifest.
@@ -81,7 +80,8 @@ flies along the line".
 
 ### 3b. The rivals who change: Capricious, Copycat and Wildcard (Wildcard's part)
 
-The selective port from `wildcard-shows-its-mix` is under way. Capricious and Copycat: PRs #126 and #142. Spec:
+The selective port from `wildcard-shows-its-mix` is in [PR 870](https://github.com/HaakTuah/barkstreet-snakes/pull/870).
+Capricious and Copycat: PRs #126 and #142. Spec:
 `docs/handoff/queue-specs.md`, "3b. The rivals who change: Capricious, Copycat and Wildcard".
 
 ### 3c. A new rival: the Charmer (an AI entry; waits on 3b's Wildcard part)
@@ -93,7 +93,7 @@ owner's description.
 
 Spec: `docs/handoff/queue-specs.md`, "3d. A new rival: Barkis & Boot-Snake, one snake with two sides".
 
-### 4. The teaching system, steps 2–6 (DESIGN "Teaching by showing"; a lane of its own, after #783's steps 2 and 3)
+### 4. The teaching system, steps 2–6 (DESIGN "Teaching by showing", a lane of its own after #783's step 3)
 
 Teaches every move of item 5 by showing, each with its picture or cue, its lesson and its Field guide row. Spec:
 `docs/handoff/queue-specs.md`, "4. The teaching system, steps 2–6".
