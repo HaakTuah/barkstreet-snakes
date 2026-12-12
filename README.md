@@ -22,9 +22,11 @@ You don't need to read the rules first: the game teaches each one when it first 
 | Start / start over | Enter or R (mid-round it asks first) | Play button |
 | Field guide | G | The open-book button, or **How to play** on the start screen |
 | Hall of Fame, Your story | H | Hall of Fame button (a trophy) |
-| Rival notes and Wildcard’s habits (on a card or while watching) | Click its name tag | Tap its name tag |
+| A rival’s note | Click its name on the scoreboard, or Tab to it and press Enter | Tap its name on the scoreboard |
 | Sound / music | M / N | 🔈 / ♪ buttons |
 | Watching speed | 1, 2, 4 | 1× 2× 4× buttons |
+
+Open a note on the start screen, while napping or watching, after you go out, or at the end of a round. Wildcard’s note lists its habits from its first move until it’s out.
 
 ## Play with friends
 
