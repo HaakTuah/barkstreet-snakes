@@ -371,7 +371,7 @@ phone's address bar never resizes it.
   - its first fight: "Little log left: now it pecks at snakes. Dodge!".
 - **Death:** the card's title is **Pecked!** (or "Drilled!") for a head in the patch, "Down the hole!" for one on a
   piece cut loose, and "Flattened!" for a hole you hit (`09-voice-and-copy.md`, "Death titles").
-- **The Field guide's** Woodpecker row (`game/friends.js`, with a picture of an apple flying out of the mark to its
+- **The Field guide's** Woodpecker row (`game/book.js`, with a picture of an apple flying out of the mark to its
   ring) says when it comes, that it won't shut you in if it can help it, that a piece it cuts loose is shaded and falls
   with the strike, and where knocked food goes; the Holes, Beetles and Lost flags rows say the rest.
 
