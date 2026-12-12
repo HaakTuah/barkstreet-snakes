@@ -78,7 +78,7 @@ if (isMainThread && require.main === module) {
     if (json) console.log(JSON.stringify(merged));
     else {
       report(merged, flag('--census'));
-      if (flag('--census')) reportCensus(merged.per);
+      if (flag('--census')) reportCensus(merged.per, merged.total);
       if (flag('--signatures')) reportSignatures(merged.per);
     }
     if (flag('--check')) {
@@ -181,5 +181,5 @@ if (isMainThread && require.main === module) {
   });
 }
 
-// (For tools/abtest.js: the trademarks, measured the same way.)
-module.exports = { TRADEMARKS };
+// (For tools/abtest.js and the scripted rules checks.)
+module.exports = { TRADEMARKS, standing };

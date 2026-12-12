@@ -94,6 +94,29 @@ The REST calls from a cloud session: `core/tasks/github-calls.md`. Updates, Depe
 - `node tools/online-test.js`: plays rounds through the online protocol and checks a friend's screen against the host's every tick, with staged chokes and nudges, every way to be out and every kind of engine event crossed at least once, and malformed messages fed in. Its header lists every check.
 - Every tool that plays without a page (the simulation, the suites, `bench-ai.js`, `abtest.js`, the dev tools) loads the game's rules and rivals as the page does, through `tools/game-files.js`: `tuning.js`, then the AI's files and the engine's, in `index.html`'s order. A copy given to one (`--root`, `--versus`, `--base`) is read the same way, from its own `index.html`.
 - `node tools/simulate.js 200` plays 200 AI-only rounds headlessly with the game's own rules and AI, and prints each personality's win rate, food, kills, how snakes die and so on. Add `--seed 1` to repeat a run exactly (on any machine), `--check` to fail on a stalled round or a personality that never wins, `--census` to count what a round holds (golden things, weather, lightning, the woodpecker, powers, how hungry snakes are before the woodpecker comes and after; the beetles: how each one above ground ends, caught, down a burrow, dug in, flown off or pecked, the same for the chased ones and how long a catch takes, digs and those caught digging, dives into burrows a dig left, burrows open and cells free for an apple; and the woodpecker's fairness: food knocked aside, how much the bird ate and what a snake ate where it landed, and how soon, marks that shut a snake in and the deaths after them, crumbs of log cut off, and how often the biggest island's snake wins against a blind pick), `--signatures` to measure each personality's trademark against the field, and `--root <dir>` to play another copy of the game, to compare versions.
+  The census ends with five standing measures. The targets beside them are first guesses and never fail a run.
+  It uses complete rounds, draws included. A stall or an older save missing the opening observations stays out
+  of these measures. `--json` keeps each qualifying round in `total.census.standing` (seat IDs start at zero,
+  printed seat numbers at one).
+  - Wins per start at each fixed spawn. The aim takes the A/B tool's win margin around one in four, assuming
+    few draws. With draws, equal seats each win a quarter of the decisive rounds.
+  - Wins by the snake wearing the crown a third of the way through the round, by elapsed game time. As on the
+    name tags, only a sole longest living snake wears it. Ties count separately. A leader winning a majority
+    of crowned rounds would leave little room for a comeback. A draw counts as a nonwin.
+  - Round length and the width of its middle half. A minute's spread is a third of the upper aim in design 39,
+    “Balance targets”.
+  - Time per snake between being knocked out and round end, plus time with at most one clear move, shown apart.
+    The aim allows about a sixth of a three-minute round for the two together.
+  - Ground decisions with exactly one clear move, out of all ground decisions, including those with none.
+    More than one forced turn in five might leave too little to decide.
+
+  A clear move approximates a sensible one. Before each ground turn the census looks for a clear crawl,
+  jump (including a leap now) or flash in each forward or sideways direction. Powers count separately even on
+  the same heading. It allows for stamina, golden charges, moving tails, fire, wraps and portals. It uses the
+  board before the tick's hunger and spit effects, without predicting others' moves or later steering.
+  It can miss confinement where a rival would decline a leap down an open corridor, and overstate it where
+  a cut, a bridge, a route through fire or passing under a flier makes sense. Neither decision measure counts
+  a stun (you can queue a turn) or a jump already in flight (golden flights can be steered).
 - `node tools/bench-ai.js [--base REV|DIR] [--root DIR] [--seed N] [--repeat R] [--only before|after]` times the rivals' thinking: `decide()` on positions recorded from seeded AI-only rounds, in two copies of the game side by side (by default the last commit's and the files as they are), and checks that every position decides the same in both. Run it before the `simulate.js` fingerprints whenever the AI changes: it's quicker, and it says which positions went another way. Its CPU time is the deciding thread's alone, leaving out the compiling V8 does in the background (a whole `simulate.js` run pays for that).
 - `node tools/rules-test.js [--seed N]` (N: other randomness for the checks that don't seed their own) checks the rules on hand-built boards: tails, head-ons, starving, the woodpecker's outline, floor, fight and knocked food (`tools/rules/30-outline-floor-fight.js`), beetles and burrows, beads, coughs, what the AIs can see (and that none can tell a person from a rival, `tools/rules/31-never-know-a-person.js`), an online round replayed from its seed and its log of every input alone, for the host and the friend, with every rival thinking ahead and with none (`tools/rules/32-online-replay.js`), the rivals' reading of the woodpecker and the beetles (its gaze a tell is counted over 40 rounds, each on its own seed, since it holds in most rounds and not all: #732), Star's habit, and the owner's playtest. The parts' headers in `tools/rules/` list the checks.
 - `node tools/chatter-test.js`: every line has its Chinese and none is left over, every punchline is said by someone, no voice has more than four lines of one shape, then the chatter is played through staged moments and a few whole AI rounds, and the sound (on a stand-in AudioContext) is checked. Its header lists every check.
