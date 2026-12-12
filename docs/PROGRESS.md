@@ -24,7 +24,8 @@ Open [ideas](https://github.com/HaakTuah/barkstreet-snakes/issues?q=is%3Aopen+la
 Beside the main lane (`core/roles/shared/work-flow.md`, point 4). *Next find:* more by playing. What belongs and how:
 `docs/handoff/queue-specs.md`, "The polish lane"; done: `docs/archive/progress-done/polish-lane.md`.
 
-- #791, make the rival seats easier to tap on a narrow phone and in the room (PR #867).
+- #791, make the rival seats easier to tap on a narrow phone and in the room
+  ([PR 867](https://github.com/HaakTuah/barkstreet-snakes/pull/867)).
 - #863, teach when to steer during a stun in the first crash lesson and the Field guide. Explain tail loss in the guide.
 
 ## The workshop lane (splits by meaning, leftovers, the file-by-file review)
@@ -38,10 +39,12 @@ main lane as an entry of its own.
   than chance" as a first guess.
 - #764, the audit of how the code is put together. Next is its cleaning lane (#783, below).
 - #765, the prune of the records of the owner's words: superseded by #792.
-- #766, #767, #768 and #769, the owner's trials, each reporting to the core: a first-time player (PR #864), a public rule
-  set, two rival entries measured side by side (the next two in the main lane, on different files) and the change probe.
+- #766, #767, #768 and #769, the owner's trials, each reporting to the core: a first-time player
+  ([PR 864](https://github.com/HaakTuah/barkstreet-snakes/pull/864)), a public rule set, two rival entries measured
+  side by side (the next two in the main lane, on different files) and the change probe.
 - #783, the cleaning lane from the code audit, each step its own small PR with behaviour proven unchanged: next,
-  step 2 (PR #860), `game/friends.js` split as a pure move, then (3) one teaching file for each rule's lesson words, guide row
+  step 2 ([PR 860](https://github.com/HaakTuah/barkstreet-snakes/pull/860)), `game/friends.js` split as a pure move,
+  then (3) one teaching file for each rule's lesson words, guide row
   and trigger, checked that each lesson has its row; (4) the controller's round flags into their own per-round object,
   and the event switches into tables. Steps 2 and 3 go before entry 4 starts. Step 5 is entry 8c.
 - **The file-by-file review** and **the shared core**: their specs are in `docs/handoff/queue-specs.md` under the same
@@ -62,7 +65,8 @@ main lane as an entry of its own.
 
 ### 2y++. The golden flight, followed up (#399 and #401; side lanes now, the last step after part 7)
 
-Step 4 (PR #861) measures the flight again after 2u and part 7, whose stamina and pricing change what a flight costs.
+Step 4 ([PR 861](https://github.com/HaakTuah/barkstreet-snakes/pull/861)) measures the flight again after 2u and
+part 7, whose stamina and pricing change what a flight costs.
 Only if it is still even then does a bigger change go to the design session: a longer flight, or the ring shown before
 take-off. Steps 1 to 3: PRs #550, #588 and #591. Spec: `docs/handoff/queue-specs.md`, "2y++. The golden flight,
 followed up".
@@ -71,7 +75,7 @@ followed up".
 
 Make the spit land more as a skill shot fired in front of a snake, which the target sees coming and can step out of,
 never by a shorter warning or a flight too quick for 2q's reaction time. Done when spitters come out ahead both ways.
-See PR #865 for the trial of aiming earlier.
+See [PR 865](https://github.com/HaakTuah/barkstreet-snakes/pull/865) for the trial of aiming earlier.
 Spec: `docs/handoff/queue-specs.md`, "3b++. The spit lands more, and stays a shot you can dodge"; design 40, "The spit
 flies along the line".
 
