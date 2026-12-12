@@ -15,8 +15,8 @@ its features"; `tools/package.json`: "the game ships no dependencies"). Types ar
 - Stood before: this record; the first commit (11 October 2026) was a single HTML page.
 - Reopens it: a job a maintained package does that the game writes by hand grows past its share: hand-written code
   for a job such a package covers passing about 2,000 lines, or a bug in hand-written code a package would have
-  prevented reaching players twice in a quarter; or the load of the page on a mid phone passing its budget in
-  `docs/design/45-performance.md` because files cannot be bundled.
+  prevented reaching players twice in a quarter, or a mid-range phone missing the
+  [first-start budget](design/45-performance.md#first-start-budget) because files cannot be bundled.
 - The core cannot read: none.
 
 ## Choice: online play peer to peer, through PeerJS and public Nostr relays

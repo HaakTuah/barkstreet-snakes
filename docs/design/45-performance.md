@@ -1,9 +1,9 @@
 ## Performance
 
-Keeping the game smooth on every device: the frame budget, the quality governor that draws less where frames drop,
-what is cached, what the page's own work costs, watching at 2× and 4×, and the cost rules for a new look, as the third
-pass and the fourth performance pass settled them (their text, with what was measured, is in
-`docs/archive/design-performance.md`). Elsewhere: the budget's numbers (the "Frame budget" and "Honest speed" rows of
+How soon Play works on a first visit and how the game stays smooth on every device. The third and fourth performance
+passes settled the frame budget, the quality governor that draws less where frames drop, what is cached, what the
+page's own work costs, watching at 2× and 4×, and the cost rules for a new look (their text and measurements are in
+`docs/archive/design-performance.md`). Elsewhere: the frame budget (the "Frame budget" and "Honest speed" rows of
 `10-feel-targets-checked-in-phase-7.md`, and "Frame cost" in the third pass's feel targets,
 `11-the-third-pass-what-it-settles.md`), round four's costs as measured ("What it costs" in
 `25-round-four-measured.md`), the guidelines this answers (prerendering, zero allocation, the simulation on the main
@@ -11,6 +11,25 @@ thread, nothing drawn while hidden: `34-skipped-or-adapted-guidelines.md`), the 
 frames ("Controls that keep up" in `42-controls.md`), the rivals' thinking time ("How they think quickly" in
 `39-the-rivals.md`), and a woodpecker strike's land made ahead ("A strike that doesn't stutter" in
 `38-the-woodpecker.md`).
+
+### First-start budget
+
+On a mid-range phone the first visit should take **at most 2.5 seconds** from navigation start until a player can
+tap Play on the start card. That card is the game's main content (`core/tasks/screens.md`, “Speed and waiting”).
+A button drawn before it works still leaves the player waiting.
+
+- Take the median of five visits to the same Pages build, each in a fresh browser profile with no cached files,
+  site data or service worker. Report all five. A failed load or tap fails the run.
+- Use the `phone4g` network in `tools/dev/audit/start.js` (70 ms latency, 9 Mbit/s down, 4 up). To simulate a
+  mid-range phone, use desktop Chromium on the same idle machine with the audit's 4× CPU slowdown and mobile touch
+  at 390 × 844 CSS pixels, scale 1. Report browser version and protocol. Keep real phone timings separate.
+- Open `?debug`. On two consecutive animation frames check that `SnakeDebug.state()` is `ready`, Play is visible
+  and enabled, and `elementFromPoint` at its centre hits Play. Tap there on the second frame. Read `performance.now()`
+  at `touchstart` and verify that the tap starts the countdown and the round advances a tick. Time the wait from
+  tap to movement separately.
+
+The audit's local HTTP/1.1 run helps compare changes. Its `phone4g` viewport is desktop and it times
+`DOMContentLoaded`. It cannot settle this budget on Pages, where requests can run in parallel on one connection.
 
 ### The frame budget
 
