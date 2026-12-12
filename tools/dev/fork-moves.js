@@ -111,7 +111,7 @@ function playOut(g, from, seen) {
   for (const [id, o] of out) o.len10 = len10.has(id) ? len10.get(id) : g.snakes[id].alive ? g.snakes[id].body.length : 0;
   return out;
 }
-const sig = g => JSON.stringify([g.tick, g.time, g.snakes.map(s => [s.alive, s.body, s.leaps, s.dashes, s.grow, s.stunUntil]), g.food.map(f => [f.x, f.y, f.kind]), [...g.holes]]); // (what the round holds, for the check)
+const sig = g => JSON.stringify([g.tick, g.time, g.rng, g.snakes.map(s => [s.alive, s.body, s.leaps, s.dashes, s.grow, s.stunUntil]), g.food.map(f => [f.x, f.y, f.kind]), [...g.holes]]); // (what the round holds, for the check)
 const snap = g => ({ tree: State.encode(g, known), rng: rngState });
 const back = sv => { rngState = sv.rng; return decode(sv.tree, known); };
 
