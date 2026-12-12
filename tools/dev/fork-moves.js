@@ -1,17 +1,19 @@
-// What one use of a move is worth to the rival that makes it: every time a
-// rival uses the move in a round, the round is forked just before that tick
+// What one use of a move is worth to the rival that makes it: for the first
+// rival using it on a tick, the round is forked just before that tick
 // and played on twice to its end, once as it went and once with that rival
 // forbidden the move for that one tick (it does the best else it sees). The
 // two plays draw the same random numbers from the fork, so the difference in
 // that rival's place, win and time alive is the use's own worth, paired (far
 // sharper than a whole-round A/B, where a rare move drowns in the noise).
+// --per-round caps the sample at the earliest uses. The printed errors are
+// per use. For intervals group JSON rows by seed and round (zero-based).
 // With --forced it asks the other question: at ticks where a rival could
 // have used the move and didn't, what would using it have been worth (the
 // move it would have made with the move's price waived)?
 // --rest forbids that rival the move for the rest of the round in the play without it: one tick measures when to use
 // it (the rival still holds it and uses it later), the rest of the round whether having it helps.
 //   node tools/dev/fork-moves.js <root> --move fly|now|dash|portal|spit|power|golden|grab|charges [--rounds 40] [--seed 1] [--per-round 4] [--forced] [--rest] [--json]
-//     fly: a golden flight held past the plain hop (always GOLD_FLY cells); now: a plain leap now; dash: a golden flash;
+//     fly: a held golden takeoff, even if cut short by a collision; now: a plain leap now; dash: a golden flash;
 //     portal: following someone through a portal (no --forced)
 //     grab (part 6): at each spill of dropped charges, the rival whose head is nearest it, played on as it went and
 //       ignoring spills for the rest of the round (chosen before either play, so neither is picked for its luck). No --forced or --rest.
@@ -31,6 +33,7 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const MOVE = opt('--move', 'fly'), ROUNDS = Number(opt('--rounds', 40)), SEED = Number(opt('--seed', 1)), PER = Number(opt('--per-round', 4));
 const SHIELD_MS = Number(opt('--shield', 10000)); // (golden: the shield tried, ms)
 const FORCED = args.includes('--forced'), JSON_OUT = args.includes('--json'), REST = args.includes('--rest');
+if (FORCED && REST) throw new Error('--rest and --forced are different comparisons. Run them separately.');
 const State = require(path.join(__dirname, '..', 'snapshots', 'state.js'));
 
 // The AI, taught to skip the move for the snakes in __forbid (and, --forced, to
@@ -47,10 +50,15 @@ function patchAI(text) {
   swap('!portalOut(sx, sy, d, 1)) return -1;', '!portalOut(sx, sy, d, 1) || globalThis.__forbid.portal.has(me.id)) return -1;');
   swap('spillWorth = f => Math.max(', 'spillWorth = f => globalThis.__forbid.grab.has(me.id) ? 0 : Math.max('); // (grab: dropped charges worth nothing to me)
   swap('if (me.dashes > 0) { const v', 'if (me.dashes > 0 && !globalThis.__forbid.dash.has(me.id)) { const v');
-  // (--forced: the move's price waived, so it's taken wherever it scores above the crawl)
-  swap('v += extra - (cost - Math.min(SURE_BACK * gain, cost * (1 - SURE_FLOOR))) * U;', 'v += extra - (globalThis.__force.any.has(me.id) && (flash ? globalThis.__force.dash.has(me.id) : (globalThis.__force.fly.has(me.id) && leapFly) || (globalThis.__force.now.has(me.id) && leapNow)) ? 0 : (cost - Math.min(SURE_BACK * gain, cost * (1 - SURE_FLOOR))) * U);');
-  // (power, 2u+: the plain jump or the plain flash forbidden, or the other forced: taken wherever it can go, priced at nothing)
-  swap('consider = (d, flash, v, price, extra, wait = 0, gain = 0) => {', 'consider = (d, flash, v, price, extra, wait = 0, gain = 0) => { const pk = flash ? (me.dashes > 0 ? \'\' : \'pdash\') : (me.leaps > 0 ? \'\' : \'pjump\'), pf = !!pk && globalThis.__force[pk].has(me.id); if (pk && globalThis.__forbid[pk].has(me.id)) v = null; if (pf) { price = 0; wait = 0; }');
+  // Waive both parts of the cost before the AI applies its style and sure-gain discounts.
+  // A forced plain power also beats any crawl. Other waived moves still have to outscore it.
+  swap('    const cost = (price *', `    const pk = flash ? (me.dashes > 0 ? '' : 'pdash') : (me.leaps > 0 ? '' : 'pjump');
+    if (pk && globalThis.__forbid[pk].has(me.id)) return;
+    const force = globalThis.__force, pf = pk && force[pk].has(me.id);
+    const waived = flash ? !pk && force.dash.has(me.id)
+      : (leapFly && force.fly.has(me.id)) || (pk && leapNow && force.now.has(me.id));
+    if (pf || waived) { price = 0; wait = 0; }
+$&`);
   swap('if (v > (bestPower ? bestPower.v : crawlScore + 1))', 'if (v > (bestPower ? bestPower.v : pf ? -Infinity : crawlScore + 1))');
   swap('me.flashIn === 0 && (dropping || d === crawlDir', 'me.flashIn === 0 && (dropping || globalThis.__force.pdash.has(me.id) || d === crawlDir');
   return text;
@@ -60,7 +68,7 @@ let rngState = 0;
 const rng = () => { rngState = (rngState + 0x6d2b79f5) >>> 0; let t = rngState; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const M = Object.create(Math); M.random = rng;
 const ctx = vm.createContext({ window: {}, console, Math: M });
-const empty = () => ({ fly: new Set(), now: new Set(), dash: new Set(), portal: new Set(), spit: new Set(), grab: new Set(), any: new Set(), pjump: new Set(), pdash: new Set() });
+const empty = () => ({ fly: new Set(), now: new Set(), dash: new Set(), portal: new Set(), spit: new Set(), grab: new Set(), pjump: new Set(), pdash: new Set() });
 ctx.__forbid = empty(); ctx.__force = empty();
 const gameFiles = require('../game-files.js'), files = gameFiles(root), read = f => fs.readFileSync(path.join(root, f), 'utf8');
 vm.runInContext(read('tuning.js'), ctx, { filename: 'tuning.js' });
@@ -74,7 +82,7 @@ const MAX_TIME = 600000;
 function used(g, s) {
   for (const e of g.events) {
     if (e.snake !== s) continue;
-    if (MOVE === 'fly' && e.type === 'leap' && e.gold && s.flight?.held) return true; // (held: the full flight, 2y)
+    if (MOVE === 'fly' && e.type === 'leap' && e.gold && s.jumpHeld) return true; // (an air bump can clear flight on takeoff)
     if (MOVE === 'now' && e.type === 'leap' && e.now && !e.gold) return true;
     if (MOVE === 'dash' && e.type === 'dash' && !e.plain) return true;
     if (MOVE === 'portal' && e.type === 'through') return true; // (following someone through a portal)
@@ -90,32 +98,47 @@ const plainPower = e => e.type === 'leap' && !e.gold ? 'pjump' : e.type === 'das
 const could = s => s.alive && !s.flight && (MOVE === 'dash' ? s.dashes > 0 : MOVE === 'fly' ? s.leaps > 0 : E.leapIn(currentGame, s) === 0);
 let currentGame = null;
 
-// Play g on to the end of its round; the order snakes went out in. ({ id: place, alive ms after the fork })
-function playOut(g, from, seen) {
-  const out = new Map(), t0 = g.time, len10 = new Map();
+// Like tools/sim/02-round.js, a tied group places just after the survivors of that tick.
+// Start after the fork tick, counting its own deaths at zero elapsed time.
+function playOut(g, seen) {
+  const out = new Map(), t0 = g.time;
   let left = g.snakes.filter(s => s.alive).length;
-  while (g.snakes.filter(s => s.alive).length > 1 && g.time < MAX_TIME) {
+  const died = s => out.set(s.id, { place: left + 1, alive: g.time - t0, result: 'death', cause: s.cause });
+  for (const s of g.snakes) if (s.diedAt === g.tick - 1) died(s);
+  let len10;
+  while (left > 1 && g.time < MAX_TIME) {
     const dying = E.step(g);
     seen?.(g);
-    if (g.time - t0 >= 10000 && !len10.size) for (const s of g.snakes) len10.set(s.id, s.alive ? s.body.length + Math.max(0, s.grow) : 0);
-    for (const s of dying) out.set(s.id, { place: left, alive: g.time - t0, len10: 0, cause: s.cause });
+    if (!len10 && g.time - t0 >= 10000) len10 = g.snakes.map(s => s.alive ? s.body.length + Math.max(0, s.grow) : 0);
     left -= dying.length;
+    dying.forEach(died);
   }
-  for (const s of g.snakes) if (s.alive && !out.has(s.id)) out.set(s.id, { place: 1, alive: g.time - t0 });
-  for (const s of g.snakes) if (!s.alive && !out.has(s.id)) out.set(s.id, { place: left + 1, alive: 0 }); // (out on the fork's own tick)
-  for (const [id, o] of out) o.len10 = len10.has(id) ? len10.get(id) : g.snakes[id].alive ? g.snakes[id].body.length : 0;
+  for (const s of g.snakes) {
+    if (s.alive) out.set(s.id, { place: 1, alive: g.time - t0, result: g.time < MAX_TIME ? 'win' : 'timeout' });
+    if (out.has(s.id)) out.get(s.id).len10 = len10?.[s.id] ?? (s.alive ? s.body.length : 0);
+  }
   return out;
 }
-const sig = g => JSON.stringify([g.tick, g.time, g.snakes.map(s => [s.alive, s.body, s.leaps, s.dashes, s.grow, s.stunUntil]), g.food.map(f => [f.x, f.y, f.kind]), [...g.holes]]); // (what the round holds, for the check)
+const sig = g => JSON.stringify([g.tick, g.time, g.rng, g.snakes.map(s => [s.alive, s.body, s.leaps, s.dashes, s.grow, s.stunUntil]), g.food.map(f => [f.x, f.y, f.kind]), [...g.holes]]); // (what the round holds, for the check)
 const snap = g => ({ tree: State.encode(g, known), rng: rngState });
 const back = sv => { rngState = sv.rng; return decode(sv.tree, known); };
 
+// Repeat the ordinary tick from the fork, before the sampler's next draw.
+function replay(copy, before, original, after, round) {
+  rngState = before.rng;
+  E.step(copy);
+  if (process.env.FORK_CHECK && (sig(copy) !== sig(original) || rngState !== after)) throw new Error(`round ${round}, tick ${original.tick}: the fork's own play differs from the round's`);
+  return rngState;
+}
+
 // What play a gained over play b, for one snake (each from playOut).
-const d = (a, b) => ({ place: b.place - a.place, win: (a.place === 1) - (b.place === 1), alive: (a.alive - b.alive) / 1000, out5: (b.alive < 5000) - (a.alive < 5000), len10: a.len10 - b.len10 });
+const out5 = o => o.result === 'death' && o.alive < 5000;
+const d = (a, b) => ({ place: b.place - a.place, win: (a.result === 'win') - (b.result === 'win'), alive: (a.alive - b.alive) / 1000, out5: out5(b) - out5(a), len10: a.len10 - b.len10 });
 const diffs = []; // ({ place: without - with (positive: the use helped), win: with - without, alive: with - without (s), persona })
 for (let r = 0; r < ROUNDS; r++) {
   rngState = (SEED * 100003 + r * 7919) >>> 0;
   let g = E.createGame({ withPlayer: false });
+  const first = diffs.length;
   let forks = 0;
   while (g.snakes.filter(s => s.alive).length > 1 && g.time < MAX_TIME && forks < PER) {
     const before = snap(g);
@@ -123,18 +146,21 @@ for (let r = 0; r < ROUNDS; r++) {
     if (FORCED) {
       const cand = g.snakes.filter(s => !s.isPlayer && could(s));
       E.step(g);
+      const ordinary = rngState;
       const s0 = cand.find(s => !used(g, s));
       if (!s0 || rng() > 0.05) continue; // (a twentieth of the chances, spread over the round)
-      const id = s0.id, A = back(before), B = back(before), rA = before.rng;
-      rngState = rA; ctx.__force.any.add(id); ctx.__force[MOVE].add(id); E.step(B); ctx.__force = empty();
+      const resume = rngState; // (keep the draw that picked this chance, whatever the forced play does)
+      const id = s0.id, A = back(before), B = back(before);
+      ctx.__force[MOVE].add(id); E.step(B); ctx.__force = empty();
       const took = used(B, B.snakes[id]);
-      if (!took) { rngState = before.rng; continue; }
-      const afterB = rngState; rngState = rA; E.step(A); const afterA = rngState;
-      rngState = afterA; const oa = playOut(A); rngState = afterB; const ob = playOut(B);
+      if (!took) { rngState = resume; continue; }
+      const afterB = rngState;
+      replay(A, before, g, ordinary, r);
+      const oa = playOut(A); rngState = afterB; const ob = playOut(B);
       const a = oa.get(id), bb = ob.get(id);
-      diffs.push({ place: a.place - bb.place, win: (bb.place === 1) - (a.place === 1), alive: (bb.alive - a.alive) / 1000, out5: (a.alive < 5000) - (bb.alive < 5000), len10: bb.len10 - a.len10, persona: g.snakes[id].name });
+      diffs.push({ tick: g.tick, ...d(bb, a), persona: g.snakes[id].name });
       forks++;
-      g = back(snap(g)); // (the main round goes on as it was)
+      rngState = resume; // (the main round goes on as it was)
       continue;
     }
     E.step(g);
@@ -146,17 +172,17 @@ for (let r = 0; r < ROUNDS; r++) {
     if (MOVE === 'power') { if (power(before, g, s0)) forks++; g = back(after); continue; }
     if (MOVE === 'golden') { golden(before, after, id, g.snakes[id].name, g.events.some(e => e.type === 'eat' && e.snake === s0 && e.kind !== 'golden' && e.kind !== 'mushroom')); forks++; g = back(after); continue; }
     const A = back(before), B = back(before);
-    rngState = before.rng; E.step(A); const afterA = rngState;
-    if (process.env.FORK_CHECK && (sig(A) !== sig(back(after)) || afterA !== after.rng)) throw new Error(`round ${r}, tick ${g.tick}: the fork's own play differs from the round's`);
+    const afterA = replay(A, before, g, after.rng, r);
     rngState = before.rng; ctx.__forbid[MOVE].add(id); if (MOVE === 'spit') B.snakes[id].cheek = null; E.step(B); ctx.__forbid = empty(); const afterB = rngState;
     if (used(B, B.snakes[id])) { g = back(after); continue; } // (it couldn't be stopped: a held move)
     const ctxA = { cut: A.events.some(e => e.type === 'cut' && e.by === id), ate: A.events.filter(e => e.type === 'eat' && e.snake?.id === id).length, len: A.snakes[id].body.length, late: E.suddenDeath(A) ? 1 : 0, gold: A.snakes[id].leaps };
     rngState = afterA; const oa = playOut(A); rngState = afterB; if (REST) ctx.__forbid[MOVE].add(id); const ob = playOut(B); ctx.__forbid = empty();
     const a = oa.get(id), bb = ob.get(id);
-    diffs.push({ ...ctxA, causeA: a.alive < 10000 ? a.cause : '', causeB: bb.alive < 10000 ? bb.cause : '', place: bb.place - a.place, win: (a.place === 1) - (bb.place === 1), alive: (a.alive - bb.alive) / 1000, out5: (bb.alive < 5000) - (a.alive < 5000), len10: a.len10 - bb.len10, persona: g.snakes[id].name });
+    diffs.push({ tick: g.tick, ...ctxA, causeA: a.alive < 10000 ? a.cause : '', causeB: bb.alive < 10000 ? bb.cause : '', ...d(a, bb), persona: g.snakes[id].name });
     forks++;
     g = back(after);
   }
+  for (let i = first; i < diffs.length; i++) diffs[i].round = r;
 }
 // 2z: one golden apple eaten, played on from the same random numbers after the tick: as it went (A); uneaten (B: its
 // growth, its meal and what it gave the stamina undone); and (2u+) from the stamina, bank and shield it had before
@@ -188,7 +214,7 @@ function grab(after, g, e) {
   const play = forbid => {
     const x = back(after); let at = { x: e.x, y: e.y }, eater = -1;
     if (forbid) ctx.__forbid.grab.add(id);
-    const out = playOut(x, 0, y => {
+    const out = playOut(x, y => {
       if (!at) return;
       for (const v of y.events) {
         if (v.type === 'knock' && v.kind === 'spill' && v.x === at.x && v.y === at.y) { at = v.tx == null ? null : { x: v.tx, y: v.ty }; if (!at) return; }
@@ -237,7 +263,7 @@ function power(before, g, s0) {
   // (1: a was the more useful, -1: b, 0: no difference. Over the whole round a fork's two plays part ways for good
   // and either can come out ahead by chance, so the moment's own worth is read near it: alive 5 s on, then length
   // 10 s on; the place and time alive, over the round, beside it)
-  const better = (a, b) => Math.sign((a.alive >= 5000) - (b.alive >= 5000) || a.len10 - b.len10);
+  const better = (a, b) => Math.sign(out5(b) - out5(a) || a.len10 - b.len10);
   const longer = (a, b) => Math.sign(b.place - a.place || a.alive - b.alive);
   diffs.push({ ...d(J.out, D.out), jumpBetter: better(J.out, D.out), jumpLonger: longer(J.out, D.out), jump: d(J.out, C.out), dash: d(D.out, C.out), used: plainPower(g.events.find(e => e.snake?.id === id && plainPower(e))), persona: s0.name });
   return true;
