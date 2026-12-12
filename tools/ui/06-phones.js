@@ -95,6 +95,8 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   await wait(`!document.getElementById('lobby-players').hidden`);
   await b.sleep(300); // (measure at full size after the card rises)
   await seatTargets(`phone ${w}, host room`);
+  check(await ev(`document.querySelector('#lobby-status[role="status"]:empty')?.getClientRects().length === 1`),
+    `phone ${w}: the room's status is rendered before its first announcement`);
   const room = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, seats: document.querySelectorAll('#lobby-players li').length }; })()`);
   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
   check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));

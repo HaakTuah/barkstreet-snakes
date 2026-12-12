@@ -28,7 +28,9 @@
       & .card { --pad-x: 10px; }
       & #overlay-text { margin-bottom: 2px; }
       & .lobby { gap: 4px; margin-bottom: 4px; }
-      & .lobby-status:empty { display: none; }
+      /* The empty live region must already be present for its first announcement.
+         Let its flex gap stand in for the lobby's bottom margin. */
+      & .lobby:has(.lobby-status:empty) { margin-bottom: 0; }
       & #start { --call-y: 1.2; } /* (keep the pulse above the bottom edge) */
     }
     .overlay:has(.opponents:not([hidden]) .seat, .lobby:not([hidden]) .lobby-share:not([hidden])) {
