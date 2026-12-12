@@ -77,7 +77,7 @@ function dodge(game, snapshot, id, impact, until) {
   if (!impact || impact.ms - impact.since < game.T.REACTION_MS) return false;
   const g = game.restore(snapshot, id);
   while (playing(g) && g.tick <= impact.lastMove) {
-    if (g.time + game.E.tickMs(g) - impact.since >= game.T.REACTION_MS) {
+    if (g.time - impact.since >= game.T.REACTION_MS) {
       for (const d of Object.values(game.E.DIRS)) {
         if (survives(game, snapshot, id, impact.hit, g.tick, d, until)) return true;
       }
@@ -105,13 +105,16 @@ function replay(game, snapshot, id) {
     }
     const heads = g.snakes.filter(o => o.alive && o !== s).map(o => ({ id: o.id, ...o.body[0] }));
     const facing = g.tick === at && s.alive && launch(s, heads, T);
+    // Both kinds of contact and every steering decision precede the
+    // clock increment at the end of step. Count only time already elapsed.
+    const now = g.time;
     E.step(g);
     for (const e of g.events) if (e.snake === s) {
       if (e.type === 'crash') crash = true;
       if (e.type === 'spit') shot = facing;
       // A previous shot can still hit during this countdown. Its flight
       // ends before this release, whose own hit can happen on this tick.
-      if (shot && headHit(e)) impact = received(e, g, T, heads, shot, marks);
+      if (shot && headHit(e)) impact = received(e, g, T, heads, shot, marks, now);
     }
   }
   return { released: !!shot, near: !!shot?.near, aligned: !!shot?.aligned, hit: !!impact,
@@ -119,12 +122,12 @@ function replay(game, snapshot, id) {
     dodge: dodge(game, snapshot, id, impact, until), crash, dead: !s.alive };
 }
 
-function received(e, g, T, heads, shot, marks) {
+function received(e, g, T, heads, shot, marks, now) {
   const target = shot.rivals.find(o => o.id === e.hit);
   // Flight reaches a stationary head before that tick's steering. A head
   // moving onto a hanging mushroom could still steer on the impact tick.
   const before = heads.some(o => o.id === e.hit && same(o, e));
-  return { hit: e.hit, ms: g.time, since: marks.get(e.y * T.GRID + e.x) ?? g.time,
+  return { hit: e.hit, ms: now, since: marks.get(e.y * T.GRID + e.x) ?? now,
     crossing: !onLine(shot.h, target, shot.d), lastMove: g.tick - (before ? 2 : 1) };
 }
 

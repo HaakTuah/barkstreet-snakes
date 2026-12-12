@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { dots, load, replay } = require('./replay.js');
 const { patch } = require('./approach.js');
 
-function crossing(moves, gap = 3) {
+function crossing(moves, gap = 3, fixedTick) {
   const game = load(), { T, E } = game, g = game.start(123);
   const [s, target] = g.snakes;
   g.snakes.length = 2;
@@ -23,19 +23,35 @@ function crossing(moves, gap = 3) {
   target.dir = target.planned = E.DIRS.up;
   target.stunUntil = target.plannedTick = at;
   for (const o of g.snakes) o.nextStarve = g.time + T.HUNGER_MS;
-  return replay(game, game.save(g), s.id);
+  // Fix the interval between board positions only in the boundary cases.
+  const clock = fixedTick ? { ...game, E: { ...E, step(board) {
+    const time = board.time;
+    E.step(board);
+    board.time = time + fixedTick;
+  } } } : game;
+  return replay(clock, game.save(g), s.id);
 }
 
 test('the target can turn off a line it saw in time', () => {
-  const r = crossing(4);
+  const r = crossing(4, 3, 120);
   assert.ok(r.hit && r.crossing && r.warned && r.dodge);
   assert.equal(r.aligned, false);
 });
 
 test('time after the last steering decision cannot help', () => {
-  const r = crossing(1);
-  assert.ok(r.hit && r.warned);
-  assert.equal(r.dodge, false);
+  // About 220 ms at the last decision, 330 ms when the shot hits.
+  for (const r of [crossing(2), crossing(4)]) {
+    assert.ok(r.hit && r.warned);
+    assert.equal(r.dodge, false);
+  }
+});
+
+test('the release-tick decision needs the full 240 ms before steering', () => {
+  for (const r of [crossing(1), crossing(2, 2), crossing(2, 2, 119.5)]) {
+    assert.ok(r.hit && !r.warned && !r.dodge);
+  }
+  const exact = crossing(2, 2, 120);
+  assert.ok(exact.hit && exact.warned && exact.dodge);
 });
 
 test('a late warning gives no reaction credit', () => {
@@ -96,7 +112,9 @@ test('only the trial carrier receives the longer approach, all three replays sta
   const snap = usual.save(g);
   const baseline = replay(usual, snap, s.id), candidate = replay(trial, snap, s.id);
   assert.equal(baseline.hit, false);
-  assert.ok(candidate.hit && candidate.crossing && candidate.warned);
+  assert.ok(candidate.hit && candidate.crossing);
+  // This crossing is too late to allow a full reaction before impact.
+  assert.ok(!candidate.warned && !candidate.dodge);
   const otherCarrier = { ...trial, restore: snapshot => trial.restore(snapshot, target.id) };
   assert.deepEqual(replay(otherCarrier, snap, s.id), baseline);
 });
