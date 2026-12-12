@@ -168,9 +168,9 @@ const Lessons = {
       ['basic-win', 'Winning', 'Last snake wriggling wins. Score counts what you eat.'],
       ['basic-steer', 'Steering', `${touchFirst ? 'Swipe to steer' : 'Steer with the arrow keys or WASD'}. The turn you choose while you see stars is your first move back.`],
       ['basic-crash', 'Crashes', `Hitting the edge, a hole or any snake (even yourself) normally costs up to ${TUNE.CRASH_LOSS} tail segments, leaving at least ${TUNE.MIN_LENGTH}. You’re out if you crash at length\u00a0${TUNE.MIN_LENGTH} or won’t have room to turn when the stun ends.`, {
-        // (A no-break space keeps "At 3" together: split, it reads as two statements.)
-        youCrash: [`Steer while stunned. At\u00a0${TUNE.MIN_LENGTH} or boxed in, a crash ends you.`, `Steer while stunned. At\u00a0${TUNE.MIN_LENGTH} or boxed in, a crash is fatal.`],
-        youCrashToThree: `Steer while you see stars. At\u00a0${TUNE.MIN_LENGTH}, the next crash ends you.`,
+        // (Keep "length 3" together. A lesson can wait in the queue while you grow again.)
+        youCrash: [`Steer in a stun. A crash kills at length\u00a0${TUNE.MIN_LENGTH} or with no exit.`, `Steer in a stun. Crashes kill at length\u00a0${TUNE.MIN_LENGTH} or with no exit.`],
+        youCrashToThree: `Steer while you see stars. A crash at length\u00a0${TUNE.MIN_LENGTH} ends you.`,
         youAtThree: ['Down to\u00a03. One more crash and you’re out.', 'At\u00a03 now. The next crash is the last.'],
       }],
       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
