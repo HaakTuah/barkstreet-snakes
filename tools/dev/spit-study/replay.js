@@ -47,6 +47,7 @@ function dots(g, s, T, previous) {
 }
 
 const playing = g => g.time < 600000 && g.snakes.filter(s => s.alive).length > 1;
+const headHit = e => e.type === 'spat' && e.hit >= 0;
 const same = (p, q) => p.x === q.x && p.y === q.y;
 const onLine = (p, q, d) => (q.x - p.x) * d.y === (q.y - p.y) * d.x;
 const lastTick = (at, T) => at + Math.ceil(T.SPIT_REACH / T.SPIT_SPEED) - 1;
@@ -110,7 +111,7 @@ function replay(game, snapshot, id) {
       if (e.type === 'spit') shot = facing;
       // A previous shot can still hit during this countdown. Its flight
       // ends before this release, whose own hit can happen on this tick.
-      if (shot && e.type === 'spat' && e.hit >= 0) impact = received(e, g, T, heads, shot, marks);
+      if (shot && headHit(e)) impact = received(e, g, T, heads, shot, marks);
     }
   }
   return { released: !!shot, near: !!shot?.near, aligned: !!shot?.aligned, hit: !!impact,
@@ -134,7 +135,7 @@ function round(source, control, trial, seed) {
     source.E.step(g);
     for (const e of g.events) {
       if (e.type === 'spit') releases++;
-      if (e.type === 'spat' && e.hit >= 0) hits++;
+      if (headHit(e)) hits++;
     }
     for (const s of g.snakes) if (s.alive && s.cheek?.spitAt === g.tick - 1 + source.T.CHEEK_TICKS) {
       const snapshot = source.save(g);
