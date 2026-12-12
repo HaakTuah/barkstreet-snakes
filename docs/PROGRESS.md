@@ -32,7 +32,7 @@ main lane as an entry of its own.
 - #829, point (1) of **the core's game rules this game does not meet yet** (design session, 11 November 2026).
   Add the five standing measures and a three-way run to the census. Check whether one `tools/abtest.js` run plays
   all three groups of "Using a feature must pay" (where it fits, always, never). Mark the threshold for "by more
-  than chance" as a first guess. Take the rivals' measurements one at a time.
+  than chance" as a first guess.
 - #764, the audit of how the code is put together: next, its cleaning lane (#783, below) and its two small drifts
   (#784, stand-in verdicts received, PR #859).
 - #765, the prune of the records of the owner's words: superseded by #792.
