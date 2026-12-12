@@ -29,20 +29,32 @@ Beside the main lane (`core/roles/shared/work-flow.md`, point 4). *Next find:* m
 Done: `docs/archive/workshop-lane-done.md`. What changes the AI, the engine's rules or the online messages goes to the
 main lane as an entry of its own.
 
-- **The core's game rules this game does not meet yet** (the design session, 11 November 2026): next, point (1),
-  whether one `tools/abtest.js` run plays all three groups of "Using a feature must pay" (where it fits, always, never),
-  with its threshold for "by more than chance" listed as a first guess.
+- #829, point (1) of **the core's game rules this game does not meet yet** (design session, 11 November 2026).
+  Add the five standing measures and a three-way run to the census. Check whether one `tools/abtest.js` run plays
+  all three groups of "Using a feature must pay" (where it fits, always, never). Mark the threshold for "by more
+  than chance" as a first guess. Take the rivals' measurements one at a time.
 - #764, the audit of how the code is put together: next, its cleaning lane (#783, below) and its two small drifts
-  (#784), which waits for the stand-in's verdicts.
+  (#784, stand-in verdicts received, PR #859).
 - #765, the prune of the records of the owner's words: superseded by #792.
-- #766, #767, #768 and #769, the owner's trials, each reporting to the core: a first-time player, a public rule
+- #766, #767, #768 and #769, the owner's trials, each reporting to the core: a first-time player (PR #864), a public rule
   set, two rival entries measured side by side (the next two in the main lane, on different files) and the change probe.
 - #783, the cleaning lane from the code audit, each step its own small PR with behaviour proven unchanged: next,
-  step 2, `game/friends.js` split as a pure move; then (3) one teaching file for each rule's lesson words, guide row
+  step 2 (PR #860), `game/friends.js` split as a pure move, then (3) one teaching file for each rule's lesson words, guide row
   and trigger, checked that each lesson has its row; (4) the controller's round flags into their own per-round object,
   and the event switches into tables. Steps 2 and 3 go before entry 4 starts. Step 5 is entry 8c.
 - **The file-by-file review** and **the shared core**: their specs are in `docs/handoff/queue-specs.md` under the same
   titles.
+- #835, time the fast suites and name a quick check in the manifest.
+- #825, declare no runtime dependencies in the manifest, keeping the PeerJS exception for online play.
+  The manifest edit waits on #835.
+- #841, measure seconds to a playable screen on a mid-range phone with an empty cache and set the first-start budget
+  before [the startup fix](https://github.com/HaakTuah/barkstreet-snakes/issues/763). Link the choice record to it.
+- #824, name the systems in `checks/shape.json` and take a new baseline before
+  [the next code audit](https://github.com/HaakTuah/barkstreet-snakes/issues/833).
+- #840, record classic scripts, hand-written cryptography and art drawn in code in `docs/choices.md`.
+  The edit to the choice records waits on #841.
+- #839, judge the choices as if building the game today, once at the strongest tier. This waits on #840.
+- #828, gather the game's purpose, kinds and what must be remembered on one page. Its manifest link waits on #825.
 
 ## The queue, in order
 
