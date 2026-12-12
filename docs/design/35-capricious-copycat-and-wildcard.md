@@ -70,7 +70,7 @@ the cast (`39-the-rivals.md`).
 - **Which go together.** A coward is never reckless and never pursues a victim, a trespasser or a tail. Guarding a home
   rules out chasing a victim or a tail across the board. Whichever comes first, the habits play the same.
 - **The tell.** Wildcard's first line brags about the first habit. Its name tag's note lists them all ("This round:
-  hungry, reckless and hunts."). The Field guide explains where to see the mix under Rivals who change. The guest gets
+  grabs food, takes risks and hunts."). The Field guide explains where to see the mix under Rivals who change. The guest gets
   the same list in protocol 33 and clears it when the host does.
 - **How it shows in play.** `--with wildcard --signatures` compares rounds with and without each habit, and the rival
   whose play it resembles. Incompatible habits limit the other draws, so this describes each mix in play rather than

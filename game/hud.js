@@ -55,7 +55,7 @@ const nowWords = s => {
   if (!s.alive) return '';
   if (s.personaKey === 'capricious' && s.memory.mood) return ` Doing its best ${CAST[s.memory.mood].name} now.`;
   if (s.personaKey === 'wildcard' && s.memory.mix) {
-    const words = { hungry: 'hungry', reckless: 'reckless', hunter: 'hunts', coward: 'timid', wallHugger: 'hugs walls',
+    const words = { hungry: 'grabs food', reckless: 'takes risks', hunter: 'hunts', coward: 'keeps away', wallHugger: 'hugs walls',
       territorial: 'guards a home', tailRider: 'rides tails', showOff: 'shows off' };
     const list = s.memory.mix.map(t => words[t]), last = list.pop();
     return ` This round: ${list.join(', ')} and ${last}.`;

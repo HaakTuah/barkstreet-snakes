@@ -119,7 +119,19 @@ check(emptyHall === true && bestKept === false, 'the Hall of Fame offers "Clear 
 await mouse(await at('#how'));
 p = await P();
 check(p.book && p.tab === 'guide' && p.pageTop === 0, 'How to play opens the guide, at the top', `${p.tab} / ${p.pageTop}`);
-await key('Escape');
+{
+  const mixRow = await ev(`document.querySelector('.guide li[data-kind="wildcard"]')?.querySelector('canvas.guide-art')?.width`);
+  check(mixRow > 0, 'the Field guide pictures Wildcard with the other changing rivals', mixRow);
+  await key('Escape');
+  await fresh(['wildcard', 'ghost', 'star']);
+  await key('p');
+  await ev(`SnakeDebug.game().snakes.find(s => s.personaKey === 'wildcard').memory.mix = ['hungry', 'hunter', 'showOff']; 'ok'`);
+  await mouse(await nameAt('Wildcard'));
+  p = await P();
+  const habits = 'This round: grabs food, hunts and shows off.';
+  check(p.note.includes(habits) && p.sr.includes(habits), 'the note shows the whole mix and a screen reader hears it', p.note);
+  await load();
+}
 
 // Napping: a rival's note, and the guide's link.
 await fresh(['ouroboros', 'metagamer', 'gobbler']);
