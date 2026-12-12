@@ -47,3 +47,4 @@ None set: no session slows work to save usage (`core/roles/orchestrator.md`, "Th
 
 ## Differences
 - "SECURITY.md" and "docs/threat-model.md": the game's own text; the core writes none of it where they stand.
+- The game has no runtime dependencies except PeerJS for online play (`AGENTS.md`, `docs/choices.md`).
