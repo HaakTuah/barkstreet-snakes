@@ -334,11 +334,6 @@
       "depth": 1,
       "branches": 18
     },
-    "function: game/banners.js#news": {
-      "lines": 127,
-      "depth": 2,
-      "branches": 268
-    },
     "function: game/banners.js#tailToDrop": {
       "lines": 30,
       "depth": 2,
@@ -409,6 +404,11 @@
       "depth": 2,
       "branches": 30
     },
+    "function: game/lessons.js#news": {
+      "lines": 127,
+      "depth": 2,
+      "branches": 268
+    },
     "function: game/round.js#birdSounds": {
       "lines": 21,
       "depth": 1,
@@ -423,11 +423,6 @@
       "lines": 30,
       "depth": 1,
       "branches": 23
-    },
-    "function: game/round.js#go": {
-      "lines": 34,
-      "depth": 2,
-      "branches": 20
     },
     "function: game/round.js#sounds": {
       "lines": 84,
@@ -1723,7 +1718,6 @@
     "global: engine/woodpecker.js: pieceQ": true,
     "global: engine/woodpecker.js: pieceStanding": true,
     "global: engine/woodpecker.js: watchSpot": true,
-    "global: game/banners.js: announce": true,
     "global: game/banners.js: bridgeNear": true,
     "global: game/banners.js: DIG_NEAR": true,
     "global: game/banners.js: firstOut": true,
@@ -1732,13 +1726,11 @@
     "global: game/banners.js: islandNear": true,
     "global: game/banners.js: landingOf": true,
     "global: game/banners.js: landLost": true,
-    "global: game/banners.js: news": true,
     "global: game/banners.js: newsFree": true,
     "global: game/banners.js: ringsInReach": true,
     "global: game/banners.js: SIDES4": true,
     "global: game/banners.js: tailToDrop": true,
     "global: game/book.js: closeRecords": true,
-    "global: game/book.js: GUIDE_ROWS": true,
     "global: game/book.js: GUIDE_STAND_IN": true,
     "global: game/book.js: GUIDE_UNDRAWN": true,
     "global: game/book.js: guidePic": true,
@@ -1750,9 +1742,6 @@
     "global: game/book.js: renderRecords": true,
     "global: game/book.js: renderRecordsSafely": true,
     "global: game/book.js: scoresFilter": true,
-    "global: game/book.js: secs": true,
-    "global: game/book.js: share": true,
-    "global: game/book.js: SHARES": true,
     "global: game/book.js: storyTab": true,
     "global: game/book.js: TAB_NAMES": true,
     "global: game/cards.js: announcement": true,
