@@ -33,11 +33,13 @@
 // back unchanged; their shapes are pinned with the protocol version (see below).
 //
 //   node tools/online-test.js [rounds] [--seed N] [--pin]
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const args = process.argv.slice(2), seedAt = args.indexOf('--seed');
 const SEED = seedAt >= 0 ? Number(args[seedAt + 1]) : 2; // (2u+: seed 1's rounds, under the stamina economy, brought too few rainbows, spit hits and followers through a portal; seed 2's bring every one)
 const rounds = Number(args.find((a, i) => /^\d+$/.test(a) && i !== seedAt + 1)) || 3;
@@ -52,10 +54,10 @@ M.random = () => rng();
 const ctx = vm.createContext({ window: {}, console, Math: M });
 const gameFiles = require('./game-files.js');
 for (const f of [...gameFiles(ROOT), 'records.js', 'online.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
+  vm.runInContext(read(f), ctx, { filename: f });
 }
 const { SnakeEngine: E, SnakeOnline: O, SnakeRecords: Rec, TUNING: T } = ctx.window;
-const ENGINE = gameFiles(ROOT).filter(gameFiles.engine).map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+const ENGINE = gameFiles(ROOT).filter(gameFiles.engine).map(read).join('\n');
 // Every kind of event the engine makes (each must cross). (A kind the
 // protocol carries before the engine makes it would go in here too, staged
 // till it does: none now.)
@@ -75,7 +77,10 @@ const LINEUPS = [
   { people: 4, rivals: [], pilots: [] },
 ];
 // What a snake's memory sends (a guest's renderer and chatter read them all).
-const LOOKS = ['home', 'colonies', 'mood', 'moodChangedAt', 'modelId', 'victimId', 'lureId', 'site', 'desperate'];
+const ONLINE = read('online.js');
+const words = list => [...list.matchAll(/'(\w+)'/g)].map(m => m[1]);
+const LOOKS = words(/^\s*const MEMORY\s*=\s*\[\s*('\w+'(?:\s*,\s*'\w+')*)\s*,?\s*\]\s*;/m.exec(ONLINE)?.[1] || '');
+if (!LOOKS.length) throw new Error('Could not read MEMORY from online.js');
 // The fields of a snake in a tick, in order (see online.js: tick and apply).
 const FIELDS = ['alive', 'dir', 'eaten', 'lastAte', 'nextStarve', 'cells', 'memory', 'autopilot', 'stunUntil', 'burnUntil', 'burnFrom', 'leaps', 'leapArmed', 'dashes', 'restedAt', 'bank', 'shieldUntil', 'wrapUntil', 'flight', 'flashArmed', 'mealMs', 'land', 'airLeft', 'airGold', 'cheek', 'spitAt', 'ring', 'ringIn'];
 // What a data channel would deliver (PeerJS refuses JSON messages of 16,300 bytes or more).
@@ -227,7 +232,8 @@ function stage(game) {
   if (short('snake leaps')) { s.leaps = Math.min(T.LEAP_MAX, s.leaps + T.LEAP_CHARGES); return; } // (as a golden beetle gives them)
   if (short('snake dashes')) { s.dashes = Math.min(T.DASH_MAX, s.dashes + T.DASH_CHARGES); return; } // (a golden leaf)
   if (short('snake wrapUntil')) { s.wrapUntil = game.time + T.WRAP_MS; return; } // (and a golden mushroom)
-  const looks = { home: { x: h.x, y: h.y, radius: 3 }, colonies: [{ x: h.x, y: h.y, radius: 3, n: 1 }], site: { x: h.x, y: h.y }, mood: 'drab', moodChangedAt: game.time, modelId: o.id, victimId: o.id, lureId: o.id, desperate: !s.memory.desperate };
+  const looks = { home: { x: h.x, y: h.y, radius: 3 }, colonies: [{ x: h.x, y: h.y, radius: 3, n: 1 }], site: { x: h.x, y: h.y }, mood: 'drab', moodChangedAt: game.time, modelId: o.id, style: 'sniper', victimId: o.id, lureId: o.id, desperate: !s.memory.desperate };
+  assert.deepEqual(Object.keys(looks).sort(), [...LOOKS].sort());
   const look = LOOKS.find(f => short(`memory ${f}`));
   if (look) { s.memory[look] = looks[look]; return; } // (a look its brain might have: whose realm, mood or model)
   const ripe = { leaf: T.LEAF_TICKS, goldcap: T.GOLDCAP_TICKS, golden: T.APPLE_TICKS, mushroom: T.APPLE_TICKS, spill: T.SPILL_TICKS }, grow = Object.keys(ripe).find(f => short(`food ${f}`) || f === 'spill' && (short('food spill 8') || short('food spill 9'))), c = grow && free(game);
@@ -446,7 +452,7 @@ for (const msg of SAMPLES) {
   const name = msg.t === 'phase' ? `phase ${msg.s}` : msg.t;
   SHAPES[name] = shapeOf(msg);
   if (msg.t === 'tick') {
-    SHAPES['tick s'] = shapeOf(msg.s[2]); // (a rival's: its memory says all it can)
+    SHAPES['tick s'] = shapeOf(msg.s[2]); // (a rival's pinned sample; the rounds check every memory key)
     SHAPES['tick f beetle'] = shapeOf(msg.f[0]); SHAPES['tick f meal'] = shapeOf(msg.f[1]);
     for (const k of ['un', 'bu', 'sp', 'fi']) SHAPES[`tick ${k}`] = shapeOf(msg[k][0]);
     SHAPES['tick w'] = shapeOf(msg.w); SHAPES['tick sky'] = shapeOf(msg.sky);
@@ -460,10 +466,8 @@ for (const msg of SAMPLES) {
 const kindsNow = Object.keys(SHAPES).sort();
 const FINGERPRINT = require('crypto').createHash('sha256').update(JSON.stringify(kindsNow.map(k => [k, SHAPES[k]]))).digest('hex').slice(0, 16);
 // The kinds against the types, the game's code and the engine.
-const words = list => [...list.matchAll(/'(\w+)'/g)].map(m => m[1]);
 const quoted = (text, re) => new Set([...text.matchAll(re)].flatMap(m => words(m[1])));
-const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
-const ONLINE = read('online.js'), NET = read('net.js');
+const NET = read('net.js');
 const docs = text => [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].map(m => m[0]).join('\n');
 // (the t's of the typedefs the unions HostMessage, GuestMessage and NetMessage name, followed through)
 const TYPEDEFS = new Map();
