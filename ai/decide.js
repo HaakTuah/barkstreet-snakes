@@ -88,7 +88,7 @@ function decide(viewIn, personaIn, memoryIn = {}, draw = null) {
   return bestDir;
 }
 
-window.SnakeAI = { DIRS, PERSONAS, POOL, decide, watchStyles, traitsOf, styleOf, STYLE_TRAITS };
+window.SnakeAI = { DIRS, PERSONAS, POOL, decide, watchStyles, traitsOf, styleOf, STYLE_TRAITS, validMix: wildcardMix.valid };
 
 // The first step of the shortest crawl out of the woodpecker's mark, to a
 // cell off it that's no hole and no body (bodies as seen, a tail as it

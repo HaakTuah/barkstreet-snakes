@@ -127,6 +127,7 @@ const totals = () => ({ rounds: 0, timeSum: 0, times: [], sudden: 0, draws: 0, s
 //   long, coiled       ticks 10 or more long, and of those, with the head within 3 of its own tail (Ouroboros)
 //   riding             ticks with the head within 2 of the tail end of a rival 8 or longer (Creeper)
 //   apart              distance from the nearest rival head, summed over ticks (capped at 14: Ghost)
+//   close, chasing     ticks within 2 of a head, or pursuing one within 4 (Wildcard’s reckless and hunter habits)
 //   foodShare, beadShare  its share of the round's food eaten, and of the beads (summed over rounds: Gobbler, Vulture)
 //   lastTicks, circling  a rival's last CIRCLE_TICKS ticks before it died, each I was alive for, for each death seen
 //                        alive, and of them, those with my head within CIRCLE of its head: there when a snake in
@@ -143,7 +144,7 @@ const CIRCLE = 6, CIRCLE_TICKS = 30; // (near a rival's head, in its last moves:
 const DOUBLED = 3; // (cells beside itself in a row: a stretch of wall two thick)
 const LURE_TICKS = 4; // (a chaser's crash this soon after it was last chasing counts as led into it)
 const CRASHED = ['boxed', 'shorter', 'even', 'tiny', 'boom', 'hole']; // (the deaths that are crashes, as the step's collisions set them: not a cut, hunger, fire or the beak)
-const SIGNS = ['moves', 'runs', 'cells', 'doubled', 'boxKills', 'lured', 'long', 'coiled', 'riding', 'apart', 'foodShare', 'beadShare', 'lastTicks', 'circling', 'homeTicks', 'atHome', 'skims', 'flashes', 'jumps', 'eats', 'beadsEaten', 'ticks'];
+const SIGNS = ['moves', 'runs', 'cells', 'doubled', 'boxKills', 'lured', 'long', 'coiled', 'riding', 'apart', 'close', 'chasing', 'foodShare', 'beadShare', 'lastTicks', 'circling', 'homeTicks', 'atHome', 'skims', 'flashes', 'jumps', 'eats', 'beadsEaten', 'ticks'];
 
 // Capricious in a mood: its signatures count for it, and again under the
 // mood's name ('mason.runs'...), so each impression's trademark can be read
@@ -220,19 +221,7 @@ function signatures(g, T, per, was) {
     });
     for (const c of s.body) mark[c.y * N + c.x] = all; // (back to everyone's)
     if (L >= 10) { p.long++; if (Math.abs(h.x - s.body[L - 1].x) + Math.abs(h.y - s.body[L - 1].y) <= 3) p.coiled++; }
-    let nearest = 14, ride = false;
-    const chasers = w.chasers ||= {}, last = w.last ||= [], near = [];
-    for (const o of alive) {
-      if (o === s) continue;
-      const oh = o.body[0], d = Math.abs(oh.x - h.x) + Math.abs(oh.y - h.y), t = o.body[o.body.length - 1];
-      nearest = Math.min(nearest, d);
-      if (d <= CIRCLE) near.push(o.id);
-      if (d <= 4 && o.dir.x * (h.x - oh.x) + o.dir.y * (h.y - oh.y) > 0) chasers[o.id] = g.tick; // (its head near and heading at mine: chasing me)
-      if (o.body.length >= 8 && Math.abs(t.x - h.x) + Math.abs(t.y - h.y) <= 2) ride = true;
-    }
-    last.push([g.tick, s.memory.mood || null, near]); if (last.length > CIRCLE_TICKS) last.shift();
-    p.apart += nearest;
-    if (ride) p.riding++;
+    const nearest = roundSigns.nearby(g, s, alive, w, p);
     let skim = nearest <= 2;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const x = h.x + dx, y = h.y + dy;

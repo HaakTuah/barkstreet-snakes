@@ -79,7 +79,10 @@ if (isMainThread && require.main === module) {
     else {
       report(merged, flag('--census'));
       if (flag('--census')) reportCensus(merged.per);
-      if (flag('--signatures')) reportSignatures(merged.per);
+      if (flag('--signatures')) {
+        reportSignatures(merged.per);
+        roundSigns.report(merged.per);
+      }
     }
     if (flag('--check')) {
       const never = Object.entries(merged.per).filter(([, p]) => p.rounds >= 20 && !p.wins).map(([n]) => n);

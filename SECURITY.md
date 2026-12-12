@@ -34,7 +34,7 @@ floor's numbers, what only this game has and what the floor leaves to it; who mi
      message through the relays, none of our own through PeerJS (its channel holds it); a friend's name in a hello of
      16 characters, before the seat's number the host adds to tell two alike apart, an owner of 40, a line of chatter
      of 200; eight connections and four people a room, 512 portals a tick; a friend let in within 5 s, gone after 20 s unheard, a host after 8 s, a round trip
-     counted only between 0 and 5 s; the newest version a host knows, version 32 (`VERSION` in `online.js`, which
+     counted only between 0 and 5 s; the newest version a host knows, version 33 (`VERSION` in `online.js`, which
      `tools/online-test.js` holds this to); hostile tests: `tools/online-test.js` and `tools/net-test.js`.
    - **Shared records and Halls of Fame** (`records.js`): what friends send is cleaned (`cleanShared`) before it is
      stored or shown. Limits: ten rows a friend and 40 a message on import; a name of 16 characters, an id, owner or

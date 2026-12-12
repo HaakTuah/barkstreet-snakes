@@ -51,7 +51,7 @@
 //             coils, Creeper riding tails, Ghost's distance, Gobbler's share
 //             of the food and Vulture's of the beads, Sovereign at home,
 //             Mute's kills by boxing, chasers Joker leads into a crash, Desperado's skims and
-//             Star's powers (see SIGNS)
+//             Star's powers (see SIGNS) and each of Wildcard’s habits with and without it
 //   --root    play another copy of the game (to compare versions)
 //   --versus DIR  head to head: DIR's AI steers half the snakes of every
 //             round, this copy's (--root's) the other half, under this copy's
@@ -86,7 +86,7 @@
 //   --no-wait don't wait for another run on the machine to finish
 //
 // The simulation is in tools/sim/, one file per part: 00 setup (the game loaded, the seeded
-// randomness), 01 the census and the trademarks' signatures (01b, the endgame's census), 02 a round played, 03 the report, 04
+// randomness), 01 the census and the trademarks' signatures (01b, the endgame’s census; 01c, Wildcard’s habits), 02 a round played, 03 the report, 04
 // the store of rounds, 05 the run (the cache, the cores) and a core. They are joined in name order
 // into one text and run as this file (module.joined), so a core is handed that very text, as the run
 // began, and the cache's key is that of the code played. (An error's line is the joined text's.)
