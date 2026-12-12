@@ -118,19 +118,25 @@ function valuesOf(res) {
 // snakes' numbers added up (per: by personality, as in a plain round).
 function sidesOf(...plays) {
   const side = () => ({ h2h: true, per: {}, snakes: 0, wins: 0, placeSum: 0, aliveMs: 0, eaten: 0, kills: 0, causes: {}, flashes: 0, jumps: 0, leaps: 0, dashes: 0, golden: 0, grabs: 0 });
-  const out = { A: side(), B: side() };
+  const out = { A: side(), B: side() }, times = { A: [], B: [] };
   for (const res of plays) {
     for (const [name, p] of Object.entries(res.per)) {
-      const v = out[p.versus ? 'B' : 'A'], t = (v.per[name] ||= { deaths: {} });
+      const key = p.versus ? 'B' : 'A', v = out[key], t = (v.per[name] ||= { deaths: {} });
       for (const [k, x] of Object.entries(p)) {
         if (k === 'deaths' || k === 'sig') for (const [d, n] of Object.entries(x)) (t[k] ||= {})[d] = (t[k][d] || 0) + n;
         else t[k] = (t[k] || 0) + x;
       }
-      v.snakes += p.rounds; v.aliveMs += p.aliveMs; // (whole ms: the same AI on both sides sums to exactly the same)
+      v.snakes += p.rounds;
+      times[key].push(p.aliveMs);
       for (const k of ['wins', 'placeSum', 'eaten', 'kills', 'flashes', 'jumps', 'leaps', 'dashes', 'golden', 'grabs']) v[k] += p[k] || 0;
       for (const [c, n] of Object.entries(p.deaths)) v.causes[c] = (v.causes[c] || 0) + n;
     }
   }
+  // Fractional milliseconds can add up differently in seat order. Add the
+  // shortest times first on both sides so swapping seats gives an exact tie.
+  const totalTime = ms => ms.sort((a, b) => a - b).reduce((sum, time) => sum + time, 0);
+  out.A.aliveMs = totalTime(times.A);
+  out.B.aliveMs = totalTime(times.B);
   return out;
 }
 
