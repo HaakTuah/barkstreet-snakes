@@ -894,11 +894,6 @@
       "depth": 1,
       "branches": 25
     },
-    "function: tools/dev/fork-moves.js#playOut": {
-      "lines": 15,
-      "depth": 1,
-      "branches": 16
-    },
     "function: tools/dev/fork-moves.js#used": {
       "lines": 13,
       "depth": 1,
