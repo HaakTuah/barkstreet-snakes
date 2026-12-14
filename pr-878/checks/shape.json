@@ -1,0 +1,79 @@
+{
+  "baseline": "checks/shape-baseline.json",
+  "code": [".", ":!core/"],
+  "tests": [":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*-test.*", ":(glob)**/test/**", ":(glob)**/tests/**", ":(glob)**/__tests__/**", ":(glob)**/test_*.py", ":(glob)**/*_test.py", ":(glob)**/*Tests.cs", ":(glob)**/*.Tests/**"],
+  "systems": {
+    "tuning": {
+      "paths": ["tuning.js"],
+      "domain": "rules",
+      "entrance": "tuning.js",
+      "uses": []
+    },
+    "engine": {
+      "paths": ["engine/"],
+      "domain": "rules",
+      "entrance": "engine/step.js",
+      "uses": ["tuning"]
+    },
+    "ai": {
+      "paths": ["ai/"],
+      "domain": "computer-players",
+      "entrance": "ai/decide.js",
+      "uses": ["tuning", "engine"]
+    },
+    "audio": {
+      "paths": ["audio/"],
+      "domain": "display",
+      "entrance": "audio/sound.js",
+      "uses": []
+    },
+    "render": {
+      "paths": ["render/"],
+      "domain": "display",
+      "entrance": "render/world.js",
+      "uses": ["tuning", "engine", "audio"]
+    },
+    "chatter": {
+      "paths": ["chatter/"],
+      "domain": "display",
+      "entrance": "chatter/moments.js",
+      "uses": ["tuning", "engine", "ai", "render"]
+    },
+    "records": {
+      "paths": ["records.js", "lineup.js", "scores-screen.js"],
+      "domain": "saved-data",
+      "entrance": "records.js",
+      "uses": []
+    },
+    "online": {
+      "paths": ["online.js", "types/globals.d.ts"],
+      "domain": "network",
+      "entrance": "online.js",
+      "uses": ["tuning", "ai", "records"]
+    },
+    "net": {
+      "paths": ["net.js", "net-relays.js"],
+      "domain": "network",
+      "entrance": "net.js",
+      "uses": ["online"]
+    },
+    "update": {
+      "paths": ["update.js", "version.js", "sw.js"],
+      "domain": "platform",
+      "entrance": "update.js",
+      "uses": []
+    },
+    "game": {
+      "paths": ["game/"],
+      "domain": "input",
+      "entrance": "game/screen.js",
+      "uses": ["tuning", "engine", "ai", "audio", "render", "chatter", "records", "online", "net", "update"]
+    },
+    "tools": {
+      "paths": ["tools/", "scripts/", "docs/archive/"],
+      "domain": "tools",
+      "entrance": "tools/game-files.js",
+      "uses": ["tuning", "engine", "ai"]
+    }
+  }
+}
