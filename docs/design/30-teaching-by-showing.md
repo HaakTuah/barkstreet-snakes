@@ -131,7 +131,8 @@ check and the narrow-screen tabs are the book's), with a door everywhere a playe
 - **Your death's card,** playing alone, names what got you: "Field guide: Crashes" (or Hunger, Fire, Holes, Golden
   leaf). It opens the guide at that row, scrolled into view and lit in Honey for 2.4 s (with reduced motion, lit and
   still); focus goes to the book's Close without scrolling the page back up, and the book's tabs and its × stay at the
-  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. **The round's card,** when
+  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. For Crashes, the Steering
+  row above it stays in view too when both fit. **The round's card,** when
   your death ends the round (you came second, or a draw), is your death's card: it names what got you too, and so does
   the round's card after your death's. Every rule needs a cue and a lesson; this is the lesson, when it's wanted.
 - **The keys** under the board say "G opens the Field guide" too, and the start card's say it instead of H's (a

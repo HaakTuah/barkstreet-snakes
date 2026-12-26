@@ -93,9 +93,12 @@ function marker(hx, hy, sgn, col, label, scale, t) {
   ctx.font = markerFont(Math.round(c * (label === 'YOU' ? 0.85 : 0.62)));
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ctx.measureText(label).width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
+  const ink = ctx.measureText(label);
+  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ink.width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
   ctx.lineWidth = c * 0.16; ctx.strokeStyle = 'rgba(58,38,20,0.9)'; ctx.strokeText(label, lx, ly);
   ctx.fillStyle = col; ctx.fillText(label, lx, ly);
+  if (scale === 1) frame.labels.keep(lx - half, Math.min(tip, ly - ink.actualBoundingBoxAscent - ctx.lineWidth / 2),
+    lx + half, Math.max(tip, ly + ink.actualBoundingBoxDescent + ctx.lineWidth / 2));
 }
 const markerFonts = new Map(); // size -> font (a size or two: no string built per frame)
 function markerFont(px) {

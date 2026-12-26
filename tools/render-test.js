@@ -147,6 +147,79 @@ const STAGE = `(() => {
   return 'ok';
 })()`;
 
+// A rival speaking across your first crash, then Crashes from your card.
+// Stage the hit on the phone's board. Check the bubble against the label and
+// number on that board, independently of how the chatter finds room for them.
+async function crashInfo(b, site) {
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await b.viewport(320, 460, { scale: 2, mobile: true });
+  await b.go(site.url + '?debug', { settle: 0 });
+  await b.ev('__settle()');
+  await b.ev(STAGE);
+  const looks = await b.ev(`(() => {
+    const g = stage(['metagamer']), [me, rival] = g.snakes, C = SnakeChatter;
+    setBody(me, [[22, 6], [21, 6], [20, 6]], 'right');
+    setBody(rival, [[23, 4], [23, 5], [23, 6], [23, 7]], 'up');
+    show(g); C.reset(g);
+    const board = document.querySelector('.board').getBoundingClientRect(), cell = board.width / TUNING.GRID;
+    const bounds = el => {
+      const r = el.getBoundingClientRect();
+      return { l: (r.left - board.left) / cell, t: (r.top - board.top) / cell, r: (r.right - board.left) / cell, b: (r.bottom - board.top) / cell };
+    };
+    const see = () => { drawN(1, 1); C.layout(1, board.width, me); return bounds(document.querySelector('.bubble')); };
+    const speak = () => C.replay(rival, 'Pathing error, Green.');
+    speak();
+    const alone = see();
+    me.stunUntil = g.tick + TUNING.STUN_TICKS;
+    R.onTick([{type: 'crash', snake: me, lost: 1, killerId: rival.id}]);
+    const hit = see();
+    R.showYou(true);
+    const both = see();
+    drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); // (the number gone, the arrow still up)
+    speak();
+    const arrow = see();
+    // At the top right, your arrow goes underneath. A second line can
+    // clear it by sitting immediately below the first, on a fractional pixel.
+    const corner = stage(['metagamer', 'sniper']), [you, first, next] = corner.snakes;
+    setBody(you, [[20, 1], [19, 1], [18, 1]], 'right');
+    setBody(first, [[21, 3], [21, 2], [21, 1], [21, 0]], 'down');
+    setBody(next, [[23, 0], [23, 1], [23, 2]], 'up');
+    show(corner); C.reset(corner); drawN(1, 1, 16);
+    you.stunUntil = corner.tick + TUNING.STUN_TICKS;
+    R.onTick([{type: 'crash', snake: you, lost: 1, killerId: first.id}]);
+    C.replay(first, 'Pathing error, Green.'); C.replay(next, 'Bad angle.');
+    drawN(1, 1, 16); C.layout(1, board.width, you);
+    return { alone, hit, both, arrow, pair: [...document.querySelectorAll('.bubble')].map(bounds) };
+  })()`);
+  // In cells, the number just behind the head, the label directly over it.
+  const clearLoss = r => r.r < 20.9 || r.l > 21.7 || r.b < 4.2 || r.t > 5;
+  const clearYou = r => r.r < 21.5 || r.l > 23.5 || r.b < 3.5 || r.t > 4.4;
+  check(!clearLoss(looks.alone) && clearLoss(looks.hit) && clearLoss(looks.both), 'the rival’s speech makes room for your −1 at once', JSON.stringify(looks));
+  check(!clearYou(looks.alone) && clearYou(looks.both) && clearYou(looks.arrow), 'speech clears YOU with and without the −1', JSON.stringify(looks));
+  const [first, next] = looks.pair;
+  check(looks.pair.length === 2 && looks.pair.every(r => r.r < 19.5 || r.l > 21.9 || r.b < 1.9 || r.t > 4.4)
+    && (next.t >= first.b || next.b <= first.t || next.l >= first.r || next.r <= first.l), 'two speakers in a corner clear you and each other', JSON.stringify(looks.pair));
+  check(Object.values(looks).flat().every(r => r.r > r.l && r.l >= 0 && r.r <= 24 && r.t >= 0 && r.b <= 24), 'whole lines stay on the board', JSON.stringify(looks));
+
+  for (const h of [320, 360, 412, 0]) {
+    if (h) await b.viewport(780, h, { scale: 2, mobile: true });
+    const view = await b.ev(`(() => {
+      const page = document.querySelector('.records-card');
+      if (!${h}) { // (a card with room for the highlighted row alone)
+        const head = page.querySelector('.records-head').getBoundingClientRect().bottom - page.getBoundingClientRect().top;
+        page.style.maxHeight = head + page.querySelector('li.spot').offsetHeight + 4 + 'px';
+      }
+      openRecords('guide', 'basic-crash');
+      const rect = sel => document.querySelector('#records ' + sel).getBoundingClientRect();
+      const crash = rect('[data-kind="basic-crash"].spot');
+      return { head: rect('.records-head').bottom, steering: rect('[data-kind="basic-steer"]').top, start: crash.top, end: crash.bottom,
+        bottom: rect('.records-card').bottom, focus: document.activeElement.id };
+    })()`);
+    check((h ? view.steering : view.start) >= view.head - 0.5 && view.end <= view.bottom && view.focus === 'records-close',
+      h ? `the Crashes link shows Steering too under the tabs at 780 × ${h}` : 'with room for only one row, Crashes takes priority', JSON.stringify(view));
+  }
+}
+
 (async () => {
   const site = await serve();
   const b = await launch();
@@ -156,6 +229,7 @@ const STAGE = `(() => {
     await b.viewport(800, 800);
 
     await runParts.inside(path.join(__dirname, 'render'), { SEED, CELL, check, STAGE, site, b, ev });
+    await crashInfo(b, site);
   } finally {
     await b.close();
     site.close();
