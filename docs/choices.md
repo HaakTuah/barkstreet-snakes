@@ -19,6 +19,17 @@ its features"; `tools/package.json`: "the game ships no dependencies"). Types ar
   [first-start budget](design/45-performance.md#first-start-budget) because files cannot be bundled.
 - The core cannot read: none.
 
+## Choice: classic scripts sharing the page's global names
+
+Classic scripts let a player [open the game straight from a folder](developing.md#run-locally).
+`tools/game-files.js` loads the rules and rivals for a seeded simulation in the same order as the page.
+Builders keep that order by hand in `index.html` (133 script tags when #771 counted them at `d14a7d3a`).
+A name in one file can hide another anywhere on the page. The scope suite checks for collisions and the
+[part check](developing.md#updates-what-this-game-adds) tracks which parts use each other's names.
+
+- Stood before: the renderer and controller shared the page's scope by 26 October 2026 (`e8a6d8fd`, `82de7540`).
+- Reopens it: a name collision or a load-order mistake gets through the suites and stops players opening the game.
+
 ## Choice: online play peer to peer, through PeerJS and public Nostr relays
 
 Players' browsers connect directly (WebRTC through PeerJS, `net.js`); they find each other through several free public
@@ -36,6 +47,31 @@ networks (certain mobile carriers, offices) cannot connect (#709).
   need the host-runs-the-round design cannot meet (a guest's input reaching a round later than the human limit of
   `docs/design/10-feel-targets-checked-in-phase-7.md`).
 - The core cannot read: none.
+
+## Choice: hand-written cryptography for finding friends over the relays
+
+The [relay introduction](design/22-play-with-friends-online.md#hosting-and-joining) lets friends use the same
+room code without showing it to the relays. `net-relays.js` implements the SPAKE2 handshake (RFC 9382) and
+Nostr's BIP-340 Schnorr signatures on secp256k1 using the browser's cryptography, so the page loads no extra
+library. The game takes on the upkeep and verification of both. The [net suite](developing.md#run-locally)
+checks signatures against BIP-340 test vectors and tests a round trip through the relays. There are no equivalent
+vectors for the handshake with the game's own blinding points (#840).
+
+- Stood before: signing and the handshake landed on 12 November 2026 (`6f877847`, `623f686d`).
+- Reopens it: one confirmed error in either implementation, or a maintained library that passes both the
+  signature checks and a relay round trip with an unchanged copy of the game.
+
+## Choice: the board's art drawn in code on Canvas 2D
+
+The [polish brief](archive/instructions/2026-10-11-to-26.md) called for crisp drawing from phone to desktop
+without extra assets. `render/` draws the bark and the characters at the board's scale and moves the snakes
+smoothly between ticks. The artwork lives in the renderer (11,251 lines in all at `d14a7d3a`, #771).
+Drawing every shape afresh costs frame time, so the game [caches layers and sprites](design/45-performance.md#what-is-cached),
+down to Star's mustache.
+
+- Stood before: the layered canvas renderer arrived on 12 October 2026 (`97948567`).
+- Reopens it: even with the expensive shapes cached, drawing four snakes of 70 segments each takes the GPU
+  past the [3.5 ms frame budget for raster](design/10-feel-targets-checked-in-phase-7.md) in repeated traces.
 
 ## Choice: hosted on GitHub Pages from the `gh-pages` branch, a preview a pull request
 
