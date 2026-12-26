@@ -55,12 +55,12 @@ for (const [w, h, want, round] of [[390, 844, 'badge+carve+link', 'carve+link'],
     continue;
   }
   let f = card.full;
-  check(f.over <= 0 && f.under === 0 && f.shown === want, `phone ${w}x${h}: the fullest death card, the longest reason and quip, fits its ${f.board} px board (${want})`, JSON.stringify(f));
+  check(f.over <= 0 && f.under === 0 && f.shown === want && f.field, `phone ${w}x${h}: the fullest death card, the longest reason and quip, fits its ${f.board} px board (${want})`, JSON.stringify(f));
   { // (a rival's note, on every screen)
     f = card.noted.f;
     check(card.noted.p.note.startsWith('Joker') && f.over <= 0 && !/badge|carve/.test(f.shown), `phone ${w}x${h}: with a note on it, the badge and the carve wait, and it still fits`, JSON.stringify(f));
     f = card.closed;
-    check(f.shown === want && f.over <= 0, `phone ${w}x${h}: closing the note brings them back`, JSON.stringify(f));
+    check(f.shown === want && f.over <= 0 && f.field, `phone ${w}x${h}: closing the note brings them back`, JSON.stringify(f));
   }
   if (h === 460) {
     await tap(await at('#name-input'));
@@ -84,7 +84,7 @@ for (const [w, h, want, round] of [[390, 844, 'badge+carve+link', 'carve+link'],
     await b.sleep(1000);
     await ev(words(LONG_ROUND, WIN));
     f = await ev(fitNow);
-    check(f.over <= 0 && f.under === 0 && f.shown === round, `phone ${w}x${h}: your death ends the round, and its fullest card, the longest words, fits (${round})`, JSON.stringify(f));
+    check(f.over <= 0 && f.under === 0 && f.shown === round && f.field, `phone ${w}x${h}: your death ends the round, and its fullest card, the longest words, fits (${round})`, JSON.stringify(f));
     if (w === 390) { // (a win's round card keeps its badge: what gives way is for the card your death ended)
       await ev(`pilot.on = false; 1`);
       await fresh(['copycat']);
