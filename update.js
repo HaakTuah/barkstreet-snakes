@@ -12,11 +12,10 @@ window.SnakeUpdate = (() => {
   const V = window.SnakeVersion;
   const AGAIN = 30 * 60 * 1000, ROUNDS = 3, ASK = 2500;
   const TRIED = 'snake-update', NEWS = 'snake-news'; // (sessionStorage: the build reloaded for, and what to do then; localStorage: the news seen, rounds left)
-  // (storage blocked outright, as with all cookies blocked, throws on the
-  // name itself: then nothing is kept, and the game goes on)
+  // With cookies blocked even reading window.localStorage can throw.
   const box = name => { try { return window[name]; } catch { return null; } };
   const read = (s, k) => { try { return JSON.parse(box(s).getItem(k)); } catch { return null; } };
-  const keep = (s, k, v) => { try { if (v == null) box(s).removeItem(k); else box(s).setItem(k, JSON.stringify(v)); } catch { /* a private window: this visit only */ } };
+  const keep = (s, k, v) => { try { if (v == null) box(s).removeItem(k); else box(s).setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
   const tried = read('sessionStorage', TRIED);
   keep('sessionStorage', TRIED, tried && { to: tried.to }); // (what to do then is done once)
   let waiting = null, looking = null, going = false, notBefore = 0;
@@ -27,11 +26,10 @@ window.SnakeUpdate = (() => {
       const res = await fetch('version.js', { cache: 'no-store' }); // (sw.js keeps no copy of this one: the offline copy's stays with its files)
       return res.ok ? /build: '([^']+)'/.exec(await res.text())?.[1] ?? null : null;
     },
-    look, beforeRoom, news, waiting: () => waiting,
+    look, beforeRoom, news, started, waiting: () => waiting,
   };
 
-  // Whether a newer version is out (a build this visit already reloaded for
-  // and didn't get, the site still half published, is let be).
+  // Skip a half-published build this visit already tried to reload.
   function look() {
     if (going || !/^https?:$/.test(location.protocol)) return Promise.resolve(waiting);
     return (looking ??= api.latest()
@@ -40,20 +38,16 @@ window.SnakeUpdate = (() => {
       .finally(() => { looking = null; }));
   }
 
-  // Between rounds: the start card or the round-over card, alone (not online,
-  // nor with the Field guide, the rivals' picker or a name being typed).
+  // Only the solo start or round-over card, with no panel open or name being typed.
   function between() {
     if (online || (state !== 'ready' && state !== 'over')) return false;
     if (!recordsEl.hidden || !pickerEl.hidden) return false;
     return !document.activeElement?.matches('input, textarea, select');
   }
 
-  // Into the new version: its files fetched afresh first, so the reload gets
-  // all of them new (Pages lets a browser keep a file 10 minutes). still():
-  // whether now is still the time, asked again just before the reload (a
-  // round started, or a room given up, while the files came: not now). A
-  // file that didn't come, or didn't in time: not now either, again in a
-  // minute.
+  // Fetch every file afresh (Pages caches for 10 minutes). Check still()
+  // again in case a round started or a room was given up during the fetch.
+  // A missing or slow file postpones the update for a minute.
   async function update(still, then = null) {
     going = true;
     const own = [...document.querySelectorAll('script[src], link[rel=stylesheet][href]')].map(e => e.getAttribute('src') || e.getAttribute('href')).filter(f => !/^https?:/.test(f));
@@ -70,10 +64,8 @@ window.SnakeUpdate = (() => {
     return true;
   }
 
-  // Online: before opening a room (the host), or before joining one, or after
-  // a room turned you away for its version (a friend, with its code): true if
-  // the page is updating. still(): whether that is still wanted (the friends
-  // code's own attempt, not given up).
+  // Before hosting or joining, or after a version mismatch, update only
+  // while the same attempt is wanted. Return true if the page is updating.
   async function beforeRoom(code = null, still = () => true) {
     await Promise.race([look(), new Promise(r => setTimeout(r, ASK))]);
     if (!waiting || going) return false;
@@ -91,28 +83,36 @@ window.SnakeUpdate = (() => {
     return update(there, code ? null : 'host');
   }
 
-  // What is new, in the start card's intro line (the same length: the card
-  // keeps its size on the smallest phone): a returning player's
-  // first few rounds on a version with news they haven't seen (a first visit
-  // is all new, and shows none).
-  const top = V.news[0];
-  let seen = read('localStorage', NEWS);
-  if (top && seen?.on !== top.on) {
-    let returning = !!seen;
-    try { returning ||= Object.keys(box('localStorage')).some(k => /^snake-(best|highscores|name|stats)$/.test(k)); } catch { /* none */ } // (records or a name: what any load writes, such as the deck, doesn't count)
-    seen = { on: top.on, left: returning ? ROUNDS : 0 };
-    keep('localStorage', NEWS, seen);
+  function lastNotice() {
+    const v = read('localStorage', NEWS);
+    if (typeof v?.on !== 'string' || v.on.length !== 10) return null;
+    const day = new Date(v.on);
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== v.on) return null;
+    if (!Number.isInteger(v.left) || v.left < 0 || v.left > ROUNDS) return null;
+    if (v.line !== undefined && (typeof v.line !== 'string' || v.line.length > 50 || !v.line.trim())) return null;
+    return v;
   }
-  function news() { return seen?.left > 0 ? `New: ${top.line}` : ''; }
+  const top = V.news[0], old = top && lastNotice();
+  const same = old && (old.line === undefined ? old.on === top.on : old.line === top.line); // (older records have only the date)
+  let returning = !!old;
+  try { returning ||= top && Object.keys(box('localStorage')).some(k => /^snake-(best|highscores|name|stats)$/.test(k)); } catch { /* none */ } // (records or a name: what any load writes, such as the deck, doesn't count)
+  let left = same ? old.left : returning ? ROUNDS : 0;
+  if (top && (old?.line !== top.line || old?.on !== top.on)) keep('localStorage', NEWS, { on: top.on, line: top.line, left });
+  function news() { return left > 0 ? `New: ${top.line}` : ''; }
 
-  // The watch: a round started (from a card) uses up one of the news' rounds;
-  // a version waiting goes in as soon as the game is between rounds.
-  let was = null;
+  // A higher count than we last read means these words came back with fresh starts.
+  let unsaved = 0;
+  function started() {
+    if (!left) return;
+    const saved = lastNotice(), shared = saved?.line === top.line;
+    if (shared && saved.left > left + unsaved) unsaved = 0;
+    left = shared ? Math.max(0, saved.left - unsaved - 1) : left - 1;
+    const failed = shared && saved.left > 0 && !keep('localStorage', NEWS, { on: saved.on, line: top.line, left });
+    unsaved = !saved || failed ? unsaved + 1 : 0;
+  }
+
   setInterval(() => {
-    if (typeof state === 'undefined') return;
-    if (state === 'countdown' && (was === 'ready' || was === 'over') && seen?.left > 0) { seen.left--; keep('localStorage', NEWS, seen); }
-    was = state;
-    if (waiting && !going && Date.now() >= notBefore && between()) update(between);
+    if (typeof state !== 'undefined' && waiting && !going && Date.now() >= notBefore && between()) update(between);
   }, 250);
   setInterval(look, AGAIN);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); });
