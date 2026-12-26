@@ -41,6 +41,8 @@
 //             the endgame (2h): how often a snake is boxed in a pocket smaller
 //             than itself in sudden death, the deaths there, meals eaten boxed
 //             in and its own tail drops;
+//             the standing measures (01d: wins by spawn, the crown at a third,
+//             length spread, time out or confined, one clear move),
 //             and a table of it for each
 //             personality: its flashes and jumps a minute, golden power food
 //             picked up, golden leaps and dashes used, chokes, crashes

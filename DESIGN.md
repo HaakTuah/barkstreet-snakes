@@ -9,6 +9,7 @@ nobody looks up as a rule: the censuses and measurements (10, 11, 14, 15, 18, 24
 
 | File | Covers |
 | --- | --- |
+| [`docs/design/00-the-game.md`](docs/design/00-the-game.md) | What the game is for, its kinds, the first choice and what players remember |
 | [`docs/design/01-the-vision-in-one-paragraph.md`](docs/design/01-the-vision-in-one-paragraph.md) | The vision in one paragraph |
 | [`docs/design/02-art-direction-storybook-bark-on-a-mossy-log.md`](docs/design/02-art-direction-storybook-bark-on-a-mossy-log.md) | Art direction: "storybook bark", on a mossy log, with reduced motion, and borders and frames (its cast palette is now in 03) |
 | [`docs/design/03-the-snake-as-a-character.md`](docs/design/03-the-snake-as-a-character.md) | The snake as a character: how the snakes look, your snake and how you're told apart, the cast palette, faces, what each looks at, the tongue gags, each rival's look (Ouroboros, Mute's mood ring, Wildcard's hair, Copycat's red and face, a costume change, Star with its tell, mustache and rainbow), gold and the power marks, jumps and bodies over a pit, and hunger on the body |
