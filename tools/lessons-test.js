@@ -1,12 +1,13 @@
 // #783, core-manifest.md, "where rules are taught": every lesson has its Field guide row.
 // Read the actual toast calls, including the alternatives in a choice. A check that only
-// walks the rows would miss a lesson whose row had been deleted. Run by scope-test.js.
+// walks the rows would miss a lesson whose row had been deleted.
+// Run by scope-test.js or directly with node tools/lessons-test.js.
 const fs = require('fs');
 const path = require('path');
-const walk = require('internal/deps/acorn/acorn-walk/dist/walk');
 const ok = require('./ok.js');
 
 module.exports = (acorn, scripts) => {
+  const walk = require('internal/deps/acorn/acorn-walk/dist/walk');
   const rows = new Map(), lessons = new Set(), errors = [];
   for (const file of scripts.filter(f => f.startsWith('game/'))) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -41,5 +42,12 @@ module.exports = (acorn, scripts) => {
     });
   }
   for (const key of lessons) if (!rows.has(key)) errors.push(`put ${key} on its Field guide row in game/lessons.js`);
-  ok(lessons.size && !errors.length, `every lesson has a Field guide row (${lessons.size} lesson keys)`, errors.join('; '));
+  const report = `every lesson has a Field guide row (${lessons.size} lesson keys)`;
+  ok(lessons.size && !errors.length, report, errors.join('; '));
+  return report;
 };
+
+if (require.main === module) {
+  const { acorn, scripts } = require('./page-scripts.js')(__filename);
+  module.exports(acorn, scripts);
+}
