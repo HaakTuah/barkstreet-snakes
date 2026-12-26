@@ -1,24 +1,79 @@
 // -------------------------------------------------------------- phones
 for (const [w, h] of [[390, 844], [320, 640]]) {
+  // A point lookup can differ from the target Chrome delivers a touch to. Keep both (#903).
+  const points = `
+    const name = el => el && (el.id ? '#' + el.id : [el.localName, ...el.classList].join('.'));
+    const owner = el => ({ target: name(el), button: name(el?.closest('button')),
+      dialog: name(el?.closest('[role=dialog]')), seat: el?.closest('.seat')?.dataset.seat });
+    const context = () => ({ focus: name(document.activeElement), inert: document.querySelector('main').inert,
+      dialogs: [...document.querySelectorAll('[role=dialog]:not([hidden])')].map(name) });
+    const point = (x, y, selector, expected) => {
+      const el = document.elementFromPoint(x, y);
+      return { x, y, own: el?.closest(selector) === expected, ...owner(el) };
+    };`;
+
+  // Observe just the existing × tap. Read the card and where a tap on How would land together.
+  const watchGuide = () => ev(`(() => {
+    ${points}
+    const events = [], listeners = new AbortController();
+    const record = e => {
+      const p = e.changedTouches?.[0] || e;
+      events.push({ type: e.type, trusted: e.isTrusted, x: p.clientX, y: p.clientY, ...owner(e.target) });
+    };
+    for (const type of ['touchstart', 'touchend', 'touchcancel', 'click'])
+      window.addEventListener(type, record, { capture: true, passive: true, signal: listeners.signal });
+    const snapshot = () => {
+      const { state, card, how, book, tab, firstHead, closeOn, focus } = __probe();
+      const button = document.getElementById('how'), r = button.getBoundingClientRect();
+      const howHit = point(r.x + r.width / 2, r.y + r.height / 2, 'button', button);
+      return { state, card, how, book, tab, firstHead, closeOn, focus, howHit, picker: !document.getElementById('picker').hidden,
+        inert: document.querySelector('main').inert, inCard: document.querySelector('#overlay .card').contains(document.activeElement),
+        enabled: button.matches(':enabled') };
+    };
+    window.__guideReturn = () => {
+      listeners.abort();
+      delete window.__guideReturn;
+      return { events, ...snapshot() };
+    };
+    return snapshot();
+  })()`);
+  const cardReturned = p => p.state === 'ready' && p.card && p.how === 'How to play' &&
+    !p.book && !p.picker && !p.inert && p.inCard && p.enabled && p.howHit.own;
+  async function closeGuide(what) {
+    const requested = await at('#records-close');
+    await tap(requested);
+    const after = await ev('__guideReturn()');
+    const clicks = after.events.filter(e => e.type === 'click' && e.trusted);
+    const oneClose = clicks.length === 1 && clicks[0].button === '#records-close';
+    check(oneClose && cardReturned(after), what, JSON.stringify({ requested, oneClose, ...after }));
+  }
+
   // A tap anywhere down the middle of a 44 px target must still find that rival,
   // including at the row boundary and next to the sticky buttons (#791).
   async function seatTargets(where) {
     const result = await ev(`(() => {
+      ${points}
       const card = document.querySelector('.overlay .card');
       const seats = [...card.querySelectorAll('.seat')].filter(s => s.getClientRects().length);
+      const misses = [];
       const heights = seats.map(s => {
         const t = s.querySelector('strong').getBoundingClientRect();
         const x = t.left + t.width / 2, y = t.top + t.height / 2;
-        const hit = dy => document.elementFromPoint(x, y + dy)?.closest('.seat') === s;
+        const hit = dy => {
+          const p = point(x, y + dy, '.seat', s);
+          if (!p.own) misses.push({ name: s.textContent.trim(), ...p });
+          return p.own;
+        };
         let above = 0, below = 0;
         while (above < 23 && hit(-above - 0.5)) above++;
         while (below < 23 && hit(below + 0.5)) below++;
         return above + below;
       });
-      return { heights, over: card.scrollHeight - card.clientHeight };
+      return { heights, over: card.scrollHeight - card.clientHeight, misses, ...context() };
     })()`);
-    check(result.heights.length === 3 && Math.min(...result.heights) >= 44 && result.over <= 1,
-      where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
+    const { heights, over } = result;
+    const ok = heights.length === 3 && Math.min(...heights) >= 44 && over <= 1;
+    check(ok, where + ': each rival has 44 px to tap and the card fits', JSON.stringify(ok ? { heights, over } : result));
   }
 
   // The shortest boards, upright with the browser bars showing, then sideways.
@@ -41,15 +96,33 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   check(row1000.rows.join(' / ') === row.rows.join(' / ') && row1000.height === row.height, `phone ${w}: with Score and Best at 1000, the header keeps its rows`, JSON.stringify(row1000));
   await load();
   await tap(await at('#guide-open'));
-  p = await P();
-  check(p.book && p.tab === 'guide', `phone ${w}: a tap on the guide’s door opens the guide`, p.tab);
-  await tap(await at('#records-close'));
-  p = await P();
-  check(p.how === 'How to play', `phone ${w}: the start card has How to play`, p.how);
+  p = await watchGuide();
+  check(p.book && p.tab === 'guide', `phone ${w}: a tap on the guide’s door opens the guide`, JSON.stringify(p));
+  check(!cardReturned(p), `phone ${w}: the open guide still covers the start card`, JSON.stringify(p));
+  await closeGuide(`phone ${w}: the start card has How to play`);
   // A finger finds them: a seat is tapped 6 px above it where the names have the room (a card 375 px wide or more: with two rows, a seat's reach would take the name above), a tag 1 px into the gap below it (nothing moved).
-  const reach = await ev(`(() => { const s = document.querySelector('.opponents .seat'), t = document.querySelector('.scoreboard li'), rs = s.getBoundingClientRect(), rt = t.getBoundingClientRect(); return { seat: document.elementFromPoint(rs.left + rs.width / 2, rs.top - 6)?.closest('.seat') === s, tag: document.elementFromPoint(rt.left + rt.width / 2, rt.bottom + 1)?.closest('li') === t }; })()`);
+  const reach = await ev(`(() => {
+    ${points}
+    const s = document.querySelector('.opponents .seat'), t = document.querySelector('.scoreboard li');
+    const rs = s.getBoundingClientRect(), rt = t.getBoundingClientRect();
+    const above = point(rs.left + rs.width / 2, rs.top - 6, '.seat', s);
+    const below = point(rt.left + rt.width / 2, rt.bottom + 1, 'li', t);
+    return { seat: above.own, tag: below.own, above, below, ...context() };
+  })()`);
   check(reach.tag && reach.seat === (w === 390), `phone ${w}: a tag is tapped 1 px under it${w === 390 ? ', a seat 6 px above it' : ''}`, JSON.stringify(reach));
-  const ownSeats = sel => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(s => s.getClientRects().length).filter(s => { const t = s.querySelector('strong').getBoundingClientRect(); return [0.2, 0.5, 0.8].some(f => document.elementFromPoint(t.left + t.width * f, t.top + t.height / 2)?.closest('.seat') !== s); }).map(s => s.textContent.trim()).join()`);
+  const ownSeats = sel => ev(`(() => {
+    ${points}
+    const seats = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(s => s.getClientRects().length);
+    const misses = [];
+    for (const s of seats) {
+      const t = s.querySelector('strong').getBoundingClientRect();
+      for (const f of [0.2, 0.5, 0.8]) {
+        const p = point(t.left + t.width * f, t.top + t.height / 2, '.seat', s);
+        if (!p.own) misses.push({ name: s.textContent.trim(), ...p });
+      }
+    }
+    return seats.length === 3 && !misses.length ? '' : JSON.stringify({ seats: seats.length, misses, ...context() });
+  })()`);
   // Three picked rivals, each pinned: the pins take next to no room (the card no taller), and a tap beside one still unpins it.
   const cardFit = () => ev(`(() => { const c = document.querySelector('.overlay .card'); return { h: c.scrollHeight, rows: new Set([...document.querySelectorAll('.opponents .seat')].map(s => Math.round(s.getBoundingClientRect().top))).size }; })()`);
   const unpinned = await cardFit();
@@ -69,7 +142,8 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   await seatTargets(`phone ${w}, longest names`);
   const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
   check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
-  check(await ownSeats('.opponents .seat') === '', `phone ${w}: with the longest names, a tap on each name lands on its own seat`, await ownSeats('.opponents .seat'));
+  const longMisses = await ownSeats('.opponents .seat');
+  check(longMisses === '', `phone ${w}: with the longest names, a tap on each name lands on its own seat`, longMisses);
   // Compare the same three names before and after pinning, on one row and two.
   for (const keys of [['vulture', 'joker', 'mason'], ['capricious', 'desperado', 'metagamer']]) {
     await ev(`SnakeDebug.setup(${JSON.stringify(keys)}); 'ok'`);
@@ -99,13 +173,14 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
     `phone ${w}: the room's status is rendered before its first announcement`);
   const room = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, seats: document.querySelectorAll('#lobby-players li').length }; })()`);
   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
-  check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));
+  const roomMisses = await ownSeats('#lobby-players .seat');
+  check(roomMisses === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, roomMisses);
   if (w === 320) await shortBoards('host room');
   await load();
   await tap(await at('#how'));
-  p = await P();
-  check(p.book && p.tab === 'guide' && p.firstHead === 'The basics', `phone ${w}: How to play opens the guide on The basics`, p.firstHead);
-  await tap(await at('#records-close'));
+  p = await watchGuide();
+  check(p.book && p.tab === 'guide' && p.firstHead === 'The basics', `phone ${w}: How to play opens the guide on The basics`, JSON.stringify(p));
+  await closeGuide(`phone ${w}: closing the guide from How to play returns to the start card`);
   await fresh(['ouroboros', 'metagamer', 'gobbler']);
   await tap(await at('#pause'));
   await b.sleep(300);
