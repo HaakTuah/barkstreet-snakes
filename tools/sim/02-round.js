@@ -67,7 +67,7 @@ function playRound(E, T, r, { seed, ahead, signs, saveAt, seats, withKey }, save
     for (const f of bugs) { const b = st.bugs.get(f); if (b && b.near < 0 && g.snakes.some(s => s.alive && Math.abs(s.body[0].x - f.x) + Math.abs(s.body[0].y - f.y) <= CHASE_NEAR)) b.near = g.tick; }
     const riding = new Set(g.snakes.filter(s => s.alive && !s.flight && g.holes.has(s.body[0].y * N + s.body[0].x)));
     const rings = ringsUp(g); // (2y: each jump's ring before the tick, and who could get there first)
-    const aliveBefore = g.snakes.filter(s => s.alive).length;
+    const aliveBefore = standing.observe(st, E, T);
     const dying = E.step(g);
     landingsTaken(g, c, per, rings);
     { // (part 2: decided by where it cut? Whose log a piece was, at its last peck's aim (most of its cells nearest that
@@ -185,7 +185,7 @@ function playRound(E, T, r, { seed, ahead, signs, saveAt, seats, withKey }, save
     for (const s of g.snakes) if (s.alive) trace = (trace * 31 + s.body[0].x * 24 + s.body[0].y + g.tick) % 1000000007;
   }
   total.trace.push([r, trace]);
-  const alive = g.snakes.filter(s => s.alive);
+  const alive = standing.finish(st);
   if (g.time >= MAX_TIME) total.stalled++;
   else if (alive.length === 1) { per[alive[0].name].wins++; place.set(alive[0], 1); }
   else total.draws++;
