@@ -95,22 +95,30 @@ function placeToast() {
   const band = aboveBand, room = band.bottom - band.top;
   toastEl.style.setProperty('--toast-max', `${band.width}px`);
   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
-  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const roundDown = n => Math.floor(n * 10) / 10;
   const fit = () => {
-    let fs = size;
+    // A fraction of a pixel can cost the last word while scrollWidth and
+    // clientWidth round to the same number. Measure the current words and
+    // the space inside the padding at the same scale, even as they settle.
+    const range = document.createRange();
+    range.selectNodeContents(toastEl);
+    const scale = toastEl.getBoundingClientRect().width / band.width;
+    const across = (band.width - padX) * scale;
+    let fs = size, wide = range.getBoundingClientRect().width;
     for (let i = 0; i < 3; i++) { // (a size, measured: once or twice)
-      const wide = toastEl.scrollWidth, tall = toastEl.offsetHeight;
-      let next = fs;
-      if (wide > toastEl.clientWidth + 0.5 && fs > floor) next = Math.max(floor, fs * (toastEl.clientWidth - padX) / (wide - padX)); // (its words on one line, down to the floor; past it, an ellipsis)
-      if (tall > room + 0.5) next = Math.min(next, fs * (room - padY) / (tall - padY)); // (and never taller than the row, whatever it takes: any taller, and it's over the pause button)
-      next = Math.floor(next * 10) / 10;
+      const tall = toastEl.offsetHeight;
+      let next = Math.max(floor, roundDown(wide > across ? fs * across / wide : fs));
+      if (tall > room + 0.5) next = Math.min(next, roundDown(fs * (room - padY) / (tall - padY))); // (never taller than the row: any taller, and it's over the pause button)
       if (next >= fs) break;
       fs = next;
       toastEl.style.setProperty('--toast-fs', `${fs}px`);
+      wide = range.getBoundingClientRect().width;
     }
+    return wide <= across;
   };
-  fit();
-  if (toastOpts.short && toastEl.scrollWidth > toastEl.clientWidth + 0.5) { // (still cut at the floor: long names. Its shortest words, the cause dropped ("Gran is first out."); a screen reader and the chatter keep the full line)
+  if (!fit() && toastOpts.short) { // (still cut at the floor: long names. Its shortest words, the cause dropped ("Gran is first out."); a screen reader and the chatter keep the full line)
     toastEl.textContent = toastOpts.short;
     toastEl.style.removeProperty('--toast-fs');
     fit();
