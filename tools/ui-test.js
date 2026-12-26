@@ -2,6 +2,7 @@
 // The owner's playtest, in headless Chrome with real mouse, key and touch
 // events (the DevTools protocol), on a desktop (1280x800) and on phones
 // (390x844 and 320x640). It checks what DESIGN's "The owner's playtest" promises:
+// - Loading: the scripts can download together, and Play waits for the first board.
 // - A rival's note: a click, a tap or Enter on a name tag while a card is up
 //   (napping, your death's card, the round's end) puts the rival's note in
 //   place of the card's words, and it stays until you're done with it (it
@@ -45,7 +46,7 @@
 //
 //   node tools/ui-test.js
 // The checks are in tools/ui/, one file per area, run in name order as the body of this one
-// (tools/parts.js): 01 on a desktop, the rivals' picker, the cards and their notes, 02 the death and
+// (tools/parts.js): 00 on startup, 01 on a desktop, the rivals' picker, the cards and their notes, 02 the death and
 // round cards, 03 the header over the board, at its steps too, 04 the column beside it, 05 the
 // fullest death card on a phone's board, 06 phones, 07 last words on phones, 08 the newest version by itself
 // between rounds (update.js). A new check goes in its area's file, or a new one.

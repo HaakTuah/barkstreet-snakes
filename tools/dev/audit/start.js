@@ -8,8 +8,8 @@
 //
 // Each number is the median of the runs. A run is a fresh Chrome with an empty profile, so a first visit has no cache and no service worker.
 //   paint        ms from the start of the navigation to the first contentful paint (the card's first look)
-//   dcl, load    ms to DOMContentLoaded and to the load event. The page's 130 scripts are plain, none deferred, so every one has run, and the
-//                Play button works, at DOMContentLoaded: that is when the start card can be used
+//   dcl, load    ms to DOMContentLoaded and to the load event. DOMContentLoaded waits for the deferred scripts.
+//                For time to a working Play button see the touch test in docs/design/45-performance.md.
 //   second       the same, on a second visit with the service worker and the HTTP cache the first left
 //   round        ms from pressing Play until the round shows (its state changes) and until its first tick has passed
 //   requests, kb what the server sent in the first 8 s of a first visit (the page's files and the service worker's own fetches),
