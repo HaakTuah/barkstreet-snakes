@@ -284,7 +284,7 @@ function startOnlineRound() {
   theGame.rivalsLine = theGame.snakes.some(s => s.persona) ? pick(FLAVOR.rivals) : FLAVOR.rivals0;
   online.holesSent = theGame.holes.size;
   online.room.broadcast(Online.round(theGame, humans, theGame.rivalsLine, theGame.roundId));
-  state = 'countdown';
+  start.countdown();
   theGame.spent = true;
   beatsLeft = 3;
   beatTimer = 0;
@@ -390,7 +390,7 @@ function guestRound(msg) {
   for (const s of theGame.snakes) rememberPrev(s);
   updateHud(true);
   theGame.rivalsLine = online.seat < 0 ? pick(FLAVOR.spectators) : msg.rivals;
-  state = 'countdown';
+  start.countdown();
   updateControls();
   showCard({ title: '…', text: theGame.rivalsLine, opponents: true, quiet: true, beat: true });
   markYou(playerAlive());

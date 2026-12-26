@@ -50,6 +50,8 @@
 // fullest death card on a phone's board, 06 phones, 07 last words on phones, 08 the newest version by itself
 // between rounds (update.js). A new check goes in its area's file, or a new one.
 const path = require('path');
+const vm = require('vm');
+const { isDeepStrictEqual } = require('util');
 const runParts = require('./parts.js');
 const { launch, serve, HELPERS, HEADER_ROWS, reporter } = require('./browser');
 
@@ -82,6 +84,45 @@ const KEYS = {
   Tab: { key: 'Tab', code: 'Tab', vk: 9 }, Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' }, Escape: { key: 'Escape', code: 'Escape', vk: 27 },
   p: { key: 'p', code: 'KeyP', vk: 80, text: 'p' }, g: { key: 'g', code: 'KeyG', vk: 71, text: 'g' }, h: { key: 'h', code: 'KeyH', vk: 72, text: 'h' },
 };
+
+// The first round ends before the read, the second during it. Each has already saved a score (#919).
+// The pilot finds food during the wait and in the first round dies there too (#920).
+async function checkDeathCardRestarts(deathCardOn, freshOn) {
+  for (const [best, score] of [[5, 30], [30, 40]]) {
+    const original = new Map([['snake-best', String(best)]]);
+    if (score === 40) {
+      original.set('snake-name', '"Mossy"');
+      original.set('snake-highscores', '[{"eaten":30,"name":"Mossy"}]');
+      original.set('snake-stats', '{"played":1}');
+    }
+    const saved = new Map(original), starts = [], atStart = [], atCrash = [], snake = {};
+    let loaded = best, ended = false;
+    const localStorage = { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: k => saved.delete(k) };
+    const setup = () => { starts.push(loaded === best && isDeepStrictEqual(saved, original)); snake.eaten = 0; };
+    const start = { click: () => { snake.alive = true; snake.eaten = 0; } };
+    const pilot = { set on(playing) { if (playing) atStart.push(snake.eaten); } };
+    const wait = () => { snake.eaten++; if (starts.length === 1) snake.alive = false; };
+    const page = vm.createContext({ localStorage, you: () => snake, SnakeDebug: { setup, state: () => ended ? 'over' : 'running' },
+      document: { getElementById: () => start }, pilot });
+    const ev = script => vm.runInContext(script, page);
+    const readCard = deathCardOn({
+      ev, fresh: freshOn({ ev, b: { sleep: () => {} }, wait }),
+      load: () => { loaded = Number(saved.get('snake-best')); },
+      die: () => {
+        ended = starts.length === 1;
+        loaded = snake.eaten;
+        atCrash.push(loaded);
+        saved.set('snake-best', String(loaded));
+        saved.set('snake-highscores', JSON.stringify([{ eaten: loaded }]));
+        saved.set('snake-stats', '{"played":2}');
+      },
+    });
+    const result = await readCard([], `you().eaten = ${score}; 1`, () => { ended = starts.length === 2; return starts.length; });
+    check(result === 3 && starts.every(Boolean) && loaded === score, `death card at ${score}: each round starts with the same records and Best`, starts.join(', '));
+    check(atStart.length === 3 && atStart.every(n => n === score), `death card at ${score}: the score is set before the pilot can lose`, atStart.join(', '));
+    check(isDeepStrictEqual(atCrash, [score + 1, score, score]), `death card at ${score}: only a live pilot gets the score reset after eating`, atCrash.join(', '));
+  }
+}
 
 (async () => {
   const site = await serve();
@@ -121,12 +162,14 @@ const KEYS = {
     await ev(PROBE);
   };
   // A round with these rivals, going (your snake steered by a rival's brain), 2.5 s in.
-  const fresh = async (personas, watch = false) => {
+  const freshOn = ({ ev, b, wait }) => async (personas, watch = false, setup = '') => {
     await ev(`SnakeDebug.setup(${JSON.stringify(personas)}); 'ok'`);
     await b.sleep(300);
-    await ev(`document.getElementById('${watch ? 'watch' : 'start'}').click(); pilot.on = ${!watch}; pilot.crash = false; 'ok'`);
+    // Set the score on the board Play chose, before the pilot can lose during the wait.
+    await ev(`document.getElementById('${watch ? 'watch' : 'start'}').click(); ${setup}; pilot.on = ${!watch}; pilot.crash = false; 'ok'`);
     await wait(`SnakeDebug.state() === 'running' && SnakeDebug.game().time > 2500`);
   };
+  const fresh = freshOn({ ev, b, wait });
   const die = async () => {
     await ev(`pilot.crash = true; 'ok'`);
     await wait(`cardUp() && !you().alive`);
@@ -136,12 +179,19 @@ const KEYS = {
   // What reads off your own death's card, read while that card is up. The rivals go on behind it and the round can end
   // there (on a slow runner, before the card is looked at): then the round's end card is up, with other words and no
   // carve. A round that ended behind the card, before or during the read, is played again (3 at most); null if every
-  // one did, so a check says so instead of reading whatever card is up. setup: run in the page once the round goes.
-  const onYourDeathCard = async (personas, setup, read) => {
+  // one did, so a check says so instead of reading whatever card is up. setup: the 30 or 40 assignment in 05, else empty.
+  const deathCardOn = ({ ev, load, fresh, die }) => async (personas, setup, read) => {
     const over = () => ev(`SnakeDebug.state() === 'over'`);
+    // The scored cards need the same Best to beat and the same Hall, including a name already carved.
+    const records = setup && await ev(`['snake-best', 'snake-highscores', 'snake-stats', 'snake-name'].map(k => [k, localStorage.getItem(k)])`);
     for (let tries = 0; tries < 3; tries++) {
-      await fresh(personas);
-      if (setup) await ev(setup);
+      if (tries && records) {
+        await ev(`${JSON.stringify(records)}.forEach(([k, v]) => { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }); 1`);
+        await load(); // Best is read into the controller when the page loads.
+      }
+      await fresh(personas, false, setup);
+      // Food on the way shouldn't raise the 30 or 40 we crash with. A dead snake's score is already saved.
+      if (setup) await ev(`if (you().alive) { ${setup}; } 1`);
       await die();
       if (await over()) continue;
       let out;
@@ -150,9 +200,10 @@ const KEYS = {
     }
     return null;
   };
+  const onYourDeathCard = deathCardOn({ ev, load, fresh, die });
 
   try {
-
+    await checkDeathCardRestarts(deathCardOn, freshOn);
     await runParts.inside(path.join(__dirname, 'ui'), { launch, serve, HELPERS, HEADER_ROWS, results, check, PROBE, KEYS, site, b, ev, P, wait, key, mouse, tap, at, tag, nameAt, tagAt, powers, load, fresh, die, onYourDeathCard });
   } catch (e) {
     results.push(`FAIL ${e.message}`);

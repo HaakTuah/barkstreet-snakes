@@ -22,6 +22,15 @@ game. [...] Like why would I not want the latest version?"
   blocked outright (all cookies blocked) never stops the game: nothing is kept, and it plays. The worker keeps no
   copy of the look at `version.js`, so the offline copy's `version.js` always matches its other files.
 - **What changed.** `version.js` keeps one line per change a player would notice, newest first, written by the PR
-  that makes it. Pages publishes the newest commit on `main` once its checks pass. After an
-  update, a returning player's start card shows "New: …" in place of its intro line (the same length, so the card keeps its size on the smallest phone) for three rounds started from a card
-  (a nap doesn't count), then it goes (`snake-news` in localStorage). A first visit shows none: everything is new.
+  that makes it. Pages publishes the newest commit on `main` once its checks pass. A returning player's start card
+  shows the newest line with "New: " in place of the intro. It fits the same space on the smallest phone.
+  The line lasts for three rounds started from the start or round-over card. Steering straight into play,
+  watching rivals and playing again in a room all count. Waking from a nap and starting from the lobby don't.
+  A first visit shows no notice because everything is new.
+  A different line gets three starts even on the same day. The same words keep their count across builds and dates.
+  The browser saves the words, date and starts left in `snake-news` in localStorage. A record with only a date and
+  count keeps that count if the date matches, then picks up the words for the next comparison.
+  At a start, a tab with a notice uses the saved count for the same words and leaves other words alone.
+  Even a line that comes back after another gets three fresh starts. If saving fails, the tab counts locally.
+  A higher saved count tells the tab the words came back. Otherwise it deducts any unsaved starts from the
+  matching count, even if another tab replaced and restored those words without a visible increase.
