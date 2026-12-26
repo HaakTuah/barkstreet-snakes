@@ -8,7 +8,7 @@ A snake game on a fallen, mossy log in the woods: you against three AI rivals, d
 
 Steer your snake round the log, eat to grow and stay out of everything else. A crash costs you some tail, not the round, so you can take a few knocks; hunger, weather, fire and a woodpecker that cuts the log away squeeze the board as the round goes on. The last snake alive wins. Jump and dash are your two powers, and they share one stamina ring round your head.
 
-You don't need to read the rules first: the game teaches each one when it first matters, and the **Field guide** (G, or the open-book button) shows every food, power and danger with its picture. **Watch rivals** on the start screen lets you see a round between four AI snakes, and you can pick which rivals you face (tap a seat on the start card). See your best rounds and stats in the Hall of Fame (H).
+You don't need to read the rules first: the game teaches each one when it first matters, and the **Field guide** (G, or the open-book button) shows every food, power and danger with its picture. **Watch rivals** on the start screen lets you see a round between four AI snakes, and you can pick which rivals you face (tap a seat on the start card). In the **Hall of Fame** (H), choose **Only you** for your best rounds or **Your story** for your stats.
 
 ## Controls
 
@@ -21,7 +21,7 @@ You don't need to read the rules first: the game teaches each one when it first 
 | Wake up | Any key that plays | Tap the board or the card |
 | Start / start over | Enter or R (mid-round it asks first) | Play button |
 | Field guide | G | The open-book button, or **How to play** on the start screen |
-| Hall of Fame, Your story | H | Hall of Fame button (a trophy) |
+| Hall of Fame (choose **Your story** for stats) | H | Trophy button |
 | A rival's note (how it plays) | Click its name tag | Tap its name tag |
 | Sound / music | M / N | 🔈 / ♪ buttons |
 | Watching speed | 1, 2, 4 | 1× 2× 4× buttons |
@@ -32,7 +32,13 @@ Press **Play with friends**, then **Host a game**, and send the link (or the fiv
 
 ## What the game remembers
 
-Your browser saves your name, records, settings and the latest start-card notice. It can also keep a copy of the game for offline play. In a room, friends share names, browser IDs and up to ten best rounds each. Their browsers can keep those scores. The services that connect you and the browser you play against can see your network address. [See what the game saves, who gets it and how to clear it.](docs/users-data.md)
+Your browser saves your name, records, settings and the latest start-card notice. It can also keep a copy of the game for offline play.
+
+Whether you host or join, everyone in the room gets your player name and the ID the game creates for your browser. The game automatically sends them up to ten of your best scores. Each score includes a date and may show a name you used before. Other players can keep your scores in their Hall of Fame.
+
+The site sees your IP address. So do the services your browser contacts for online play, including Cloudflare, PeerJS, Google and public relays.
+
+If you host, you can see each guest’s IP address. If you join, you can see the host’s. Guests don’t connect to one another. [See what the game saves, who gets it and how to clear it.](docs/users-data.md)
 
 ## No build step, no dependencies
 
