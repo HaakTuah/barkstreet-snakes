@@ -49,8 +49,16 @@
   @media (pointer: coarse) {
     .opponents li:has(> .seat:not(.chosen))::after { content: ''; flex: none; width: 12px; margin: 0 -2px 0 -4px; }
     @container (max-height: 300px) {
-      /* Two long names and their pins need 209 px. A 260 px board leaves 208. */
+      /* Two long names and their pins need 210 px. A 260 px board leaves 208. */
       .opponents:has(.seat) { margin-inline: -1px; }
+    }
+    @media (forced-colors: active) {
+      /* Match the button borders in access.css without drawing a spare pin.
+         Two names and two pins need another 8 px on the shortest boards. */
+      .opponents li:has(> .seat:not(.chosen))::after { box-sizing: content-box; border-inline: 1px solid; visibility: hidden; }
+      @container (max-height: 300px) {
+        .opponents:has(.seat) { margin-inline: -5px; }
+      }
     }
   }
   /* (the pin next to no width, so three still fit one row at 320 px; its ::before is a fingertip's room to tap) */

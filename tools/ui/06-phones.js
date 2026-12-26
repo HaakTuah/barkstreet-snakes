@@ -55,23 +55,29 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
   const short = ['vulture', 'joker', 'mason'], longest = ['capricious', 'desperado', 'metagamer'];
   const cardFit = () => ev(`(() => {
     const seats = [...document.querySelectorAll('.opponents .seat')];
+    const tops = seats.map(s => Math.round(s.getBoundingClientRect().top));
+    const rows = [...new Set(tops)].sort((a, b) => a - b);
     return { h: document.querySelector('.overlay .card').scrollHeight,
-      rows: new Set(seats.map(s => Math.round(s.getBoundingClientRect().top))).size,
+      rows: rows.length, seatRows: tops.map(top => rows.indexOf(top)).join(),
       names: seats.map(s => s.querySelector('strong').textContent).join(),
       pins: [...document.querySelectorAll('.opponents .unpin')].map(pin => pin.dataset.seat),
       kept: sessionStorage.getItem('snake-visit-lineup') };
   })()`);
+  const sameFit = (before, after) => after.h === before.h && after.rows === before.rows && after.seatRows === before.seatRows;
   const metagamerBetween = ['capricious', 'metagamer', 'desperado'];
-  const trios = [dealt, short, longest, ['capricious', 'desperado', 'joker']];
+  const mixed = ['capricious', 'desperado', 'joker'];
+  const trios = [dealt, short, longest, mixed];
   // Vulture, Desperado and Mason wrapped on the third pin. Metagamer between
   // the other long names pushed the last seat under Play on the shortest board.
   if (w === 320) trios.push(['vulture', 'desperado', 'mason'], metagamerBetween);
-  for (const keys of trios) {
-    const where = `phone ${w}, ${keys === dealt ? 'dealt ' : ''}${keys.join(', ')}`;
+  async function checkDeal(keys, forcedHeight, where) {
     if (keys !== dealt) {
       await load(); // (removing the visit's key alone leaves the last pins in memory)
       await ev(`SnakeDebug.setup(${JSON.stringify(keys)}); 'ok'`);
-      if (keys === metagamerBetween) await shortBoards('unpinned ' + keys.join(', '));
+      if (forcedHeight) {
+        check(await ev(`matchMedia('(forced-colors: active) and (pointer: coarse)').matches && innerWidth === ${w} && innerHeight === ${forcedHeight}`),
+          where + ': forced colors are active on this touch screen');
+      } else if (keys === metagamerBetween) await shortBoards('unpinned ' + keys.join(', '));
       await b.sleep(300);
     }
     const before = await cardFit();
@@ -82,6 +88,11 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
       const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
       check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
     }
+    return before;
+  }
+  async function pinTrio(keys, forcedHeight) {
+    const where = `phone ${w}${forcedHeight ? 'x' + forcedHeight + ', forced colors' : ''}, ${keys === dealt ? 'dealt ' : ''}${keys.join(', ')}`;
+    const before = await checkDeal(keys, forcedHeight, where);
     for (const [i, key] of keys.entries()) {
       await tap(await at(`.opponents .seat[data-seat="${i}"] strong`));
       await ev(`document.querySelector('#picker:not([hidden]) .pick[data-key="${key}"]').click(); 'ok'`);
@@ -89,15 +100,18 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
       check(after.names === before.names && await seated() === keys.join() &&
         after.pins.join() === ['0', '0,1', '0,1,2'][i] && after.kept === JSON.stringify(keys.map((k, n) => n <= i ? k : null)),
         where + ': pinning ' + key + ' keeps each rival in its seat', JSON.stringify(after));
-      check(after.h === before.h && after.rows === before.rows, where + ': pinning ' + key + ' keeps the same rows and card height', JSON.stringify({ before, after }));
+      check(sameFit(before, after), where + ': pinning ' + key + ' keeps each name on its row and the same card height', JSON.stringify({ before, after }));
     }
     await b.sleep(keys === dealt ? 600 : 300); // (the card just rebuilt: a tap only counts once it has settled)
     const pinned = await cardFit();
-    check(pinned.pins.length === 3 && pinned.h === before.h && pinned.rows === before.rows && pinned.names === before.names,
-      where + ': three seats pinned, the card no taller and its seats on as many rows', JSON.stringify({ before, pinned }));
+    check(pinned.pins.length === 3 && sameFit(before, pinned) && pinned.names === before.names,
+      where + ': three seats pinned, each name on its row and the same card height', JSON.stringify({ before, pinned }));
     await seatTargets(where + ', pinned');
     check(await ownSeats('.opponents .seat') === '', where + ': a tap on each pinned name lands on its own seat', await ownSeats('.opponents .seat'));
-    if (w === 320 && keys !== dealt) await shortBoards(`pinned ${keys.join(', ')}`);
+    await finishTrio(keys, forcedHeight, where);
+  }
+  async function finishTrio(keys, forcedHeight, where) {
+    if (w === 320 && keys !== dealt && !forcedHeight) await shortBoards(`pinned ${keys.join(', ')}`);
     if (keys === dealt || keys === short) {
       if (w === 320 && keys === short) await b.sleep(300); // (back upright after shortBoards)
       const [px, py] = await at('.opponents .unpin[data-seat="1"]');
@@ -106,6 +120,21 @@ for (const [w, h] of [[390, 844], [320, 640]]) {
       check(unpinned.pins.join() === '0,2' && unpinned.kept === JSON.stringify([keys[0], null, keys[2]]), where + ': a tap just beside a pin unpins its seat', JSON.stringify(unpinned));
     }
     await ev(`sessionStorage.removeItem('snake-visit-lineup'); 'ok'`);
+  }
+  for (const keys of trios) await pinTrio(keys);
+  if (w === 320) {
+    // The extra button borders moved Vulture onto row two. On the shortest
+    // board Desperado changed rows even though the card still had two.
+    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    try {
+      await pinTrio(['sovereign', 'star', 'vulture'], h);
+      await b.viewport(w, 440, { scale: 2, mobile: true });
+      await pinTrio(mixed, 440);
+      await pinTrio(metagamerBetween, 440);
+    } finally {
+      await b.send('Emulation.setEmulatedMedia', { features: [] });
+      await b.viewport(w, h, { scale: 2, mobile: true });
+    }
   }
   await load();
   // The room the host opens (a stand-in for the network): its four seats in a row of names, the card within its board.
