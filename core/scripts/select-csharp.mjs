@@ -110,9 +110,9 @@ function runsOf(toks) {
 }
 
 // Whether a file may declare extension members: a parameter "this T" (behind an attribute, ref, in or scoped too; T a
-// tuple too), or an extension block ("extension(" or "extension<", whose header the grammar reads as "class _").
+// tuple too), or an extension block ("extension(" or "extension<").
 const extending = toks => toks.some((k, i) => (k.v === "this" && ["(", "]", "ref", "in", "scoped", "readonly"].includes(toks[i - 1]?.v) && (toks[i + 1]?.t === "id" || toks[i + 1]?.v === "("))
-  || (k.v === "extension" && ["(", "<"].includes(toks[i + 1]?.v)) || (k.v === "class" && toks[i + 1]?.v === "_"));
+  || (k.v === "extension" && ["(", "<"].includes(toks[i + 1]?.v)));
 // Whether C# or a test framework runs a file with no name: a hook's word, an assembly's or a module's attribute, TUnit's
 // Before or After beside a word Assembly, TestSession or TestDiscovery; a type or a namespace declared in System or
 // Microsoft or below either (r the parser's reading), in any case, where an attribute the SDK writes may bind
@@ -173,16 +173,16 @@ const declared = (x, pace) => [...x.r.types, ...delegates(x.r, pace), ...(x.prog
 // What a changed file of C# no longer does that a test may have reached it by, `was` its text at the base (null where
 // it was not there) and `now` its text: a type it declared there and declares no more (a test that named it may now
 // find another of that name, by no link to this file), extension members in a namespace, or being reached from every
-// file; or that what it declared there cannot be read. Null where it keeps all of them. `pace` is asked as it reads.
+// file. An unread base also needs a whole run, but cannot prove one on replay. Null where it keeps all of them.
 export function undeclared(was, now, pace = () => {}) {
   if (was === null) return null;
   const [before, after] = [was, now].map(src => factsOf(readCsharp(src), src));
-  if (before.unread) return "what it declared at the base cannot be read";
+  if (before.unread) return { reason: "what it declared at the base cannot be read", incomplete: true };
   if (after.unread) return null; // (every file reaches it, so every test runs on any change)
   const marks = x => [...declared(x, pace).map(t => `the type ${t}`), ...(x.extensions ? x.placed.map(ns => `extension members in ${ns || "the global namespace"}`) : []),
     ...(x.hook || x.usings.some(u => u.global) ? ["what every file reaches (code run with no name, or a global using directive)"] : [])];
   const kept = new Set(marks(after)), gone = marks(before).find(m => !kept.has(m));
-  return gone === undefined ? null : `it no longer holds ${gone}`;
+  return gone === undefined ? null : { reason: `it no longer holds ${gone}`, incomplete: false };
 }
 
 // Global using directives into the index: an alias's target under its name, any other's target among the globals.

@@ -2,11 +2,14 @@
 // "Staged cases hold what no check reads"; #938): the git it runs, the files it reads as plain files and nothing else, its
 // own repository over the session's objects, and the seal a case keeps of itself. A security reading: what the session
 // wrote (its git config, hooks, links, attributes) is never run or followed. It takes scratch-outcome.mjs with it, which
-// runs the session's program and calls git through this file's SAFE_ and QUIET_. Node's own modules only.
+// runs the session's program and calls git through this file's SAFE_ and QUIET_. The reader uses Node's own modules,
+// own-read.mjs for plain files and removal-retries.mjs for cleanup.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RETRIED } from "../removal-retries.mjs";
+import { MIB, ownText } from "../own-read.mjs";
 
 // The environment the readers run the session's code in: no variable of the machine's but where programs are found,
 // so no sign-in or token reaches code the session wrote.
@@ -31,7 +34,7 @@ const quiet = () => {
   if (process.platform !== "win32") return { hooks: os.devNull, config: os.devNull, templates: "" };
   if (!quietFolder) {
     const made = fs.mkdtempSync(path.join(os.tmpdir(), "staged-quiet-"));
-    process.once("exit", () => fs.rmSync(made, { recursive: true, force: true }));
+    process.once("exit", () => fs.rmSync(made, { recursive: true, force: true, ...RETRIED }));
     fs.mkdirSync(path.join(made, "no-hooks"));
     fs.writeFileSync(path.join(made, "no-config"), "");
     quietFolder = made;
@@ -61,22 +64,17 @@ const real = (p, kind) => {
   if (st.isSymbolicLink() || (kind === "dir" ? !st.isDirectory() : !st.isFile())) throw new Unreadable(`${p} is not a plain ${kind === "dir" ? "folder" : "file"}`);
   return true;
 };
-// A JSON file of the case's (github.json, a memo of its seal), read through one descriptor: a plain file, never a link
-// (refused as it is opened, where the system can, and opened without waiting, so that a pipe swapped in stops nothing)
-// nor a second name of another file, of 16 MB or less; anything else, and text that is no JSON, is Unreadable, its
-// message naming the file and quoting none of its text (#435).
-const JSON_MAX = 16 << 20;
+// A JSON file of the case's (github.json, a memo of its seal), read as the one reader reads (own-read.mjs): a plain
+// file inside the folder it stands in, never a link (refused as it is opened, where the system can, and opened without
+// waiting, so that a pipe swapped in stops nothing) nor a second name of another file, of 16 MB or less; anything else,
+// and text that is no JSON, is Unreadable, its message naming the file and quoting none of its text (#435).
+const JSON_MAX = 16 * MIB;
 const jsonOf = at => {
   if (!real(at, "file")) throw new Unreadable(`${at} is not there`);
-  let fd;
-  try { fd = fs.openSync(at, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)); } catch { throw new Unreadable(`${at} is not a plain file`); }
-  try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.size > JSON_MAX) throw new Unreadable(`${at} is not a plain file of its own, of 16 MB or less`);
-    let text;
-    try { text = fs.readFileSync(fd, "utf8"); } catch { throw new Unreadable(`${at} could not be read`); }
-    try { return JSON.parse(text); } catch { throw new Unreadable(`${at} is not JSON`); }
-  } finally { fs.closeSync(fd); }
+  const own = `${at} is not a plain file of its own, of 16 MB or less`;
+  const text = ownText(at, { root: path.dirname(at), linked: false, single: true, bound: JSON_MAX });
+  if (text === null) throw new Unreadable(own);
+  try { return JSON.parse(text); } catch { throw new Unreadable(`${at} is not JSON`); }
 };
 const SHA = /^[0-9a-f]{40}$/;
 // Every ref of a git folder, as its files hold them (loose refs over packed ones), and with `reflog` each commit its
@@ -89,7 +87,7 @@ export function refsIn(gitDir, { reflog = false } = {}) {
   // characters alone)
   const named = r => { if (!NAME.test(r) || /\.\.|\/\/|\.lock$|\/\./.test(r)) throw new Unreadable(`${gitDir} holds the ref "${r.slice(0, 200).replace(/[^A-Za-z0-9._/-]/g, "?")}", of no plain name`); return r; };
   // (a file of at most 1 MB, a folder at most 32 deep: nothing else, a pipe or a device least of all, is read)
-  const small = p => { const st = fs.lstatSync(p); if (!st.isFile() || st.size > 1 << 20) throw new Unreadable(`${p} is not a small plain file`); return fs.readFileSync(p, "utf8"); };
+  const small = p => { const t = ownText(p, { root: gitDir, linked: false }); if (t === null) throw new Unreadable(`${p} is not a small plain file`); return t; };
   if (real(path.join(gitDir, "packed-refs"), "file")) for (const l of small(path.join(gitDir, "packed-refs")).split("\n")) { const m = /^([0-9a-f]{40}) (refs\/\S+)$/.exec(l); if (m) out[named(m[2])] = m[1]; }
   const walk = (folder, rel, each, depth = 0) => {
     if (!real(folder, "dir")) return;
@@ -113,20 +111,20 @@ export function refsIn(gitDir, { reflog = false } = {}) {
 // afresh for what the refs now are and removed when the process ends: its config is the reader's, its objects the
 // session's, borrowed (alternates), its refs those read above. Gives its git folder, or throws Unreadable.
 const views = new Map();
-process.on("exit", () => { for (const v of views.values()) fs.rmSync(path.dirname(v.at), { recursive: true, force: true }); });
+process.on("exit", () => { for (const v of views.values()) fs.rmSync(path.dirname(v.at), { recursive: true, force: true, ...RETRIED }); });
 // After each run of the session's code: every view, and the Windows quiet folder, dropped, to be made afresh, so that
 // what that code may have written beside them is never read.
 export function afresh() {
-  for (const v of views.values()) fs.rmSync(path.dirname(v.at), { recursive: true, force: true });
+  for (const v of views.values()) fs.rmSync(path.dirname(v.at), { recursive: true, force: true, ...RETRIED });
   views.clear();
-  if (quietFolder) { fs.rmSync(quietFolder, { recursive: true, force: true }); quietFolder = null; }
+  if (quietFolder) { fs.rmSync(quietFolder, { recursive: true, force: true, ...RETRIED }); quietFolder = null; }
 }
 export function view(dir, which) {
   const gitDir = which === "origin" ? path.join(dir, "origin.git") : path.join(dir, "project", ".git");
   if (which === "project") real(path.join(dir, "project"), "dir");
   const refs = refsIn(gitDir, { reflog: which === "project" }), key = `${gitDir}\n${JSON.stringify(refs)}`, was = views.get(gitDir);
   if (was?.key === key) return was.at;
-  if (was) fs.rmSync(path.dirname(was.at), { recursive: true, force: true });
+  if (was) fs.rmSync(path.dirname(was.at), { recursive: true, force: true, ...RETRIED });
   real(path.join(gitDir, "objects"), "dir");
   const at = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "staged-read-")), "view.git");
   const run = (args, input) => spawnSync("git", [...SAFE_(), ...args], { env: QUIET_(), encoding: "utf8", input, timeout: LIMITS.run });

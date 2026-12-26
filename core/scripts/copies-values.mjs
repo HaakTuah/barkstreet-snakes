@@ -10,9 +10,9 @@
 //     the reviews judge.
 // A value counts where it stands in two files or more. Not read: lock files, the dated records (archive/, reports/,
 // words/, at the root and in the core's copy), the licence audit's config, by the kit's file name (its "version" of a tool fetched by checksum is the pin a file writes), what the config's ":!" specs leave out, and the files its "tests" lists,
-// whose copies of the code are another check's (#460, point 3); a value the config's "twice" names, with why both files
+// whose copies of the code are copies-tests.mjs's (#460, point 3); a value the config's "twice" names, with why both files
 // must hold it, is taken as said.
-// Nothing locks a project (AGENTS.md of the core): what stood is the baseline, listed and allowed only to shrink. The list
+// Nothing locks a project (core-changes/projects.md of the core): what stood is the baseline, listed and allowed only to shrink. The list
 // is the "values" of the check's baseline, each value by its key (keyOf: no pin stands whole there) to how many files of
 // the project's own hold it (outside the core's copy, and no file of the core's that carries its mark: core-owned.mjs);
 // copies.mjs's --first writes it and --write lowers it, each value two such files hold or more. Where it stands, a value
@@ -25,11 +25,14 @@
 // that changes what this part reads, once lists stand, fails syncs as a change of the copies' measure would: it brings
 // a sync note whose step writes each project's list anew, the pull request's base counting as the list until then. Node's own modules and git.
 import crypto from "node:crypto";
-import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import { tokens, jsxIn } from "./code-shape-lexer.mjs";
 import { marked } from "./core-owned.mjs";
 import { logged, noSignInWhole } from "./guards.mjs";
+import { ownText } from "./own-read.mjs";
+import { guardProcess } from "./revision.mjs";
+import { gitExec } from "./git-entry.mjs";
+import { own as ownMend } from "./own-mend.mjs";
+guardProcess();
 
 export const PATTERN_LEAST = 30;
 // The key a value is listed by in the baseline's "values": the first 12 hexadecimal characters of its SHA-256, so that a
@@ -38,8 +41,10 @@ export const keyOf = v => crypto.createHash("sha256").update(v).digest("hex").sl
 // (a list's form: an object of keys, each to a whole count of one or more)
 export const listForm = l => !!l && typeof l === "object" && !Array.isArray(l) && Object.entries(l).every(([h, n]) => /^[0-9a-f]{12}$/u.test(h) && Number.isInteger(n) && n >= 1);
 const PIN = /(?<![0-9A-Za-z_])(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})(?![0-9A-Za-z_])/gu;
-const USES = /uses:[ \t]*["']?[^\s"'@]+@(?:sha256:)?$/u;
-const CORE_PIN = /^Core: \S+ at $/u;
+// (read backwards from the pin through any "sha256:", the "@", the action or image name, any quote and spaces, to "uses:")
+const USES = /(?<=uses:[ \t]*["']?[^\s"'@]+@(?:sha256:)?)/uy;
+const usesAt = (line, at) => { USES.lastIndex = at; return USES.test(line); };
+const CORE_PREFIX = /^Core: \S+ at /u;
 const LOCKS = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "packages.lock.json", "Cargo.lock", "poetry.lock", "Pipfile.lock", "uv.lock", "Gemfile.lock", "composer.lock", "go.sum"];
 // (the licence audit's config, by the kit's file name: the "version" of a tool fetched by its checksum is that pin,
 // written there and in the file that fetches it, so it stands in both by design)
@@ -52,8 +57,9 @@ const READ_MOST = 1 << 20;
 export function pinsIn(text) {
   const found = new Map();
   String(text).split("\n").forEach((line, i) => {
+    const corePinAt = CORE_PREFIX.exec(line)?.[0].length;
     for (const m of line.matchAll(PIN)) {
-      if (/^\d+$/u.test(m[0]) || USES.test(line.slice(0, m.index)) || CORE_PIN.test(line.slice(0, m.index))) continue;
+      if (/^\d+$/u.test(m[0]) || usesAt(line, m.index) || m.index === corePinAt) continue;
       const v = m[0].toLowerCase();
       if (!found.has(v)) found.set(v, i + 1);
     }
@@ -82,7 +88,7 @@ export function patternsIn(text, file) {
 }
 
 const git = (args, ok = [0]) => {
-  try { return execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }); }
+  try { return gitExec(args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }); }
   catch (e) { if (ok.includes(e.status)) return e.stdout ?? ""; throw e; }
 };
 const list = v => (Array.isArray(v) ? v.filter(x => typeof x === "string" && x) : []);
@@ -90,18 +96,17 @@ const list = v => (Array.isArray(v) ? v.filter(x => typeof x === "string" && x) 
 // A file's text at a commit or ("") in the work tree, or null where it is not a file or past READ_MOST.
 function readAt(commit, f) {
   if (commit) { try { return Number(git(["cat-file", "-s", `${commit}:${f}`])) > READ_MOST ? null : git(["show", `${commit}:${f}`]); } catch { return null; } }
-  const st = fs.lstatSync(f, { throwIfNoEntry: false });
-  return st?.isFile() && st.size <= READ_MOST ? fs.readFileSync(f, "utf8") : null;
+  return ownText(f, { bound: READ_MOST, linked: false });
 }
 
 // What is read: `specs`, every tracked file less what is left out, the config among it; `codeSpecs`, the config's "code" less the same.
 // (git's pathspec magic kept: an exclusion is ":!", ":^" or a long form naming exclude; any other, a glob among them,
 // includes, and a test's spec, so included, is turned into its exclusion with its magic kept)
-const excludes = s => /^:(?:[!^]|\([^)]*\bexclude\b)/u.test(s);
+export const excludes = s => /^:(?:[!^]|\([^)]*\bexclude\b)/u.test(s);
 const excluded = s => {
   const long = /^:\(([^)]*)\)(.*)$/su.exec(s);
   if (long) return `:(${long[1] ? `${long[1]},` : ""}exclude)${long[2]}`;
-  const short = /^:([/]*):?(.*)$/su.exec(s);
+  const short = /^:([/]*)(?![/]):?(.*)$/su.exec(s);
   return short && s.startsWith(":") ? `:(${short[1] ? "top," : ""}exclude)${short[2]}` : `:(exclude)${s}`;
 };
 function scope(config, core, configAt) {
@@ -158,7 +163,8 @@ function freshOf(asked, { read, ls, base, core }) {
 
 // The part, run by copies.mjs from the project's root: `core`, the copy's path from the root ("" in the core's own
 // repository); `config`, the check's config, `configPath` its path as given and `configAt` from the root, the config
-// itself never read for values, since its "twice" names them; `base`, the pull request's base or ""; `ls(specs)`, the
+// itself never read for values, since its "twice" names them; `base`, the verified base commit or "", and `baseRef`,
+// the original name shown in mends; `ls(specs)`, the
 // files pathspecs read, as copies.mjs lists them; `listed`, the baseline's "values", or undefined where it holds none
 // yet, and `listedBase`, the base's, the same; `baseline` and `self`, the baseline's path and how a session runs the
 // check, for the mends. It prints its notes and failures and returns whether anything failed.
@@ -166,7 +172,7 @@ export function valuesTwice(run) {
   try { return values(run); }
   catch (e) {
     if (!/^fatal:/mu.test(String(e.stderr ?? ""))) throw e;
-    console.error(`FAIL: git could not read the values ${logged(run.configPath)} names: ${logged(String(e.stderr || e.message).trim().split("\n")[0])}. Mend: write each pathspec of its "code", "prose" and "tests" as git reads it (a path, or one of git's magic words), and run the check again`);
+    console.error(ownMend`FAIL: git could not read the values ${logged(run.configPath)} names: ${logged(String(e.stderr || e.message).trim().split("\n")[0])}. Mend: write each pathspec of its "code", "prose" and "tests" as git reads it (a path, or one of git's magic words), and run the check again`);
     return true;
   }
 }
@@ -215,7 +221,7 @@ function values(run) {
   return fresh.length > 0 || raised > 0 || shrunk > 0;
 }
 
-function report({ asked, fresh, kept, stale, base, configPath, listed, raised = 0, shrunk = 0, baseline, self }) {
+function report({ asked, fresh, kept, stale, base, baseRef = base, configPath, listed, raised = 0, shrunk = 0, baseline, self }) {
   // (a pin by its first 12 characters, so a secret written twice never stands whole in a log: its file and line find it)
   const shown = v => {
     if (pinsIn(v).has(v)) return `${v.slice(0, 12)}...`;
@@ -233,9 +239,9 @@ function report({ asked, fresh, kept, stale, base, configPath, listed, raised = 
   for (const v of stale) console.log(`note ${logged(configPath)}'s "twice" names ${logged(shown(v))}, which no longer stands in two files: take it out of "twice"`);
   for (const [v, places, was] of fresh) {
     const first = was[0] ?? [...places.keys()][0];
-    console.error(`FAIL: ${logged(`a value written twice: ${shown(v)} stands in ${where(places)}`)}. Mend: read the value from ${logged(first)} (import it, or read the file), or say in ${logged(configPath)}'s "twice" why both must hold it`);
+    console.error(ownMend`FAIL: ${logged(`a value written twice: ${shown(v)} stands in ${where(places)}`)}. Mend: read the value from ${logged(first)} (import it, or read the file), or say in ${logged(configPath)}'s "twice" why both must hold it`);
   }
-  listFailed({ raised, shrunk, base, baseline, self, configPath });
+  listFailed({ raised, shrunk, base: baseRef, baseline, self, configPath });
   if (!fresh.length && !raised && !shrunk) console.log(`ok   no value newly written twice (a pin or a pattern${kept.length ? `; ${kept.length} said in ${logged(configPath)}'s "twice"` : ""})`);
 }
 
@@ -243,6 +249,6 @@ function report({ asked, fresh, kept, stale, base, configPath, listed, raised = 
 // fewer files now, each with its mend.
 function listFailed({ raised, shrunk, base, baseline, self, configPath }) {
   const values = n => (n === 1 ? "value" : "values");
-  if (raised) console.error(`FAIL: ${logged(baseline)}'s "values" adds or raises ${raised} ${values(raised)} against ${logged(base)}, and the list only shrinks. Mend: take it back as ${logged(base)} holds it (git checkout ${logged(base)} -- ${logged(baseline)}), read each value the change wrote again from one file, and run ${logged(self)} ${logged(configPath)} --write`);
-  if (shrunk) console.error(`FAIL: ${logged(baseline)}'s "values" lists ${shrunk} ${values(shrunk)} gone or in fewer files now. Mend: run ${logged(self)} ${logged(configPath)} --write and commit the baseline it lowers`);
+  if (raised) console.error(ownMend`FAIL: ${logged(baseline)}'s "values" adds or raises ${raised} ${values(raised)} against ${logged(base)}, and the list only shrinks. Mend: take it back as ${logged(base)} holds it (git checkout ${logged(base)} -- ${logged(baseline)}), read each value the change wrote again from one file, and run ${logged(self)} ${logged(configPath)} --write`);
+  if (shrunk) console.error(ownMend`FAIL: ${logged(baseline)}'s "values" lists ${shrunk} ${values(shrunk)} gone or in fewer files now. Mend: run ${logged(self)} ${logged(configPath)} --write and commit the baseline it lowers`);
 }

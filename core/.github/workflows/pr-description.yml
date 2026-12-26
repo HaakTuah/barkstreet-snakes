@@ -1,4 +1,4 @@
-# The description check ("Each PR has the headings" in roles/shared/work-flow.md), for every project that takes the core: it fails
+# The description check ("Each PR has the headings" in tasks/reviews.md), for every project that takes the core: it fails
 # a pull request whose description lacks a heading for one of its parts, "What the owner can try" and "Readings taken",
 # or the parts the project names, and one opened since the copy on its base gained the line whose description does not
 # end saying what it waits on ("Nothing waits silently" in the core's roles/shared/work-flow.md), or does not list what its changed
@@ -10,7 +10,9 @@
 # description: true, which runs the same in its one job (#376). It runs the project's own core/scripts/pr-description.mjs,
 # through its checks.mjs, which holds the step, on the core's one exact Node; gh and Node's own modules only, no package
 # installed. Read-only, with no secret, its token reading only the base's commits and copy and, where it can, the
-# issues the pull request queues or closes, a dozen at most (the core's tasks/done-when.md): the description, which anyone who opens a pull request writes, reaches the
+# issues the pull request queues or closes, a dozen at most (the core's tasks/done-when.md), none on a private repository,
+# whose issues `contents: read` does not show, which the check then says as a warning: it asks no more, since GitHub
+# starts no job of a called workflow that asks more than an older caller grants (#2289): the description, which anyone who opens a pull request writes, reaches the
 # script through env and is never written into a run line (floor rule 2).
 name: pr-description
 
@@ -52,12 +54,12 @@ jobs:
           if [ ! -f core-manifest.md ] || [[ "$real" != "$here"/* ]] || [ "$(stat -L -c %s -- core-manifest.md)" -gt 1048576 ]; then
             echo "FAIL core-manifest.md is no regular file of this repository's own within a mebibyte (a folder, a device, a pipe, a file past that bound, or a link that leads out of the checkout). Mend: write the manifest as a plain file at the repository's root, as the sync writes it, in place of anything else there."; exit 1
           fi
-      - name: Where the core's copy stands, for the description check (core-manifest.md's "Core:" line; the core's tasks/repositories.md)
+      - name: Where the core's copy stands, for the description check (core-manifest.md's "Core:" line; the core's kinds/repositories.md)
         id: core-at
         run: |
           at=$(sed -n -E 's#^Core: [^ ]+( at [0-9a-f]{40}, copied whole|, carried by (([A-Za-z0-9_][A-Za-z0-9._-]*/)+)) under (([A-Za-z0-9_][A-Za-z0-9._-]*/)+)( .*)?$#\4 \2#p' core-manifest.md 2>/dev/null | head -n 1)
           set -- ${at:-core/}; [ -z "${2:-}" ] || [ -e "$1scripts" ] || git submodule update --init --depth 1 -- "${2%/}" || { echo "FAIL the library ${2%/}, a submodule that carries the core, could not be fetched here. Mend: commit the library's files in this repository, or make the submodule one this workflow can fetch with no token."; exit 1; }; echo "CORE_AT=$1" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ${{ env.CORE_AT }}.node-version # the one exact Node ("Node" in the core's tasks/updates.md)
       - name: The core's packages, installed from its lock file for the description check (#654)
@@ -66,6 +68,7 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_CREATED: ${{ github.event.pull_request.created_at }}
+          PR_HARDENING: ${{ contains(github.event.pull_request.labels.*.name, 'hardening') }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }} # (read through GitHub's API alone, never from the checkout: #1231)
           GH_TOKEN: ${{ github.token }} # (read only: the base's commits and copy, for the day it gained a line, and the issues a pull request queues or closes)
           PARTS: ${{ inputs.parts }}

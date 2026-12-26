@@ -4,7 +4,7 @@
 // full run, those of a named system where one is named that carry a named part where one is named; with no input the
 // workflow runs in full and this script is not run. The full run's jobs are read from the workflow itself, the last
 // list of each job's matrix, so they stand in one place. A run so narrowed is named NARROWED and its words, and is never
-// read as a full run (release.mjs, fullRun; the hourly run's skip in the workflow), which a start by hand is only where
+// read as a full run (full-tests.mjs, fullRun; the hourly run's skip in the workflow), which a start by hand is only where
 // it bears the workflow's own name, FULL. Node's own modules only.
 //
 //   node scripts/tests-parts.mjs "<words>" [--output <file>]
@@ -14,13 +14,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownText } from "./own-read.mjs";
 import { started } from "./started.mjs";
+import { own } from "./own-mend.mjs";
 export const WORKFLOW = ".github/workflows/tests.yml";
 // (the name a narrowed run is given; a run started by hand is read as full only where it bears the workflow's own name,
 // FULL, which GitHub gives it where run-name is empty, so a name that cannot be read either way is never read as full)
 export const NARROWED = "tests, only ";
 export const FULL = "tests";
 const SYSTEMS = { "ubuntu-latest": "linux", "windows-latest": "windows" };
+
+// #3186: the starter alone used 1,618 s of a 1,800 s Windows job.
+// Share the split with the runner so a request for writes still covers its whole list.
+export const WINDOWS_SPLIT = { from: "writes", to: "starter" };
 
 // The matrix line of each of the jobs suites and upgrade in the workflow's text: { suites, upgrade }, each a line or
 // undefined.
@@ -49,8 +55,9 @@ function listsAt(text, at) {
 // the matrix takes where no other event's list applies; null where either cannot be read.
 export const fullLists = text => listsAt(text, /\|\| '(\[[^']*\])'\) \}\}\s*$/u);
 
-// The jobs of a pull request's run and a push's, likewise: each the list its job's matrix gives those two events.
-export const pullLists = text => listsAt(text, /\(github\.event_name == 'pull_request' \|\| github\.event_name == 'push'\) && '(\[[^']*\])'/u);
+// The jobs of a pull request's run, likewise: each the list its job's matrix gives that event, whether alone (the suites,
+// whose least Node's twins a push alone runs; #2469, point 1) or with a push's.
+export const pullLists = text => listsAt(text, /fromJSON\((?:github\.event_name == 'pull_request'|\(github\.event_name == 'pull_request' \|\| github\.event_name == 'push'\)) && '(\[[^']*\])'/u);
 
 // The words a job answers to: a suites job's parts; an upgrade job's name, as the workflow names it (staged on Windows
 // and in the Linux part of that name, upgrade otherwise).
@@ -63,18 +70,22 @@ export function pick(lists, only) {
   const words = String(only ?? "").toLowerCase().split(/[\s,]+/u).filter(Boolean);
   const parts = [...new Set(["suites", "upgrade"].flatMap(job => lists[job].flatMap(x => wordsOf(job, x))))].sort();
   const known = `a system (${[...new Set(Object.values(SYSTEMS))].join(", ")}) and the parts (${parts.join(", ")})`;
-  if (!words.length) return { refused: `the input "only" names no part. Mend: leave it empty for the tests in full, or name ${known}` };
+  if (!words.length) return { refused: own`the input "only" names no part. Mend: leave it empty for the tests in full, or name ${known}` };
   // (letters, and spaces or commas between them, nothing before or after, so the run's name is the words as they stand)
-  if (!/^[a-z]+(?:[ ,]+[a-z]+)*$/iu.test(String(only))) return { refused: `the input "only", ${JSON.stringify(String(only))}, holds more than words of letters with spaces or commas between them. Mend: start the run again naming ${known}, as such words alone` };
+  if (!/^[a-z]+(?:[ ,]+[a-z]+)*$/iu.test(String(only))) return { refused: own`the input "only", ${JSON.stringify(String(only))}, holds more than words of letters with spaces or commas between them. Mend: start the run again naming ${known}, as such words alone` };
   const unknown = words.filter(w => !parts.includes(w) && !Object.values(SYSTEMS).includes(w));
-  if (unknown.length) return { refused: `the input "only" names what no job carries: ${unknown.join(", ")}. Mend: start the run again naming ${known}` };
+  if (unknown.length) return { refused: own`the input "only" names what no job carries: ${unknown.join(", ")}. Mend: start the run again naming ${known}` };
   const systems = words.filter(w => Object.values(SYSTEMS).includes(w)), named = words.filter(w => parts.includes(w));
-  const picked = job => lists[job].filter(x => (!systems.length || systems.includes(SYSTEMS[x?.os]))
-    && (!named.length || wordsOf(job, x).some(w => named.includes(w))));
+  const picked = job => lists[job].filter(x => {
+    const system = SYSTEMS[x?.os], parts = wordsOf(job, x);
+    if (systems.length && !systems.includes(system)) return false;
+    return !named.length || parts.some(w => named.includes(w))
+      || (system === "windows" && named.includes(WINDOWS_SPLIT.from) && parts.includes(WINDOWS_SPLIT.to));
+  });
   const out = { suites: picked("suites"), upgrade: picked("upgrade") };
-  if (!out.suites.length && !out.upgrade.length) return { refused: `the input "only", ${words.join(" ")}, picks no job: no job of that system carries those parts. Mend: start the run again naming a part a job of that system carries, or no system` };
+  if (!out.suites.length && !out.upgrade.length) return { refused: own`the input "only", ${words.join(" ")}, picks no job: no job of that system carries those parts. Mend: start the run again naming a part a job of that system carries, or no system` };
   // (a run so named is never read as full, so words that pick every job would spend a full run's minutes for nothing)
-  if (out.suites.length === lists.suites.length && out.upgrade.length === lists.upgrade.length) return { refused: `the input "only", ${words.join(" ")}, picks every job of the full run, which a run so named is never read as. Mend: leave it empty for the tests in full` };
+  if (out.suites.length === lists.suites.length && out.upgrade.length === lists.upgrade.length) return { refused: own`the input "only", ${words.join(" ")}, picks every job of the full run, which a run so named is never read as. Mend: leave it empty for the tests in full` };
   return out;
 }
 
@@ -84,9 +95,9 @@ export function run(argv, text, { log = console.log, err = console.error } = {})
   const fail = msg => { err(`FAIL: ${msg}`); return 1; };
   const at = argv.indexOf("--output"), output = at >= 0 ? argv[at + 1] : null;
   const rest = argv.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-  if ((at >= 0 && !output) || rest.length !== 1) return fail(`give the words as one argument. Mend: run node scripts/tests-parts.mjs "<words>" [--output <file>], as ${WORKFLOW} does`);
+  if ((at >= 0 && !output) || rest.length !== 1) return fail(own`give the words as one argument. Mend: run node scripts/tests-parts.mjs "<words>" [--output <file>], as ${WORKFLOW} does`);
   const lists = fullLists(text);
-  if (!lists) return fail(`${WORKFLOW}: the jobs of a full run could not be read from the matrices of its jobs suites and upgrade. Mend: keep each job's matrix one line "include: \${{ fromJSON(... || '<the full run's list>') }}", its last list the full run's`);
+  if (!lists) return fail(own`${WORKFLOW}: the jobs of a full run could not be read from the matrices of its jobs suites and upgrade. Mend: keep each job's matrix one line "include: \${{ fromJSON(... || '<the full run's list>') }}", its last list the full run's`);
   const got = pick(lists, rest[0]);
   if (got.refused) return fail(got.refused);
   log(`the run "${NARROWED}${rest[0].trim()}" runs these jobs alone, on both Nodes where the full run does:`);
@@ -98,7 +109,5 @@ export function run(argv, text, { log = console.log, err = console.error } = {})
 
 if (started(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  let text;
-  try { text = fs.readFileSync(path.join(root, WORKFLOW), "utf8"); } catch { text = ""; }
-  process.exitCode = run(process.argv.slice(2), text);
+  process.exitCode = run(process.argv.slice(2), ownText(path.join(root, WORKFLOW), { root }) ?? "");
 }

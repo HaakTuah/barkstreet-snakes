@@ -7,7 +7,7 @@ import { GAME_ROWS } from "./kit-files.mjs";
 import { oneLine } from "./guards.mjs";
 import { CONFIRM, factsOf, heldIn, listOf, moduleNames, modulesOf, placed, toConfirm, toPlace } from "./manifest-reads.mjs";
 import { HERE, shown } from "./step-checks.mjs";
-import { movedModules } from "./step-checks-moved.mjs";
+import { movedModules } from "./moved.mjs";
 import { Unread } from "./workflow-calls.mjs";
 
 const MANIFEST = "core-manifest.md";
@@ -16,6 +16,7 @@ const MANIFEST = "core-manifest.md";
 // project takes as a module, a role's), out (that module stands on the line "Not taken:", where the owner left it) }
 // (#1259, point 1).
 function movedOn(manifest, known, movedTo) {
+  if (modulesOf(manifest, known).kinds !== undefined) return [];
   const at = String(manifest).split(/\r?\n/u).find(l => /\bModules:/u.test(l)), list = at === undefined ? null : listOf(at), { notTaken } = modulesOf(manifest);
   return (list?.items ?? []).filter(i => i.name && !known.includes(i.name) && Object.hasOwn(movedTo, i.name)).map(i => {
     const module = heldIn(movedTo[i.name], known);
@@ -43,13 +44,21 @@ function unmoved(manifest, moved) {
 // The names of the manifest's "Modules:" list that the core moved out of its modules (`movedOn`),
 // which the step that places every module (no `only`) brings to where their text went (#1259, point 1).
 const movedIn = (p, known = moduleNames(HERE)) => movedOn(p.manifest, known, movedModules());
+// How many people the host lets write, as the session that syncs passes it (`--writers <n>`; read from the host as
+// tasks/github-calls.md, "who may write is read", and tasks/hosts.md for another host, say): a whole number of 1 or
+// more, else null, never guessed (#2265, point 2).
+export const writersGiven = (argv = process.argv) => {
+  const at = argv.indexOf("--writers"), n = at < 0 ? "" : argv[at + 1] ?? "";
+  return /^[1-9]\d{0,5}$/u.test(n) ? Number(n) : null;
+};
 // The modules of the core this script stands in (`only` of them, where given; those of `except` left aside) the project's
 // manifest neither takes nor leaves out, each with its place, read with each name the core moved where its text went;
 // Unread where its "Modules:" line cannot be read, naming each name on it that is no module.
 export function places(p, { only = null, except = [] } = {}) {
-  const facts = factsOf({ manifest: p.manifest, files: p.files, gameSlots: GAME_ROWS.map(([slot]) => slot) });
+  const facts = factsOf({ manifest: p.manifest, files: p.files, gameSlots: GAME_ROWS.map(([slot]) => slot), writers: writersGiven() });
   const known = moduleNames(HERE), manifest = unmoved(p.manifest, movedIn(p, known));
   const left = toPlace(manifest, known.filter(n => !except.includes(n)), facts, only, known);
+  if (left === null && modulesOf(p.manifest, known).kinds === null) return []; // (the Kinds step reports an unreadable line)
   if (left === null) {
     const { line, unknown } = modulesOf(p.manifest, known, movedModules());
     const none = unknown.length ? ` (${unknown.map(n => `\`${shown(n)}\``).join(", ")} ${unknown.length > 1 ? "are" : "is"} no module of the core)` : "";
@@ -77,6 +86,7 @@ export const placing = opts => p => {
     take.length && `add ${named(take)} to the "Modules:" list, which what the project holds calls for (${take.map(l => `${l.name}: ${l.why}`).join("; ")});`,
     out.length && `add ${out.map(l => `\`${l.name}\` (${l.why})`).join(", ")} to the line "Not taken:";`,
     chosen.length && `add ${named(chosen)} to the "Modules:" list, as the starter kit takes them, and to the line "${CONFIRM}", which asks the owner once whether each fits.`,
+    chosen.some(l => l.name === "teams.md") && "`teams.md` is placed by how many people the host lets write: read the count as `tasks/github-calls.md`, \"who may write is read\" (`tasks/hosts.md` for another host), and give it to the run that writes, `node core/scripts/steps.mjs --write --writers <n>` (a sync takes `--writers <n>` too, after its commit), before the manifest takes `teams.md`; one is not taken, more than one is.",
     moved.length && `The line then reads "${oneLine(line)}".`]
     .filter(Boolean).join(" ");
 };
