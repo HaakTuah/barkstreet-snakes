@@ -31,31 +31,31 @@ function showCard(card) {
   cardActions = card.actions || null;
   renderLobby(card.lobby);
 
-  // The reward: a new best gets its own moment; the Hall of Fame asks for a
-  // name only when the round really earned a place there.
+  // Your death card and the round's card share one celebration and name offer.
+  const { reward } = card;
   badgeEl.hidden = true;
   nameRow.hidden = true;
-  if (card.reward && theGame.entryId) {
-    if (theGame.newBest && !theGame.celebrated) {
-      theGame.celebrated = true;
+  if (reward && reward.entryId) {
+    if (reward.newBest && !reward.celebrated) {
+      reward.celebrated = true;
       Sound.play('best');
       Render.celebrate();
       flashFrame('win', true);
     }
-    if (theGame.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
-    const rank = yourRank();
-    if (rank.overall && (rank.overall <= 3 || theGame.newBest)) {
+    if (reward.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
+    const rank = yourRank(reward.entryId);
+    if (rank.overall && (rank.overall <= 3 || reward.newBest)) {
       nameRank.textContent = Records.hasName() ? `Hall of Fame #${rank.overall}, as ${Records.getName()}.` : `Hall of Fame #${rank.overall}. ${CARVE}`;
       nameRow.hidden = false;
-    } else if (rank.personal === 1 && theGame.newBest) {
+    } else if (rank.personal === 1 && reward.newBest) {
       nameRank.textContent = Records.hasName() ? `Top of your own list, as ${Records.getName()}.` : `Top of your own list. ${CARVE}`;
       nameRow.hidden = false;
     }
-    if (!nameRow.hidden && theGame.carveOffered && theGame.carveOffered !== card.title && document.activeElement !== nameInput) nameRow.hidden = true; // (offered once: the round-over card after your death card doesn't ask again)
-    if (!nameRow.hidden) theGame.carveOffered = card.title;
+    if (!nameRow.hidden && reward.carveOffered && reward.carveOffered !== card.title && document.activeElement !== nameInput) nameRow.hidden = true; // (offered once: the round-over card after your death card doesn't ask again)
+    if (!nameRow.hidden) reward.carveOffered = card.title;
     if (!nameRow.hidden && document.activeElement !== nameInput) nameInput.value = Records.hasName() ? Records.getName() : '';
     if (document.activeElement !== nameInput) nameRow.classList.toggle('carved', Records.hasName()); // (a name's in: on the smallest boards the field gives the card's links their room back)
-    if (!nameRow.hidden) namingEntry = theGame.entryId;
+    if (!nameRow.hidden) namingEntry = reward.entryId;
   }
 
   overlay.querySelector('.card').classList.toggle('beat', !!card.beat); // the countdown: a big number
@@ -80,8 +80,8 @@ const CARVE = touchFirst ? 'Carve your name:' : 'Tab to carve your name:';
 
 // Your Hall of Fame rank. Before the round is over, the snakes still alive
 // haven't been saved, but they'll all finish ahead of you, so they count.
-function yourRank() {
-  const rank = Records.rankOf(theGame.entryId);
+function yourRank(entryId) {
+  const rank = Records.rankOf(entryId);
   if (state === 'over' || !rank.overall) return rank;
   let ahead = 0;
   for (const s of theGame.snakes) if (s.alive && (!online || (s.isPlayer && s.owner))) ahead++;

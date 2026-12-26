@@ -21,10 +21,11 @@ game. [...] Like why would I not want the latest version?"
   moment between rounds. A file that didn't come (offline, or slow past 5 s): not now, again in a minute. Storage
   blocked outright (all cookies blocked) never stops the game: nothing is kept, and it plays. The worker keeps no
   copy of the look at `version.js`, so the offline copy's `version.js` always matches its other files.
-- **What changed.** Each PR that changes something a player would notice adds a line at the top of `version.js`,
-  since every merge goes live. A returning player's start card shows the newest line with "New: " in place of the
-  intro. It fits the same space on the smallest phone. The line lasts for three rounds started from a card.
-  Waking from a nap doesn't count. A first visit shows no notice because everything is new.
+- **What changed.** `version.js` keeps one line per change a player would notice, newest first, written by the PR
+  that makes it. Pages publishes the newest commit on `main` once its checks pass. A returning player's start card
+  shows the newest line with "New: " in place of the intro. It fits the same space on the smallest phone.
+  The line lasts for three rounds started from a card. Waking from a nap doesn't count. A first visit shows
+  no notice because everything is new.
   A different line gets three starts even on the same day. The same words keep their count across builds and dates.
   The browser saves the words, date and starts left in `snake-news` in localStorage. A record with only a date and
   count keeps that count if the date matches, then picks up the words for the next comparison.

@@ -56,7 +56,7 @@ A builder of another provider starts from its brief instead (`core/tools/other-b
   only in the simulation's fingerprint and `--check` and the online round trip; long measurements
   (`tools/abtest.js`; censuses through `scripts/sim.sh`) only by hand.
 - **The news line:** a PR that makes a change a player would notice puts its line of what is new at the top of
-  `version.js`'s news, since every merge goes live.
+  `version.js`'s news. Pages publishes the newest commit on `main` once its checks pass.
 
 ## Rules that stand
 

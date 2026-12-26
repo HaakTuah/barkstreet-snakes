@@ -75,9 +75,9 @@ down to Star's mustache.
 
 ## Choice: hosted on GitHub Pages from the `gh-pages` branch, a preview a pull request
 
-`main` is published at the site's root by `.github/workflows/pages.yml` on each merge; each pull request gets a preview
-under its own path through the core's preview workflow (`preview.yml`). Chosen because it is free for a public
-repository, needs no server and keeps every merge live (`AGENTS.md`: "every merge goes live").
+`.github/workflows/pages.yml` publishes the newest commit on `main` at the site's root once its checks pass.
+Each pull request from this repository gets a preview under its own path through the core's preview workflow
+(`preview.yml`). Pages is free for a public repository and needs no server of our own.
 
 - Stood before: this record; previews since 11 November 2026.
 - Reopens it: a need Pages cannot serve: a response header the meta tag cannot give (the page's policy needs one,

@@ -1,4 +1,4 @@
-# The game's own checks, on every pull request and every push to main: the rules, online play and the types of its
+# The game's own checks, on ready pull requests and every push to main: the rules, online play and the types of its
 # messages, the rivals' chatter, the records and the service worker in Node, the same seeded rounds with and without
 # thinking ahead, and in headless Chrome (the runner has it) the page's shared scope, its content security policy, the
 # renderer's and controls' promises, the page on phones, tablets and desktops, and the owner's playtest. The jobs run
@@ -8,18 +8,20 @@
 # what the page shows (index.html, style/, fonts/, render/, game/, chatter/, audio/, online.js, net.js, records.js,
 # lineup.js, scores-screen.js, sw.js, update.js, version.js, the layout and playtest tests and their parts, the parts'
 # loader, the browser driver or this file). "browser", which main requires, gathers the browser jobs' results.
-# The core's copy, which the core tested before a sync brings it, counts only for what the suites take from it: its Node
-# version runs them all, and its scripts run the one Node check that reads them (the versions). The rest of the copy
-# does not count (core.yml checks it against the core), nor does a workflow in which only the pin of a call to a core
-# workflow moved.
+# Changes to the core's Node version count as code. Its scripts alone run the versions, unused code and
+# crossings checks. The rest of the copy does not count (core.yml checks it against the core), nor does a
+# workflow in which only the pin of a call to a core workflow moved.
+# Last line: yes
+# Done: withhold "node" and "browser" on drafts. Each requires a successful selection and all its selected tests.
 name: tests
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
-# A newer push to the same pull request replaces the older run; runs of main always finish.
+# A newer push or change of readiness replaces the pull request's run. Runs of main always finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,6 +32,8 @@ permissions:
 
 jobs:
   changes:
+    # Every test job needs this one, so a draft starts no runner.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -72,8 +76,7 @@ jobs:
           echo "copy=$([ "$code" -eq 0 ] && [ "$copy" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "page=$([ "$page" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-  # (a change to the core's scripts alone, as a sync brings, runs only the step that reads them: the versions)
-  node:
+  node-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.copy == 'true'
     runs-on: ubuntu-latest
@@ -83,6 +86,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: core/.node-version # the core's one exact Node ("Node" in core/tasks/updates.md)
+      - name: Pages publication checks
+        if: github.event_name == 'pull_request'
+        run: node tools/pages-green-test.mjs
       - name: Rules
         if: needs.changes.outputs.code == 'true'
         run: node tools/rules-test.js
@@ -201,22 +207,59 @@ jobs:
       - name: The owner's playtest
         run: node tools/ui-test.js
 
-  # The check main's ruleset requires for the browser: the headless four, the page on every screen and the playtest
-  # passed, or were skipped where a change cannot affect them. A job skipped by its own `if` counts as passed, and so
-  # would a required job whose needs failed, so this one always runs and reads their results.
-  browser:
-    needs: [changes, headless, layout, ui]
-    if: always()
+  # GitHub accepts a skipped required check. Keep both required names out of draft jobs and their IDs.
+  # On ready PRs and main, check the results even after a failure or cancellation. Only an explicit
+  # false from the selector permits a skip. Verify the run after the latest readiness before merging
+  # (core/tasks/reviews.md, point 10), since a previous success can remain visible on the same commit.
+  node-gate:
+    name: ${{ github.event.pull_request.draft && 'draft, node expected' || 'node' }}
+    needs: [changes, node-tests]
+    if: &ready always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Every browser job passed, or was skipped
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+      - &selection
+        name: Reject a cancelled run or incomplete selection
+        if: >-
+          cancelled() || needs.changes.result != 'success' || needs.changes.outputs.code == '' ||
+          needs.changes.outputs.copy == '' || needs.changes.outputs.page == ''
         run: |
-          set -- $RESULTS
-          [ $# -eq 4 ] || { echo "expected the results of changes, headless, layout and ui, got: $RESULTS"; exit 1; }
-          for r in "$@"; do
-            case $r in success|skipped) ;; *) echo "a job before this one ended $r"; exit 1 ;; esac
-          done
+          echo "::error::Run cancelled or selection incomplete." \
+            "Mend: inspect the changes job and rerun on the current revision after fixing any failure."
+          exit 1
+      - name: The selected Node checks passed
+        if: always()
+        env:
+          NODE: ${{ needs.node-tests.result }}
+          EXPECTED: ${{ needs.changes.outputs.code == 'false' && needs.changes.outputs.copy == 'false' && 'skipped' || 'success' }}
+        run: |
+          if [ "$NODE" != "$EXPECTED" ]; then
+            echo "::error::node-tests=$NODE (expected $EXPECTED)." \
+              "Mend: check the selection and the first failing Node step, fix the cause and rerun."
+            exit 1
+          fi
+
+  browser-gate:
+    name: ${{ github.event.pull_request.draft && 'draft, browser expected' || 'browser' }}
+    needs: [changes, headless, layout, ui]
+    if: *ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - *selection
+      - name: The selected browser checks passed
+        if: always()
+        env:
+          HEADLESS: ${{ needs.headless.result }}
+          LAYOUT: ${{ needs.layout.result }}
+          UI: ${{ needs.ui.result }}
+          CODE: ${{ needs.changes.outputs.code == 'false' && 'skipped' || 'success' }}
+          PAGE: ${{ needs.changes.outputs.page == 'false' && 'skipped' || 'success' }}
+        run: |
+          if [[ "$HEADLESS" != "$CODE" || "$LAYOUT" != "$PAGE" || "$UI" != "$PAGE" ]]; then
+            echo "::error::headless=$HEADLESS (expected $CODE) layout=$LAYOUT ui=$UI (expected $PAGE)." \
+              "Mend: check the selection and the first failing browser step, fix the cause and rerun."
+            exit 1
+          fi
