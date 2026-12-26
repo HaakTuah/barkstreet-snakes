@@ -13,13 +13,13 @@
 // the board.)
 //
 // On the board it keeps out of the way of heads (and the woodpecker's
-// mark, a crackle, the steering hint). It comes up in the first of its
+// mark, a crackle, the steering hint and your loss). It comes up in the first of its
 // two places that's clear (the top, the foot), and stays there while
 // that place is clear: only something coming into it moves it on, to the
 // other if that's clear; with both taken, it fades where it is while they
 // pass. (Picked afresh every frame, a banner on a short phone hopped about
 // three times in its three seconds, half its stays under 0.4 s.) Its size
-// is measured once a banner, so this reads no layout. Its time runs while
+// is measured on arrival, so later frames read no layout. Its time runs while
 // you can read it: faded, it stays that much longer (once, up to its hold
 // again).
 let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
@@ -27,13 +27,13 @@ let toastFaded = 0, toastFadedAt = 0, toastLonger = false; // (how long this ban
 let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words; whether it's above the board; where it may go there, measured in placeBoard: null where it's on the board)
 const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
 const headerEl = document.querySelector('header');
-function toastFade() {
+function toastFade(arriving = false) {
   if (toastLevel === 'lesson' && toastOpts.still && !toastEl.hidden && !toastEl.classList.contains('leaving') && !toastOpts.still()) return hideToast(true); // (a lesson showing that no longer holds, as yours once you're out, fades early)
   if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
   const busy = { '': false, low: false }, soon = { '': false, low: false };
   if (boardPx && theGame) {
-    const cell = boardPx / GRID_SIZE;
-    const rows = Math.ceil((toastH + 12) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
+    const cell = boardPx / GRID_SIZE, inset = 12;
+    const rows = Math.ceil((toastH + inset) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
     const under = (x, y, into = busy) => { // (a cell the banner would hide, if it's one that matters)
       if (Math.abs(x + 0.5 - GRID_SIZE / 2) >= half + 0.5 || y < 0 || y >= GRID_SIZE) return;
       if (y < rows) into[''] = true;
@@ -45,13 +45,9 @@ function toastFade() {
       under(h.x, h.y);
       if (d) for (let i = 1; i <= 2; i++) under(h.x + d.x * i, h.y + d.y * i, soon); // (where it's going)
     }
-    if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) { // (the steering hint, by YOU: the banner makes way)
-      const y0 = hintBox.y, y1 = hintBox.y + hintBox.h;
-      if (y0 < toastH + 16) busy[''] = true;
-      if (y1 > boardPx - toastH - 16) busy.low = true;
-    }
     for (const k of theGame.woodpecker?.target || []) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (the patch it's warning about)
     if (theGame.fires) for (const [k, f] of theGame.fires) if (f.strike && f.from > theGame.tick) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (a crackle about to strike)
+    toastFade.labels(busy, inset, arriving && !soon['']);
   }
   let slot = toastFresh ? '' : toastSlot, faded = false;
   if (toastFresh || busy[slot]) { // (new, or something's come into its place)
@@ -73,6 +69,37 @@ function toastFade() {
   toastSlot = slot;
   if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
 }
+// These can reach under a banner even when the head is clear.
+toastFade.labels = (busy, inset, canFit) => {
+  const left = (boardPx - toastW) / 2, right = boardPx - left, edge = inset + toastH;
+  if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) {
+    if (hintBox.y < edge + 4) busy[''] = true;
+    if (hintBox.y + hintBox.h > boardPx - edge - 4) busy.low = true;
+  }
+  const drop = reducedMQ.matches ? 0 : 6; // (the banner settles in from above)
+  busy.low ||= Render.lossIn(left, boardPx - edge - drop, right, boardPx - inset);
+  if (busy[''] || !Render.lossIn(left, inset - drop, right, edge)) return;
+  busy[''] = true;
+  if (canFit && busy.low && toastKind === 'warn' && toastLevel === 'lesson') busy[''] = !toastFade.fit(inset - drop, edge);
+};
+// Only the number blocks the top and the foot is taken. Trim spare paper
+// beside the existing lines once, before the warning appears. Never grow
+// taller into the board or change width as the number rises and fades.
+toastFade.fit = (top, bottom) => {
+  if (document.fonts?.status !== 'loaded') return false;
+  const words = document.createRange(), css = getComputedStyle(toastEl);
+  words.selectNodeContents(toastEl);
+  const width = Math.ceil(words.getBoundingClientRect().width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight));
+  const left = (boardPx - width) / 2;
+  if (width >= toastW || Render.lossIn(left, top, boardPx - left, bottom)) return false;
+  toastEl.style.width = `${width}px`;
+  if (toastEl.offsetWidth !== width || toastEl.offsetHeight !== toastH || toastEl.scrollWidth > toastEl.clientWidth) {
+    toastEl.style.removeProperty('width');
+    return false;
+  }
+  toastW = width;
+  return true;
+};
 // The banner showing, put where it goes (and moved, if the screen's turned
 // since): above the board, its words on one line as big as fit the title
 // row across (no smaller than BANNER_MIN_FONT of its own size, then cut
@@ -92,6 +119,7 @@ function placeToast() {
   if (toastEl.textContent !== words) toastEl.textContent = words;
   toastEl.style.removeProperty('--toast-fs');
   if (!above) return;
+  toastEl.style.removeProperty('width');
   const band = aboveBand, room = band.bottom - band.top;
   toastEl.style.setProperty('--toast-max', `${band.width}px`);
   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
@@ -177,11 +205,12 @@ function showToast(text, ms, kind, level, opts) {
   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
   toastEl.dataset.kind = kind;
   toastEl.hidden = false;
+  toastEl.style.removeProperty('width');
   placeToast();
-  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight; // (measured once a banner)
+  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
   toastFaded = 0; toastFadedAt = now; toastLonger = false;
   toastFresh = true;
-  toastFade(); // (placed before it's first drawn: a new banner doesn't start where the last one was)
+  toastFade(true); // (placed before it's first drawn: a new banner doesn't start where the last one was)
   if (!opts.quiet && (level !== 'news' || kind in FLAVOR.weather)) say(text);
   logBanner(text, level, 'shown');
   if (waiting[0]?.opts.follows) waiting[0].at = theGame?.time ?? 0; // (a lesson that goes with this banner, next in line: its moment is this one's)

@@ -125,6 +125,68 @@ const PRE = `(() => {
   window.requestIdleCallback = cb => { if (cb.name === 'makeNext') window.__nextLog = cb; return 0; };
 })();`;
 
+// At the right edge the warning misses the head but can cover all of
+// your −3. Check its first place as well as where it stays after a draw.
+async function lossBanner(b, site) {
+  await b.viewport(780, 360, { scale: 2, mobile: true });
+  for (const motion of ['no-preference', 'reduce']) {
+    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+    await b.go(site.url + '?debug', { settle: 0 });
+    await b.ev('document.fonts.ready.then(__settle)');
+    await b.ev(STAGE);
+    const seen = await b.ev(`(() => {
+      const g = stage(['mason']), [me, other] = g.snakes, t = document.getElementById('toast');
+      theGame = g;
+      const rivalAt = (y, x = 12) => setBody(other, [[x, y], [x - 1, y], [x - 2, y]], 'right');
+      const warn = (text = FLAVOR.youCrash[0]) => SnakeDebug.banner(text, 'warn', 'lesson');
+      const slot = () => t.hidden ? 'hidden' : (t.offsetTop > boardPx / 2 ? 'foot' : 'top') + (t.classList.contains('under') ? ' faded' : '');
+      const hit = (y, lost = 3) => {
+        setBody(me, [23, 22, 21, 20].map(x => [x, y]), 'right');
+        show(g);
+        me.stunUntil = g.tick + TUNING.STUN_TICKS;
+        R.onTick([{ type: 'crash', snake: me, lost }]);
+        warn();
+        const first = slot();
+        drawN(1, 1, 40); toastFade();
+        return [first, slot()];
+      };
+      rivalAt(12);
+      const quiet = hit(3, 0), clear = hit(reducedMQ.matches ? 6 : 7), next = hit(4), edge = hit(3);
+      const d = pixels(21, 0, 3, 3).data;
+      const loss = (v, i, data) => i % 4 === 0 && v === 252 && data[i + 1] === 165 && data[i + 2] === 165;
+      const pink = d.some(loss);
+      rivalAt(22); toastFade(); const both = slot();
+      rivalAt(12); toastFade(); const back = slot();
+      drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); toastFade(); const stayed = slot();
+      warn();
+      const fresh = slot(), wide = t.offsetWidth, tall = t.offsetHeight, size = getComputedStyle(t).fontSize;
+      // A rival already at the foot. Only the ends of the paper would cover the loss.
+      rivalAt(20, 22);
+      const crowded = hit(3), band = pixels(0, 0, 24, 3);
+      let left = band.width;
+      band.data.forEach((v, i, data) => { if (loss(v, i, data)) left = Math.min(left, (i / 4) % band.width); });
+      const number = document.getElementById('game').getBoundingClientRect().left + left * boardPx / band.width;
+      const fits = FLAVOR.youCrash.every(text => {
+        warn(text);
+        const width = t.offsetWidth;
+        toastFade();
+        return slot() === 'top' && left < band.width && t.getBoundingClientRect().right < number && t.offsetWidth === width &&
+          t.textContent === text && t.scrollWidth <= t.clientWidth && t.offsetHeight === tall && getComputedStyle(t).fontSize === size;
+      });
+      g.woodpecker = { target: [12 + 24] }; // (the top really is busy too)
+      warn();
+      const blocked = slot(), reset = t.offsetWidth === wide;
+      return { quiet, clear, next, edge, pink, both, back, stayed, fresh, crowded, fits, blocked, reset };
+    })()`);
+    const detail = JSON.stringify(seen);
+    check(seen.pink && [...seen.edge, ...seen.next].every(s => s === 'foot'), `${motion}: the warning clears the −3 at the edge from the start`, detail);
+    check([...seen.quiet, ...seen.clear].every(s => s === 'top'), `${motion}: no move without a loss or when the number clears the warning`, detail);
+    check(seen.both === 'foot faded' && seen.back === 'foot' && seen.stayed === 'foot' && seen.fresh === 'top', `${motion}: both places busy, a banner fades in place, stays when clear and frees the next banner's choice`, detail);
+    check(seen.crowded.every(s => s === 'top') && seen.fits, `${motion}: a rival at the foot still leaves both warnings clear of the loss, full size`, detail);
+    check(seen.blocked === 'top faded' && seen.reset, `${motion}: a mark at the top keeps the full banner faded when the foot is busy`, detail);
+  }
+}
+
 // Staged boards, drawn by hand (the page's loop stopped), and pixels read off them.
 const STAGE = `(() => {
   window.__autoRaf = false;
@@ -156,6 +218,7 @@ const STAGE = `(() => {
     await b.viewport(800, 800);
 
     await runParts.inside(path.join(__dirname, 'render'), { SEED, CELL, check, STAGE, site, b, ev });
+    await lossBanner(b, site);
   } finally {
     await b.close();
     site.close();

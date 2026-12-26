@@ -75,8 +75,10 @@ lessons too, keeps these rules.
   an ellipsis no words of the game's need), and never taller than the row; under 22 px of row it would go on the
   board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's note, three
   lines long, stays on the board. Elsewhere the banner is at the board's top or foot, never its middle: it comes up in
-  the first of the two that's clear of heads (and the woodpecker's mark, a crackle, the steering hint), stays while
-  that place is clear, and with heads in both it fades where it is.
+  the first of the two that's clear of heads, the woodpecker's mark, a crackle, the steering hint and the number
+  showing how much length you lost. It leaves room for that number to rise even when your head is clear. If the foot
+  is taken and only the number blocks the top, a new warning can trim spare paper beside its lines to clear it,
+  keeping the same type and height. It stays while its place is clear, and with both places taken it fades where it is.
 - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced
   motion it only fades. No slam, no throb, no shine. Each is dressed for its moment: a red ring for a knockout or the
   last two, gold for a golden apple, emerald for a beetle, orange for the woodpecker, a red ring for a warning, and a
@@ -94,7 +96,8 @@ lessons too, keeps these rules.
   the middle; above the board on a phone; every banner one line over the title row at 360 and 320 px), layout-test
   (every phone held upright, and every height of the upright sweep, put up and as the screen changes: one line, words
   whole, inside the safe area, never over the board, your tag or the pause button; elsewhere top or foot), ui-test (a
-  note you ask for, nothing cutting it short).
+  note you ask for, nothing cutting it short), render-test (a warning and your −3 together at the edge, with and
+  without motion).
 
 ### The Field guide
 

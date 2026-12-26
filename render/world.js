@@ -118,6 +118,22 @@ window.SnakeRender = {
   setViewer(id) { viewerId = id; },
   setReducedMotion(v) { reduced = v; },
   setLead(ticks) { leadTicks = ticks; },
+  // Would this banner (CSS pixels from the board's corner) hide your
+  // loss? It can come up before the first draw. Keep room for the whole
+  // flight so a pop, rise or shake won't send it back and forth.
+  lossIn(left, top, right, bottom) {
+    const scale = k / devPerCss, shake = !reduced && lastNow < shakeUntil ? shakePx : 0;
+    const pop = reduced ? 1 : drawFloaters.pop(1), rise = drawFloaters.rise(0);
+    for (let i = 0; i < MAX_F; i++) {
+      if (flife[i] <= 0 || ftext[i][0] !== '-') continue;
+      if (!floatHalf.has(ftext[i])) floatSprite(ftext[i]); // (the font just arrived)
+      const ink = floatHalf.get(ftext[i]), half = ink.half * pop + shake;
+      if ((fx[i] + half) * scale <= left || (fx[i] - half) * scale >= right) continue;
+      const up = Math.max(ink.up * pop, ink.up + rise) + shake, down = ink.down * pop + shake;
+      if ((fy[i] - up) * scale < bottom && (fy[i] + down) * scale > top) return true;
+    }
+    return false;
+  },
   guideSprite, // (the Field guide's pictures)
   get particles() { return pLive; },
   get motes() { let n = 0; for (let i = 0; i < MAX_M; i++) if (mlife[i] > 0) n++; return n; }, // (dust, smoke and the like in the air: for the tests)
