@@ -13,9 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-if (!process.execArgv.includes('--expose-internals')) // (Node's own parser is internal: run again with it shown)
-  process.exit(spawnSync(process.execPath, ['--expose-internals', __filename, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);
-const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+const { acorn, scripts } = require('./page-scripts.js')(__filename);
 const { launch } = require('./browser');
 const root = path.join(__dirname, '..');
 const ok = require('./ok.js');
@@ -42,9 +40,16 @@ function topNames(src) {
 }
 
 (async () => {
-  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
-  require('./lessons-test.js')(acorn, scripts);
+  const report = require('./lessons-test.js')(acorn, scripts);
+  // The audit runs lessons-test.js directly. Loading an export alone can exit 0 without checking a lesson.
+  const { argsOf } = await import('../core/scripts/stryker.mjs');
+  const direct = spawnSync(process.execPath, argsOf([], require.resolve('./lessons-test.js')), {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (direct.error) throw direct.error;
+  ok(direct.status === 0 && report && direct.stdout.trimEnd().endsWith(report),
+    'the standalone lesson test reports the same check under the audit preload', direct.stdout);
+
   const by = new Map(); // name -> the scripts declaring it
   for (const f of scripts) for (const n of topNames(fs.readFileSync(path.join(root, f), 'utf8'))) by.set(n, [...(by.get(n) || []), f]);
   ok(by.size > 1000, `the page's scripts declare ${by.size} names in the shared scope (${scripts.length} scripts)`);
