@@ -3,6 +3,10 @@
 
 // ---------------------------------------------------------- the round
 
+// The cards and book share one result per board. A replaced board can go
+// away with its round, even when a name edit still holds its score id.
+newGame.rounds = new WeakMap();
+
 // humans: the people in this round, [{ name, color }] (online); alone it's you,
 // or nobody when watching the AIs.
 // personas: the rivals by key (else dealt: see dealLineUp; a friend's are
@@ -15,6 +19,7 @@ function newGame({ personas, aiOnly = false, humans = null, chosen = false } = {
   if (!personas) Records.undeal(SnakeAI.POOL, unplayed);
   const dealt = personas ? null : dealLineUp(Math.max(0, TUNE.OPPONENTS + 1 - people.length));
   theGame = Engine.createGame({ personas: personas || dealt.keys, humans: people, acts: pinnedActs });
+  newGame.rounds.set(theGame, { result: null, entryId: null, newBest: false, celebrated: false, carveOffered: null });
   theGame.chosen = dealt ? dealt.chosen : !!chosen;
   const keys = theGame.snakes.filter(s => s.persona).map(s => s.personaKey);
   if (personas) Records.undeal(SnakeAI.POOL, unplayed.filter(k => !keys.includes(k)));
@@ -209,14 +214,15 @@ function resume() {
 
 function youDied() {
   const p = player();
+  const reward = newGame.rounds.get(theGame);
   const titles = FLAVOR.deathTitle;
   const title = p.killer === 'hunger' ? 'Starved!' : p.fatal === 'boom' || /blew up/.test(p.cause) ? pick(titles.boom)
     : p.fatal === 'pecked' ? pick(titles.pecked) : p.fatal === 'cut' ? pick(titles.cut) : p.cause === 'fell into a woodpecker hole' ? 'Down the hole!'
     : pick(p.killer === 'fire' ? titles.fire : p.killer === 'wall' ? titles.wall : p.killer === 'self' ? titles.self : p.cause.startsWith('crashed') ? titles.headOn : titles.rival);
   pendingCard = {
     title,
-    text: `${howYouDied(p)} · ${Records.ordinal(theGame.result.place)} place · score ${p.eaten}`,
-    flavor: killLine(p), primary: 'Play again', secondary: 'Keep watching', reward: true,
+    text: `${howYouDied(p)} · ${Records.ordinal(reward.result.place)} place · score ${p.eaten}`,
+    flavor: killLine(p), primary: 'Play again', secondary: 'Keep watching', reward,
     ...(!online && guideFor(p)), // (what got you, in the Field guide)
     ...(online && { primary: 'Keep watching', secondary: hosting() ? 'Close room' : 'Leave room', actions: { primary: hideCard, secondary: leaveRoom } }),
   };
@@ -249,24 +255,24 @@ function endRound() {
   const winner = survivors[0];
   const title = !winner ? 'Draw' : isMe(winner) ? 'You win!' : `${winner.name} wins`;
   const flavor = !winner ? pick(FLAVOR.draw) : isMe(winner) ? pick(FLAVOR.win) : winner.persona ? pick(winner.persona.win) : pick(FLAVOR.friendWin);
-  if (isMe(winner)) Sound.play(theGame.newBest ? 'winBest' : 'win'); // (a win that's a new best: one fanfare, not two on top of each other)
+  const me = player(), reward = me && newGame.rounds.get(theGame);
+  if (isMe(winner)) Sound.play(reward.newBest ? 'winBest' : 'win'); // (a win that's a new best: one fanfare, not two on top of each other)
   if (winner) { Render.celebrate(isMe(winner) ? null : winner); flashFrame('win', isMe(winner)); } // confetti: all over for you, from its head for anyone else
-  const me = player();
-  const r = theGame.result;
+  const r = reward?.result;
   const how = me && !me.alive && me.cause ? howYouDied(me) : '';
-  const yours = !me || !r ? ''
+  const yours = !r ? ''
     : r.won ? `Won in ${Records.clock(r.survived)} · score ${me.eaten}`
     : r.draw ? `${how ? `${how} · shared 1st` : 'You shared 1st'} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`
     : `${how ? `${how} · ${Records.ordinal(r.place)} place` : `You finished ${Records.ordinal(r.place)}`} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`;
   if (online) {
     if (hosting()) sendLobby(); // (the next round's line-up, for everyone's card)
     pendingCard = hosting()
-      ? { title, flavor, text: yours, reward: !!me, primary: 'Play again', secondary: 'Close room', lobby: { players: true },
+      ? { title, flavor, text: yours, reward, primary: 'Play again', secondary: 'Close room', lobby: { players: true },
         actions: { primary: startOnlineRound, secondary: leaveRoom } }
-      : { title, flavor, text: yours, reward: !!me, primary: null, secondary: 'Leave room', lobby: { players: true, status: FLAVOR.waiting(online.hostName, true) },
+      : { title, flavor, text: yours, reward, primary: null, secondary: 'Leave room', lobby: { players: true, status: FLAVOR.waiting(online.hostName, true) },
         actions: { secondary: leaveRoom } };
   } else pendingCard = theGame.withPlayer
-    ? { title, flavor, reward: true, primary: 'Play again', secondary: 'Watch rivals', text: yours, ...(how && guideFor(me)) } // (it says how you died, so it names what got you too: when your death ended the round, it's your death's card)
+    ? { title, flavor, reward, primary: 'Play again', secondary: 'Watch rivals', text: yours, ...(how && guideFor(me)) } // (it says how you died, so it names what got you too: when your death ended the round, it's your death's card)
     : { title, flavor, primary: 'Play', secondary: 'Watch again' };
   cardAt = lastFrame + TUNE.ROUND_END_PAUSE;
   updateControls();
@@ -281,11 +287,12 @@ function finishSnake(s, { place, won = false, draw = false }) {
   // Online, everyone's result goes in everyone's Hall of Fame (the round id keeps it once).
   if (online && s.isPlayer && !isMe(s) && s.owner) Records.recordFriend({ ...s.result, chosen: theGame.chosen }, { name: s.name, color: s.color, owner: s.owner, round: theGame.roundId });
   if (!isMe(s)) return;
+  const reward = newGame.rounds.get(theGame);
   const before = best;
-  theGame.result = s.result;
-  theGame.entryId = Records.recordPlayer({ ...s.result, chosen: theGame.chosen, killer: s.alive ? null : s.fatal === 'pecked' ? 'woodpecker' : s.killer, round: theGame.roundId });
+  reward.result = s.result;
+  reward.entryId = Records.recordPlayer({ ...s.result, chosen: theGame.chosen, killer: s.alive ? null : s.fatal === 'pecked' ? 'woodpecker' : s.killer, round: theGame.roundId });
   if (s.eaten > best) { best = s.eaten; Records.setBest(best); bestEl.textContent = best; }
-  theGame.newBest = s.eaten > before && before > 0; // (a first round's score is a best by default: nothing to celebrate yet)
+  reward.newBest = s.eaten > before && before > 0; // (a first round's score is a best by default: nothing to celebrate yet)
 }
 
 // (Online, only your own result is kept: the rivals' places are the host's game.)
