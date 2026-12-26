@@ -40,6 +40,10 @@ floor's numbers, what only this game has and what the floor leaves to it; who mi
      stored or shown. Limits: ten rows a friend and 40 a message on import; a name of 16 characters, an id, owner or
      round of 40, a colour of `#rrggbb`; a place of 1 to 4, 0 to 9,999 eaten, 0 to 3,600,000 ms survived, a date no
      more than a day ahead; none in time, since nothing waits on them; hostile tests: `tools/records-test.js`.
+   - **Pages check results** (`scripts/pages-green.mjs`): GitHub reports jobs from other events and apps on the
+     same commit. Only this repository's push workflows and their own GitHub Actions jobs can supply the required
+     passes. Limits: 8 MiB and 15 seconds per response, 999 runs and 999 checks, 100 commit statuses, 240 API
+     requests or 30 minutes waiting, 32 requests per push attempt. Hostile tests: `tools/pages-green-test.mjs`.
    - **URL parameters and room codes:** cleaned to their own alphabet and length (`cleanCode`); `?acts=` taken only as
      three rising times, `?way=` only as one of its two words. Limits: a code of 5 characters of 31; three times for
      `?acts=`; none in time, since a link holds no clock; hostile tests: `tools/online-test.js` and
