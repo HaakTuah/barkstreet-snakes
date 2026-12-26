@@ -163,8 +163,7 @@ const BANNERS_FIT = `(() => {
   const t = document.getElementById('toast'), rows = [];
   for (const [text, opts, kind] of out) {
     SnakeDebug.banner(text, kind, 'round', opts);
-    const cs = getComputedStyle(t), fs = parseFloat(cs.fontSize), line = fs * 1.4, base = (kind === 'go' ? 1.1 : 0.86) * 16;
-    rows.push({ text, shown: t.textContent, above: t.classList.contains('above'), size: fs / base, lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > line ? 2 : 1, whole: t.scrollWidth <= t.clientWidth + 1 });
+    rows.push({ text, expected: opts.phone || F.phone[text] || text, ...__bannerLine(t, kind) });
   }
   return rows;
 })()`;
@@ -175,11 +174,11 @@ for (const w of [360, 320]) {
   await ev('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
   fits[w] = await ev(BANNERS_FIT);
 }
-const unfit = w => fits[w].filter(r => !r.above || r.lines !== 1 || !r.whole || (w === 360 && r.size < 0.9 - 1e-6));
-const say = r => `“${r.shown}” ${r.above ? '' : 'on the board, '}${r.lines} line${r.lines > 1 ? 's' : ''}, ${r.whole ? 'whole' : 'cut'}, at ${(r.size * 100).toFixed(0)}%`;
+const unfit = w => fits[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.shown !== r.expected || r.size < (w === 360 ? 0.9 : 0.8) - 1e-6);
+const say = r => `“${r.shown}” ${r.above ? '' : 'on the board, '}${r.lines} line${r.lines > 1 ? 's' : ''}, ${r.whole ? 'whole' : 'cut'}, at ${(r.size * 100).toFixed(2)}%`;
 check(fits[360].length > 80 && !unfit(360).length, 'on a 360 px phone held upright, every banner is one line over the title row, its words whole, at 90% of its size or more (the phone’s shorter words for the longest)',
   unfit(360).map(say).join('; ') || `${fits[360].length} banners, the smallest at ${(Math.min(...fits[360].map(r => r.size)) * 100).toFixed(0)}%, ${fits[360].filter(r => r.shown !== r.text).length} in the phone’s words`);
-check(fits[320].length === fits[360].length && !unfit(320).length, 'on a 320 px phone, every banner is one line, its words whole', unfit(320).map(say).join('; ') || `the smallest at ${(Math.min(...fits[320].map(r => r.size)) * 100).toFixed(0)}%`);
+check(fits[320].length === fits[360].length && !unfit(320).length, 'on a 320 px phone, every banner is one line, its words whole, at 80% of its size or more', unfit(320).map(say).join('; ') || `the smallest at ${(Math.min(...fits[320].map(r => r.size)) * 100).toFixed(0)}%`);
 
 // Long names (16 characters, the cap): the first out's banner, held
 // upright, is one line, its words whole, at 360 and 320 px. Where its
@@ -211,8 +210,7 @@ const FIRST_OUT = `(() => {
     for (const k of keep) Object.assign(k.s, { alive: true, cause: null, killer: null, killerId: null });
     const [text, opts] = SnakeDebug.firstOut(make());
     SnakeDebug.banner(text, 'kill', 'round', opts);
-    const cs = getComputedStyle(t);
-    rows.push({ text, short: opts.short, shown: t.textContent, said: document.getElementById('announcer').textContent, above: t.classList.contains('above'), lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > parseFloat(cs.fontSize) * 1.4 ? 2 : 1, whole: t.scrollWidth <= t.clientWidth + 1 });
+    rows.push({ text, short: opts.short, said: document.getElementById('announcer').textContent, ...__bannerLine(t) });
   }
   for (const { s, ...was } of keep) Object.assign(s, was);
   return rows;
@@ -225,7 +223,7 @@ for (const w of [360, 320]) {
   outs[w] = await ev(FIRST_OUT);
 }
 for (const w of [360, 320]) {
-  const bad = outs[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.said !== r.text);
+  const bad = outs[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.said !== r.text || r.size < 0.8 - 1e-6);
   check(outs[w].length === 12 && !bad.length, `on a ${w} px phone, with 16-character names, the first out's banner is one line, its words whole, and a screen reader hears the full line`,
     bad.map(r => `“${r.shown}” (for “${r.text}”)${r.lines > 1 ? ', two lines' : ''}${r.whole ? '' : ', cut'}${r.said !== r.text ? `, said “${r.said}”` : ''}`).join('; ') || outs[w].map(r => `“${r.shown}”`).join(', '));
 }

@@ -77,6 +77,19 @@ const PRE = `(() => {
   window.__raf = raw;
   window.__autoRaf = true;
   window.requestAnimationFrame = cb => raw(ts => { if (window.__autoRaf) cb(ts); });
+  // An ellipsis can hide the last word even when the rounded widths agree.
+  // Check the actual text against both inside edges of the banner.
+  window.__bannerLine = (t, kind) => {
+    const cs = getComputedStyle(t), box = t.getBoundingClientRect(), fs = parseFloat(cs.fontSize);
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    const run = range.getBoundingClientRect();
+    const left = box.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth);
+    const right = box.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+    return { shown: t.textContent, above: t.classList.contains('above'), size: fs / ((kind === 'go' ? 1.1 : 0.86) * 16),
+      lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > fs * 1.4 ? 2 : 1,
+      whole: t.scrollWidth <= t.clientWidth + 1 && run.width > 0 && run.left >= left && run.right <= right };
+  };
   document.addEventListener('DOMContentLoaded', () => {
     const still = document.createElement('style');
     still.textContent = 'h1 .amp, .leaves, .frame-sheen > i, #start::after, .toast::after, .chatlog li, .bubble > span, .scoreboard li.leader .len::before { animation: none !important; }';
@@ -221,6 +234,21 @@ const KEYS = {
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: PRE });
 
     await runParts.inside(path.join(__dirname, 'input'), { launch, serve, P, results, check, stats, PRE, INSTRUMENT, VCLOCK, KEYS, site, b, ev, down, up, key, powers, state, startRound, freshRound, toTick });
+
+    // On the last ready page, keep one warning up across a resize. A fraction
+    // of a pixel can cost it the last word at 320 while both neighbours fit. See #910.
+    const printed = results.length;
+    await ev(VCLOCK);
+    const warning = await ev("SnakeDebug.banner(SnakeDebug.flavor().cutLoose, 'bird'); SnakeDebug.flavor().cutLoose");
+    for (const w of [321, 320, 319, 321]) {
+      await b.viewport(w, 640, { mobile: true, scale: 2 });
+      await ev('new Promise(r => __raf(() => __raf(r)))');
+      const line = await ev("__bannerLine(document.getElementById('toast'))");
+      check(line.above && line.whole && line.lines === 1 && line.shown === warning,
+        `the same warning stays whole at ${w} px as the phone changes width`, JSON.stringify(line));
+    }
+
+    console.log(results.slice(printed).join('\n'));
   } finally {
     await b.close();
     site.close();

@@ -87,8 +87,10 @@ lessons too, keeps these rules.
   golden mushroom news, the watcher's and the away lines, the friends' lines, and a first out's cause in fewer words
   (`shortCause`: "First out: Capricious was cut by Metagamer."). Where long names (16 characters, the cap) still don't
   fit its line, the first out drops the cause altogether (`opts.short`: "Gran is first out."; several out at once have
-  no cause to drop, and keep their names). A screen reader hears the full words. The smallest a banner gets is 94% of
-  its size at 360 px and 82% at 320.
+  no cause to drop, and keep their names). A screen reader hears the full words.
+- *Type in the input test:* the design floor is 80% at either width. The test checks that floor at 320 px and
+  asks at least 90% at 360 px for the game's own lines. It checks the 80% floor at both widths for the first
+  out with long names.
 - *Tests:* input-test (the banners in turn, held for their reading time with a breather, round news waiting behind a
   waiting lesson, a lesson let go after 6 s with the round news behind it still shown; the slots, top and foot, never
   the middle; above the board on a phone; every banner one line over the title row at 360 and 320 px), layout-test
