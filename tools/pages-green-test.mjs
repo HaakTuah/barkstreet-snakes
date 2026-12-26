@@ -72,6 +72,13 @@ test('the root publisher alone can write and rechecks the commit at push', () =>
   assert.match(publisher, /bash core\/scripts\/site-publish.sh root site/);
 });
 
+test('the writer checkout leaves no credentials and only origin gets the publishing helper', () => {
+  const checkout = publisher.split('      - uses: actions/setup-node@')[0];
+  assert.match(checkout, /^ +persist-credentials: false$/m);
+  assert.match(publisher, /GIT_CONFIG_KEY_1=credential\.helper GIT_CONFIG_VALUE_1=''/);
+  assert.match(publisher, /GIT_CONFIG_KEY_2="credential\.\$origin\.helper" GIT_CONFIG_VALUE_2='!gh auth git-credential'/);
+});
+
 test('code, docs, core-only and all five page jobs can pass on a push or dispatch', async () => {
   const f = fixture();
   await verify(env, f);
