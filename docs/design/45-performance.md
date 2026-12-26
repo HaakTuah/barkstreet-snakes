@@ -19,8 +19,9 @@ tap Play on the start card. That card is the game's main content (`core/tasks/sc
 A button drawn before it works still leaves the player waiting.
 
 The game scripts use `defer` so the browser can fetch them together and still run them in page order.
-The card says “Loading…” until the last script sets up the board, then offers Play. A key or tap during
-loading cannot start a round or open the Field guide.
+The card says “Loading…” until the last script sets up the board, then offers Play. The header and sound
+switches wait too. A key or tap during loading cannot start a round or open the Field guide. After ten
+seconds the card shows progress through the scripts. If a script fails to load, it asks you to reload.
 
 - Take the median of five visits to the same Pages build, each in a fresh browser profile with no cached files,
   site data or service worker. Report all five. A failed load or tap fails the run.

@@ -402,18 +402,22 @@ function pauseGlyph() {
   t.innerHTML = '<svg class="glyph" viewBox="0 0 10 12" role="img" aria-label="pause"><rect x="1" y="1" width="3" height="10" rx="1.5"/><rect x="6" y="1" width="3" height="10" rx="1.5"/></svg>';
   return t.content.firstChild;
 }
-setHint(hintEl, touchFirst ? FLAVOR.hintTouch : FLAVOR.hintStart);
-updateHelp();
-showChatterState();
-ready();
-updateControls();
-requestAnimationFrame(loop);
-// A friend's link (?join=CODE) goes straight to their room.
-if (params.get('join')) joinRoom(params.get('join'));
+if (cardText.dataset.loading !== 'failed') {
+  cardText.removeAttribute('role');
+  setHint(hintEl, touchFirst ? FLAVOR.hintTouch : FLAVOR.hintStart);
+  updateHelp();
+  showChatterState();
+  ready();
+  updateControls();
+  requestAnimationFrame(loop);
+  // A friend's link (?join=CODE) goes straight to their room.
+  if (params.get('join')) joinRoom(params.get('join'));
+  delete cardText.dataset.loading;
+}
 
 // Test hooks, only with ?debug. The test pane runs hidden, where browsers
 // pause requestAnimationFrame, so frames(n) drives the loop by hand.
-if (params.has('debug')) {
+if (params.has('debug') && theGame) {
   let fake = performance.now();
   window.SnakeDebug = {
     game: () => theGame,

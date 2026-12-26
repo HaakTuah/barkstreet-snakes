@@ -5,7 +5,7 @@
   <!-- The content security policy: SECURITY.md, point 7. It comes before anything it governs; tools/csp-test.js
        checks it, and prints the hashes to put here when an inline script changes. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none';
-    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-buXsW4VMfK3WKn9z+WYIkVWK2rmsSo5pOt10flk588w=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
+    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-uZVpjUmzDG1iIWGt9aDlypvIyuiYMeemgEC2LMCP2x0=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
     connect-src 'self' https://0.peerjs.com wss://0.peerjs.com
       wss://relay.damus.io
       wss://nos.lol
@@ -84,7 +84,10 @@
       </div>
     </header>
 
-    <ul id="scoreboard" class="scoreboard" aria-label="Snakes"></ul>
+    <!-- Keep the board in place until buildTags fills the four seats. -->
+    <ul id="scoreboard" class="scoreboard" aria-label="Snakes" style="visibility: hidden">
+      <li>&nbsp;</li><li>&nbsp;</li><li>&nbsp;</li><li>&nbsp;</li>
+    </ul>
 
     <div class="frame">
       <!-- Light running along the wood now and then, and a glow round the edge for the big moments. -->
@@ -106,7 +109,7 @@
         <div id="overlay" class="overlay">
           <div class="card" role="dialog" tabindex="-1" aria-labelledby="overlay-title">
             <h2 id="overlay-title">Barkstreet Snakes</h2>
-            <p id="overlay-text">Loading…</p>
+            <p id="overlay-text" role="status" data-loading>Loading…</p>
             <!-- A rival's note, asked for from its name tag: it stands in for the card's words until you're done with it. -->
             <div id="rival-note" class="rival-note" hidden>
               <p class="who"><span class="dot"></span><strong></strong><button id="note-close" class="note-close" type="button" aria-label="Close the note"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg></button></p>
@@ -240,7 +243,30 @@
 
   <script>
     // Only a browser new enough for the game's code (2020 on) can read this script, so only there does it run.
-    { const a = {}; a.b ??= a?.c ?? 1; window.snakeBrowserOk = true; }
+    {
+      const a = {}; a.b ??= a?.c ?? 1; window.snakeBrowserOk = true;
+      // The card can paint before the controls work, even if a script never arrives.
+      const buttons = document.querySelectorAll('.hud button:enabled, .foot button:enabled');
+      for (const button of buttons) button.disabled = true;
+      const message = document.getElementById('overlay-text');
+      let loaded = 0;
+      const progress = e => {
+        if (!e.target.defer || !message.hasAttribute('data-loading')) return;
+        if (e.type === 'error') message.dataset.loading = 'failed';
+        else if (++loaded % 5 === 0 && performance.now() > 10000) {
+          const total = document.querySelectorAll('script[defer]').length;
+          message.textContent = 'Loading… ' + Math.floor(100 * loaded / total) + '%';
+        }
+      };
+      document.addEventListener('load', progress, true);
+      document.addEventListener('error', progress, true);
+      document.addEventListener('DOMContentLoaded', () => {
+        document.removeEventListener('load', progress, true);
+        document.removeEventListener('error', progress, true);
+        if (message.hasAttribute('data-loading')) message.textContent = 'The game didn’t load. Reload to try again.';
+        else for (const button of buttons) button.disabled = false;
+      });
+    }
   </script>
   <script>
     // Browsers too old for the game's code (before 2020) get a word instead of a Play button that does nothing.
