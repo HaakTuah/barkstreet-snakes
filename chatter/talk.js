@@ -86,7 +86,7 @@ const toldPieces = new Set();
 const toldThisRound = new Set();
 const chatBubbles = new Map(); // snake id -> { el, snake, until, at, w, h, side, x, y, ... }, oldest first
 const headAt = { x: 0, y: 0 }, headMine = { x: 0, y: 0 };
-const taken = []; // (this frame: the banner's box and the bubbles placed so far)
+const taken = []; // (this frame: the banner, your labels and the bubbles placed so far)
 
 try { enabled = localStorage.getItem('snake-chatter') !== 'off'; } catch { /* storage unavailable */ }
 
@@ -306,6 +306,9 @@ function layout(alpha, boardPx, keepClear = null) {
   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
   if (bannerStale || bannerPx !== boardPx) readBanner(boardPx);
   taken.length = 0;
+  const mine = keepClear?.alive ? window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine) : null;
+  if (mine) window.SnakeRender.playerLabels(taken);
+  const labels = taken.length;
   if (banner) taken.push(banner);
   for (const [id, b] of chatBubbles) {
     if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
@@ -314,30 +317,30 @@ function layout(alpha, boardPx, keepClear = null) {
     if (!b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; } // (measured once, as it first shows)
     const w = b.w, h = b.h;
     const inX = v => Math.min(boardPx - w - 4, Math.max(4, v)), inY = v => Math.min(boardPx - h - 4, Math.max(4, v));
-    // Where it sits on a side, relative to the head (its top-left corner),
-    // and where that is on the board; whether that side fits on the board,
-    // whether it's clear there too, or can be nudged clear (see nudge).
+    // Its top-left corner relative to the head, then on the board.
     const offX = side => side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2;
     const offY = side => side === 'above' ? -gap - h : side === 'below' ? gap : -h / 2;
     const spotX = side => inX(headAt.x + offX(side)), spotY = side => inY(headAt.y + offY(side));
     const fits = side => side === 'above' ? headAt.y - gap - h >= 0 : side === 'below' ? headAt.y + gap + h <= boardPx
       : side === 'left' ? headAt.x - gap - w >= 0 : headAt.x + gap + w <= boardPx;
     const clear = side => fits(side) && free(spotX(side), spotY(side), w, h);
-    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx);
-    const choose = room => b.snake.dir.y !== 0
-      ? (b.side === 'left' || b.side === 'right') && room(b.side) ? b.side : room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left'
-      : b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
+    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx, labels);
+    const choose = room => {
+      if (!b.snake.dir.y) return b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
+      if ((b.side === 'left' || b.side === 'right') && room(b.side)) return b.side;
+      return room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left';
+    };
     let want = choose(clear);
-    if (!clear(want)) want = choose(movable); // (no side's clear as it is: one it can be nudged clear on,
-    if (!movable(want)) want = choose(fits); //  or failing that, the side it'd have alone)
-    if (!b.side) b.side = want;
-    else if (want !== b.side) {
-      if (b.want !== want) { b.want = want; b.wantSince = now; }
-      if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
-    } else b.want = null;
+    if (!clear(want)) want = choose(movable);
+    const room = movable(want);
+    if (!room) want = choose(fits);
+    // When making room for you and an older line, compare the distance
+    // to the speaker on each side, so the pointer stays close.
+    if (labels && (!room || taken.length > labels) && !free(spotX(want), spotY(want), w, h)) want = nudged.nearest(want, room, movable);
+    layout.turn(b, want, now, fits, movable);
     // Where it goes, relative to the head, eased toward.
     let tx = offX(b.side), ty = offY(b.side);
-    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx) && (nudged.x || nudged.y)) {
+    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx, labels) && (nudged.x || nudged.y)) {
       tx = spotX(b.side) + nudged.x - headAt.x; ty = spotY(b.side) + nudged.y - headAt.y;
     }
     if (b.side !== b.shown) {
@@ -347,19 +350,14 @@ function layout(alpha, boardPx, keepClear = null) {
     }
     b.ox += (tx - b.ox) * glide;
     b.oy += (ty - b.oy) * glide;
-    // (a glide that would carry it over another bubble or the banner on its
-    // way: it hops straight to where it's going instead)
-    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h)) { b.ox = tx; b.oy = ty; }
+    // A glide across a label, the banner or another bubble hops straight there.
+    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h, labels)) { b.ox = tx; b.oy = ty; }
     const x = Math.round(inX(headAt.x + b.ox));
     const y = Math.round(inY(headAt.y + b.oy));
     // (where it's going, not where it's got to: newer bubbles keep clear of that)
     b.box.x = inX(headAt.x + tx); b.box.y = inY(headAt.y + ty); b.box.w = w; b.box.h = h;
     taken.push(b.box);
-    let near = false;
-    if (keepClear?.alive) {
-      const mine = window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine);
-      near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
-    }
+    const near = !!mine && Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
     if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
     if (x === b.x && y === b.y) continue;
     // The tail points at the head, even when the bubble is pushed along at an edge.
@@ -372,41 +370,71 @@ function layout(alpha, boardPx, keepClear = null) {
   }
 }
 
-// Is this box clear of the banner and the bubbles placed so far?
-function free(x, y, w, h) {
-  for (const r of taken) if (x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR) return false;
+// Wait out a turn unless staying on this side would put it in the way.
+layout.turn = (b, want, now, fits, movable) => {
+  if (!b.side) b.side = want;
+  else if (want !== b.side) {
+    if (b.want !== want) { b.want = want; b.wantSince = now; }
+    if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
+  } else b.want = null;
+};
+
+// Is this box clear of everything placed so far (or just your labels)?
+function free(x, y, w, h, end = taken.length) {
+  for (let i = 0; i < end; i++) {
+    const r = taken[i];
+    if (x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h) return false;
+  }
   return true;
 }
 
-// Is this bubble, drawn here, over the banner or another bubble as drawn?
-function crosses(me, x, y, w, h) {
+// Is this bubble, drawn here, over a player label, the banner or another bubble?
+function crosses(me, x, y, w, h, labels) {
   const over = r => x < r.x + r.w && r.x < x + w && y < r.y + r.h && r.y < y + h;
-  if (banner && over(banner)) return true;
-  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over({ x: o.x, y: o.y, w: o.w, h: o.h })) return true;
+  if ((banner && over(banner)) || !free(x, y, w, h, labels)) return true;
+  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over(o)) return true;
   return false;
 }
 
 // A bubble with no clear side moves out of the way by as little as it can:
 // along its side (its tail still on the head, headAt) or further off, never
 // back over its snake. Whether it's clear, there or so moved; nudged: the
-// shift (none, if it was clear already or nothing helps).
-const nudged = { x: 0, y: 0 };
-function nudge(side, x, y, w, h, boardPx) {
+// shift (none, if it was clear already or nothing helps). Pushed off your
+// label, it can meet another bubble. Look past that too. Test the edge
+// itself. Subtracting the old position and adding it back can move an
+// exact fit just inside the box on a fractional pixel.
+const nudged = {
+  x: 0, y: 0, sides: ['above', 'below', 'left', 'right'],
+  // Along a side, the tail still points at the head. Only count how
+  // far the bubble would move away from it.
+  away(side) { return Math.abs(side === 'left' || side === 'right' ? this.x : this.y); },
+  nearest(want, room, movable) {
+    let pick = want, best = room ? this.away(want) : Infinity;
+    for (const side of this.sides) {
+      if (!best) break;
+      if ((room && side === want) || !movable(side)) continue;
+      const d = this.away(side);
+      if (d < best) { best = d; pick = side; }
+    }
+    return pick;
+  },
+};
+function nudge(side, x, y, w, h, boardPx, labels) {
   nudged.x = nudged.y = 0;
   if (free(x, y, w, h)) return true;
   const across = side === 'above' || side === 'below';
   let best = Infinity;
   for (const r of taken) {
-    if (!(x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR)) continue;
+    if (!labels && !(x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h)) continue;
     for (let k = 0; k < 4; k++) { // (past its right, left, bottom or top)
-      const dx = k === 0 ? r.x + r.w + CLEAR - x : k === 1 ? r.x - CLEAR - w - x : 0;
-      const dy = k === 2 ? r.y + r.h + CLEAR - y : k === 3 ? r.y - CLEAR - h - y : 0;
-      const d = Math.abs(dx) + Math.abs(dy);
-      if (d >= best || x + dx < 4 || x + dx > boardPx - w - 4 || y + dy < 4 || y + dy > boardPx - h - 4) continue;
+      const tx = k === 0 ? r.x + r.w + CLEAR : k === 1 ? r.x - CLEAR - w : x;
+      const ty = k === 2 ? r.y + r.h + CLEAR : k === 3 ? r.y - CLEAR - h : y;
+      const dx = tx - x, dy = ty - y, d = Math.abs(dx) + Math.abs(dy);
+      if (d >= best || Math.min(tx, ty) < 4 || tx > boardPx - w - 4 || ty > boardPx - h - 4) continue;
       const along = across ? dx : dy, off = across ? dy : dx;
       const toward = side === 'above' || side === 'left' ? off > 0 : off < 0;
-      const head = across ? headAt.x - x - dx : headAt.y - y - dy, span = across ? w : h;
-      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(x + dx, y + dy, w, h)) continue;
+      const head = across ? headAt.x - tx : headAt.y - ty, span = across ? w : h;
+      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(tx, ty, w, h)) continue;
       best = d; nudged.x = dx; nudged.y = dy;
     }
   }

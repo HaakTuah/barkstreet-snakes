@@ -84,12 +84,25 @@ function frame(alpha, now) {
   drawMotes(dt);
   drawBlasts(now);
   drawParticles(dt);
-  drawYou(now);
-  drawFloaters(dt);
+  frame.labels.draw(now, dt);
   drawPress(); // (over the Bonk! a crash puts where you'll press)
   drawFlash(now);
   drawWoodpecker(alpha, now, dt);
 }
+
+// The speech bubbles need the ink on this frame, including a bounce, pop
+// or shake. Reuse one box per possible number and one for your marker.
+frame.labels = {
+  boxes: Array.from({ length: MAX_F + 1 }, () => ({})), count: 0,
+  draw(now, dt) { this.count = 0; drawYou(now); drawFloaters(dt); },
+  keep(left, top, right, bottom) {
+    // A bubble grows from 8 CSS px outside its edge. Allow the other
+    // four beyond the chatter's usual 4 px gap, for its tail as it pops.
+    const box = this.boxes[this.count++], scale = k / devPerCss, pad = 4;
+    box.x = left * scale + shakeX / devPerCss - pad; box.y = top * scale + shakeY / devPerCss - pad;
+    box.w = (right - left) * scale + 2 * pad; box.h = (bottom - top) * scale + 2 * pad;
+  },
+};
 
 function shake(px) {
   shakePx = px;
@@ -109,6 +122,9 @@ function headPx(s, alpha, boardPx, out) {
 }
 
 window.SnakeRender = {
+  playerLabels(out) {
+    for (let i = 0; i < frame.labels.count; i++) out.push(frame.labels.boxes[i]);
+  },
   showYou,
   // (your jump's back, or with 'flash' your flash: the ring's flick in its colour; the renderer sees both itself, so this only makes sure)
   ready: (s, kind) => { const a = animOf(s, lastNow || performance.now()), now = lastNow || performance.now(); if (kind === 'flash') { if (!(now - a.flashFx < 600)) a.flashFx = now; } else if (!(now - a.readyAt < 600)) a.readyAt = now; },

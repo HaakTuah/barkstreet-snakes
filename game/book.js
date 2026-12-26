@@ -25,10 +25,23 @@ function openRecords(tab = 'scores', row = null) {
   const page = recordsEl.querySelector('.records-card'), spot = row && recordsTab === 'guide' && recordsBody.querySelector(`li[data-kind="${row}"]`);
   page.scrollTop = 0; // (a door opens its page at the top)
   if (spot) {
-    page.scrollTop = Math.max(0, spot.getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientHeight / 3);
+    page.scrollTop = Math.max(0, guideOffset());
     spot.classList.add('spot');
   }
   $('records-close').focus({ preventScroll: true }); // (a plain focus scrolls the page back up to its Close: the lit row would be out of sight)
+
+  function guideOffset() {
+    const card = page.getBoundingClientRect(), target = spot.getBoundingClientRect();
+    const usual = target.top - card.top - page.clientHeight / 3;
+    if (row !== 'basic-crash') return usual;
+    // Keep Steering with Crashes when both fit under the sticky tabs.
+    // The card scales as it opens, but scrollTop is in unscaled pixels.
+    const head = page.querySelector('.records-head').getBoundingClientRect().bottom;
+    const steer = spot.previousElementSibling.getBoundingClientRect().top, scale = page.clientHeight / card.height;
+    const first = (target.bottom - card.bottom) * scale, last = Math.round((steer - head) * scale);
+    if (Math.round(first) > last) return Math.floor((target.top - head) * scale);
+    return Math.min(last, Math.max(Math.ceil(first), usual));
+  }
 }
 
 function closeRecords() {
