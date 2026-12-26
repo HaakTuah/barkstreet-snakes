@@ -34,6 +34,7 @@
 //
 //   node tools/online-test.js [rounds] [--seed N] [--pin]
 const assert = require('node:assert/strict');
+require('./online-tick-test.js');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
