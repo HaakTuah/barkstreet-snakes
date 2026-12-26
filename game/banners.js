@@ -7,8 +7,8 @@
 // a hole. A snake's land changes as it thinks, a moment after the strike,
 // so each tick's is kept to compare (on a friend's screen too: the memory
 // comes with the host's ticks).
-function landLost() {
-  const was = (theGame.landWas ||= new Map()), hole = c => theGame.holes.has(c.y * GRID_SIZE + c.x), lost = [];
+function landLost(was) {
+  const hole = c => theGame.holes.has(c.y * GRID_SIZE + c.x), lost = [];
   for (const s of theGame.snakes) {
     const m = s.memory, before = was.get(s.id);
     if (!m?.home && !m?.colonies && !before) continue;

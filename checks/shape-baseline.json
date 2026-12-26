@@ -335,7 +335,7 @@
     "function: game/banners.js#landLost": {
       "lines": 12,
       "depth": 1,
-      "branches": 18
+      "branches": 17
     },
     "function: game/banners.js#tailToDrop": {
       "lines": 30,

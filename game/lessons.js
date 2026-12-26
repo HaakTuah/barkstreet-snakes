@@ -17,18 +17,24 @@ const Lessons = {
   // first). Spawns are news once a round; what happens to you is a lesson
   // the first time; repeats are left to the board's own floaters.
   announce(dying) {
-    for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+    const round = newGame.rounds.get(theGame);
+    const was = (round.landWas ||= new Map());
+    // A loss waits its turn even when your death silences the news this tick.
+    for (const key of landLost(was)) {
+      const pending = (round.lostLand ||= []);
+      if (!pending.includes(key)) pending.push(key);
+    }
     if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
       return;
     }
-    Lessons.news(dying);
+    Lessons.news(dying, round.lostLand);
     // Sudden death's trickle (once a round): round news that waits its turn,
     // after whatever this tick said.
     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
   },
 
-  news(dying) {
+  news(dying, lostLand) {
     const alive = theGame.snakes.filter(s => s.alive);
     if (dying.length && !theGame.firstBlood) {
       theGame.firstBlood = true;
@@ -83,8 +89,8 @@ const Lessons = {
     // the first time each goes in a round, for everyone watching too (the
     // chatter may be off, and the rival's line with it): round news, that
     // waits its turn; the flag's fall and the land shrinking stay on the board.
-    while (theGame.lostLand?.length) {
-      const key = theGame.lostLand.shift();
+    while (lostLand?.length) {
+      const key = lostLand.shift();
       if (once(key)) return toast(FLAVOR[key], 2800, 'bird', 'round');
     }
     for (const e of theGame.events) {
