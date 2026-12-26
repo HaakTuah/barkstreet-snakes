@@ -67,3 +67,22 @@ const full = { ...store(), 'snake-name': '"Ada"', setItem: blocked };
 const first = load(full, 'First');
 ok(first('ready', 'countdown') === 'New: First', 'a name still counts when the browser cannot save the notice');
 ok(first('ready', 'countdown', 'ready', 'countdown') === '', 'the count still expires in the tab if saving fails');
+
+for (const day of [on, later]) {
+  const shared = { ...store(), 'snake-best': '1' };
+  const earlier = load(shared, 'First'), newer = load(shared, 'Second', day, 'two');
+  newer('ready', 'countdown');
+  earlier('ready', 'countdown');
+  ok(saved(shared).line === 'Second' && saved(shared).left === 2, `an older tab leaves the replacement on ${day} alone`);
+  newer('over', 'countdown', 'over', 'countdown');
+  earlier('over', 'countdown');
+  ok(load(shared, 'Second', day)() === '' && saved(shared).left === 0, `a spent replacement on ${day} stays gone on reload`);
+
+  const pair = { ...store(), 'snake-news': JSON.stringify({ on, left: 3 }) };
+  const a = load(pair, 'First'), b = load(pair, 'First', day, 'two');
+  b('ready', 'countdown');
+  a('ready', 'countdown');
+  ok(saved(pair).on === day && saved(pair).left === 1, `tabs with the same words share starts and keep the date ${day}`);
+  ok(a('over', 'countdown') === '' && saved(pair).left === 0, `the third start across both tabs finishes the notice on ${day}`);
+  ok(b('over', 'countdown') === '' && saved(pair).left === 0, `the other tab cannot bring back the notice on ${day}`);
+}

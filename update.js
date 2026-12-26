@@ -92,25 +92,25 @@ window.SnakeUpdate = (() => {
     if (v.line !== undefined && (typeof v.line !== 'string' || v.line.length > 50 || !v.line.trim())) return null;
     return v;
   }
-  // Older records know only the date. Keep their count once and save the
-  // words now so the next change that day gets all its rounds.
-  function notice({ on, line }) {
-    const old = lastNotice();
-    const same = old && (old.line === undefined ? old.on === on : old.line === line);
-    let returning = !!old;
-    try { returning ||= Object.keys(box('localStorage')).some(k => /^snake-(best|highscores|name|stats)$/.test(k)); } catch { /* none */ } // (records or a name: what any load writes, such as the deck, doesn't count)
-    const record = { on, line, left: same ? old.left : returning ? ROUNDS : 0 };
-    if (!old || old.line !== line || old.on !== on) keep('localStorage', NEWS, record);
-    return record;
-  }
-  const top = V.news[0], seen = top && notice(top);
-  function news() { return seen?.left > 0 ? `New: ${top.line}` : ''; }
+  const top = V.news[0], old = top && lastNotice();
+  const same = old && (old.line === undefined ? old.on === top.on : old.line === top.line); // (older records have only the date)
+  let returning = !!old;
+  try { returning ||= top && Object.keys(box('localStorage')).some(k => /^snake-(best|highscores|name|stats)$/.test(k)); } catch { /* none */ } // (records or a name: what any load writes, such as the deck, doesn't count)
+  let left = same ? old.left : returning ? ROUNDS : 0;
+  if (top && (old?.line !== top.line || old?.on !== top.on)) keep('localStorage', NEWS, { on: top.on, line: top.line, left });
+  function news() { return left > 0 ? `New: ${top.line}` : ''; }
 
   // Count starts from a card only. Waking from a nap also has a countdown.
   let was = null;
   setInterval(() => {
     if (typeof state === 'undefined') return;
-    if (state === 'countdown' && (was === 'ready' || was === 'over') && seen?.left > 0) { seen.left--; keep('localStorage', NEWS, seen); }
+    if (state === 'countdown' && (was === 'ready' || was === 'over') && left > 0) {
+      const saved = lastNotice();
+      const shared = saved && saved.line === top.line;
+      if (shared) left = Math.min(left, saved.left);
+      if (left > 0) left--;
+      if (shared && saved.left > 0) keep('localStorage', NEWS, { on: saved.on, line: top.line, left });
+    }
     was = state;
     if (waiting && !going && Date.now() >= notBefore && between()) update(between);
   }, 250);
