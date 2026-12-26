@@ -15,7 +15,7 @@ a change, the game can still remember scores and count rounds until you reload o
 
 | Key | What it keeps and why |
 | --- | --- |
-| `snake-news` | On your first visit you see the usual introduction. A new message stays until you start three rounds. The game saves how many are left, plus the date and text so it can recognise a second message that day. |
+| `snake-news` | On your first visit you see the usual introduction. A new message lasts for three rounds started from the Ready card or a round-over card. The game saves how many are left, plus the date and text so it can recognise a second message that day. |
 | `snake-name` | Your chosen name for the Hall of Fame and online play. |
 | `snake-player` | An ID the game makes for this browser to recognise the same round when friends share scores. |
 | `snake-highscores` | The overall top ten and your top ten, including names, colours, results, dates, player and round IDs and whether rivals were chosen. New rounds can displace old rows. |
