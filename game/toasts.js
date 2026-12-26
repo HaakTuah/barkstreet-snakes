@@ -13,7 +13,7 @@
 // the board.)
 //
 // On the board it keeps out of the way of heads (and the woodpecker's
-// mark, a crackle, the steering hint). It comes up in the first of its
+// mark, a crackle, the steering hint and your loss). It comes up in the first of its
 // two places that's clear (the top, the foot), and stays there while
 // that place is clear: only something coming into it moves it on, to the
 // other if that's clear; with both taken, it fades where it is while they
@@ -32,8 +32,8 @@ function toastFade() {
   if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
   const busy = { '': false, low: false }, soon = { '': false, low: false };
   if (boardPx && theGame) {
-    const cell = boardPx / GRID_SIZE;
-    const rows = Math.ceil((toastH + 12) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
+    const cell = boardPx / GRID_SIZE, inset = 12;
+    const rows = Math.ceil((toastH + inset) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
     const under = (x, y, into = busy) => { // (a cell the banner would hide, if it's one that matters)
       if (Math.abs(x + 0.5 - GRID_SIZE / 2) >= half + 0.5 || y < 0 || y >= GRID_SIZE) return;
       if (y < rows) into[''] = true;
@@ -45,11 +45,7 @@ function toastFade() {
       under(h.x, h.y);
       if (d) for (let i = 1; i <= 2; i++) under(h.x + d.x * i, h.y + d.y * i, soon); // (where it's going)
     }
-    if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) { // (the steering hint, by YOU: the banner makes way)
-      const y0 = hintBox.y, y1 = hintBox.y + hintBox.h;
-      if (y0 < toastH + 16) busy[''] = true;
-      if (y1 > boardPx - toastH - 16) busy.low = true;
-    }
+    toastFade.labels(busy, inset);
     for (const k of theGame.woodpecker?.target || []) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (the patch it's warning about)
     if (theGame.fires) for (const [k, f] of theGame.fires) if (f.strike && f.from > theGame.tick) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (a crackle about to strike)
   }
@@ -73,6 +69,17 @@ function toastFade() {
   toastSlot = slot;
   if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
 }
+// These can reach under a banner even when the head is clear.
+toastFade.labels = (busy, inset) => {
+  const left = (boardPx - toastW) / 2, right = boardPx - left, edge = inset + toastH;
+  if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) {
+    if (hintBox.y < edge + 4) busy[''] = true;
+    if (hintBox.y + hintBox.h > boardPx - edge - 4) busy.low = true;
+  }
+  const drop = reducedMQ.matches ? 0 : 6; // (the banner settles in from above)
+  busy[''] ||= Render.lossIn(left, inset - drop, right, edge);
+  busy.low ||= Render.lossIn(left, boardPx - edge - drop, right, boardPx - inset);
+};
 // The banner showing, put where it goes (and moved, if the screen's turned
 // since): above the board, its words on one line as big as fit the title
 // row across (no smaller than BANNER_MIN_FONT of its own size, then cut

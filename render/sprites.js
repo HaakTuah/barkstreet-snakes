@@ -695,7 +695,7 @@ const drawFloat = (g, text) => {
 // A word's sprite: two cells tall like any other, and as wide as the word
 // needs (a long word used to shrink to fit, which left a death's Crunch!
 // smaller than the Bonk! you survive). Drawn once per resolution.
-const floatHalf = new Map(); // word -> half its width with its ink edge, in units
+const floatHalf = new Map(); // word -> half its width and its reach above and below the middle, with the ink edge
 let measureG = null; // (a tiny canvas's context, for measuring a word before its sprite is made)
 function floatSprite(text) {
   let byText = sprites.get('float');
@@ -704,8 +704,10 @@ function floatSprite(text) {
   if (s) return s;
   if (!measureG) measureG = makeLayer(1, 1).getContext('2d');
   measureG.font = FLOAT_FONT;
-  const w = measureG.measureText(text[0] === '~' ? text.slice(1) : text).width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
-  floatHalf.set(text, w / 2);
+  measureG.textBaseline = 'middle';
+  const ink = measureG.measureText(text[0] === '~' ? text.slice(1) : text);
+  const w = ink.width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
+  floatHalf.set(text, { half: w / 2, up: ink.actualBoundingBoxAscent + CELL * 0.07, down: ink.actualBoundingBoxDescent + CELL * 0.07 });
   s = makeLayer(Math.max(2, Math.round(span * k)), Math.max(2, Math.round(SPRITE * CELL * k)));
   const g = s.getContext('2d');
   g.setTransform(s.width / span, 0, 0, s.height / (SPRITE * CELL), s.width / 2, s.height / 2);
@@ -714,7 +716,7 @@ function floatSprite(text) {
   return s;
 }
 // Half a word's width, as it's kept inside the board (its sprite made, if it isn't yet).
-const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text)); };
+const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text).half); };
 let fNext = 0;
 function floater(x, y, text) {
   const half = floatHalfOf(text); // (kept inside the board, words and all)
@@ -729,12 +731,14 @@ function drawFloaters(dt) {
     if (flife[i] <= 0) continue;
     flife[i] -= dt;
     const t = Math.max(0, flife[i] / T.FLOAT_MS);
-    const y = fy[i] - (reduced ? 0 : (1 - t) * CELL * 0.8); // rises, unless motion is reduced
+    const y = fy[i] - drawFloaters.rise(t);
     const sp = floatSprite(ftext[i]);
     if (reduced || t < 0.86) blitCrisp(sp, fx[i], y, Math.min(1, t * 1.6));
     else { // ...after popping in, from big
-      const grow = (1 + (t - 0.86) / 0.14 * 0.7) / k, w = sp.width * grow, h = sp.height * grow;
+      const grow = drawFloaters.pop(t) / k, w = sp.width * grow, h = sp.height * grow;
       ctx.drawImage(sp, fx[i] - w / 2, y - h / 2, w, h);
     }
   }
 }
+drawFloaters.rise = t => reduced ? 0 : (1 - t) * CELL * 0.8;
+drawFloaters.pop = t => 1 + (t - 0.86) / 0.14 * 0.7;

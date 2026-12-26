@@ -125,6 +125,48 @@ const PRE = `(() => {
   window.requestIdleCallback = cb => { if (cb.name === 'makeNext') window.__nextLog = cb; return 0; };
 })();`;
 
+// At the right edge the warning misses the head but can cover all of
+// your −3. Check its first place as well as where it stays after a draw.
+async function lossBanner(b, site) {
+  await b.viewport(780, 360, { scale: 2, mobile: true });
+  for (const motion of ['no-preference', 'reduce']) {
+    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+    await b.go(site.url + '?debug', { settle: 0 });
+    await b.ev('document.fonts.ready.then(__settle)');
+    await b.ev(STAGE);
+    const seen = await b.ev(`(() => {
+      const g = stage(['mason']), [me, other] = g.snakes, t = document.getElementById('toast');
+      theGame = g;
+      const rivalAt = y => setBody(other, [[12, y], [11, y], [10, y]], 'right');
+      const warn = () => SnakeDebug.banner(FLAVOR.youCrash[0], 'warn', 'lesson');
+      const slot = () => t.hidden ? 'hidden' : (t.offsetTop > boardPx / 2 ? 'foot' : 'top') + (t.classList.contains('under') ? ' faded' : '');
+      const hit = (y, lost = 3) => {
+        setBody(me, [23, 22, 21, 20].map(x => [x, y]), 'right');
+        show(g);
+        me.stunUntil = g.tick + TUNING.STUN_TICKS;
+        R.onTick([{ type: 'crash', snake: me, lost }]);
+        warn();
+        const first = slot();
+        drawN(1, 1, 40); toastFade();
+        return [first, slot()];
+      };
+      rivalAt(12);
+      const quiet = hit(3, 0), clear = hit(reducedMQ.matches ? 6 : 7), next = hit(4), edge = hit(3);
+      const d = pixels(21, 0, 3, 3).data;
+      const pink = d.some((v, i) => i % 4 === 0 && v === 252 && d[i + 1] === 165 && d[i + 2] === 165);
+      rivalAt(22); toastFade(); const both = slot();
+      rivalAt(12); toastFade(); const back = slot();
+      drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); toastFade(); const stayed = slot();
+      warn();
+      return { quiet, clear, next, edge, pink, both, back, stayed, fresh: slot() };
+    })()`);
+    const detail = JSON.stringify(seen);
+    check(seen.pink && [...seen.edge, ...seen.next].every(s => s === 'foot'), `${motion}: the warning clears the −3 at the edge from the start`, detail);
+    check([...seen.quiet, ...seen.clear].every(s => s === 'top'), `${motion}: no move without a loss or when the number clears the warning`, detail);
+    check(seen.both === 'foot faded' && seen.back === 'foot' && seen.stayed === 'foot' && seen.fresh === 'top', `${motion}: both places busy, a banner fades in place, stays when clear and frees the next banner's choice`, detail);
+  }
+}
+
 // Staged boards, drawn by hand (the page's loop stopped), and pixels read off them.
 const STAGE = `(() => {
   window.__autoRaf = false;
@@ -156,6 +198,7 @@ const STAGE = `(() => {
     await b.viewport(800, 800);
 
     await runParts.inside(path.join(__dirname, 'render'), { SEED, CELL, check, STAGE, site, b, ev });
+    await lossBanner(b, site);
   } finally {
     await b.close();
     site.close();
