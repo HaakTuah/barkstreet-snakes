@@ -31,7 +31,8 @@ the keys" in `42-controls.md`).
 - On any card that's up (napping, your death's, the round's end, the start), a click, a tap or Enter on a rival's name
   opens its note in place of the card's words: a slip of darker parchment edged in its colour, its dot and name, how
   it plays, and what it holds now in smaller type, kept live (the round goes on behind your death's card; "Out of this
-  round." once it's out). Your own tag gives your powers, or "You’re out of this round."
+  round." once it's out). Your own tag gives your powers, or "You’re out of this round." After a loss, what got you
+  stays under the title, above the slip. Reading about Wildcard after hitting the edge still says you hit the edge.
 - It stays until you act: its tag again, another tag (which swaps it), its ×, Esc (before anything else Esc does: Esc
   again wakes, or keeps watching, as ever), a click or tap anywhere but a button, a field or a tag, or the card going.
   A new card brings its own words.
@@ -41,8 +42,9 @@ the keys" in `42-controls.md`).
 - Watching with no card up (after you're out, or Watch AIs): a banner edged in the rival's colour, up as long as it
   takes to find and read: 1 s and 55 ms a character (about 200 words a minute), 3.5 to 9 s. Its level, `asked`, comes
   up at once (you asked for it): every other banner waits its turn behind it, and the one it interrupted goes back to
-  the front of the line. It stays on the board on a phone held upright too: three lines of it over the title row would
-  cover the tags.
+  the front of the line. It fits under the speed buttons where it can leave the chatter at least one row, even
+  before anyone speaks. Otherwise it tries the margin beside the log. With neither space it keeps the banner's
+  usual place on the log, clear of the tags and controls. A second tap on the same tag dismisses it.
 - While you play, in the countdown and in the lobby, a tag shows nothing (your eyes belong on the log); a desktop's
   tooltip still does.
 - On a small board (380 px or less: a phone on its side, a laptop's short window) the note also stands in for the start

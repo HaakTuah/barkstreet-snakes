@@ -82,6 +82,21 @@
 @container (max-height: 403px) {
   .card:has(.name-row:not([hidden])) .flavor { display: none; }
   .card.noting .opponents { display: none; } /* (the start card's roll-call too: with a note it scrolled 2 px at 382) */
+  /* Make room for what got you, even with a long note under it. */
+  .overlay:has(#note-cause:not(:empty)) {
+    padding: 4px;
+    & .card { --pad-x: 10px; --pad-y: 6px; }
+    & #note-cause, & .rival-note { margin-bottom: 4px; }
+    & .buttons { margin-top: 0; padding-block: 4px; }
+    & #start { --call-y: 1.2; } /* Keep the pulse inside the card's tighter padding. */
+    @container (max-height: 330px) {
+      padding: 2px;
+      & .card { --pad-x: 6px; --pad-y: 5px; }
+      & h2, & #note-cause { margin-bottom: 2px; }
+      & .rival-note { padding-inline: 8px; }
+      & .buttons { padding-block: 1px 3px; }
+    }
+  }
 }
 @container (max-height: 455px) {
   .card.noting .badge, .card.noting .name-row:not(:focus-within) { display: none; }

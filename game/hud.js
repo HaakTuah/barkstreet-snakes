@@ -25,7 +25,7 @@ function buildTags() {
 // A snake's note, asked for from its tag (a click, a tap, or Enter on its
 // name): how a rival plays and what it holds now, or your own powers. On a
 // card (napping, your death's, the round's end, the start) it stands in
-// for the card's words, under the rival's dot and name, until you're done
+// for the card's words except for what got you, until you're done
 // with it: its tag again, its ×, Esc, a click or tap anywhere but a
 // button, or the card going; another tag swaps it. Watching a round (no card up),
 // it's a banner, up as long as it takes to read. While you're playing, or
@@ -62,6 +62,8 @@ const noteLine = s => isMe(s) ? youWords(s) : `${s.name}: ${s.persona.blurb}${no
 function openNote(s) {
   closeNote();
   noted = s;
+  const me = player();
+  if (shownCard?.reward && me?.cause && !me.alive) $('note-cause').textContent = howYouDied(me);
   noteEl.style.setProperty('--edge', isMe(s) ? Render.colorOf(s) : s.persona.ink || s.color);
   noteDot.style.background = dotColor(s);
   noteWho.textContent = isMe(s) ? 'You' : s.name;
@@ -92,6 +94,7 @@ function closeNote(byKey = false) {
   noted = null;
   noteShutAt = performance.now();
   noteEl.hidden = true;
+  $('note-cause').textContent = '';
   cardEl.classList.remove('noting');
   if (!inside) return;
   const to = byKey && name || cardEl;

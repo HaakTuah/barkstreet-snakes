@@ -73,8 +73,9 @@ lessons too, keeps these rules.
   (`placeBoard` measures it, `placeToast` fits it), so it's at y 10–34 at 390×844, 8–32 at 360×640, 2–25 at 320×460
   and 49–73 under a notch. One line at 0.86rem, shrinking to fit across down to 80% of that (`BANNER_MIN_FONT`, then
   an ellipsis no words of the game's need), and never taller than the row; under 22 px of row it would go on the
-  board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's note, three
-  lines long, stays on the board. Elsewhere the banner is at the board's top or foot, never its middle: it comes up in
+  board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's longer
+  note tries below the speed buttons or beside the log ("A rival's note" in `43-the-start-card-and-records.md`).
+  On the board the banner takes the top or foot, never the middle. It comes up in
   the first of the two that's clear of heads (and the woodpecker's mark, a crackle, the steering hint), stays while
   that place is clear, and with heads in both it fades where it is.
 - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced

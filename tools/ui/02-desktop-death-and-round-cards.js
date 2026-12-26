@@ -88,3 +88,29 @@ check(p.book && p.spot === 'fire' && p.spotIn && p.pageTop > 0 && p.focus === 'r
 await mouse(await at('#records-close'));
 p = await P();
 check(!p.book, '...and a click on its × closes the book');
+
+// A loss still explains itself under a rival's name. While watching, the
+// note fits off the log on a laptop and a tall phone, but not a short one.
+for (const [w, h, mobile, room] of [[1280, 800, false, true], [390, 844, true, true], [320, 460, true, false]]) {
+  await b.viewport(w, h, { mobile });
+  await load();
+  const seen = await ev(`(() => {
+    SnakeDebug.setup(['wildcard', 'joker', 'mason']);
+    state = 'running';
+    Object.assign(player(), { alive: false, cause: 'hit the edge', killer: 'wall', fatal: 'tiny' });
+    newGame.rounds.get(theGame).result = { place: 4 };
+    youDied(); showPending(true);
+    const tag = tagsEl.querySelector('button.name');
+    tag.click();
+    const cause = cardEl.innerText.includes('You hit the edge at your smallest') && !noteEl.hidden;
+    watchBtn.click();
+    tag.click();
+    const r = toastEl.getBoundingClientRect();
+    const clear = el => { const f = el.getBoundingClientRect(); return f.right <= r.left || f.left >= r.right || f.bottom <= r.top || f.top >= r.bottom; };
+    const result = { cause, note: r.width > 0 && toastEl.textContent.startsWith('Wildcard'), board: clear(canvasEl), safe: [headerEl, tagsEl, footEl].every(clear) };
+    SnakeDebug.setup();
+    return result;
+  })()`);
+  check(seen.cause, `${w}×${h}: the edge, not Wildcard, got you`, JSON.stringify(seen));
+  check(seen.note && seen.board === room && seen.safe, `${w}×${h}: watching, a note ${room ? 'off' : 'on'} the log, clear of names and buttons`, JSON.stringify(seen));
+}
