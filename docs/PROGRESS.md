@@ -46,18 +46,6 @@ go in the main lane. See the specs for “The file-by-file review” and “The 
 - #840, three choice records ([PR 883](https://github.com/HaakTuah/barkstreet-snakes/pull/883))
   and a separate security reading.
 - #839, judge the choices as if building today. This waits on #840.
-- #808, reconcile remaining starter-kit differences against the installed release.
-- #813, review the setup hook only.
-- #826, align test selection and run timing with the core.
-- #827, measure changed lines with the mutation tool.
-- #830, set the art direction and a crowded scene for screen checks.
-- #831, give the queue milestones and link each spec to its issue.
-- #832, bring PR descriptions and review requests into line with the installed checks.
-- #833 and #844, one code audit with a fresh challenge and a recorded baseline.
-- #834, document the voice preference and saved record versions.
-- #837, publish only after all checks pass for the current main commit.
-- #838, upkeep of the mutation tool waits on review of the protected file list.
-- #842, record the existing debug and performance inputs and limits.
 
 #792 superseded #765. Leave #851 behind the release 11 sync and #771 for later after #783 and #840.
 
