@@ -44,8 +44,18 @@
   .card .opponents .seat.chosen strong, .card .lobby-players .seat.chosen strong { text-decoration: underline solid var(--heartwood) 2px; }
   .card .opponents .seat:focus-visible, .card .lobby-players .seat:focus-visible { outline-offset: -4px; outline-width: 2px; }
   .opponents .swap, .lobby-players .swap { display: none; }
-  /* (the pin next to no width, so three still fit one row at 320 px; its ::before is a fingertip's room to tap) */
-  .card .opponents .unpin { position: relative; width: auto; height: auto; margin: 0 -2px 0 -4px; padding: 0; overflow: visible; }
+  /* On touch screens leave each pin its place from the deal, so pinning a
+     rival never pushes a name onto the next row. Only a real pin takes taps. */
+  @media (pointer: coarse) {
+    .opponents { --pin-width: 12px; }
+    .opponents li:has(> .seat:not(.chosen))::after { content: ''; flex: none; }
+    @container (max-height: 300px) {
+      /* Two long names and their pins need 209 px. A 260 px board leaves 208. */
+      .opponents:has(.seat) { margin-inline: -1px; }
+    }
+  }
+  .opponents li:has(> .seat:not(.chosen))::after, .card .opponents .unpin { width: var(--pin-width, auto); margin: 0 -2px 0 -4px; }
+  .card .opponents .unpin { position: relative; height: auto; padding: 0; overflow: visible; }
   .card .opponents .unpin::before { content: ''; position: absolute; inset: -12px -7px; }
 }
 @container (max-height: 380px) {
