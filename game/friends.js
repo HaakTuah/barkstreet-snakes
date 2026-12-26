@@ -382,11 +382,15 @@ function handleHost(msg) {
 
 // The host's new round, laid out on a friend's screen.
 function guestRound(msg) {
+  if (!Array.isArray(msg.humans) || !Array.isArray(msg.personas)) return;
+  const first = Online.readTick(msg.first, msg.humans.length + msg.personas.length, DIRS);
+  // createGame omits unknown rivals. Every row must have a seat on the resulting board.
+  if (!first || !msg.personas.every(k => typeof k === 'string' && Object.prototype.hasOwnProperty.call(CAST, k))) return;
   online.seat = msg.humans.findIndex(h => h.peer === online.room.id);
   newGame({ humans: msg.humans, personas: msg.personas, chosen: msg.chosen === true });
   theGame.roundId = typeof msg.id === 'string' ? msg.id : '';
   theGame.snakes.forEach((s, i) => { if (msg.humans[i]) s.owner = msg.humans[i].owner; });
-  Online.apply(theGame, msg.first, DIRS);
+  first(theGame);
   for (const s of theGame.snakes) rememberPrev(s);
   updateHud(true);
   theGame.rivalsLine = online.seat < 0 ? pick(FLAVOR.spectators) : msg.rivals;
@@ -399,11 +403,13 @@ function guestRound(msg) {
 // A tick from the host, on a friend's screen.
 function hostTick(msg) {
   if (!theGame || (state !== 'running' && state !== 'countdown')) return;
+  const apply = Online.readTick(msg, theGame.snakes.length, DIRS);
+  if (!apply) return;
   if (state === 'countdown') go();
   const wasAlive = playerAlive();
   for (const s of theGame.snakes) rememberPrev(s);
   const wasPiloted = !!player()?.autopilot;
-  const dying = Online.apply(theGame, msg, DIRS);
+  const dying = apply(theGame);
   // If the host had an AI steer for you for a while (your connection
   // hiccupped), say so once you're back.
   const piloted = !!player()?.autopilot;

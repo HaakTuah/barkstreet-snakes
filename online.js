@@ -95,6 +95,99 @@
  *   | 'letgo' (the jump let go: Space up, the finger lifted; over the plain hop's cells, a golden jump is the plain hop)
  * @typedef {{ t: 'away' | 'back' }} AwayMsg  the page went out of sight, and came back
  */
+
+// The required rows must all be readable before the guest moves a single snake.
+// Optional details (looks, landings, individual effects) still have their own filters.
+const guestTick = {
+  /** @param {any} rows @param {number} limit @param {(row: any) => boolean} check */
+  list(rows, limit, check) {
+    if (!Array.isArray(rows) || rows.length > limit) return false;
+    for (const row of rows) if (!check(row)) return false;
+    return true;
+  },
+  /** @param {number} k */
+  bodyCell(k) {
+    const side = window.TUNING.GRID;
+    return Number.isInteger(k) && k >= 0 && k % 1000 < side && k < side * 1000;
+  },
+  /** @param {SnakeRow[]} rows @param {number} count */
+  snakes(rows, count) {
+    if (!Array.isArray(rows) || rows.length !== count) return false;
+    // A jump can cross the snake's own body. Count segments, including repeated cells, against
+    // the larger channel's 65,536 characters (net-relays.js, MAX_DATA). A JSON list needs at least 2n + 1.
+    let left = 65536 / 2 - 1;
+    for (const row of rows) {
+      if (!this.snake(row, left)) return false;
+      left -= row[5].length;
+    }
+    return true;
+  },
+  /** @param {SnakeRow} row @param {number} left */
+  snake(row, left) {
+    if (!Array.isArray(row) || row.length !== 28 || !row[5]?.length || !this.list(row[5], left, this.bodyCell)) return false;
+    const finite = Number.isFinite;
+    for (let i = 0; i < row.length; i++) if (i !== 5 && i !== 6 && !finite(row[i])) return false;
+    return [row[0], row[7], row[23]].every(v => v === 0 || v === 1) &&
+      Number.isInteger(row[1]) && row[1] >= 0 && row[1] < 4 && Number.isSafeInteger(row[2]) && row[2] >= 0;
+  },
+  /** @param {FoodRow} row @param {string[]} kinds */
+  food(row, kinds) {
+    if (!Array.isArray(row) || !Number.isInteger(row[2]) || !kinds[row[2]]) return false;
+    const side = window.TUNING.GRID, beetle = kinds[row[2]] === 'beetle', finite = Number.isFinite;
+    if (row.length !== (beetle ? 12 : 10) || ![row[0], row[1]].every(v => Number.isInteger(v) && v >= 0 && v < side)) return false;
+    if (row[4] !== 0 && (typeof row[4] !== 'string' || !/^#(?:[0-9a-f]{3}){1,2}$/i.test(row[4]))) return false;
+    // The final beetle field is its optional dig time, filtered at the point of use.
+    for (let i = 3; i < row.length; i++) if (i !== 4 && i !== 11 && !finite(row[i])) return false;
+    return true;
+  },
+  /** @param {any[]} row @param {number} count */
+  death(row, count) {
+    return row.length === 7 && typeof row[2] === 'string' && (row[3] === null || typeof row[3] === 'string') &&
+      (row[4] === null || Number.isInteger(row[4]) && row[4] >= 0 && row[4] < count) &&
+      Number.isFinite(row[5]) && row[5] >= 0 && (row[6] === 0 || typeof row[6] === 'string');
+  },
+  /** @param {any} row @param {number} count @param {number} squares @param {string[]} kinds */
+  event(row, count, squares, kinds) {
+    if (!Array.isArray(row) || !row.length || row.length > 11 || typeof row[0] !== 'string') return false;
+    if (!row.every(v => this.eventField(v, row[0], squares))) return false;
+    if (!['death', 'eat', 'crash'].includes(row[0])) return true;
+    if (!Number.isInteger(row[1]) || row[1] < 0 || row[1] >= count) return false;
+    if (row[0] === 'death') return this.death(row, count);
+    if (row[0] === 'eat') return row.length === 8 && Number.isInteger(row[2]) && !!kinds[row[2]];
+    return row.length === 11 && typeof row[4] === 'string';
+  },
+  /** @param {any} v @param {string} kind @param {number} squares */
+  eventField(v, kind, squares) {
+    if (kind === 'peck' && Array.isArray(v)) return v.length <= squares;
+    return v === null || Number.isFinite(v) || typeof v === 'string' && v.length <= 200;
+  },
+  /** @param {any} w @param {number} squares */
+  bird(w, squares) {
+    if (w === 0) return true;
+    if (!Array.isArray(w) || w.length < 10 || w.length > 20) return false;
+    for (const i of [0, 1, 2, 4, 6, 7, 8, 12]) if (i < w.length && !Number.isFinite(w[i])) return false;
+    for (const i of [3, 5, 9, 10, 19]) if (Array.isArray(w[i]) && w[i].length > squares) return false;
+    const plan = w[18];
+    return !Array.isArray(plan) || ![plan[0], plan[1]].some(a => Array.isArray(a) && a.length > squares);
+  },
+  /** @param {TickMsg} m */
+  clock(m) {
+    return m && m.t === 'tick' && Number.isSafeInteger(m.k) && m.k >= 0 && [m.ms, m.len].every(v => Number.isFinite(v) && v >= 0) &&
+      this.list(m.sky, 4, Number.isFinite) && m.sky.length === 4 && this.list(m.ac, 3, Number.isFinite) && m.ac.length === 3 &&
+      m.ac[0] >= 0 && m.ac[0] < m.ac[1] && m.ac[1] < m.ac[2];
+  },
+  /** @param {TickMsg} m @param {number} count @param {string[]} kinds */
+  valid(m, count, kinds) {
+    if (!this.clock(m)) return false;
+    const squares = window.TUNING.GRID ** 2;
+    if (!this.snakes(m.s, count)) return false;
+    // Allow a boardful of effects per seat. Portals and spits have their own, smaller caps below.
+    return this.list(m.f, squares, f => this.food(f, kinds)) && this.list(m.h, squares, k => Number.isInteger(k) && k >= 0 && k < squares) &&
+      this.list(m.e, 4 * squares, e => this.event(e, count, squares, kinds)) && this.bird(m.w, squares) &&
+      [m.po, m.sp].every(Array.isArray) && [m.bu, m.un, m.fi].every(a => Array.isArray(a) && a.length <= squares);
+  },
+};
+
 window.SnakeOnline = (() => {
   const VERSION = 32; // 2: burrows, fire and weather; 3: the woodpecker's chunks, winter; 4: crashes, burning snakes, cooking, rot; 5: golden beetles and leaps, Ouroboros; 6: powers (everyone leaps; golden leaves, dashes; golden mushrooms, wrap); 7: jump and flash apart (everyone flashes), beads' owners and rot, holes under bodies, the last apples; 8: plans, so friends draw everyone ahead the way they're going, and a held jump taken back; 9: choking on your own beads (each snake's cough; chokes and nudges, and where each piece rolled); 10: beetles that dig in (each one's digUntil; digs, and dives that were digs), several beetles underground, and food the woodpecker knocks aside (where each piece flew, and a bead's colour; where its strike promised each would land); burrows as the engine keeps them (when each was last used, and whether a dig left it), a dug burrow opening and one closing over; 11: burrows grow shut (when each started and will close over, and one starting to); 12: rivals chosen (a round's, and a shared best round's, chosen flag); 13: the lobby shows the line-up (the host's rivals, seat by seat, and which were chosen); 14: Capricious does every rival (its mood any of them, worn as a costume); 15: Copycat plays as its model plays (the style it reads, for its note); 16: round six B's island hop (a jump in the air: where it comes down, how many cells it still flies over, golden); 17: round six B's bridges (no message changed: a rule both sides must play by); 18: round six B's cuts (a failed flash's crash says so; the plain flash cuts, its own tail too: a rule both sides play by) and your own beads squashed (no choke, cough or nudge: each snake's cough gone; a squash where each went); 19: round six B's mushrooms come back up (each snake's cheek, and when it's spat; a spat mushroom's strength; a spit, where it came down, whom it hit, where it lies); 20: 2s, a piece cut loose falls (the woodpecker's mark says which of its cells fall, and its strike which fell); 21: round six B's golden flight, leap now and bumps in the air (a jump let go, a crash in the air); 22: 2y, the held golden flight always flies 5 (where each jump's ring is); 23: part 5, portals (each open portal in the tick; portal, through, portalShut); 24: 2x, the spitter slides over its own mushroom (a spat one's slideUntil, so it shows wet while it does); 25: 2u, one stamina for jump and flash (each snake's restedAt, in place of its two rests); 26: 2u+, stamina banks above the full bar, and a golden apple's shield (each snake's bank and shieldUntil; a crash it took says so); 27: 3b+, the spit flies along the line (each mushroom in the air; a spit where it left, a spat where it stopped); 28: round six B's dropped charges (a knocked-out snake's golden jumps and dashes, spilled as a pickup, and the spill); 29: 2i, food seasons (the round's season, drawn by the host, with the weather); 30: entry 6, the woodpecker's three acts (when each starts, drawn by the host; the tick it came, its strikes in the frenzy, and act 1's gaze and when that look began); 31: entry 6, part 2, its outline and its fight (the plan: the cut's cells left, the piece, when it began waiting; a fight's plus); 32: entry 6, part 3+, islands that stay (no message changed: a rule both sides play by, and the rim each screen draws from it)
   const POWERS = ['leap', 'flash', 'unleap', 'letgo'];
@@ -307,42 +400,35 @@ window.SnakeOnline = (() => {
     return Number.isFinite(v);
   }
 
-  // Bring a guest's game up to the host's tick. Returns the snakes that died in it.
+  // Check even the last event before the guest starts a round or saves its previous cells.
+  /** @param {TickMsg} msg @param {number} count @param {Engine.Dirs} DIRS */
+  function readTick(msg, count, DIRS) {
+    if (count < 1 || count > MAX_PEOPLE || !guestTick.valid(msg, count, KINDS)) return null;
+    if (!WEATHER[msg.sky[0]] || !SEASONS[msg.sky[3]]) return null;
+    return (/** @type {Engine.Game} */ game) => apply(game, msg, DIRS);
+  }
+  // Only readTick calls this, with a checked tick. Keep each snake and its body cells for the renderer.
   // DIRS: the engine's direction objects (shared, so `s.dir === DIRS.up` holds).
   /** @param {Engine.Game} game @param {TickMsg} msg @param {Engine.Dirs} DIRS @returns {Engine.Snake[]} */
   function apply(game, msg, DIRS) {
     game.tick = msg.k;
     game.time = msg.ms;
-    /** @param {unknown} v */
-    const num = v => Number.isFinite(v);
+    const num = Number.isFinite;
     /** @param {any} v */
     const cell = v => Number.isInteger(v) && v >= 0 && v < window.TUNING.GRID; // (an x or y on the board: the renderer draws or rolls a thing there)
     /** @param {any} v */
     const way = v => v === -1 || v === 0 || v === 1;
     // The portals, checked once and at most PORTALS_MAX (a flight's path below reads them, then the board).
-    const portals = (Array.isArray(msg.po) ? msg.po.slice(0, PORTALS_MAX) : []).filter(p => Array.isArray(p) && p.length === 8 && p.every(num) && cell(p[0]) && cell(p[1]) && way(p[2]) && way(p[3]) && Math.abs(p[2]) + Math.abs(p[3]) === 1 && cell(p[4]) && cell(p[5]))
+    const portals = msg.po.slice(0, PORTALS_MAX).filter(p => Array.isArray(p) && p.length === 8 && p.every(num) && cell(p[0]) && cell(p[1]) && way(p[2]) && way(p[3]) && Math.abs(p[2]) + Math.abs(p[3]) === 1 && cell(p[4]) && cell(p[5]))
       .map(([x, y, dx, dy, tx, ty, owner, shutAt]) => ({ x, y, dx, dy, tx, ty, owner, shutAt }));
     msg.s.forEach(([alive, dir, eaten, lastAte, nextStarve, cells, memory, autopilot, stunUntil, burnUntil, burnFrom, leaps, leapArmed, dashes, restedAt, bank, shieldUntil, wrapUntil, flight, flashArmed, mealMs, land, airLeft, airGold, cheek, spitAt, ring, ringIn], id) => {
       const s = game.snakes[id];
-      if (!s) return;
-      s.alive = !!alive;
-      s.dir = DIRS[DIR_NAMES[dir]] || s.dir;
-      s.eaten = eaten;
-      s.lastAte = lastAte;
-      s.nextStarve = nextStarve;
-      s.autopilot = !!autopilot;
-      s.stunUntil = num(stunUntil) ? stunUntil : -1;
-      s.burnUntil = num(burnUntil) ? burnUntil : -1;
-      s.burnFrom = num(burnFrom) ? burnFrom : -1;
-      s.leaps = num(leaps) ? leaps : 0;
-      s.leapArmed = num(leapArmed) ? leapArmed : -1;
-      s.dashes = num(dashes) ? dashes : 0;
-      s.restedAt = num(restedAt) ? restedAt : 0;
-      s.bank = num(bank) ? Math.max(0, bank) : 0;
-      s.shieldUntil = num(shieldUntil) ? shieldUntil : -1;
-      s.wrapUntil = num(wrapUntil) ? wrapUntil : -1;
+      Object.assign(s, {
+        alive: !!alive, dir: DIRS[DIR_NAMES[dir]], eaten, lastAte, nextStarve, autopilot: !!autopilot,
+        stunUntil, burnUntil, burnFrom, leaps, leapArmed, dashes, restedAt, bank: Math.max(0, bank), shieldUntil, wrapUntil, flashArmed,
+      });
       // (In the air: on over airLeft more cells, straight on, then down at land.)
-      const fd = num(flight) && flight >= 0 && num(land) && land >= 0 ? DIRS[DIR_NAMES[flight]] : null, head = cells[0], left = num(airLeft) ? Math.max(0, Math.min(8, airLeft)) : 0;
+      const fd = flight >= 0 && land >= 0 ? DIRS[DIR_NAMES[flight]] : null, head = cells[0], left = Math.max(0, Math.min(8, airLeft));
       // (Over the wrapped edge, or through a portal, as the host has it: it keeps one open while a flight's through it.)
       const G = window.TUNING.GRID, over = [];
       for (let i = 0, x = head % 1000, y = Math.floor(head / 1000); fd && i < left; i++) {
@@ -351,9 +437,8 @@ window.SnakeOnline = (() => {
         if (through) { x = (x + G) % G; y = (y + G) % G; }
         over.push({ x, y });
       }
-      s.flight = fd ? { dir: fd, over, land: { x: land % 1000, y: (land - land % 1000) / 1000 }, gold: airGold ? 1 : 0, ...(num(ring) && ring >= 0 ? { ring: { x: ring % 1000, y: (ring - ring % 1000) / 1000, n: num(ringIn) ? Math.max(0, Math.min(8, ringIn)) : 1 } } : {}) } : null;
-      s.flashArmed = num(flashArmed) ? flashArmed : -1;
-      s.mealMs = num(mealMs) && mealMs > 0 ? mealMs : s.mealMs; // (for the hunger bar)
+      s.flight = fd ? { dir: fd, over, land: { x: land % 1000, y: (land - land % 1000) / 1000 }, gold: airGold ? 1 : 0, ...(ring >= 0 ? { ring: { x: ring % 1000, y: (ring - ring % 1000) / 1000, n: Math.max(0, Math.min(8, ringIn)) } } : {}) } : null;
+      s.mealMs = mealMs > 0 ? mealMs : s.mealMs; // (for the hunger bar)
       s.cheek = Number.isInteger(cheek) && cheek > 0 && Number.isInteger(spitAt) ? { power: Math.min(window.TUNING.SHRINK_MAX, cheek), spitAt, left: 0 } : null; // (the bulge and its dotted line)
       s.planned = null; s.plannedTick = -1; s.queue.length = 0; // (the last tick's plan is spent: this one's follows, see applyPlan)
       const body = s.body;
@@ -402,20 +487,18 @@ window.SnakeOnline = (() => {
       ...(Number(w[8]) > 0 ? { pecks: Number(w[8]) } : {}), ...(Number(w[12]) > 0 ? { fury: Number(w[12]) } : {}), ...(cellsOf(w[10]).length ? { fall: cellsOf(w[10]) } : {}), ...(landings.length ? { landings } : {}),
       ...(Array.isArray(w[18]) && w[18].length === 3 && num(w[18][2]) ? { plan: { cut: uniqueCells(w[18][0]), piece: uniqueCells(w[18][1]), waitFrom: w[18][2] } } : {}), // (part 2: its outline)
       ...(uniqueCells(w[19]).length && uniqueCells(w[19]).length <= 5 ? { zone: uniqueCells(w[19]) } : {}) } : null; // (part 2: a fight's plus, five cells at most)
-    game.burrows = (Array.isArray(msg.bu) ? msg.bu : []).filter(b => Array.isArray(b) && b.length >= 3 && b.every(num) && cell(b[0]) && cell(b[1]) && Number.isInteger(b[2])) // (on the board, opened on a tick)
+    game.burrows = msg.bu.filter(b => Array.isArray(b) && b.length >= 3 && b.length <= 7 && b.every(num) && cell(b[0]) && cell(b[1]) && Number.isInteger(b[2])) // (on the board, opened on a tick)
       .map(([x, y, at, used, dug, shutFrom, shutAt]) => ({ x, y, at, ...(used >= 0 ? { used } : {}), ...(dug ? { dug: 1 } : {}), ...(shutAt > 0 && shutFrom >= 0 && shutFrom < shutAt ? { shutFrom, shutAt } : {}) })); // (the renderer draws a dug one freshly bored, and one growing shut closing)
     game.portals = portals;
-    game.spits = (Array.isArray(msg.sp) ? msg.sp.slice(0, 2 * game.snakes.length) : []).filter(m => Array.isArray(m) && m.length === 6 && m.every(Number.isInteger) && cell(m[0]) && cell(m[1]) && DIRS[DIR_NAMES[m[2]]] && m[3] > 0 && m[4] > 0 && game.snakes[m[5]]) // (in the air: on the board, flying a way, whose; a snake spits one a cheek, so at most two each at once)
+    game.spits = msg.sp.slice(0, 2 * game.snakes.length).filter(m => Array.isArray(m) && m.length === 6 && m.every(Number.isInteger) && cell(m[0]) && cell(m[1]) && DIRS[DIR_NAMES[m[2]]] && m[3] > 0 && m[4] > 0 && game.snakes[m[5]]) // (in the air: on the board, flying a way, whose; a snake spits one a cheek, so at most two each at once)
       .map(([x, y, dir, left, power, by]) => ({ x, y, dir: DIRS[DIR_NAMES[dir]], left: Math.min(window.TUNING.SPIT_REACH, left), power: Math.min(window.TUNING.SHRINK_MAX, power), wilt: 0, by, wrap: false }));
-    game.unders = (Array.isArray(msg.un) ? msg.un : []).filter(u => Array.isArray(u) && u.every(num) && Number.isInteger(u[2]) && u[2] >= 0 && u[2] < window.TUNING.GRID * window.TUNING.GRID)
+    game.unders = msg.un.filter(u => Array.isArray(u) && u.length === 4 && u.every(num) && Number.isInteger(u[2]) && u[2] >= 0 && u[2] < window.TUNING.GRID * window.TUNING.GRID)
       .map(([until, expires, from, gold]) => ({ until, expires, from, gold: !!gold }));
-    game.fires = new Map((Array.isArray(msg.fi) ? msg.fi : []).filter(f => Array.isArray(f) && f.every(num))
+    game.fires = new Map(msg.fi.filter(f => Array.isArray(f) && f.length === 5 && f.every(num))
       .map(([k, from, until, strike, group]) => [k, strike === 2 ? { from, until, group, strike: false, ember: true } : { from, until, strike: !!strike, group }]));
-    if (Array.isArray(msg.sky) && msg.sky.every(num)) {
-      game.weather = { kind: WEATHER[msg.sky[0]] || 'clear', since: msg.sky[1], until: msg.sky[2] };
-      game.season = /** @type {Engine.Game['season']} */ (SEASONS[msg.sky[3]] || 'normal');
-    }
-    if (Array.isArray(msg.ac) && msg.ac.length === 3 && msg.ac.every(num) && msg.ac[0] < msg.ac[1] && msg.ac[1] < msg.ac[2]) game.acts = { watch: msg.ac[0], pecks: msg.ac[1], frenzy: msg.ac[2] }; // (entry 6)
+    game.weather = { kind: WEATHER[msg.sky[0]], since: msg.sky[1], until: msg.sky[2] };
+    game.season = /** @type {Engine.Game['season']} */ (SEASONS[msg.sky[3]]);
+    game.acts = { watch: msg.ac[0], pecks: msg.ac[1], frenzy: msg.ac[2] }; // (entry 6)
 
     /** @type {Engine.Snake[]} */
     const dying = [];
@@ -426,7 +509,7 @@ window.SnakeOnline = (() => {
         case 'leap': return snake ? { type: 'leap', snake, x: e[2], y: e[3], gold: e[4] ? 1 : 0, reach: Number(e[5]) || 1, ...(e[6] === 1 ? { now: 1 } : {}) } : null;
         case 'dash': return snake ? { type: 'dash', snake, x: e[2], y: e[3], n: Number(e[4]) || 1, ...(e[5] ? { plain: 1 } : {}) } : null;
         case 'death':
-          if (!snake) throw new Error('death'); // (the tick can't be used: the guest waits for the next)
+          if (!snake) return null;
           Object.assign(snake, { alive: false, cause: e[2], killer: e[3], killerId: e[4], diedAt: e[5], fatal: typeof e[6] === 'string' ? e[6] : null });
           dying.push(snake);
           return { type: 'death', snake };
@@ -470,5 +553,10 @@ window.SnakeOnline = (() => {
     return dying;
   }
 
-  return { VERSION, MAX_PEOPLE, HUMAN_COLORS, DIR_NAMES, POWERS, newCode, cleanCode, isCode, cleanName, round, tick, apply, plan, applyPlan };
+  // Direct callers already have a board. Null means the tick was refused, [] means nobody died.
+  /** @param {Engine.Game} game @param {TickMsg} msg @param {Engine.Dirs} DIRS */
+  function applyTick(game, msg, DIRS) {
+    return readTick(msg, game.snakes.length, DIRS)?.(game) ?? null;
+  }
+  return { VERSION, MAX_PEOPLE, HUMAN_COLORS, DIR_NAMES, POWERS, newCode, cleanCode, isCode, cleanName, round, tick, readTick, apply: applyTick, plan, applyPlan };
 })();
