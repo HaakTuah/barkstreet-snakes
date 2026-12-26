@@ -15,7 +15,7 @@ window.SnakeUpdate = (() => {
   // With cookies blocked even reading window.localStorage can throw.
   const box = name => { try { return window[name]; } catch { return null; } };
   const read = (s, k) => { try { return JSON.parse(box(s).getItem(k)); } catch { return null; } };
-  const keep = (s, k, v) => { try { if (v == null) box(s).removeItem(k); else box(s).setItem(k, JSON.stringify(v)); } catch { /* a private window: this visit only */ } };
+  const keep = (s, k, v) => { try { if (v == null) box(s).removeItem(k); else box(s).setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
   const tried = read('sessionStorage', TRIED);
   keep('sessionStorage', TRIED, tried && { to: tried.to }); // (what to do then is done once)
   let waiting = null, looking = null, going = false, notBefore = 0;
@@ -26,7 +26,7 @@ window.SnakeUpdate = (() => {
       const res = await fetch('version.js', { cache: 'no-store' }); // (sw.js keeps no copy of this one: the offline copy's stays with its files)
       return res.ok ? /build: '([^']+)'/.exec(await res.text())?.[1] ?? null : null;
     },
-    look, beforeRoom, news, waiting: () => waiting,
+    look, beforeRoom, news, started, waiting: () => waiting,
   };
 
   // Skip a half-published build this visit already tried to reload.
@@ -100,19 +100,19 @@ window.SnakeUpdate = (() => {
   if (top && (old?.line !== top.line || old?.on !== top.on)) keep('localStorage', NEWS, { on: top.on, line: top.line, left });
   function news() { return left > 0 ? `New: ${top.line}` : ''; }
 
-  // Count starts from a card only. Waking from a nap also has a countdown.
-  let was = null;
+  // A higher count than we last read means these words came back with fresh starts.
+  let unsaved = 0;
+  function started() {
+    if (!left) return;
+    const saved = lastNotice(), shared = saved?.line === top.line;
+    if (shared && saved.left > left + unsaved) unsaved = 0;
+    left = shared ? Math.max(0, saved.left - unsaved - 1) : left - 1;
+    const failed = shared && saved.left > 0 && !keep('localStorage', NEWS, { on: saved.on, line: top.line, left });
+    unsaved = !saved || failed ? unsaved + 1 : 0;
+  }
+
   setInterval(() => {
-    if (typeof state === 'undefined') return;
-    if (state === 'countdown' && (was === 'ready' || was === 'over') && left > 0) {
-      const saved = lastNotice();
-      const shared = saved && saved.line === top.line;
-      if (shared) left = Math.min(left, saved.left);
-      if (left > 0) left--;
-      if (shared && saved.left > 0) keep('localStorage', NEWS, { on: saved.on, line: top.line, left });
-    }
-    was = state;
-    if (waiting && !going && Date.now() >= notBefore && between()) update(between);
+    if (typeof state !== 'undefined' && waiting && !going && Date.now() >= notBefore && between()) update(between);
   }, 250);
   setInterval(look, AGAIN);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); });

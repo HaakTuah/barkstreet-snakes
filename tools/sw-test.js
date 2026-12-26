@@ -3,7 +3,7 @@
 // main's offline copy and a pull request's preview (pr-<n>/ beside main on
 // Pages) never mix: each has a cache of its own, answers only from it, drops
 // only its own old caches, and main's leaves a preview's requests alone.
-// news-test.js checks what the start card shows after an update.
+// news-test.js checks the notice after an update, news-starts-test.js when it expires.
 //
 //   node tools/sw-test.js
 const fs = require('fs');
@@ -81,5 +81,6 @@ const flush = () => new Promise(r => setTimeout(r, 0));
   caches.all.get('barkstreet-snakes-pr41-5').set(PR + 'style/base.css', 'preview css');
   ok((await prOff.fetch(PR + 'style/base.css')).out === 'preview css', 'offline, a preview is played from its own cache');
   require('./news-test.js');
+  require('./news-starts-test.js');
   console.log('\nall sw checks passed');
 })().catch(e => { console.error('FAIL:', e); process.exit(1); });

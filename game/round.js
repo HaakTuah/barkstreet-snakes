@@ -84,7 +84,7 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
   if (state !== 'ready' || aiOnly !== !theGame.withPlayer) newGame({ aiOnly, personas: state === 'ready' ? lineUp(aiOnly) : null, chosen: state === 'ready' && theGame.chosen });
   waking = false;
   speed = watchSpeed = 1; // every round starts at normal speed (watching, you can speed it up again)
-  state = 'countdown';
+  start.countdown();
   theGame.spent = true; // (its rivals were met: see newGame)
   beatsLeft = 3;
   beatTimer = 0;
@@ -94,6 +94,13 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
   buildOpponents(); // (the start card's seats are buttons no longer)
   if (!going) beat(); // (going: an arrow on the start card, straight to Go, no '3' knocked over it)
 }
+
+// Count a card start here, even when the same key takes it straight to Go.
+// A room's first round starts in the lobby. Waking has its own countdown.
+start.countdown = () => {
+  if (state === 'ready' || state === 'over') window.SnakeUpdate?.started?.();
+  state = 'countdown';
+};
 
 function beat() {
   if (beatsLeft === 0) return go();
