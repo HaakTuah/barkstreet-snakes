@@ -8,9 +8,9 @@
 // hunger bar) or the pause button; on one line, its words as big as fit
 // the row (the phone's own shorter words for the longest, FLAVOR.phone),
 // and taps pass through it. Elsewhere it's on the board, at its top or
-// its foot: never the middle, where the play is. (A rival's note, asked
-// for from its tag while you watch, is too long for a line: it stays on
-// the board.)
+// its foot: never the middle, where the play is. A rival's note, asked
+// for from its tag while you watch, takes several lines. It tries under
+// the speed buttons and beside the frame before it goes on the board.
 //
 // On the board it keeps out of the way of heads (and the woodpecker's
 // mark, a crackle, the steering hint). It comes up in the first of its
@@ -24,7 +24,7 @@
 // again).
 let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
 let toastFaded = 0, toastFadedAt = 0, toastLonger = false; // (how long this banner has been faded, since when, and whether it's had its time back)
-let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words; whether it's above the board; where it may go there, measured in placeBoard: null where it's on the board)
+let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words, whether it's off the board, and the space over the title measured in placeBoard)
 const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
 const headerEl = document.querySelector('header');
 function toastFade() {
@@ -80,17 +80,37 @@ function toastFade() {
 // checks it) and never taller than the row, level with the title; or on
 // the board.
 function placeToast() {
-  const above = !!aboveBand && toastEl.dataset.kind !== 'note';
-  if (above !== toastAbove) {
-    toastAbove = above;
-    (above ? headerEl : boardEl).appendChild(toastEl);
-    toastEl.classList.toggle('above', above);
-    toastEl.classList.remove('low', 'under');
-    toastSlot = ''; toastUnder = false; toastFresh = true;
-  }
+  const note = toastEl.dataset.kind === 'note', above = !!aboveBand && !note;
   const words = above && (toastOpts.phone || FLAVOR.phone[bannerText]) || bannerText;
   if (toastEl.textContent !== words) toastEl.textContent = words;
   toastEl.style.removeProperty('--toast-fs');
+  const noteHome = () => {
+    // Leave a line of chatter with its rim and padding, even if switched
+    // off for now. Count from the buttons so the note never measures itself.
+    const row = footEl.getBoundingClientRect(), room = mainEl.getBoundingClientRect().bottom - row.bottom;
+    const keep = parseFloat(getComputedStyle(chatlogEl).lineHeight) + 18;
+    toastEl.style.setProperty('--note-width', `${row.width}px`);
+    const height = toastEl.offsetHeight + 8;
+    if (height + keep <= room && CSS.supports('selector(:has(*))')) {
+      footEl.style.setProperty('--note-room', `${height}px`);
+      return footEl;
+    }
+    const frame = frameEl.getBoundingClientRect(), side = Math.min(420, innerWidth - inset('--safe-r') - frame.right - 20);
+    if (side >= 104) {
+      toastEl.style.setProperty('--note-width', `${side}px`);
+      if (toastEl.scrollWidth <= toastEl.clientWidth && toastEl.offsetHeight <= frame.height - 24) return frameEl;
+    }
+    toastEl.style.removeProperty('--note-width');
+    return boardEl;
+  };
+  const home = note ? noteHome() : above ? headerEl : boardEl;
+  if (home !== toastEl.parentElement) {
+    toastAbove = home !== boardEl;
+    home.appendChild(toastEl);
+    toastEl.classList.toggle('above', toastAbove);
+    toastEl.classList.remove('low', 'under');
+    toastSlot = ''; toastUnder = false; toastFresh = true;
+  }
   if (!above) return;
   const band = aboveBand, room = band.bottom - band.top;
   toastEl.style.setProperty('--toast-max', `${band.width}px`);
