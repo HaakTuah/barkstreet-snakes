@@ -273,38 +273,54 @@ function loop(now) {
   onFrame(now);
 }
 
-function onFrame(now) {
-  const dt = lastFrame ? Math.max(0, Math.min(TUNE.MAX_FRAME_MS, now - lastFrame)) : 16;
-  lastFrame = now;
-  boardClock += dt * (state === 'running' && spectating() && !online ? speed : 1);
-  govern(dt);
-  const t0 = performance.now();
-  let tickCost = 0;
+// Keep the page's onFrame function on window, with its helpers private to the loop.
+var onFrame;
+{
+  onFrame = function onFrame(now) {
+    const dt = lastFrame ? Math.max(0, Math.min(TUNE.MAX_FRAME_MS, now - lastFrame)) : 16;
+    lastFrame = now;
+    boardClock += dt * (state === 'running' && spectating() && !online ? speed : 1);
+    govern(dt);
+    const t0 = performance.now();
+    let tickCost = 0;
 
-  if (state === 'countdown' && !guesting()) {
-    beatTimer -= dt;
-    if (beatTimer <= 0) beat();
-    dirty = true;
-  }
+    if (state === 'countdown' && !guesting()) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) beat();
+      dirty = true;
+    }
 
-  if (state === 'running' && guesting()) {
-    // A friend's screen doesn't simulate: it glides between the host's ticks.
-    showPending(now >= freezeUntil);
-    drawAlpha = Math.min(1, (performance.now() - online.lastTickAt) / tickLen);
-    easeLead(dt);
-    dirty = true;
-  } else if (state === 'running') {
+    if (state === 'running' && guesting()) {
+      // A friend's screen doesn't simulate: it glides between the host's ticks.
+      showPending(now >= freezeUntil);
+      drawAlpha = Math.min(1, (performance.now() - online.lastTickAt) / tickLen);
+      easeLead(dt);
+      dirty = true;
+    } else if (state === 'running') {
+      tickCost = advanceSimulation(now, dt);
+    } else if (state === 'over') {
+      finishRoundFrame(now, dt);
+    }
+
+    Sound.music(musicStage(), mood);
+
+    if (youHideAt && (performance.now() > youHideAt || !playerAlive())) { youHideAt = 0; markYou(false); }
+    paintIfNeeded();
+    perf.record(performance.now() - t0, tickCost);
+  };
+
+  const frozen = now => !online && now < freezeUntil;
+  const advanceSimulation = (now, dt) => {
     // Alone, your death stops the round for a moment. Online it never stops:
     // the round is everyone's, and only your card waits.
-    const frozen = () => !online && now < freezeUntil;
-    let busy = false; // a frame that ticks or shows a card has done enough: thinking waits a frame
-    if (showPending(now >= freezeUntil)) busy = true;
-    easeLead(dt, frozen());
-    if (!frozen()) {
+    let tickCost = 0;
+    const cardShown = showPending(now >= freezeUntil);
+    easeLead(dt, frozen(now));
+    if (!frozen(now)) {
       acc += dt;
       let steps = 0;
       const most = online || spectating() ? TUNE.MAX_CATCHUP : TUNE.SOLO_CATCHUP; // (alone, a hitch is a moment's slow-down, not a jump)
-      while (acc >= tickLen && steps < most && state === 'running' && !frozen()) {
+      while (acc >= tickLen && steps < most && state === 'running' && !frozen(now)) {
         acc -= tickLen;
         const ts = performance.now();
         tick();
@@ -312,14 +328,17 @@ function onFrame(now) {
         steps++;
       }
       if (steps === most) acc = Math.min(acc, tickLen); // after a long stall, don't race to catch up
-      if (!busy) think(dt, steps > 0);
+      if (!cardShown) think(dt, steps > 0); // showing a card leaves no time to think this frame
       if (hosting() && !planSent && !thinkQueue.length && state === 'running') sendPlan(); // (the rivals have thought: friends draw them ahead the way they're going)
     }
     // Between the last two cells. While frozen, `acc` stands still, so the
     // board holds the very moment of the crash, with nothing jumping ahead.
     drawAlpha = Math.min(1, acc / tickLen);
     dirty = true;
-  } else if (state === 'over') {
+    return tickCost;
+  };
+
+  const finishRoundFrame = (now, dt) => {
     if (showPending(now >= cardAt && (!Chatter.lastWordsUp() || !overlay.classList.contains('hidden')))) Chatter.clearBubbles(); // (a phone's last words, read on the board where they went out, before the card covers it; under your death's card, no wait)
     // The last move glides like any other, then the board rests.
     if (drawAlpha < 1) {
@@ -327,21 +346,19 @@ function onFrame(now) {
       dirty = true;
     }
     if (Render.particles > 0 || Render.holding() || pendingCard) dirty = true;
-  }
+  };
 
-  Sound.music(musicStage(), mood);
-
-  if (youHideAt && (performance.now() > youHideAt || !playerAlive())) { youHideAt = 0; markYou(false); }
-  if (dirty && !document.hidden) {
-    Render.setLead(leadAt);
-    Render.frame(drawAlpha, boardClock);
-    birdSounds();
-    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player()); // (the round over, nothing to steer: last words never fade near your snake)
-    if (steerHintOn) placeSteerHint();
-    toastFade();
-    dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
-  }
-  perf.record(performance.now() - t0, tickCost);
+  const paintIfNeeded = () => {
+    if (dirty && !document.hidden) {
+      Render.setLead(leadAt);
+      Render.frame(drawAlpha, boardClock);
+      birdSounds();
+      Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player()); // (the round over, nothing to steer: last words never fade near your snake)
+      if (steerHintOn) placeSteerHint();
+      toastFade();
+      dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
+    }
+  };
 }
 
 // Keep it playable everywhere: if this device keeps dropping frames during

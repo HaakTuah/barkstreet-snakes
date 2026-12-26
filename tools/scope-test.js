@@ -22,6 +22,8 @@ const ok = require('./ok.js');
 // The markup check (SECURITY.md, rule 6) runs here too, so it shares the scope check's CI step.
 if (spawnSync(process.execPath, [path.join(__dirname, 'markup-test.js')], { stdio: 'inherit' }).status !== 0) process.exit(1);
 
+require('./frame-test.js')();
+
 // The names a script declares at its top: functions, classes, and every name
 // in a var, let or const there (destructured ones too).
 function topNames(src) {
