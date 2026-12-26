@@ -44,6 +44,7 @@ function topNames(src) {
 (async () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+  require('./cards-test.js')();
   require('./lessons-test.js')(acorn, scripts);
   const by = new Map(); // name -> the scripts declaring it
   for (const f of scripts) for (const n of topNames(fs.readFileSync(path.join(root, f), 'utf8'))) by.set(n, [...(by.get(n) || []), f]);

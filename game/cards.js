@@ -5,37 +5,68 @@
 //   friends (show "Play with friends"), lobby (which lobby parts, see renderLobby),
 //   actions: { primary, secondary } (what the buttons do, instead of the usual) }
 let cardActions = null, howRow = null;
-function showCard(card) {
-  hideToast();
-  shownCard = card;
-  cardTitle.textContent = card.title;
-  setText(cardText, card.text || '');
-  cardText.hidden = !card.text;
-  flavorEl.textContent = (card.flavor || '').replace(/^\*(.+)\*$/, '$1');
-  flavorEl.hidden = !card.flavor;
-  opponentsEl.hidden = !card.opponents;
-  hintEl.hidden = state !== 'ready';
-  closeNote(); // (a new card: its own words)
-  helpEl.hidden = state === 'ready'; // the start card already shows the controls
-  startBtn.hidden = !card.primary;
-  if (card.primary) startBtn.textContent = card.primary;
-  watchBtn.hidden = !card.secondary;
-  if (card.secondary) watchBtn.textContent = card.secondary;
-  friendsBtn.hidden = !card.friends;
-  howBtn.hidden = !card.how; // (the Field guide, from the start card, the nap and your death's card)
-  if (card.how) howBtn.textContent = card.how;
-  howRow = card.howRow || null; // (your death's card: the guide opens at what got you)
-  cardLinks.hidden = friendsBtn.hidden && howBtn.hidden;
-  // In the lobby the tags would show the solo round behind the card, not who's playing.
-  tagsEl.style.visibility = state === 'lobby' ? 'hidden' : '';
-  cardActions = card.actions || null;
-  renderLobby(card.lobby);
+
+// Keep showCard on window and its helpers private to the card.
+var showCard;
+{
+  showCard = function showCard(card) {
+    hideToast();
+    shownCard = card;
+    setWords(card);
+    setControls(card);
+    showReward(card);
+
+    const cardEl = overlay.querySelector('.card');
+    cardEl.classList.toggle('beat', !!card.beat); // the countdown: a big number
+    // When your death ends the round, more gives way to fit its longer words. A win keeps its badge.
+    cardEl.classList.toggle('ended', state === 'over' && !!player() && !player().alive);
+    overlay.classList.remove('hidden');
+    cardEl.scrollTop = 0;
+    if (!card.quiet) say(announcement(card));
+    if (document.activeElement !== nameInput) {
+      // A focused Go! would take keys meant for the round. From the card, Tab reaches the name field.
+      const focusCard = firstCard || card.beat || card.focusCard || !nameRow.hidden;
+      const target = focusCard ? cardEl : card.primary ? startBtn : card.secondary ? watchBtn : cardEl;
+      target.focus({ preventScroll: true });
+      firstCard = false;
+    }
+    updateControls();
+  };
+
+  const setWords = card => {
+    cardTitle.textContent = card.title;
+    setText(cardText, card.text || '');
+    cardText.hidden = !card.text;
+    flavorEl.textContent = (card.flavor || '').replace(/^\*(.+)\*$/, '$1');
+    flavorEl.hidden = !card.flavor;
+    opponentsEl.hidden = !card.opponents;
+    hintEl.hidden = state !== 'ready';
+    closeNote(); // (a new card: its own words)
+    helpEl.hidden = state === 'ready'; // the start card already shows the controls
+  };
+
+  const setControls = card => {
+    startBtn.hidden = !card.primary;
+    if (card.primary) startBtn.textContent = card.primary;
+    watchBtn.hidden = !card.secondary;
+    if (card.secondary) watchBtn.textContent = card.secondary;
+    friendsBtn.hidden = !card.friends;
+    howBtn.hidden = !card.how; // (the Field guide, from the start card, the nap and your death's card)
+    if (card.how) howBtn.textContent = card.how;
+    howRow = card.howRow || null; // (your death's card: the guide opens at what got you)
+    cardLinks.hidden = friendsBtn.hidden && howBtn.hidden;
+    // In the lobby the tags would show the solo round behind the card, not who's playing.
+    tagsEl.style.visibility = state === 'lobby' ? 'hidden' : '';
+    cardActions = card.actions || null;
+    renderLobby(card.lobby);
+  };
 
   // Your death card and the round's card share one celebration and name offer.
-  const { reward } = card;
-  badgeEl.hidden = true;
-  nameRow.hidden = true;
-  if (reward && reward.entryId) {
+  const showReward = card => {
+    const { reward } = card;
+    badgeEl.hidden = true;
+    nameRow.hidden = true;
+    if (!reward?.entryId) return;
     if (reward.newBest && !reward.celebrated) {
       reward.celebrated = true;
       Sound.play('best');
@@ -43,6 +74,19 @@ function showCard(card) {
       flashFrame('win', true);
     }
     if (reward.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
+
+    showRank(reward);
+    // The round's card keeps a name you're typing but doesn't ask a second time.
+    const offeredElsewhere = !nameRow.hidden && reward.carveOffered && reward.carveOffered !== card.title;
+    if (offeredElsewhere && document.activeElement !== nameInput) nameRow.hidden = true;
+    if (!nameRow.hidden) reward.carveOffered = card.title;
+    if (!nameRow.hidden && document.activeElement !== nameInput) nameInput.value = Records.hasName() ? Records.getName() : '';
+    // A saved name gives the links their room back on the smallest boards.
+    if (document.activeElement !== nameInput) nameRow.classList.toggle('carved', Records.hasName());
+    if (!nameRow.hidden) namingEntry = reward.entryId;
+  };
+
+  const showRank = reward => {
     const rank = yourRank(reward.entryId);
     if (rank.overall && (rank.overall <= 3 || reward.newBest)) {
       nameRank.textContent = Records.hasName() ? `Hall of Fame #${rank.overall}, as ${Records.getName()}.` : `Hall of Fame #${rank.overall}. ${CARVE}`;
@@ -51,27 +95,7 @@ function showCard(card) {
       nameRank.textContent = Records.hasName() ? `Top of your own list, as ${Records.getName()}.` : `Top of your own list. ${CARVE}`;
       nameRow.hidden = false;
     }
-    if (!nameRow.hidden && reward.carveOffered && reward.carveOffered !== card.title && document.activeElement !== nameInput) nameRow.hidden = true; // (offered once: the round-over card after your death card doesn't ask again)
-    if (!nameRow.hidden) reward.carveOffered = card.title;
-    if (!nameRow.hidden && document.activeElement !== nameInput) nameInput.value = Records.hasName() ? Records.getName() : '';
-    if (document.activeElement !== nameInput) nameRow.classList.toggle('carved', Records.hasName()); // (a name's in: on the smallest boards the field gives the card's links their room back)
-    if (!nameRow.hidden) namingEntry = reward.entryId;
-  }
-
-  overlay.querySelector('.card').classList.toggle('beat', !!card.beat); // the countdown: a big number
-  overlay.querySelector('.card').classList.toggle('ended', state === 'over' && !!player() && !player().alive); // the round's card when your death ended it: its words say more than your death's (style/: how long you lasted), so more gives way to fit (a win keeps its badge)
-  overlay.classList.remove('hidden');
-  overlay.querySelector('.card').scrollTop = 0;
-  if (!card.quiet) say(announcement(card));
-  // Focus: the card itself on the first card, on a countdown (a focused Go!
-  // mustn't take a key meant for the round) and when the carve is offered
-  // (Tab goes to the name field); otherwise its main button.
-  if (document.activeElement !== nameInput) {
-    const cardEl = overlay.querySelector('.card');
-    (firstCard || card.beat || card.focusCard || !nameRow.hidden ? cardEl : card.primary ? startBtn : card.secondary ? watchBtn : cardEl).focus({ preventScroll: true });
-    firstCard = false;
-  }
-  updateControls();
+  };
 }
 
 // The carve is offered, never pressed on you: on a keyboard the card keeps
