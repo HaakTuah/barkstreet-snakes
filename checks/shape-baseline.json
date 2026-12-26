@@ -342,11 +342,6 @@
       "depth": 2,
       "branches": 26
     },
-    "function: game/cards.js#showCard": {
-      "lines": 68,
-      "depth": 2,
-      "branches": 41
-    },
     "function: game/core.js#onFrame": {
       "lines": 70,
       "depth": 3,
