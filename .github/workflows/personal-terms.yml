@@ -13,6 +13,6 @@ permissions:
 
 jobs:
   check:
-    uses: HaakTuah/agent-core/.github/workflows/personal-terms.yml@9f135bebba75738e1d7da4310cecb56e1cef0dc4
+    uses: HaakTuah/agent-core/.github/workflows/personal-terms.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
     secrets:
       PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}

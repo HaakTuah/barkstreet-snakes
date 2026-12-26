@@ -20,7 +20,8 @@
 // each job, each step the host alone runs, and each failing step with what it printed; it exits 1 where one failed or could not run here.
 // With --own it runs the project's own jobs too (#1084), each job of its own workflows that calls no workflow and names
 // no environment, as the change itself holds them, given no secret, after the core's and only where the copy is the core; with
-// --verdicts it writes each job's verdict, "passed", "failed", "unrun", "stopped" behind a failure, or "unread" where this cannot read it (#1263; the jobs it can read run
+// --verdicts it writes each job's verdict, "passed", "failed", "invalid-call" for inputs the called workflow rejects,
+// "failed-unread" for a failure before a form this cannot read, "unrun", "stopped" behind a failure, or "unread" where this cannot read it (#1263; the jobs it can read run
 // on, each with its own; a whole file "unread" only where none could run), by its place (a stopped one by the key it runs under), to a file, and
 // RUN_FROM where this script lies outside the project, so that a run before an update and one after can be set side by side (release-trial.mjs, compared).
 // Git, bash and Node's own modules, the core's packages (packages.mjs), and gh where the manifest has no owner's row and no workflow's event says whose
@@ -29,27 +30,30 @@
 //   node core/scripts/check.mjs [--base <commit>] [--title <the pull request's title>] [--description <a file>]
 //                               [--branch <the branch's name, where none is checked out>] [--own] [--verdicts <a file>]
 //                               [--own-repository]
-// --own-repository says the clone is of a branch of the owner's own project, as the daily try and a release's trial
-// give it, never of another repository's change: the
+// --own-repository says the clone is of a branch of the owner's own project, never of another repository's change. The
 // steps of the core's workflows then read an event file that names the pull request's head repository as this one, so
 // the NuGet check may run a restore (checks.mjs, ownCode); without it they read none, and no restore runs.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { RETRIED } from "./removal-retries.mjs";
 import { calledKeys, closing, gates, movesForward, ownFailed, ownJobs, proves, readable, syncCalls, triggered, unrunWhy } from "./check-calls.mjs";
 import { standIns } from "./check-actions.mjs";
 import { CORE, CORE_SOURCE } from "./core-address.mjs";
 import { carriedAt, readCore } from "./core-path.mjs";
-import { MEND } from "./mend.mjs";
+import { readOwn } from "./own-read.mjs";
 import { hostSaid, plainEnv } from "./releases.mjs";
 import { started } from "./started.mjs";
 import { liesOutside } from "./guards.mjs";
 import { installed, notInstalled } from "./packages.mjs";
 import { parseYaml } from "./parse-yaml.mjs";
 import { asLog } from "./printer.mjs";
-import { evaluate, lookOnlyOnPath, runWorkflow, withAbsolutePath } from "./workflow-run.mjs";
+import { CallInputError, evaluate, lookOnlyOnPath, runWorkflow, withAbsolutePath } from "./workflow-run.mjs";
+import { SAFE, guardProcess, guardedEnv } from "./revision.mjs";
+import { gitExec } from "./git-entry.mjs";
+import { own as ownMend, ownParts } from "./own-mend.mjs";
+guardProcess();
 
 // The core's workflows a project calls that only the host can run, each with why: check-test.mjs holds that every
 // workflow the starter kit calls is run here or named here.
@@ -77,24 +81,25 @@ const env = withAbsolutePath(plainEnv());
 // program needs to start and reach the network, by name (on Windows ProgramFiles too, for NuGet; #1239), a scratch home
 // folder holding the user's folders and the machine's NuGet reads configs from, no system git settings, and of git's
 // settings only the rewrites of an address (url.*.insteadOf), so no token in this environment or in git's settings
-// reaches them. They still run as the caller's user, so a pipeline runs this where no sign-in is held (tasks/hosts.md).
+// reaches them, and after them the settings that run a command off (revision.mjs's guardedEnv). They still run as the
+// caller's user, so a pipeline runs this where no sign-in is held (tasks/hosts.md).
 const KEPT = /^(PATH|LANG|LC_[A-Z]+|TZ|TMPDIR|TEMP|TMP|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|PROGRAMFILES|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|GIT_ALLOW_PROTOCOL)$/i;
 export function stepEnv(home) {
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT.test(name)));
   const rewrites = [];
   for (let i = 0; i < Number(env.GIT_CONFIG_COUNT ?? 0); i++) {
     const key = env[`GIT_CONFIG_KEY_${i}`] ?? "";
-    // (a rewrite that carries a sign-in, "url.https://user:token@host/.insteadOf", is left out)
-    if (/^url\..+\.insteadof$/i.test(key) && !/:\/\/[^/]*@/.test(key)) rewrites.push([key, env[`GIT_CONFIG_VALUE_${i}`] ?? ""]);
+    // (a rewrite that carries a sign-in, "url.https://user:token@host/.insteadOf", is left out, and so is one whose key
+    // holds a "=" or a space, which git's own environment cannot hand on as `git -c` does)
+    if (/^url\..+\.insteadof$/i.test(key) && !/:\/\/[^/]*@/.test(key) && !/[=\s]/u.test(key)) rewrites.push("-c", `${key}=${env[`GIT_CONFIG_VALUE_${i}`] ?? ""}`);
   }
-  const git = Object.fromEntries(rewrites.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]]));
   const own = { APPDATA: "Roaming", LOCALAPPDATA: "Local", ProgramData: "Data", "ProgramFiles(x86)": "x86", NUGET_COMMON_APPLICATION_DATA: "Common" };
   for (const d in own) fs.mkdirSync(own[d] = path.join(home, own[d]), { recursive: true });
-  return { ...kept, ...git, GIT_CONFIG_COUNT: String(rewrites.length), GIT_CONFIG_NOSYSTEM: "1", HOME: home, USERPROFILE: home, ...own };
+  return guardedEnv({ ...kept, GIT_CONFIG_NOSYSTEM: "1", HOME: home, USERPROFILE: home, ...own }, [...rewrites, ...SAFE]);
 }
 let coreClone = null; // (the clone of the core's address, made at the first call: coreFile)
 const verdicts = {}; // (each job's verdict that ran, by its place, for --verdicts)
-const git = (cwd, ...a) => execFileSync("git", a, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }).trim();
+const git = (cwd, ...a) => gitExec(a, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }).trim();
 // Every line printed, each term of the personal-terms list (PERSONAL_TERMS, the host's secret) printed as ***, in any
 // letters' case, as the check matches it: a workflow's, a job's or a step's name too, not only what a step printed.
 const TERMS = (process.env.PERSONAL_TERMS ?? "").split(/\r?\n/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -102,7 +107,7 @@ const mask = text => TERMS.reduce((t, term) => t.replace(new RegExp(term.replace
 // (each line as the printer writes it, so that what a step printed reads as text alone, a job's log or not: printer.mjs)
 const say = text => console.log(asLog(mask(text)));
 const warn = text => console.error(asLog(mask(text)));
-const fail = (what, mend) => { warn(`FAIL ${what} ${MEND}${mend}`); process.exit(1); };
+const fail = (what, mend) => { warn(ownMend`FAIL ${what} Mend: ${mend}`); process.exit(1); };
 const call = new RegExp(`^${CORE_SOURCE}/\\.github/workflows/([\\w.-]+)@([0-9a-f]{40})$`, "i");
 
 // It runs only as a command; tests import its HOST_OWN and stepEnv.
@@ -115,11 +120,11 @@ function main() {
   lookOnlyOnPath();
   const o = options();
   // (a clone of the core installs none itself, as a copy does: #1245, point 6)
-  if (!installed("yaml")) { const [what, mend] = notInstalled("yaml").split(". Mend: "); fail(`no workflow can be read here: ${what}.`, mend); }
+  if (!installed("yaml")) { const { what, mend } = ownParts(notInstalled("yaml")); fail(`no workflow can be read here: ${what}.`, mend ?? "run this again; if it fails again, file it as a fault"); }
   const p = { ...project(o), own: o.own, ownRepository: o.ownRepository, verdicts: o.verdicts === null ? null : path.resolve(o.verdicts) };
   if (p.verdicts !== null) outside(p, o.verdicts);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "core-check-"));
-  process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* (left to the system's own cleaning) */ } });
+  process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true, ...RETRIED }); } catch { /* (left to the system's own cleaning) */ } });
   const counts = runAll(p, runner(p, tmp), calledJobs(p, tmp), tmp);
   if (p.verdicts !== null) writeVerdicts(p, o.verdicts);
   if (!counts.failed && !counts.ran && !counts.unrun) fail("no check of the core ran on this change.", "call the core's workflows in the base the change merges into, as the starter kit writes them.");
@@ -182,7 +187,7 @@ function runAll(p, run, jobs, tmp) {
 // Says why the rest stop, and writes each job left that would run stopped, by the key it is written under where it runs
 // (#1258, point 2): a call's, one for each job of the workflow it calls, as report() writes them.
 function stopBehind(p, r, rest, tmp) {
-  warn(`FAIL the copy of the core is ${r.failed ? "not the core at its pin" : "not proved the core, core.yml not run here"}, so no other check runs: each would run the copy's scripts. ${MEND}${r.failed ? "mend what core.yml says above, commit," : "run core.yml as its skip line above says,"} and run this check again.`);
+  warn(ownMend`FAIL the copy of the core is ${r.failed ? "not the core at its pin" : "not proved the core, core.yml not run here"}, so no other check runs: each would run the copy's scripts. Mend: ${r.failed ? "mend what core.yml says above, commit," : "run core.yml as its skip line above says,"} and run this check again.`);
   const left = [...rest.filter(l => !HOST_OWN[l.name] && (l.name !== "pr-description.yml" || p.described)).flatMap(l => calledKeys(l, uses => { const [, name, pin] = call.exec(uses) ?? []; return name ? coreFile(tmp, pin, `.github/workflows/${name}`) : null; })),
     ...(p.own ? ownWorkflows(p).flatMap(o => (o.wf === null ? [o.file] : Object.keys(o.wf.jobs).map(id => `${o.file}/${id}`))) : [])];
   for (const at of left) { verdicts[at] = "stopped"; say(`stop ${at}: not run, behind the failure above`); }
@@ -216,14 +221,14 @@ function project({ base: baseArg, title, description, branch }) {
   const manifest = show(head, "core-manifest.md");
   if (manifest === null) fail("core-manifest.md is not in the commit checked out.", "run it from the root of a project that takes the core, at a commit that holds its manifest.");
   const pin = pinAt(manifest, root, head, show);
-  if (pin.wrong) { const [what, mend] = pin.wrong.split(" Mend: "); fail(what, mend ?? "write the manifest's \"Core:\" line as the sync writes it."); }
+  if (pin.wrong) { const { what, mend } = ownParts(pin.wrong); fail(`${what}.`, mend ?? "write the manifest's \"Core:\" line as the sync writes it."); }
   let base = "";
   if (baseArg !== null) {
     try { base = git(root, "rev-parse", "--verify", `${baseArg}^{commit}`); } catch { fail(`--base ${baseArg} is no commit of this repository.`, "give the commit the change merges into, such as origin/main after a fetch."); }
   }
   let body = "";
   if (description !== null) {
-    try { body = fs.readFileSync(description, "utf8"); } catch { fail(`--description ${description} cannot be read.`, "give the path of a file that holds the pull request's description."); }
+    try { body = readOwn(description, { root: path.dirname(description) }); } catch { fail(`--description ${description} cannot be read.`, "give the path of a file that holds the pull request's description."); }
   }
   const owner = /^\| \*owner's account\* \| `([A-Za-z0-9-]+)` \|$/m.exec(manifest)?.[1] ?? "";
   // (the branch's own name, which the personal-terms check reads too: given, or the one checked out)
@@ -285,7 +290,7 @@ export function context(p) {
   // reads it there, #481)
   const held = owner ? null : hostSaid(warn)();
   const repository = { default_branch: defaultBranch, private: false, full_name: repo, ...(held ? { owner: held } : {}) };
-  const pull = { number: 0, state: "open", draft: false, title, body, base: { sha: base, ref: "main" }, head: { sha: head, ref: p.branch, repo: { full_name: repo } }, user: { login: owner } };
+  const pull = { number: 0, state: "open", draft: false, labels: [], title, body, base: { sha: base, ref: "main" }, head: { sha: head, ref: p.branch, repo: { full_name: repo } }, user: { login: owner } };
   return { event_name: p.event, repository: repo, repository_owner: held?.login ?? repo.split("/")[0], actor: owner, server_url: "https://github.com", run_id: "0", token: "", sha: head,
     base_ref: base ? "main" : "", head_ref: base ? p.branch : "", ref: base ? "refs/pull/0/merge" : "refs/heads/main",
     event: base ? { action: "synchronize", pull_request: pull, repository } : { ref: "refs/heads/main", before: "", after: head, repository } };
@@ -321,7 +326,7 @@ function runner(p, tmp) {
     if (HOST_OWN[name]) { say(`host ${file}/${id}: ${name} is not run here (${HOST_OWN[name]})`); return none; }
     if (name === "pr-description.yml" && !p.described) { say(`note ${file}/${id}: pr-description.yml is not run here: give --description <a file> that holds the pull request's description`); return none; }
     const called = coreFile(tmp, call.exec(job.uses)[2], `.github/workflows/${name}`);
-    if (called === null) { verdicts[`${file}/${id}`] = "failed"; warn(`FAIL ${file}/${id}: ${name} is not at ${call.exec(job.uses)[2]} in the core's history. ${MEND}pin the call to a commit of the core's main that holds it, as the sync writes it, or take the call out.`); return { failed: 1, ran: 0 }; }
+    if (called === null) { verdicts[`${file}/${id}`] = "failed"; warn(ownMend`FAIL ${file}/${id}: ${name} is not at ${call.exec(job.uses)[2]} in the core's history. Mend: pin the call to a commit of the core's main that holds it, as the sync writes it, or take the call out.`); return { failed: 1, ran: 0 }; }
     // (a caller's `with:` reads no secret, as on GitHub; its `secrets:` reads the one list this script is given)
     const value = (v, secrets) => (typeof v === "string" && v.includes("${{") ? evaluate(v.replace(/^\s*\$\{\{|\}\}\s*$/g, ""), { github, inputs: {}, secrets, vars: {} }) : v);
     const inputs = Object.fromEntries(Object.entries(job.with ?? {}).map(([k, v]) => [k, value(v, {})]));
@@ -330,9 +335,7 @@ function runner(p, tmp) {
     try {
       return report(`${file}/${id}`, runWorkflow(called, { inputs, secrets, github: { ...github, workflow_ref: `${github.repository}/.github/workflows/${file}@${github.ref}` }, base: coreEnv(), workspace, uses, temp: tmp, machine: process.platform, sayUnread: true, stop: name === "core.yml" ? ownSteps(called) : null }), p.event);
     } catch (e) {
-      verdicts[`${file}/${id}`] = "unread";
-      warn(`FAIL ${file}/${id}: ${name} cannot be run from plain git here (${e.message}). ${MEND}run that check on the host meanwhile, and report it to the core (core/README.md, "Reporting to the core").`);
-      return { failed: 1, ran: 0 };
+      return failedCall(`${file}/${id}`, name, e);
     }
   };
   // (a workflow of the project's own, its jobs that call no workflow alone, run as the calls' jobs are, its steps the
@@ -340,18 +343,30 @@ function runner(p, tmp) {
   byCall.own = ({ file, wf, error }) => {
     if (wf === null) {
       verdicts[file] = "unread";
-      warn(`FAIL ${file}: this workflow of the project's own is written in a form this check cannot read (${error}), so none of its jobs ran. ${MEND}write it in plain YAML, or run it on the host meanwhile and report the form to the core (core/README.md, "Reporting to the core").`);
+      warn(ownMend`FAIL ${file}: this workflow of the project's own is written in a form this check cannot read (${error}), so none of its jobs ran. Mend: write it in plain YAML, or run it on the host meanwhile and report the form to the core (core/README.md, "Reporting to the core").`);
       return { failed: 1, ran: 0 };
     }
     try {
       return report(file, runWorkflow(JSON.stringify(wf), { secrets: {}, github: { ...github, workflow_ref: `${github.repository}/.github/workflows/${file}@${github.ref}` }, base: stepEnv(home), workspace, uses, temp: tmp, machine: process.platform, sayUnread: true }), p.event);
     } catch (e) {
       verdicts[file] = "unread";
-      warn(`FAIL ${file}: this workflow of the project's own cannot be run from plain git here (${e.message}). ${MEND}run it on the host meanwhile, and where what it uses is GitHub's own, report it to the core (core/README.md, "Reporting to the core").`);
+      warn(ownMend`FAIL ${file}: this workflow of the project's own cannot be run from plain git here (${e.message}). Mend: run it on the host meanwhile, and where what it uses is GitHub's own, report it to the core (core/README.md, "Reporting to the core").`);
       return { failed: 1, ran: 0 };
     }
   };
   return byCall;
+}
+
+// Only an input the called workflow rejects proves a bad call. A reader error proves nothing about the call.
+function failedCall(at, name, error) {
+  if (error instanceof CallInputError) {
+    verdicts[at] = "invalid-call";
+    warn(ownMend`FAIL ${at}: ${name} rejects the call (${error.message}). Mend: match the call's inputs and secret names to workflow_call at its pin. If the update broke the call, mend it in the core and try the update again.`);
+  } else {
+    verdicts[at] = "unread";
+    warn(ownMend`FAIL ${at}: ${name} cannot be run from plain git here (${error.message}). Mend: run that check on the host meanwhile, and report it to the core (core/README.md, "Reporting to the core").`);
+  }
+  return { failed: 1, ran: 0 };
 }
 
 // The project's own workflows this pull request or push starts, as the change itself holds them (GitHub reads a
@@ -424,26 +439,32 @@ function report(where, results, event) {
   let failed = 0, ran = 0, copy = false, unrun = 0, held = true;
   for (const r of results) {
     const at = `${where}/${r.job}`;
-    if (r.unread) {
-      verdicts[at] = "unread"; failed++; copy = true;
-      warn(`FAIL ${at}: this runner cannot read it (${r.unread}), so it measured nothing; the jobs it can read ran. ${MEND}run it on the host meanwhile, and report the form to the core (core/README.md, "Reporting to the core").`);
-      continue;
-    }
     const why = unrunWhy(r);
+    if (r.unread) {
+      copy = true;
+      warn(ownMend`FAIL ${at}: this runner cannot read it (${r.unread}). Mend: run it on the host meanwhile, and report the form to the core (core/README.md, "Reporting to the core").`);
+      if (!r.ran || why) { verdicts[at] = "unread"; failed++; continue; }
+    }
     const own = ownFailed(r);
     if (why) { verdicts[at] = "unrun"; unrun++; held &&= own.held; }
     if (r.stopped) { verdicts[at] = "stopped"; say(`stop ${at}: not run, behind the failure of a job it needs`); continue; }
     if (!r.ran || why) { say(`skip ${at}: ${why ?? `its condition does not hold for this ${event === "push" ? "push" : "pull request"}`}`); continue; }
     ran++;
-    verdicts[at] = r.passed ? "passed" : "failed";
-    for (const s of r.steps.filter(s => s.ran === false && s.out)) say(`host ${at}: "${s.name}" is the host's own, not run here`);
-    if (r.passed) { say(`ok   ${at}`); continue; }
+    reportSteps(at, r);
+    if (r.passed) continue;
     failed++;
     if (own.failed) copy = true;
-    for (const s of r.steps.filter(s => !s.passed)) {
-      warn(`FAIL ${at}: its step "${s.name}" failed, as it printed below. ${MEND}do what its own failure below says, commit, and run this check again.`);
-      warn(s.out.trim().split("\n").map(l => `  ${l}`).join("\n"));
-    }
   }
   return { failed, ran, copy, unrun, held };
+}
+
+// A later unreadable step leaves the output of each earlier failure visible.
+function reportSteps(at, r) {
+  verdicts[at] = r.passed ? "passed" : r.unread ? "failed-unread" : "failed";
+  for (const s of r.steps.filter(s => s.ran === false && s.out)) say(`host ${at}: "${s.name}" is the host's own, not run here`);
+  if (r.passed) { say(`ok   ${at}`); return; }
+  for (const s of r.steps.filter(s => !s.passed)) {
+    warn(ownMend`FAIL ${at}: its step "${s.name}" failed, as it printed below. Mend: do what its own failure below says, commit, and run this check again.`);
+    warn(s.out.trim().split("\n").map(l => `  ${l}`).join("\n"));
+  }
 }

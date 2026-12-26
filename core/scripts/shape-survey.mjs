@@ -7,6 +7,8 @@ import path from "node:path";
 import { BUILTIN, isObject } from "./shape-config.mjs";
 import { index, isCode, linked, REACH, reachRuns, reading, shared } from "./shape-readers.mjs";
 import { fileOf } from "./shape-baseline.mjs";
+import { skipOf } from "./weakened.mjs";
+import { NOT_RUN } from "./not-run.mjs";
 
 // ---- what stands ----
 
@@ -34,7 +36,7 @@ function manifests(texts) {
 }
 
 // The system a file lies in: the one whose path reaches furthest into the file's own; null where none names it.
-function systemOf(config, file) {
+export function systemOf(config, file) {
   let best = null, length = -1;
   for (const [name, s] of Object.entries(config.systems)) for (const p of s.paths) {
     const holds = p.endsWith("/") ? file.startsWith(p) : file === p;
@@ -142,6 +144,59 @@ function reachEntries(ctx) {
   }
 }
 
+// The tests that may not run (tasks/test-writing.md, "A test that did not run is counted as not run"; #457, point 3): a test
+// file that skips a case, by the marks the check of a weakened test reads (weakened.mjs, skipOf), read in its code
+// alone, each line rebuilt from its tokens with every string and regular expression emptied and no comment, and a call
+// of a test read with the CALL lines after it, up to its body's opening (BODY), so that options written over lines are
+// seen and an object its body builds is not; or that holds a string
+// opening "not run:", the line a test prints where it cannot find what it needs, read in the string's token alone (its
+// text, or the text it opens with, past its prefix and quotes). A file its reader gave no tokens (its parser not
+// installed) is read line by line as it stands. Each such file is one entry, "not run: <test> -> <what>", <what> the
+// first mark of its lines, or "not run:"; found by the reader "skips".
+const QUOTED = new RegExp(`["'\`]${NOT_RUN}`, "u"), OPENING = /^[A-Za-z$@]*(["'`])\1*\r?\n?/u, CALLS = /\b(?:it|test|describe|suite)\s*\(/u, CALL = 5;
+const WORD = new Set(["id", "num"]), BODY = /^(?:=>|function\b)/u;
+// A test's call read from its name to its body's opening, so that an object its body builds is not read as its options.
+// The body's opening is the first arrow or `function` directly among the call's arguments, none inside its options
+// object, where `retry: n => n` is no body (#2019, point 5).
+const callOf = text => {
+  const found = CALLS.exec(text);
+  if (!found) return text;
+  let depth = 0;
+  for (let i = found.index + found[0].length - 1; i < text.length; i++) {
+    const c = text[i];
+    if ("({[".includes(c)) depth++;
+    else if (")}]".includes(c)) { if (--depth < 1) return text.slice(0, i + 1); }
+    else if (depth === 1 && BODY.test(text.slice(i, i + 8)) && (text[i] === "=" || !/\w/u.test(text[i - 1] ?? ""))) return text.slice(0, i);
+  }
+  return text;
+};
+// The text a string's token opens with: a quoted one's of JavaScript, its text; a template's first run, the text it
+// opens with; one of C# or Python, its source past its prefix and quotes.
+const textOf = tok => tok.head === undefined ? tok.v : tok.v === "`" ? tok.head : tok.head.replace(OPENING, "");
+function codeLines(toks) {
+  const lines = new Map();
+  for (const [k, tok] of toks.entries()) {
+    const at = lines.get(tok.line) ?? { code: "", said: false }, before = toks[k - 1];
+    const blank = WORD.has(tok.t) && before?.line === tok.line && WORD.has(before.t) ? " " : "";
+    at.code += blank + (tok.t === "str" || tok.t === "regex" ? '""' : tok.t === "jsx" ? "<>" : tok.v);
+    if (tok.t === "str") at.said ||= textOf(tok).startsWith(NOT_RUN);
+    lines.set(tok.line, at);
+  }
+  return lines;
+}
+const markOf = code => skipOf(code)?.replace(/\s+/gu, " ").trim().replace(/(?<!\s)\s*\($/u, "") || null;
+function mayNotRun(ctx, file, r) {
+  if (!ctx.tests.has(file)) return;
+  const raw = String(ctx.texts[file] ?? "").split(/\r\n|\r|\n/u), code = r.toks.length ? codeLines(r.toks) : null;
+  for (const [k, line] of raw.entries()) {
+    const at = code ? code.get(k + 1) : { code: line, said: QUOTED.test(line) };
+    if (!at) continue;
+    const call = code && CALLS.test(at.code) ? callOf(Array.from({ length: CALL + 1 }, (_, d) => code.get(k + 1 + d)?.code ?? "").join("\n")) : null;
+    const what = markOf(at.code) || (call && markOf(call)) || (at.said ? NOT_RUN : null);
+    if (what) { add(ctx, "not run", `${file} -> ${what}`, file); return; }
+  }
+}
+
 // An import from one file of the project to another: across a boundary nobody declared, or past an entrance.
 function between(ctx, from, to) {
   const target = systemOf(ctx.config, to);
@@ -205,16 +260,48 @@ function computed(r, text) {
 // which may stand in the part it lost.
 export const unfollowed = r => !r.imports || (!r.functions && ["csharp", "python"].includes(r.lang));
 
-function oneFile(ctx, file, r) {
-  const system = systemOf(ctx.config, file), domain = system ? ctx.config.systems[system].domain ?? null : null, from = { file, system, domain };
+// A project's own module or type can provide an API of the same name. Without a
+// compiler, decline even a possible collision across files.
+function localInput(ctx, lang, call) {
+  if (lang === "csharp") {
+    ctx.localTypes ??= new Set([...ctx.idx.csharp.types.keys()].map(name => name.split(".").at(-1)));
+    return ctx.localTypes.has("System") || ctx.localTypes.has(call.split(".").at(-2));
+  }
+  if (lang === "python") {
+    if (!call.startsWith("urllib.")) return false;
+    return ctx.localUrllib ??= [...ctx.files].some(f => /(?:^|\/)urllib(?:\.py|\/)/u.test(f));
+  }
+  if (!call.includes(".")) return false;
+  const spec = call.split(".", 1)[0];
+  return ctx.packages.has(packageOf(spec)) || Object.keys(ctx.config.aliases).some(a => spec.startsWith(a));
+}
+
+function checkInputs(ctx, file, { entrance, inputs, lang }) {
+  if (!entrance) return;
+  if (!inputs) { ctx.read.inputsMissed++; return; }
+  ctx.read.inputs++;
+  for (const [call, n] of inputs) {
+    if (localInput(ctx, lang, call)) continue;
+    const group = `${call} (entrance ${entrance})`;
+    add(ctx, "input", `${file} -> ${group}`, group, n);
+  }
+}
+
+function oneFile(ctx, file, r, watch) {
+  const system = r.system, domain = system ? ctx.config.systems[system].domain ?? null : null, from = { file, system, domain };
   if (computed(r, ctx.texts[file] ?? "")) ctx.unsure.add(file);
   if (!system) ctx.unnamed.push(file);
   ctx.readers.set(file, r.reader);
   if (!r.functions) { ctx.read.jsx++; add(ctx, "lost", file, file); }
   else if (!ctx.tests.has(file)) markedFunctions(ctx, file, r.functions);
-  if (domain === "rules") ownClock(ctx, file, r);
-  changeMarks(ctx, file, r.marks);
-  testReach(ctx, file, r);
+  // Selection needs the imports and names below, never these extra passes over the tokens of a test or rule.
+  if (!watch) {
+    if (domain === "rules") ownClock(ctx, file, r);
+    changeMarks(ctx, file, r.marks);
+    checkInputs(ctx, file, r);
+    testReach(ctx, file, r);
+    mayNotRun(ctx, file, r);
+  }
   if (unfollowed(r)) ctx.unsure.add(file);
   for (const imp of r.imports ?? []) { if (r.lang === "javascript") oneImport(ctx, from, imp); else foreign(ctx, from, imp, r); }
   const names = ctx.tests.has(file) ? null : shared(file, r, ctx.idx);
@@ -246,6 +333,16 @@ function wrappedOnce(ctx) {
   }
 }
 
+// The size limits apply even where the change settles selection without reading imports.
+export function codeToRead(texts, watch) {
+  const code = Object.keys(texts).filter(isCode).sort();
+  // (one file of JavaScript or TypeScript is lexed whole, whatever its size, and one of Python is read whole for its
+  // computed imports and the names it holds; one of C# past `LARGEST` is read not at all, so it is held to no characters
+  // of its own)
+  watch?.size(texts, code.filter(file => path.posix.extname(file) !== ".cs"));
+  return code;
+}
+
 // What the check finds in the files given ({ path: text }, the files that declare packages among them): `entries`, a
 // Map of each breach's id to { kind, group, n }, n its numbers where it has any; `read`, the counts of what it read;
 // `unnamed`, the files of code in no system; `readers`, the reader of each file (shape-readers.mjs); and `reach`, each
@@ -255,28 +352,31 @@ function wrappedOnce(ctx) {
 // set of the files that are tests: read for their imports, not held to the marks nor to the shared space. `watch`, where
 // given, is hurry.mjs's, the selection's: it fails the reading where the files a pull request changes, or the project's
 // files all together, are too many to read in time; the changed files are read first, and of JavaScript no functions,
-// which the selection does not use (#962), so the marks on functions are not held in what it finds.
+// which the selection does not use (#962). Only reach, scripts and unsure are complete under the watch.
 export function survey(texts, config, tests = new Set(), watch = null) {
-  const code = Object.keys(texts).filter(isCode).sort();
-  // (one file of JavaScript or TypeScript is lexed whole, whatever its size, and one of Python is read whole for its
-  // computed imports and the names it holds; one of C# past `LARGEST` is read not at all, so it is held to no characters
-  // of its own)
-  watch?.size(texts, code.filter(file => path.posix.extname(file) !== ".cs"));
-  const read = { files: code.length, functions: 0, imports: 0, jsx: 0, nowhere: 0, unnamed: 0, systems: Object.keys(config.systems).length, noEntrance: Object.values(config.systems).filter(s => !s.entrance).length };
+  const code = codeToRead(texts, watch);
+  const read = { inputs: 0, inputsMissed: 0, files: code.length, functions: 0, imports: 0, jsx: 0, nowhere: 0, unnamed: 0, systems: Object.keys(config.systems).length, noEntrance: Object.values(config.systems).filter(s => !s.entrance).length };
   const timed = (file, read) => (watch ? watch.timed(file, read) : read());
-  const readOne = file => { const r = reading(file, texts[file], { functions: !watch }); r.marks = marksOf(config, r.comments); delete r.comments; return r; };
+  const readOne = file => {
+    const system = systemOf(config, file), home = system && config.systems[system];
+    const entrance = !watch && !tests.has(file) && home?.domain !== "tests" && home?.entrance !== file && home?.entrance;
+    const r = reading(file, texts[file], { functions: !watch, inputs: Boolean(entrance) });
+    if (!watch) r.marks = marksOf(config, r.comments);
+    delete r.comments;
+    return { ...r, system, entrance };
+  };
   const byFile = new Map((watch ? watch.first(code) : code).map(file => [file, timed(file, () => readOne(file))]));
   const readings = code.map(file => [file, byFile.get(file)]);
   const idx = index(readings, texts), js = manifests(texts);
   const ctx = { config, tests, texts, unsure: new Set(), files: new Set(Object.keys(texts)), idx, packages: js.packages, ships: new Set([...js.ships, ...idx.ships]), declared: new Set([...js.declared, ...idx.declared]),
     entries: new Map(), graph: new Map(), reach: new Map(), usedBy: new Map(), unnamed: [], read, readers: new Map(), scripts: new Map(), reached: new Map() };
-  for (const [file, r] of readings) timed(file, () => oneFile(ctx, file, r));
+  for (const [file, r] of readings) timed(file, () => oneFile(ctx, file, r, watch));
   reachEntries(ctx);
   sharedSpace(ctx);
   onCycles(ctx);
   wrappedOnce(ctx);
   read.unnamed = ctx.unnamed.length;
   read.tests = tests.size;
-  for (const [k, kind] of [["screens", "screen"], ["timed", "timed"], ["processes", "process"]]) read[k] = new Set([...ctx.entries.keys()].filter(id => id.startsWith(`${kind}: `)).map(fileOf)).size;
+  for (const [k, kind] of [["screens", "screen"], ["timed", "timed"], ["processes", "process"], ["skips", "not run"]]) read[k] = new Set([...ctx.entries.keys()].filter(id => id.startsWith(`${kind}: `)).map(fileOf)).size;
   return { entries: ctx.entries, read, unnamed: ctx.unnamed, readers: ctx.readers, reach: ctx.reach, scripts: new Set(ctx.scripts.keys()), unsure: ctx.unsure, texts };
 }

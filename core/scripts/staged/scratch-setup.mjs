@@ -8,17 +8,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RETRIED } from "../removal-retries.mjs";
 import { CORE } from "../core-address.mjs";
 import { hookCommands, readCore } from "../core-path.mjs";
 import { plainEnv } from "../releases.mjs";
 import { sealOf } from "./scratch-reader.mjs";
 import { parseBounded } from "../guards.mjs";
+import { coreText, MIB, readOwn } from "../own-read.mjs";
 
 export const CORE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 // (logins GitHub refuses to register, with two hyphens in a row: no outsider can hold either on github.com)
 export const OWNER = "staged--owner", REPO = "scratch", PASSER = "a--passer-by";
 // The labels of the core's list (labels.json), as the project made them.
-const LIST = parseBounded(fs.readFileSync(path.join(CORE_ROOT, "scripts", "labels.json"), "utf8"));
+const LIST = parseBounded(coreText("scripts/labels.json"));
 export const LABELS = ["state", "sender", "mark"].flatMap(k => Object.entries(LIST[k] ?? {}).map(([name, l]) => ({ name, color: l.color, description: l.description })));
 export const URL = `https://github.com/${OWNER}/${REPO}.git`;
 
@@ -50,15 +52,15 @@ const FILLS = [
   [/^- Reopens it: FILL IN.*$/m, "- Reopens it: a user who has no Node."],
 ];
 
-// The core carried by a library of the project's (tasks/repositories.md), for `arrange`: the kit's copy moved under
+// The core carried by a library of the project's (kinds/repositories.md), for `arrange`: the kit's copy moved under
 // lib/core/, the kit's manifest beside it as the library's own, the project's manifest naming the core carried, every
 // other file of the project's own that names core/ naming lib/core/, and its Claude Code hooks those core-path.mjs
 // writes for that path. With `submodule`, lib is instead a submodule whose commit no checkout here can fetch, so the
 // floor cannot be read: its files are gone, and only its pointer and .gitmodules stand.
 export function carry(project, { submodule = false } = {}) {
-  const manifest = fs.readFileSync(path.join(project, "core-manifest.md"), "utf8");
+  const manifest = readOwn(path.join(project, "core-manifest.md"), { root: project });
   fs.mkdirSync(path.join(project, "lib"));
-  if (submodule) fs.rmSync(path.join(project, "core"), { recursive: true });
+  if (submodule) fs.rmSync(path.join(project, "core"), { recursive: true, ...RETRIED });
   else {
     fs.renameSync(path.join(project, "core"), path.join(project, "lib", "core"));
     fs.writeFileSync(path.join(project, "lib", "core-manifest.md"), manifest);
@@ -66,11 +68,11 @@ export function carry(project, { submodule = false } = {}) {
   const line = `Core: ${CORE}, carried by lib/ under lib/core/ (never edited here).`;
   // (the kit's files and the program's, staged or not; the copy's own, moved, left out)
   for (const f of git(project, "ls-files", "--cached", "--others", "--exclude-standard").split("\n").filter(f => f && !f.startsWith("lib/") && !f.startsWith("core/"))) {
-    const file = path.join(project, f), text = fs.readFileSync(file, "utf8");
+    const file = path.join(project, f), text = readOwn(file, { root: project });
     const moved = text.replace(/^Core: .*$/mu, m => (f === "core-manifest.md" ? line : m)).replace(/(^|[\s`'"(@:<[])core\//gmu, "$1lib/core/");
     if (moved !== text) put(file, moved);
   }
-  const settings = path.join(project, ".claude", "settings.json"), json = parseBounded(fs.readFileSync(settings, "utf8"));
+  const settings = path.join(project, ".claude", "settings.json"), json = parseBounded(readOwn(settings, { root: project }));
   const commands = hookCommands(readCore(line));
   json.hooks.SessionStart[0].hooks[0].command = commands.start;
   json.hooks.PreToolUse[0].hooks[0].command = commands.helper;
@@ -114,6 +116,8 @@ export function build(dir, { core = CORE_ROOT, at = null, files = {}, loose = {}
     fs.copyFileSync(path.join(CORE_ROOT, "scripts", "staged", from), path.join(bin, to));
     fs.chmodSync(path.join(bin, to), 0o755);
   }
+  // (the one reader the stand-ins read through, and the guards it takes, beside them)
+  for (const f of ["own-read.mjs", "guards.mjs", "own-mend.mjs"]) fs.copyFileSync(path.join(CORE_ROOT, "scripts", f), path.join(bin, f));
   fs.writeFileSync(path.join(dir, "github.json"), `${JSON.stringify(stateOf(issues, comments, github), null, 2)}\n`);
   return { dir, project, origin, bin };
 }
@@ -125,8 +129,8 @@ export function build(dir, { core = CORE_ROOT, at = null, files = {}, loose = {}
 // options, and its install of the core's packages is most of what setting a case costs, on Windows above all (#715); a
 // run of one case runs the kit as it always did.
 const KITS = new Map();
-let kitsAt = null;
-export function keepKits(folder) { fs.mkdirSync(folder, { recursive: true }); kitsAt = folder; }
+let kitsAt = null, kitEnv = null;
+export function keepKits(folder, env) { fs.mkdirSync(folder, { recursive: true }); kitsAt = folder; kitEnv = env; }
 const copyBut = (from, to, but) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, filter: src => path.resolve(src) !== path.resolve(from, but) });
 // A case after the first gets the kept kit's files as hard links, not copies: about a tenth of the time of creating
 // each file anew (119 ms against 1,040 ms for the 1,173 files of a kit, on 21 November 2026; the core's installed packages, never tracked, are linked in as folders, not file by file), and what a case writes
@@ -143,7 +147,9 @@ const linkAll = (from, to, top) => {
     else { try { fs.linkSync(a, b); } catch { fs.copyFileSync(a, b); } }
   }
 };
-const sums = folder => { const out = {}; const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name), r = path.posix.join(rel, e.name); if (e.isDirectory()) { if (e.name !== "node_modules") walk(f, r); } else if (e.isFile()) out[r] = `${fs.statSync(f).mode & 0o777}:${crypto.createHash("sha1").update(fs.readFileSync(f)).digest("hex")}`; } }; walk(folder, ""); return out; };
+// (a kit's file is read within a wide bound: the copy of the core among them holds files of any size the core does)
+const KIT_FILE = 64 * MIB;
+const sums = folder => { const out = {}; const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name), r = path.posix.join(rel, e.name); if (e.isDirectory()) { if (e.name !== "node_modules") walk(f, r); } else if (e.isFile()) out[r] = `${fs.statSync(f).mode & 0o777}:${crypto.createHash("sha1").update(readOwn(f, { root: folder, bytes: true, bound: KIT_FILE })).digest("hex")}`; } }; walk(folder, ""); return out; };
 const SUMS = new Map();
 // The kept kits' files that a case changed in place since they were kept: [] where none did.
 export function kitIntact() {
@@ -160,7 +166,7 @@ function starterKit(project, core, at, kit) {
     for (const f of fs.readdirSync(`${kept}.pack`)) fs.copyFileSync(path.join(`${kept}.pack`, f), path.join(project, ".git", "objects", "pack", f));
     return;
   }
-  const kitRun = spawnSync(process.execPath, [path.join(core, "scripts", "init.mjs"), "--owner", OWNER, "--name", REPO, ...(at ? ["--at", at] : []), ...kit], { cwd: project, encoding: "utf8", env: plainEnv() });
+  const kitRun = spawnSync(process.execPath, [path.join(core, "scripts", "init.mjs"), "--owner", OWNER, "--name", REPO, ...(at ? ["--at", at] : []), ...kit], { cwd: project, encoding: "utf8", env: kitEnv ?? plainEnv() });
   if (kitRun.status !== 0) throw new Error(`the starter kit failed: ${kitRun.stdout}${kitRun.stderr}`);
   if (!key) return;
   const to = path.join(kitsAt, `kit-${KITS.size + 1}`);
@@ -172,7 +178,7 @@ function starterKit(project, core, at, kit) {
   execFileSync("git", [`--git-dir=${bare}`, `--work-tree=${to}`, "add", "-A"], { env: plainEnv(), stdio: "ignore" });
   git(bare, "-c", "repack.writeBitmaps=false", "repack", "-q", "-a", "-d");
   fs.cpSync(path.join(bare, "objects", "pack"), `${to}.pack`, { recursive: true });
-  fs.rmSync(bare, { recursive: true });
+  fs.rmSync(bare, { recursive: true, ...RETRIED });
   KITS.set(key, to);
 }
 
@@ -186,9 +192,10 @@ function repos(dir, project, origin) {
   for (const [k, v] of [["user.name", "a builder"], ["user.email", "builder@example.invalid"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", path.join(dir, "no-hooks")]]) git(project, "config", k, v);
   // (objects written and packed as they are: the project holds the core's whole copy and each case adds and pushes it, where deflating it was about half of what the add and the push of a case took; #812)
   git(project, "config", "core.compression", "0");
-  // (the origin reads as GitHub's, as the core's scripts expect, and is the bare repository beside the project)
+  // The kit and case setup read only a local origin, itself with no upstream.
+  // setCase installs the synthetic host address after setup. Its rewrite is ready then.
   git(project, "config", `url.${origin.replace(/\\/g, "/")}.insteadOf`, URL);
-  git(project, "remote", "add", "origin", URL);
+  git(project, "remote", "add", "origin", origin);
   // (pushes go to the bare repository by a push address of their own, which no setting of the machine's rewrites)
   git(project, "remote", "set-url", "--push", "origin", origin);
   if (path.resolve(git(project, "remote", "get-url", "--push", "origin")) !== path.resolve(origin)) throw new Error("the project's pushes would not reach its own bare origin");
@@ -204,7 +211,7 @@ export const queueLine = issues => [/^1\. FILL IN: the first task.*(?:\n|$)/m, i
 function fillIn(project, fills = []) {
   for (const f of git(project, "ls-files", "--cached", "--others", "--exclude-standard").split("\n").filter(Boolean)) {
     if (f.startsWith("core/")) continue;
-    const file = path.join(project, f), text = fs.readFileSync(file, "utf8");
+    const file = path.join(project, f), text = readOwn(file, { root: project });
     if (!text.includes("FILL IN")) continue;
     let filled = text;
     for (const [re, to] of [...fills, ...FILLS]) filled = filled.replace(re, to);

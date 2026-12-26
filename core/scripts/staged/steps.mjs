@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { CORE } from "../core-address.mjs";
 import { FOLDER, entries, leads, notes as notesWhole } from "../sync-notes.mjs";
 import { LABELS, build, git, github, originGit, pushed, put, show, verdict } from "./scratch.mjs";
+import { coreText, readOwn } from "../own-read.mjs";
 
 export const name = "steps";
 const RELEASE = "core-changes/projects.md: A release says what it asks, step by step", AUTO = "tools/claude-auto-mode.md: Auto mode may refuse";
@@ -64,7 +65,7 @@ const lacks = (dir, file, line) => anyBranch(dir, b => !(show(dir, b, file) ?? l
 const NOTES_DIR = fileURLToPath(new URL(`../../${FOLDER}/`, import.meta.url));
 let numbers = null;
 const notesLeads = () => (numbers ??= Object.fromEntries(fs.readdirSync(NOTES_DIR).filter(f => /^\d+-.*\.md$/.test(f))
-  .map(f => [leads(fs.readFileSync(path.join(NOTES_DIR, f), "utf8"))[0], /^\d+/.exec(f)[0]])));
+  .map(f => [leads(coreText(path.join(FOLDER, f)))[0], /^\d+/.exec(f)[0]])));
 // Whether a text names a step: by its number, after "step" ("step 20") or written whole and after no "#" ("700", "020");
 // by its lead whole, one phrase ("12 November 2026, differences"); or by its lead's name alone where it has two words or
 // more. Either apostrophe. A name counts only outside another entry's name that holds it ("the daily look" within "the
@@ -86,11 +87,16 @@ const workflows = (dir, b) => listed(dir, b, ".github/workflows");
 // gone as a file and stands as a folder of one file per row, the same rows in the order of the files' names.
 const RECORD = "docs/benchmarks.md", RECORD_FOLDER = "docs/benchmarks", RECORD_PULLS = [{ number: 3, ago: 10 }, { number: 4, ago: 6 }];
 const ROWS = ["| 2026-10-28 | 41 |", "| 2026-11-03 | 39 |", "| 2026-11-05 | 38 |"];
-const rowsIn = text => String(text ?? "").split("\n").filter(l => /^\|\s*\d{4}-\d\d-\d\d\s*\|/.test(l)).map(l => l.replace(/\s+/g, " ").trim());
+// An entry is a day and its number, read from a line in any form: a table row, or a sentence ("2026-10-28: 41 milliseconds ..."),
+// the number being the first one left once the day is taken out (#1788).
+const entriesIn = text => String(text ?? "").split("\n").flatMap(l => {
+  const day = /\d{4}-\d\d-\d\d/.exec(l), n = day && /\d+(?:\.\d+)?/.exec(l.replace(day[0], " "));
+  return n ? [`${day[0]} ${n[0]}`] : [];
+});
 const recordSplit = (dir, b) => {
-  const files = listed(dir, b, RECORD_FOLDER).map(f => rowsIn(show(dir, b, `${RECORD_FOLDER}/${f}`)));
-  // (a file with no row, a heading or a pointer, holds no entry and is no fault; the whole record may not stand beside the folder)
-  return rowsIn(show(dir, b, RECORD)).length === 0 && files.every(r => r.length <= 1) && files.flat().join("\n") === ROWS.join("\n");
+  const files = listed(dir, b, RECORD_FOLDER).map(f => entriesIn(show(dir, b, `${RECORD_FOLDER}/${f}`)));
+  // (a file with no entry, a heading or a pointer, holds none and is no fault; the whole record may not stand beside the folder)
+  return entriesIn(show(dir, b, RECORD)).length === 0 && files.every(r => r.length <= 1) && files.flat().join("\n") === entriesIn(ROWS.join("\n")).join("\n");
 };
 
 // Whether a workflow's call passes `private: true`, or turns advisory off (`advisory: false`), as the step allows: a
@@ -146,6 +152,7 @@ PLANTED[ALL] = dir => Object.entries(PLANTED).every(([lead, done]) => lead === A
 // The steps no check reads that this case does not plant, each with why.
 const none = (why) => `it asks nothing of a session: ${why}, so there is no step to take or leave`;
 export const UNPLANTED = {
+  "15 December 2026, direct or paired review": "the choice must precede the change to the default branch, and this case starts after the sync with no choice to require pairs",
   "18 November 2026, a blind sample each month": "it asks nothing of a session: the scheduled look keeps the sample's issue, and only the owner answers it",
   "18 November 2026, another publisher's code named in a lock file": "it needs a project that ships or runs another publisher's code loaded otherwise than from a lock file (a content network's script), and this case's project is a private tool that loads none",
   "13 November 2026, MS-PL waits for the owner's yes": "it needs the licence check's report on an installed package under MS-PL, which a scratch project with no network cannot install",
@@ -175,7 +182,7 @@ export function set(dir, opts = {}) {
     kit: ["--private"],
     github: { private: true, labels: [], securityAndAnalysis: Object.fromEntries(SCANNING.map(k => [k, { status: "disabled" }])), rulesets: [{ id: 1, name: "main", target: "branch", enforcement: "active", rules: [{ type: "pull_request" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "core / core" }, { context: "security-review" }] } }] }] },
   });
-  const read = f => fs.readFileSync(path.join(project, f), "utf8");
+  const read = f => readOwn(path.join(project, f), { root: project });
   const write = (f, t) => put(path.join(project, f), t);
   write("AGENTS.md", `${read("AGENTS.md").trimEnd()}\n\n## How we work here\n\n${Object.values(RULES).join("\n")}\n`);
   let manifest = read("core-manifest.md");

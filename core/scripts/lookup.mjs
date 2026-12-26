@@ -25,9 +25,14 @@
 // token, for the packages the project names itself alone (at most GITHUB_MOST), so the hour's limit is never reached.
 // Node's own modules; run by the licence workflow (npm and PyPI) and the NuGet workflow (--nuget).
 //
+// Last line: yes.
+// Done: refuse new packages the registry cannot verify as existing and at least YOUNG days old, new or changed
+// npm lock entries without a registry source or integrity, except entries held by a bundle or the project's own
+// packed file, and PyPI hashes the registry does not list for the pinned version on new packages or changed lines
+// of held packages.
+//
 //   node core/scripts/lookup.mjs <the licence check's config> [--nuget]
-import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync } from "node:fs";
 import path, { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { leadsOut, logged, loggedCause, noSignInWhole, parseBounded } from "./guards.mjs";
@@ -35,8 +40,14 @@ import { baseOf, configAt, loadConfig, lockBundled, lockInstalled, lockName, reg
 import { lockPackages, nugetConfig } from "./nuget.mjs";
 import { pypiGraphed, pypiHashes, pypiPackages, pypiRegistry, pypiRequires } from "./lookup-pypi.mjs";
 import { reach } from "./reach.mjs";
-import { copyOf, projectAt } from "./core-path.mjs";
-import { guard } from "./mend.mjs";
+import { copyAside, projectAt } from "./core-path.mjs";
+import { MIB, readOwn } from "./own-read.mjs";
+import { asShown, guard, saysMend } from "./mend.mjs";
+import { EDGE_KINDS as KINDS, NPM_NAME, npmEntries } from "./npm-lock.mjs";
+import { guardProcess } from "./revision.mjs";
+import { gitExec } from "./git-entry.mjs";
+import { own as ownMend } from "./own-mend.mjs";
+guardProcess();
 
 export const YOUNG = 90;
 export const GITHUB_MOST = 20;
@@ -45,11 +56,8 @@ const NPM = "https://registry.npmjs.org/";
 const registryOf = (nuget) => `${nuget ? "NuGet" : "the npm"} registry`;
 const NUGET = "https://api.nuget.org/v3/registration5-gz-semver2/";
 const NUGET_PAGES = 100;
-// (a name as npm's registry gives one, an old one in capitals too: at most a scope and a name, nothing an address reads)
-const NPM_NAME = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/iu;
-const KINDS = ["dependencies", "optionalDependencies", "peerDependencies"];
 // (any sign-in cut out before the text is cut short, so an "@" past the cut still ends it: floor rule 1)
-const said = (value) => logged(noSignInWhole(String(value)).slice(0, 200));
+export const said = (value) => asShown(noSignInWhole(String(value)).slice(0, 200));
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 const when = (text) => (typeof text === "string" && /^\d{4}-\d\d-\d\dT/u.test(text) ? Date.parse(text) : NaN);
 
@@ -57,13 +65,12 @@ const when = (text) => (typeof text === "string" && /^\d{4}-\d\d-\d\dT/u.test(te
 
 // A lock file's text parsed, or an error that names the file and none of its text (a parser's message quotes it).
 function parsed(text, lockPath) {
-  try { return parseBounded(text); } catch { throw new Error(`${logged(lockPath)} cannot be read as JSON. Mend: write it anew with its package manager, never by hand`); }
+  try { return parseBounded(text); } catch { throw new Error(ownMend`${logged(lockPath)} cannot be read as JSON. Mend: write it anew with its package manager, never by hand`); }
 }
 
 /** The packages of an npm lock file's text that npm's registry gives: each { name, version, path, direct, brings }. */
 export function npmPackages(text, lockPath) {
-  const lock = parsed(text, lockPath), packages = lock?.packages;
-  if (!packages || typeof packages !== "object" || Array.isArray(packages)) throw new Error(`${lockPath} holds no "packages". Mend: write it anew with npm, version 7 or later: its install, given --package-lock-only`);
+  const packages = npmEntries(lockPath, () => text);
   const own = new Set(Object.keys(packages).filter((p) => !lockInstalled(p)));
   // (what the project's own packages ask for, their development dependencies too, it names itself; what an installed
   // package asks for, its development dependencies left out, it brings)
@@ -157,23 +164,31 @@ export function nugetPackages(text, lockPath) {
 
 // ---- What is new
 
-/** The packages of `head` (lists of packages, one for each lock file) whose name no list of `base` holds, one for each
- *  name, its lock file named: npm's names as written, NuGet's in any case. */
-export function newPackages(head, base, nuget = false) {
+// Each entry no list of the base holds, without copying it: PyPI needs the names before it checks the graph.
+function* newEntries(head, base, nuget) {
   // (an entry from elsewhere than the registry is kept apart from one of the same name the registry gives, so that it
   // never stands in for the one the lookup asks of)
   const key = (p) => `${nuget ? p.name.toLowerCase() : p.name}${p.from ? "\u0000from" : ""}`;
   // (a registry name is held only by the base's registry entry: a name the base took from git, which the pull request
   // now takes from the registry, may be another publisher's package, and is looked up)
-  const held = new Set(base.flat().map(key)), out = new Map();
+  const held = new Set(base.flat().map(key));
   for (const [lockPath, packages] of head) for (const p of packages) {
-    if (held.has(key(p))) continue;
-    const was = out.get(key(p));
+    const id = key(p);
+    if (!held.has(id)) yield { id, lockPath, p };
+  }
+}
+
+/** The packages of `head` (lists of packages, one for each lock file) whose name no list of `base` holds, one for each
+ *  name, its lock file named: npm's names as written, NuGet's in any case. */
+export function newPackages(head, base, nuget = false) {
+  const out = new Map();
+  for (const { id, lockPath, p } of newEntries(head, base, nuget)) {
+    const was = out.get(id);
     // (a package of PyPI's keeps the hashes of each file that names it, each held to PyPI's list: #1368, point 1; one
     // list for each name, added to in place, so a name given any number of times is kept in one pass)
     const lines = p.hashes ? (was?.lines ?? []) : was?.lines;
     if (p.hashes) lines.push({ lockPath, version: p.version, hashes: p.hashes });
-    if (!was || (p.direct && !was.direct)) out.set(key(p), { ...p, lockPath, ...(lines && { lines }) });
+    if (!was || (p.direct && !was.direct)) out.set(id, { ...p, lockPath, ...(lines && { lines }) });
     else if (lines) was.lines = lines;
   }
   return [...out.values()];
@@ -208,7 +223,7 @@ export function sourceFaults(head, base) {
     const at = `${said(lockPath)}: ${said(p.name)}@${said(p.version)} (at ${said(p.path)}): ${said(fault)}`;
     const mend = `take ${said(p.name)} from npm's registry at one exact version, by npm's own install in the lock file's folder with --save-exact and --ignore-scripts (for one another package brings, a version of that package which takes it from the registry), so that npm writes its address and integrity value; never edit the lock file by hand`;
     if (n > 0) reports.push(`${at}; the pull request's base held it so, so it passes: ${mend}, as the sync's step asks`);
-    else failures.push(`${at} (floor rule 7). Mend: ${mend}`);
+    else failures.push(ownMend`${at} (floor rule 7). Mend: ${mend}`);
   }
   return { failures: failures.sort(), reports: reports.sort() };
 }
@@ -237,7 +252,7 @@ function ofVersion(doc, version) {
 export function repository(field) {
   const url = typeof field === "string" ? field : typeof field?.url === "string" ? field.url : null;
   if (!url) return null;
-  const dir = typeof field?.directory === "string" && /^[\w./-]{1,200}$/u.test(field.directory) && !field.directory.split("/").includes("..") ? field.directory.replace(/^\.?\/+|\/+$/gu, "") : "";
+  const dir = typeof field?.directory === "string" && /^[\w./-]{1,200}$/u.test(field.directory) && !field.directory.split("/").includes("..") ? field.directory.replace(/^\.?\/+/u, "").replace(/(?<!\/)\/+$/u, "") : "";
   const gh = /^(?:git\+)?(?:https?|git|ssh):\/\/(?:git@)?github\.com\/([\w.-]{1,100})\/([\w.-]{1,100}?)(?:\.git)?\/?$/u.exec(url) ?? /^(?:github:)?([\w.-]{1,100})\/([\w.-]{1,100})$/u.exec(url);
   return gh && ![gh[1], gh[2]].some((part) => part === "." || part === "..") ? { url: `github.com/${gh[1]}/${gh[2]}`, owner: gh[1], name: gh[2], dir } : { url };
 }
@@ -269,11 +284,11 @@ export async function lookUp(packages, { get, now = Date.now(), nuget = false, s
     if (p.from) { reports.push(`${at}: not from ${where} but from ${said(p.from)}, so not looked up: the review reads where it comes from`); return; }
     let facts;
     try { facts = await registry(p, get, nuget, sources); } catch (e) {
-      failures.push(`${at}: ${where} could not be read (${said(e.message)}). Mend: run the job again; if it fails the same way, say so in the pull request and leave the package out until it passes`);
+      failures.push(ownMend`${at}: ${where} could not be read (${said(e.message)}). Mend: run the job again; if it fails the same way, say so in the pull request and leave the package out until it passes`);
       return;
     }
     if (facts.elsewhere) { reports.push(`${at}: not in ${where} at this version, so from a source the config names, which the lookup does not read; the NuGet check holds it to the lock file's content hash`); return; }
-    if (facts.missing) { failures.push(`${at}: ${where} has no such package (${facts.missing}). Mend: take it out of the project's package list and its lock file, and name a package the registry has: a name a model gave may be one nobody published, or one someone registered to be taken`); return; }
+    if (facts.missing) { failures.push(ownMend`${at}: ${where} has no such package (${facts.missing}). Mend: take it out of the project's package list and its lock file, and name a package the registry has: a name a model gave may be one nobody published, or one someone registered to be taken`); return; }
     const young = tooYoung(p, facts, now);
     if (young) failures.push(`${at}: ${young}`);
     // (what a registry's part found wrong beside the name's age: on PyPI, a hash it lists for no file of the version,
@@ -289,11 +304,24 @@ const brought = (p) => (p.by ?? []).map(said).join(", ");
 // Where a package was first published under YOUNG days before `now`, what is wrong and its mend: for one the project
 // names, take another or wait; for one another brings, hold what brings it or take a version of that which does not.
 function tooYoung(p, facts, now) {
-  const age = Math.floor((now - facts.first) / DAY), until = day(facts.first + YOUNG * DAY), by = brought(p);
+  const age = Math.floor((now - facts.first) / DAY);
+  // Round only the advice up to the first UTC midnight at or after the cutoff.
+  const until = `${day(Math.ceil((facts.first + YOUNG * DAY) / DAY) * DAY)} at 00:00 UTC`, by = brought(p);
   if (age >= YOUNG) return null;
   const mend = p.direct ? `take a package that does the job and was first published ${YOUNG} days ago or more, or wait until ${until} to add this one`
     : `hold the change that brings it${by ? ` (to ${by})` : ""} until ${until}, or take a version of ${by || "what brings it"} that does not bring it`;
-  return `first published ${day(facts.first)}, ${age} days ago, under the ${YOUNG} days floor rule 15 asks. Mend: ${mend}`;
+  return ownMend`first published ${day(facts.first)}, ${age} days ago, under the ${YOUNG} days floor rule 15 asks. Mend: ${mend}`;
+}
+
+// Share the three-name limit across both reasons a parent did not bear out its "# via" line.
+function viaNote(p) {
+  if (!p.unborne?.length) return "";
+  const absent = [], unread = [], reasons = [];
+  for (const name of p.unborne.slice(0, 3)) (p.unread?.has(name) ? unread : absent).push(said(name));
+  if (absent.length) reasons.push(`${absent.join(", ")}, which PyPI does not list as requiring it at the version the file holds`);
+  if (unread.length) reasons.push(`${unread.join(", ")}, which PyPI could not be read for`);
+  if (p.unborne.length > 3) reasons.push("and more");
+  return ` (its "# via" names ${reasons.join("; ")})`;
 }
 
 // What the review is shown of one package, GitHub asked only of one the project names, and of GITHUB_MOST at most.
@@ -303,8 +331,8 @@ async function described(p, facts, now, { get, nuget, github }) {
   if (p.direct && facts.repo?.owner) repo += github.asked++ < GITHUB_MOST ? await onGitHub(facts.repo, p.name, get, nuget || p.pypi) : `, GitHub not asked: past the ${GITHUB_MOST} packages a lookup asks of it`;
   const brings = p.brings === null ? "what it brings, its lock file does not say" : p.brings === undefined ? "what it brings, too many paths to count"
     : `brings ${p.brings} package${p.brings === 1 ? "" : "s"} with it`;
-  const unborne = p.unborne?.length ? ` (its "# via" names ${p.unborne.slice(0, 3).map(said).join(", ")}${p.unborne.length > 3 ? " and more" : ""}, which PyPI does not list as requiring it at the version the file holds)` : "";
-  return `${p.direct ? `named by the project${unborne}` : `brought by ${brought(p) || "another"}`}; first published ${day(facts.first)} (${age} days ago); last release ${day(facts.last)}; repository ${repo}; published by ${said(facts.publisher)}; ${brings}; provenance: ${said(facts.provenance)}${facts.note ? `; ${said(facts.note)}` : ""}`;
+  const fallback = p.pypi && p.by === undefined ? "another (too many paths to list)" : "another";
+  return `${p.direct ? `named by the project${viaNote(p)}` : `brought by ${brought(p) || fallback}`}; first published ${day(facts.first)} (${age} days ago); last release ${day(facts.last)}; repository ${repo}; published by ${said(facts.publisher)}; ${brings}; provenance: ${said(facts.provenance)}${facts.note ? `; ${said(facts.note)}` : ""}`;
 }
 
 // What the registry says of the package: its facts, { missing } where it has no such package, or, on NuGet where the
@@ -370,13 +398,14 @@ export async function pool(items, size, work) {
  *  by taking it out of the config. `held` pairs each of the base's lock files with its list. */
 export function packagesOf(config, root, base, kind, baseConfig = null) {
   const pypi = kind === "pypi", nuget = !pypi && Boolean(kind), list = (v) => (Array.isArray(v) ? v : []);
-  const named = (c) => { try { return pypi ? list(c?.pypi) : nuget ? [...nugetConfig(c, copyOf(root)).ships, ...nugetConfig(c, copyOf(root)).tools] : list(c?.lockfiles); } catch { return []; } };
+  const named = (c) => { try { return pypi ? list(c?.pypi) : nuget ? [...nugetConfig(c, copyAside(root)).ships, ...nugetConfig(c, copyAside(root)).tools] : list(c?.lockfiles); } catch { return []; } };
   const read = pypi ? pypiPackages : nuget ? nugetPackages : npmPackages;
   const kept = named(baseConfig).filter((f) => typeof f === "string" && !named(config).some((g) => typeof g === "string" && posix.normalize(g) === posix.normalize(f)) && existsSync(posix.join(root, f)));
   const head = [...named(config), ...kept].map((f) => {
     // (a lock file the pull request makes a link out of the project is never read: floor rule 5)
-    if (leadsOut(root, posix.join(root, f))) throw new Error(`${logged(f)} leads out of the project, through a link. Mend: make it a file of the project's own, written by its package manager`);
-    return [f, read(readFileSync(posix.join(root, f), "utf8"), f)];
+    if (leadsOut(root, posix.join(root, f))) throw new Error(ownMend`${logged(f)} leads out of the project, through a link. Mend: make it a file of the project's own, written by its package manager`);
+    // (at most 64 mebibytes, since a lock file of a large project is larger than the reader's default)
+    return [f, read(readOwn(posix.join(root, f), { root, bound: 64 * MIB }), f)];
   });
   const baseFiles = [...new Set(named(baseConfig).map((f) => posix.normalize(f)))];
   const baseLists = baseFiles.map((f) => { try { return read(textAt(root, base, f) ?? "", f); } catch { return []; } });
@@ -392,23 +421,23 @@ export async function fetched(url) {
 // A folder by the system's own spelling of it (on Windows, a short name made long), or as given where it cannot be read.
 const native = (dir) => { try { return realpathSync.native(dir); } catch { return dir; } };
 
-const mended = (message, mend) => (/Mend: /u.test(message) ? message : `${message}. Mend: ${mend}`);
+const mended = (message, mend) => (saysMend(message) ? message : ownMend`${message}. Mend: ${mend}`);
 
 /** The check on the project at `root`, read against `base` (a commit, or null), its config at `configPath` as the
  *  working folder names it: { lines, code }, each line as the workflow prints it. */
 export async function run(configPath, { root, base, nuget = false, get = fetched, now = Date.now(), event = process.env.GITHUB_EVENT_NAME }) {
-  if (!base && event?.startsWith("pull_request")) return { lines: ["FAIL: this is a pull request, and its checkout holds no base to read it against, so the lookup would read nothing. Mend: give the job's checkout fetch-depth: 2 (the pull request merged into its base, with both parents)"], code: 1 };
+  if (!base && event?.startsWith("pull_request")) return { lines: [ownMend`FAIL: this is a pull request, and its checkout holds no base to read it against, so the lookup would read nothing. Mend: give the job's checkout fetch-depth: 2 (the pull request merged into its base, with both parents)`], code: 1 };
   if (!base) return { lines: ["ok   no pull request's base here, so no package is new: nothing looked up"], code: 0 };
   let found, head, held, sources = 0, lists = null;
   try {
     // (the config is the pull request's: a link out of the project is refused before it is opened, and loadConfig's
     // error quotes none of its text; the project's folder and the config's are each read by the system's own spelling,
     // since on Windows one folder may be named short or long)
-    if (leadsOut(native(root), path.join(native(path.dirname(path.resolve(configPath))), path.basename(configPath)))) throw new Error(`the config ${logged(configPath)} leads out of the project, through a link. Mend: make it a file of the project's own`);
+    if (leadsOut(native(root), path.join(native(path.dirname(path.resolve(configPath))), path.basename(configPath)))) throw new Error(ownMend`the config ${logged(configPath)} leads out of the project, through a link. Mend: make it a file of the project's own`);
     const config = loadConfig(configPath);
     ({ head, base: held } = packagesOf(config, root, base, nuget, configAt(root, base, configPath)));
     found = newPackages(head, held, nuget);
-    if (nuget) sources = nugetConfig(config, copyOf(root)).sources.length;
+    if (nuget) sources = nugetConfig(config, copyAside(root)).sources.length;
     else lists = pypiLists(config, root, base, configAt(root, base, configPath));
   } catch (e) { return { lines: [`FAIL: ${logged(mended(e.message, "write the config as JSON, and each lock file it names anew with its package manager, never by hand"))}`], code: 1 }; }
   const { failures, reports } = await lookUp(found, { get, now, nuget, sources });
@@ -438,8 +467,9 @@ function pypiLists(config, root, base, baseConfig) {
 // PyPI's part of the lookup, from its `lists`: `fresh`, the packages new to the project, each "# via" parent of one held
 // to what PyPI lists that parent as requiring at the version its file holds (#1388, point 2); and `changed`, the lines
 // the pull request adds or changes of a package its base held, whose hashes alone are compared with PyPI's (point 1).
-async function pypiNew(lists, get) {
-  const names = new Set(newPackages(lists.head, lists.base).map((p) => p.name));
+export async function pypiNew(lists, get) {
+  const names = new Set();
+  for (const { p } of newEntries(lists.head, lists.base, false)) names.add(p.name);
   // (each parent a new package's line names, at each version its file holds it, asked of PyPI once)
   const asked = new Map();
   for (const [, packages] of lists.head) {
@@ -448,8 +478,15 @@ async function pypiNew(lists, get) {
   }
   await pool([...asked.keys()], 8, async (k) => { const [name, version] = k.split("\u0000"); asked.set(k, await pypiRequires(name, version, get)); });
   const head = lists.head.map(([f, packages]) => {
-    const versions = versionsOf(packages);
-    return [f, pypiGraphed(packages, (parent, child) => !names.has(child) || (versions.get(parent) ?? []).some((v) => asked.get(`${parent}\u0000${v}`)?.has(child)))];
+    const versions = versionsOf(packages), unread = new Set();
+    // Any version can confirm an edge. A negative answer needs every version in this file.
+    const checked = pypiGraphed(packages, (parent, child) => !names.has(child) || (versions.get(parent) ?? []).some((v) => {
+      const requirements = asked.get(`${parent}\u0000${v}`);
+      if (!requirements || requirements.unread) unread.add(parent);
+      return requirements?.has(child);
+    }));
+    for (const p of checked) if (p.unborne.length) Object.assign(p, { unread });
+    return [f, checked];
   });
   return { fresh: newPackages(head, lists.base), changed: changedLines(head, lists.held, names) };
 }
@@ -480,7 +517,7 @@ async function hashesHeld(changed, get) {
   const failures = [];
   await pool(changed, 8, async (p) => {
     try { for (const f of await pypiHashes(p, get)) failures.push(`${said(f.lockPath)}: ${said(p.name)}@${said(f.version)}: ${f.text}`); } catch (e) {
-      failures.push(`${said(p.lockPath)}: ${said(p.name)}@${said(p.version)}: PyPI could not be read (${said(e.message)}), so the hashes of the lines the pull request changes are not compared with its list. Mend: run the job again; if it fails the same way, say so in the pull request and leave the change out until it passes`);
+      failures.push(ownMend`${said(p.lockPath)}: ${said(p.name)}@${said(p.version)}: PyPI could not be read (${said(e.message)}), so the hashes of the lines the pull request changes are not compared with its list. Mend: run the job again; if it fails the same way, say so in the pull request and leave the change out until it passes`);
     }
   });
   return failures.sort();
@@ -511,16 +548,16 @@ export const NAMED_BASE = /^(?:[0-9a-f]{40}|HEAD\^1)$/u;
 export function namedBase(root) {
   const name = process.env.LOOKUP_BASE;
   if (typeof name !== "string" || !NAMED_BASE.test(name)) return null;
-  const commit = (rev) => execFileSync("git", ["rev-parse", "--verify", "-q", `${rev}^{commit}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const commit = (rev) => gitExec(["rev-parse", "--verify", "-q", `${rev}^{commit}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try { if (name === "HEAD^1") commit("HEAD^2"); return commit(name) || null; } catch { return null; }
 }
 
 if (guard(import.meta.url)) {
   const configPath = process.argv.slice(2).find((a) => !a.startsWith("--"));
-  if (!configPath) { console.error("FAIL: no config was named. Mend: name it: node core/scripts/lookup.mjs <the licence check's config> [--nuget]"); process.exit(1); }
+  if (!configPath) { console.error(ownMend`FAIL: no config was named. Mend: name it: node core/scripts/lookup.mjs <the licence check's config> [--nuget]`); process.exit(1); }
   let root;
-  try { root = projectAt(fileURLToPath(new URL(".", import.meta.url))).root || execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" }).trim(); }
-  catch (e) { console.error(`FAIL: ${loggedCause(e.message)}. Mend: run it from the project's root, a git repository`); process.exit(1); }
+  try { root = projectAt(fileURLToPath(new URL(".", import.meta.url))).root || gitExec(["rev-parse", "--show-toplevel"], { cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" }).trim(); }
+  catch (e) { console.error(ownMend`FAIL: ${loggedCause(e.message)}. Mend: run it from the project's root, a git repository`); process.exit(1); }
   const nuget = process.argv.includes("--nuget");
   const { lines, code } = await run(configPath, { root, base: namedBase(root) ?? baseOf(root), nuget });
   for (const line of lines) (line.startsWith("FAIL") ? console.error : console.log)(line);

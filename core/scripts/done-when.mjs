@@ -12,16 +12,21 @@
 // its notes and an inbox file through git, never followed as a link; its own test, done-when-test.mjs. Git, gh and
 // Node's own modules.
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import { OWNER } from "./core-address.mjs";
 import { leftOut, asked as toRead, whole } from "./reading.mjs";
 import { ownerOf } from "./releases.mjs";
 import { parseBounded } from "./guards.mjs";
+import { coreText } from "./own-read.mjs";
+import { guardProcess } from "./revision.mjs";
+import { gitSync } from "./git-entry.mjs";
+import { own as ownMend } from "./own-mend.mjs";
+import { andHidden } from "./hidden.mjs";
+guardProcess();
 
 export const HEADING = "Done when", PROVED = "Proved by use", KIND = "feature";
 // The most items one pull request may queue or close, each read with a call or a few: a handful in practice.
 export const MOST = 12;
-export const CURRENT = parseBounded(fs.readFileSync(new URL("./labels.json", import.meta.url), "utf8")).headings.current;
+export const CURRENT = parseBounded(coreText("scripts/labels.json")).headings.current;
 const SHAPE = /^(When|While|If)\b/u, PROOFS = /^(?:a test|a check|a picture|"?the owner tries this)/iu;
 const lines = text => String(text ?? "").split(/\r\n|\r|\n/u);
 // (each line read by steps of its own, with no pattern that backtracks: a description of any shape, which anyone who
@@ -81,13 +86,28 @@ export function entryOf(body) {
 
 const FORM = "two to six lines, each one behaviour starting \"When\", \"While\" or \"If\" (at least one \"If ... then ...\"), each ending \"Proof: \" and a test written first, a check, a picture or \"the owner tries this\", and one line \"Out of scope: ...\"; or, for a change said in one sentence, the one line \"None: <that sentence>\"";
 
+// The description check and its parts record one key per mend at the decision that made it.
+// A read prevented by a limit (null) is no firing. Any unclassified mend keeps the full lookup.
+export function descriptionFailures() {
+  const mends = [], keys = [];
+  const fail = (key, ...failures) => { for (const mend of failures) { keys.push(key); mends.push(mend); } };
+  return { mends, keys, fail };
+}
+
+const ENTRY = "tasks/done-when.md: An entry says how done will be judged";
+const countRule = n => n > 6 ? "tasks/done-when.md: No more than the change needs" : n < 2 ? ENTRY : null;
+
 // What is wrong with an entry's form, each a line with its mend; `where` names it ("the issue #12"), `at` where the
-// core lies ("core/" in a project). Empty where it is in the form.
-export function entryFaults(e, where, at = "") {
-  const mend = what => `${where}: its "${HEADING}" ${what}. Mend: write under it ${FORM} (${at}tasks/done-when.md)`;
+// core lies ("core/" in a project). Record keys only for faults reported by the description, not an issue read to
+// decide whose lines to prove. Empty where it is in the form.
+export function entryFaults(e, where, at = "", keys = undefined) {
+  const mend = (what, key = ENTRY) => {
+    keys?.push(key);
+    return ownMend`${where}: its "${HEADING}" ${what}. Mend: write under it ${FORM} (${at}tasks/done-when.md)`;
+  };
   if (e.none.length) return e.none.length === 1 && !e.lines.length && !e.other.length && !e.scope.length ? [] : [mend("holds a \"None:\" line beside other lines")];
-  const out = [];
-  if (e.lines.length < 2 || e.lines.length > 6) out.push(mend(`holds ${e.lines.length} line${e.lines.length === 1 ? "" : "s"} in the three shapes, where two to six are asked`));
+  const out = [], count = countRule(e.lines.length);
+  if (count) out.push(mend(`holds ${e.lines.length} line${e.lines.length === 1 ? "" : "s"} in the three shapes, where two to six are asked`, count));
   if (e.lines.length && !e.lines.some(l => l.shape === "If")) out.push(mend("has no line for what happens when something goes wrong (one starting \"If\")"));
   for (const l of e.lines) if (!l.proof || !PROOFS.test(l.proof)) out.push(mend(`line "${shown(l.text)}" names no proof after "Proof:" of the four kinds`));
   for (const o of e.other) out.push(mend(`line "${shown(o)}" is in none of the shapes`));
@@ -102,7 +122,7 @@ export function provedFaults(body, e, at = "") {
   const items = section(body, PROVED), want = entries.reduce((n, x) => n + Math.max(1, x.lines.length), 0);
   const got = (items ?? []).filter(i => /\bRan:\s*\S/u.test(i) && /\bSaw:\s*\S/u.test(i)).length;
   if (got >= want) return [];
-  return [`the description's "${PROVED}" gives what was run and seen for ${got} of the ${want} line${want === 1 ? "" : "s"} of its entr${entries.length === 1 ? "y" : "ies"}${items === null ? " (it has no such heading)" : ""}. Mend: use the change as its user would (start the program, take its user's steps, run the command) and add under a heading "${PROVED}" one item for each "${HEADING}" line, saying "Ran: " what was run and "Saw: " what was seen; where it cannot be run here, "Saw: " says why and names the issue filed for it (${at}tasks/done-when.md)`];
+  return [ownMend`the description's "${PROVED}" gives what was run and seen for ${got} of the ${want} line${want === 1 ? "" : "s"} of its entr${entries.length === 1 ? "y" : "ies"}${items === null ? " (it has no such heading)" : ""}. Mend: use the change as its user would (start the program, take its user's steps, run the command) and add under a heading "${PROVED}" one item for each "${HEADING}" line, saying "Ran: " what was run and "Saw: " what was seen; where it cannot be run here, "Saw: " says why and names the issue filed for it (${at}tasks/done-when.md)`];
 }
 
 // Whether an issue ({ labels, body }) is a feature's: it names the kind by its label or under "What to read".
@@ -133,12 +153,15 @@ export const closes = body => [...new Set([...String(body ?? "").matchAll(/\b(?:
 // Every failure for a pull request: `body` its description, `queue` { before, after } the progress file's text,
 // `read(item)` an item ("#12" or an inbox file) as { labels, body } with its current text, or null where it cannot be
 // read. Only a feature's issue is asked, so that an idea's template, which holds the heading, asks nothing of another.
-// Returns { mends, notes }: the failures, each with its mend, and what was not asked and why.
+// Returns { mends, keys, notes }: the failures, each with its mend, and what was not asked and why.
 export function doneMends({ body, queue, read, at = "" }) {
-  const mends = [], notes = [], own = entryOf(body);
+  const { mends, keys, fail } = descriptionFailures(), notes = [], own = entryOf(body);
   // (each item read costs calls on the run's token, and anyone who opens a pull request writes what names them)
   const items = new Set([...joined(queue?.before, queue?.after), ...closes(body)]);
-  if (items.size > MOST) return { mends: [`this pull request queues or closes ${items.size} items, more than the ${MOST} the description check reads. Mend: split it into pull requests that each queue or close ${MOST} or fewer (${at}tasks/done-when.md)`], notes };
+  if (items.size > MOST) {
+    fail(null, ownMend`this pull request queues or closes ${items.size} items, more than the ${MOST} the description check reads. Mend: split it into pull requests that each queue or close ${MOST} or fewer (${at}tasks/done-when.md)`);
+    return { mends, keys, notes };
+  }
   // (each item read once; a read GitHub's rate limit refused fails, since an outsider can spend the limit to pass a
   // feature's issue unasked; one that cannot be read at all, a private repository's issue to a token that reads none,
   // is asked nothing)
@@ -146,23 +169,23 @@ export function doneMends({ body, queue, read, at = "" }) {
   const get = item => {
     if (seen.has(item)) return seen.get(item);
     const got = read(item);
-    if (got?.limited) mends.push(`${item} could not be read: GitHub's rate limit for this repository's token was reached. Mend: run the check again once the hour turns (re-run its job), or later (${at}tasks/done-when.md)`);
+    if (got?.limited) fail(null, ownMend`${item} could not be read: GitHub's rate limit for this repository's token was reached. Mend: run the check again once the hour turns (re-run its job), or later (${at}tasks/done-when.md)`);
     else if (!got) notes.push(`${item} could not be read, so nothing is asked of it`);
     seen.set(item, got?.limited ? null : got);
     return seen.get(item);
   };
-  mends.push(...joinedMends(joined(queue?.before, queue?.after), get, at));
-  if (own) mends.push(...entryFaults(own, "the description", at));
+  fail(ENTRY, ...joinedMends(joined(queue?.before, queue?.after), get, at));
+  if (own) mends.push(...entryFaults(own, "the description", at, keys));
   // (each feature's issue closed is proved for its own lines; the description's stand for those that have none)
   const entries = [];
   for (const item of closes(body)) {
     const got = get(item), e = got && isFeature(got) ? entryOf(got.body) : undefined;
     if (e && !entryFaults(e, item).length) entries.push(e);
-    else if (e !== undefined && !own) mends.push(`${item}, a feature's issue this pull request closes, has no "${HEADING}" lines in the form, and nor has the description. Mend: write the lines under a heading "${HEADING}" in the description, ${FORM}, and have the stand-in rule on them (${at}tasks/done-when.md)`);
+    else if (e !== undefined && !own) fail("tasks/done-when.md: Where an entry has none, the builder writes them before any code", ownMend`${item}, a feature's issue this pull request closes, has no "${HEADING}" lines in the form, and nor has the description. Mend: write the lines under a heading "${HEADING}" in the description, ${FORM}, and have the stand-in rule on them (${at}tasks/done-when.md)`);
   }
   if (own) entries.push(own);
-  if (entries.length) mends.push(...provedFaults(body, entries, at));
-  return { mends, notes };
+  if (entries.length) fail("tasks/done-when.md: The builder proves the change by using it", ...provedFaults(body, entries, at));
+  return { mends, keys, notes };
 }
 
 // The failures for the items a pull request adds to the progress file: a feature's issue with no heading. The heading
@@ -170,7 +193,7 @@ export function doneMends({ body, queue, read, at = "" }) {
 function joinedMends(items, get, at) {
   return items.flatMap(item => {
     const got = get(item);
-    return got && isFeature(got) && !entryOf(got.body) ? [`${item}, a feature's issue that joins the progress file, has no "${HEADING}" in its current text. Mend: add to it a heading "${HEADING}", with ${FORM}, where they are known; where they are not, the heading alone, and its builder writes them (${at}tasks/done-when.md)`] : [];
+    return got && isFeature(got) && !entryOf(got.body) ? [ownMend`${item}, a feature's issue that joins the progress file, has no "${HEADING}" in its current text. Mend: add to it a heading "${HEADING}", with ${FORM}, where they are known; where they are not, the heading alone, and its builder writes them (${at}tasks/done-when.md)`] : [];
   });
 }
 
@@ -182,10 +205,12 @@ export const progressOf = manifest => /\*progress file\*[ \t]*[|:][ \t]*`([^`\n]
 // parent), the slot read as the base holds it; null where git cannot read them, and a read that did not finish thrown,
 // with its mend (whole(), reading.mjs).
 export function queueAt(dir, prefix) {
-  const git = (...args) => whole(spawnSync("git", args, { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 }));
+  const git = (...args) => whole(gitSync(args, { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 }));
   if (git("rev-parse", "--verify", "--quiet", "HEAD^1") === null) return null;
-  const manifest = git("show", `HEAD^1:${prefix ? "core-manifest.md" : "AGENTS.md"}`) ?? "", file = progressOf(manifest);
-  return { before: git("show", `HEAD^1:${file}`) ?? "", after: git("show", `HEAD:${file}`) ?? "", manifest };
+  // (the core's AGENTS.md with its part in the hidden place at the base, hidden.mjs)
+  const own = git("show", `HEAD^1:${prefix ? "core-manifest.md" : "AGENTS.md"}`);
+  const manifest = (prefix ? own : andHidden(dir, "AGENTS.md", own, f => git("show", `HEAD^1:${f}`))) ?? "", file = progressOf(manifest);
+  return { before: git("show", `HEAD^1:${file}`) ?? "", after: git("show", `HEAD:${file}`) ?? "", manifest, file };
 }
 
 // Who writes an issue's current text, as the base's manifest names the *owner's account* (the core's own, in the
@@ -217,7 +242,7 @@ function readNotes(gh, repo, n, got, owner) {
 // GitHub's rate limit refused it; null where it cannot be read; an answer that did not finish thrown, with its mend.
 export function readItem(repo, item, dir = ".", owner = String(repo).split("/")[0]) {
   if (item.startsWith("inbox/")) {
-    const body = whole(spawnSync("git", ["show", `HEAD:${item}`], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 24 }));
+    const body = whole(gitSync(["show", `HEAD:${item}`], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 24 }));
     return body === null ? null : { labels: [], body, state: "open" };
   }
   // (GitHub's answer, or null where gh is not there or ends saying it cannot give it; an answer that did not finish is

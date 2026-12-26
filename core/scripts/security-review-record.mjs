@@ -12,7 +12,7 @@
 // core's own public pull requests, the owner's (#593, point 9): no other repository is read.
 //
 // It keeps only the fields the comparison reads (floor rule 11): of the comments, Codex's summary and findings and the
-// lines of a writer's posted "Security review:" that the status reads; of the reviews, Codex's, each body cut after its heading;
+// lines of a writer's posted "Security review:" that the status reads, its blocking count among them; of the reviews, Codex's, each body cut after its heading;
 // of the files, a patch only where the status reads it as one that only moves pins; of the commits, who wrote and
 // signed them only on Dependabot's own pull request, the one place the status reads them. Any login but the owner's account, an app's and GitHub's own (web-flow) is given a stand-in,
 // the same within a pull request, a fork's owner in a repository's name too, and why a call failed keeps no login. It refuses to write a pull request whose judge() on what it keeps differs from
@@ -31,7 +31,12 @@ import { pinsAlone } from "./review-two.mjs";
 import { DEPENDABOT } from "./security-review.mjs";
 import { FOLDER, SECURITY, compare, lower, recordings, time, verdictOf } from "./security-review-host.mjs";
 import { started } from "./started.mjs";
-import { parseBounded } from "./guards.mjs";
+import { parseBounded, seen, unmarked } from "./guards.mjs";
+import { blockingOf } from "./review-lines.mjs";
+import { readOwn } from "./own-read.mjs";
+import { guardProcess } from "./revision.mjs";
+import { own } from "./own-mend.mjs";
+guardProcess();
 
 // the host, through gh: a call is gh api's arguments, its answer the JSON gh prints (the test hands in its own)
 export const gh = (args) => parseBounded(execFileSync("gh", ["api", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }));
@@ -70,9 +75,15 @@ const repoOf = (name, as) => (typeof name === "string" && name.includes("/") ? `
 const kept = (c) => (codexs(c) && (OPENS.test(c.body) || FINDING.test(c.body))) || (typeof c.body === "string" && POSTED.test(c.body) && WRITERS.includes(c.author_association));
 const commentKept = (c, as, body) => ({ id: c.id, user: userOf(c.user, as), author_association: c.author_association, created_at: c.created_at, updated_at: c.updated_at, body });
 // what the status reads of a comment's body: Codex's summary whole, and of any other its first line (a finding's
-// marker, a posted review's opening) and each line that names a commit or says what comment-only.mjs printed
+// marker, a posted review's opening), each line that names a commit or says what comment-only.mjs printed, and each
+// that declares its blocking findings (review-marks.mjs's blocksWait; #1969), as the reader sees it (seen(): one in a
+// block of code or an HTML comment is none)
 const READ_LINES = /[0-9a-f]{40}|^\s*(?:comments and steps' names alone in \.github\/|nothing changed in \.github\/)/iu;
-const bodyKept = (body) => (OPENS.test(body) ? body : body.split("\n").filter((line, i) => i === 0 || READ_LINES.test(line)).join("\n"));
+function bodyKept(body) {
+  if (OPENS.test(body)) return body;
+  const shown = seen(body).split("\n"); // (a line for each of the body's, a CR before its LF taken out)
+  return body.split("\n").flatMap((line, i) => (i === 0 || READ_LINES.test(line) ? [line] : blockingOf(shown[i]) === null ? [] : [shown[i]])).join("\n");
+}
 const commitKept = (c, as, signed) => ({ sha: c.sha, parents: flat(c.parents).map((parent) => ({ sha: parent.sha })),
   ...(signed ? { author: userOf(c.author, as), committer: userOf(c.committer, as), commit: { verification: { verified: c.commit.verification?.verified } } } : {}) });
 // of the files, a patch only where the status reads it as one that only moves pins (any other it reads as none)
@@ -117,10 +128,10 @@ export function fetchPull(call, n) {
 // then cannot be known) or where what it keeps would change the status's verdict
 export function recordOf(raw, cut = keep) {
   const at = codexState(raw.comments).at;
-  if (!(time(at) <= time(raw.pull.merged_at))) throw new Error(`FAIL: #${raw.pull.number}: Codex's summary ${at ? `last changed at ${at}, after the merge at ${raw.pull.merged_at}` : "is not there or cannot be read"}, so what the status read at the merge cannot be known. Mend: record another pull request (--pr N)`);
+  if (!(time(at) <= time(raw.pull.merged_at))) throw new Error(own`FAIL: #${raw.pull.number}: Codex's summary ${at ? `last changed at ${at}, after the merge at ${raw.pull.merged_at}` : "is not there or cannot be read"}, so what the status read at the merge cannot be known. Mend: record another pull request (--pr N)`);
   const record = cut(raw, standIns());
   const before = JSON.stringify(verdictOf(raw, raw.rights)), after = JSON.stringify(verdictOf(record));
-  if (before !== after) throw new Error(`FAIL: #${raw.pull.number}: the security-review status reads what the recorder leaves out (${before} against ${after}). Mend: keep the field it reads in keep() of scripts/security-review-record.mjs, and record it again`);
+  if (before !== after) throw new Error(own`FAIL: #${raw.pull.number}: the security-review status reads what the recorder leaves out (${unmarked(before)} against ${unmarked(after)}). Mend: keep the field it reads in keep() of scripts/security-review-record.mjs, and record it again`);
   return record;
 }
 
@@ -148,7 +159,7 @@ function fetchRights(call) {
 export function writeRights(call, folder, say) {
   const file = path.join(folder, "rights.json");
   const got = fetchRights(call);
-  const stands = fs.existsSync(file) && !parseBounded(fs.readFileSync(file, "utf8")).unread;
+  const stands = fs.existsSync(file) && !parseBounded(readOwn(file, { root: folder })).unread;
   if (got.unread && stands) return say(`The host's rights could not be read (${got.unread}): the recording that stands is kept.`);
   const as = standIns();
   const rights = got.unread ? { unread: got.unread } : { pushList: got.pushList.map((entry) => ({ ...entry, login: as(entry.login) })), answers: got.answers.map((answer) => rightOf(answer, as)) };
@@ -162,7 +173,7 @@ export function main(args, { call = gh, folder = FOLDER, say = console.log, warn
   const at = args.indexOf("--count"), count = at >= 0 ? Number(args[at + 1]) : 8;
   const asked = args.flatMap((arg, i) => (arg === "--pr" ? [Number(args[i + 1])] : []));
   if (!Number.isInteger(count) || count < 0 || asked.some((n) => !Number.isInteger(n) || n < 1)) {
-    warn("FAIL: --count and --pr take a whole number. Mend: run node scripts/security-review-record.mjs [--count N] [--pr N]...");
+    warn(own`FAIL: --count and --pr take a whole number. Mend: run node scripts/security-review-record.mjs [--count N] [--pr N]...`);
     return 2;
   }
   try {
@@ -174,7 +185,7 @@ export function main(args, { call = gh, folder = FOLDER, say = console.log, warn
     say(found.length ? `${found.length} difference(s) from the host's record.` : "No difference from the host's record.");
     return refused > 0 ? 1 : 0;
   } catch (e) {
-    warn(`FAIL: the host could not be read (${why(e)}). Mend: run it where gh answers for the owner's account, or run it again once the host answers`);
+    warn(own`FAIL: the host could not be read (${why(e)}). Mend: run it where gh answers for the owner's account, or run it again once the host answers`);
     return 1;
   }
 }
@@ -184,7 +195,7 @@ function recordEach(call, numbers, folder, say, warn) {
   for (const n of numbers) {
     let raw;
     try { raw = fetchPull(call, n); } catch (e) {
-      warn(`FAIL: #${n}: the host could not give it (${why(e)}). Mend: record it again once the host answers, where gh answers for the owner's account`);
+      warn(own`FAIL: #${n}: the host could not give it (${why(e)}). Mend: record it again once the host answers, where gh answers for the owner's account`);
       refused++;
       continue;
     }

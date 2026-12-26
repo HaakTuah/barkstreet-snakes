@@ -2,42 +2,20 @@
 // (steps.mjs, beside this file, holds the steps, and step-checks.mjs the words they share). Each piece takes the
 // project as steps.mjs's `project` reads it and returns the mend, or null where the step is done; a step names the
 // ones it needs, none runs by itself, and the step's writer (step-writers.mjs) reads the project with the same pieces. It reads only. Node's own modules and git only.
-import { spawnSync } from "node:child_process";
 import { copiesConfig, marksConfig } from "./check-configs.mjs";
 import { BEGIN, BLOCKS, END } from "./core-owned.mjs";
 import { atCopy } from "./core-path.mjs";
 import { linksIn, ruleFiles } from "./rule-files.mjs";
 import { copyAt } from "./workflow-calls.mjs";
-import { realFiles, regular } from "./reading.mjs";
-import { HERE, shown } from "./step-checks.mjs";
-
-// The core's files that moved to folders that say who reads them or when (#304, point 8), old path to new, as the
-// files that point from the old paths say it themselves: each says, under its title, which file or folder "holds these
-// rules now", as a link whose text is the path from the core's root, in backticks.
-export function moved(core = HERE) {
-  const out = {};
-  // (each read as reading.mjs reads the copy's files: a regular file, no link at any depth followed)
-  for (const old of [...realFiles(core, "modules", new Set()).map(f => `modules/${f}`), "floor/topics.md"]) {
-    const text = regular(core, old);
-    if (text === null) continue;
-    const to = /^\[`([^`\s]+)`\]\([^)\s]+\) holds these rules now/mu.exec(text)?.[1];
-    if (to) out[old] = to;
-  }
-  return out;
-}
-// The modules that left modules/, by their old name, each to the path its text went to: { "<name>.md": path }, which
-// names a manifest's "Modules:" line may still hold (#1259, point 1).
-export const movedModules = (core = HERE) => Object.fromEntries(Object.entries(moved(core)).filter(([old]) => old.startsWith("modules/")).map(([old, to]) => [old.slice("modules/".length), to]));
-// What a file at an old path says stands elsewhere than the rest of it, in its lines "Now in [`<path>`](..): **<lead>**.":
-// { old path: [{ lead, to }] }.
-moved.apart = (core = HERE) => Object.fromEntries(Object.keys(moved(core)).map(old => {
-  const text = regular(core, old) ?? ""; // (gone since it was listed: none)
-  return [old, [...text.matchAll(/^Now in \[`([^`\s]+)`\]\([^)\s]+\): \*\*([^*]+?)\*\*\.$/gmu)].map(m => ({ to: m[1], lead: m[2] }))];
-}).filter(([, parts]) => parts.length));
+import { movedMap, splitMove } from "./moved.mjs";
+import { shown } from "./step-checks.mjs";
+import { guardProcess } from "./revision.mjs";
+import { gitSync } from "./git-entry.mjs";
+guardProcess();
 
 // The folder of the modules as a copies config's pattern names it, and the patterns of the folders the rules stand in
-// now, which join it: the copies check lets a config read more, never less, so the old pattern stays while the files
-// that point stand at the old paths.
+// now, which join it: the copies check lets a config read more, never less, so the old pattern stays where a project
+// holds it, reading nothing since the files that pointed went.
 export const MOVED_GLOB = '"core/modules/*.md"', NEW_GLOBS = ['"core/floor/topics/*.md"', '"core/roles/*.md"', '"core/roles/shared/*.md"', '"core/tasks/*.md"', '"core/tools/*.md"'], MOVED_GLOBS = NEW_GLOBS.join(", ");
 
 // A dated record of the project's own, which stays as it stands: a file of prose (.md or .txt) whose name opens with a
@@ -56,7 +34,8 @@ const rulesOf = p => {
 };
 export function namers(p) {
   const rules = rulesOf(p);
-  const some = p.files.filter(f => !f.startsWith(copyAt(p)) && (rules.includes(f) || /^\.[^/]/u.test(f) || (/\.(?:md|json|ya?ml|mjs|cjs|js|ts|sh|txt|toml)$/u.test(f) && !dated(f))));
+  const at = copyAt(p);
+  const some = p.files.filter(f => !f.startsWith(at) && (rules.includes(f) || /^\.[^/]/u.test(f) || (/\.(?:md|json|ya?ml|mjs|cjs|js|ts|sh|txt|toml|ps1|psm1|psd1|py|cs|csproj|props|targets|xml|cmd|bat)$/u.test(f) && !dated(f))));
   const { made } = attributed(p.root, some);
   return some.filter(f => rules.includes(f) || !made.has(f));
 }
@@ -68,7 +47,7 @@ export function namers(p) {
 function attributed(root, files) {
   const made = new Set(), own = new Set();
   if (!root || !files.length) return { made, own };
-  const r = spawnSync("git", ["check-attr", "-z", "--stdin", "linguist-generated", "linguist-vendored"], { cwd: root, input: files.join("\0"), encoding: "utf8", maxBuffer: 1 << 28 });
+  const r = gitSync(["check-attr", "-z", "--stdin", "linguist-generated", "linguist-vendored"], { cwd: root, input: files.join("\0"), encoding: "utf8", maxBuffer: 1 << 28 });
   const parts = r.status === 0 ? r.stdout.split("\0") : [];
   for (let i = 0; i + 2 < parts.length; i += 3) {
     if (["unset", "false"].includes(parts[i + 2])) own.add(parts[i]);
@@ -104,12 +83,22 @@ export function sure(p, files) {
   return files.filter(f => rules.has(f) || /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/u.test(f) || /^\.[^/]/u.test(f) || configured.has(f) || own.has(f));
 }
 
+// A path's separator as a pattern: "/", "\" or "\\" (a backslash doubled inside a string).
+const SEP = String.raw`(?:/|\\{1,2})`;
+
 // Of those, the files that name each old path outside the core's part: Map(old path -> [file]).
 function namedStill(p, map) {
-  const found = new Map(), old = new RegExp(`core/(${Object.keys(map).map(f => f.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|")})(?![\\w/-])`, "gu");
-  for (const f of namers(p)) for (const m of ownText(f, p.read(f) ?? "").matchAll(old)) found.set(m[1], [...new Set([...(found.get(m[1]) ?? []), f])]);
+  // (a path spelled with "\\", as a Windows project writes one, is the same path, and so is one inside a string with each
+  // backslash doubled, as C#, JSON or Python write it; #2265, point 4)
+  const pattern = f => f.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&").replaceAll("/", SEP);
+  const found = new Map(), old = new RegExp(`${pattern(copyAt(p))}(${Object.keys(map).map(pattern).join("|")})(?![\\w/\\\\-])`, "gu");
+  for (const f of namers(p)) for (const m of ownText(f, p.read(f) ?? "").matchAll(old)) { const key = m[1].replace(/\\{1,2}/gu, "/"); found.set(key, [...new Set([...(found.get(key) ?? []), f])]); }
   return found;
 }
+
+// (the folder named alone, by the core's own path: never a project's own folder of the name, `app/core/modules` or
+// `app/./core/modules`, nor a file under it, whatever the separator)
+const FOLDER_NAMED = new RegExp(String.raw`(?<![\w-]|[\w-]${SEP}(?:\.${SEP})*)core${SEP}modules(?:${SEP}(?![\w*.{\\])|(?![\w/\\.*{-]))`, "u");
 
 // A copies config that reads the old folder and not yet each folder the rules stand in, however its patterns are laid out.
 // (the patterns as a project whose copy stands at `copy` holds them: #628)
@@ -118,7 +107,7 @@ export const readsOldAlone = (p, f, copy) => f.endsWith(".json") && (p.read(f) ?
 // Where two old paths now lead to one file, the word that it is named once; and, where a file a tool takes its
 // instructions from by pulling files in (Kiro's steering, Antigravity's rules) still names an old path, that the step
 // comes before any other task, since such a session reads each rule on one line's word until then.
-const once = (found, map) => [...found.keys()].filter(a => [...found.keys()].some(b => b < a && map[b] === map[a])).map(a => `a file that named \`core/${a}\` beside the other path that now leads to \`core/${map[a]}\` names that file once`);
+const once = (found, map) => [...found.keys()].filter(a => [...found.keys()].some(b => b < a && !splitMove(map[a]) && !splitMove(map[b]) && map[b].to === map[a].to)).map(a => `a file that named \`core/${a}\` beside the other path that now leads to \`core/${map[a].to}\` names that file once`);
 
 const first = found => ([...found.values()].flat().some(f => /^\.(kiro|agents?)\//u.test(f)) ? "Before any other task, since a tool whose entry file pulls the core's files in follows no further import, and its sessions read each rule on one line's word until this is done: in" : "In");
 
@@ -126,10 +115,15 @@ const first = found => ([...found.values()].flat().some(f => /^\.(kiro|agents?)\
 // alone, and its manifest's "Paths:" line the old folders: the mend, naming each file and each path's new one; null
 // where none does.
 export function movedPaths(p) {
-  const map = moved(), found = Object.keys(map).length > 0 ? namedStill(p, map) : new Map(), said = files => files.map(f => `\`${shown(f)}\``).join(", ");
-  const apart = from => (moved.apart()[from] ?? []).map(a => `, but its "${a.lead}" is now in \`core/${a.to}\``).join("");
-  const wrong = [...found].map(([from, files]) => `\`core/${from}\` is now \`core/${map[from]}\`${map[from].endsWith("/") ? ", a file a topic: name the topic's own file" : ""}${apart(from)} (in ${said(files)})`).concat(once(found, map));
-  const globs = Object.keys(map).length > 0 ? namers(p).filter(f => readsOldAlone(p, f, copyAt(p))) : [];
+  const map = movedMap(), found = Object.keys(map).length > 0 ? namedStill(p, map) : new Map(), said = files => files.map(f => `\`${shown(f)}\``).join(", ");
+  const split = from => map[from].also.map(to => `, also in \`core/${to}\``).join("") + map[from].apart.map(a => `, but its "${a.lead}" is now in \`core/${a.to}\``).join("");
+  const wrong = [...found].map(([from, files]) => `\`core/${from}\` is now \`core/${map[from].to}\`${map[from].to.endsWith("/") ? ", a file a topic: name the topic's own file" : ""}${split(from)} (in ${said(files)})`).concat(once(found, map));
+  if ([...found.keys()].some(f => splitMove(map[f])))
+    wrong.push('no one path replaces a split file: point each citation at the file holding its rule, keep every part of a whole reading, and under "read" give each file read at every start its own mark');
+  // (the folder named alone, `core/modules` or `core/modules/`, which the move split among several: no one path is its new one)
+  const folder = Object.keys(map).length > 0 ? namers(p).filter(f => FOLDER_NAMED.test(ownText(f, p.read(f) ?? ""))) : [];
+  if (folder.length) wrong.push(`\`core/modules\`, the folder, is gone, its files now in \`core/roles/\`, \`core/tasks/\`, \`core/tools/\` and \`core/floor/topics/\`: name the file or the folder each mention means (in ${said(folder)})`);
+  const at = copyAt(p), globs = Object.keys(map).length > 0 ? namers(p).filter(f => readsOldAlone(p, f, at)) : [];
   if (globs.length) wrong.push(`after the pattern ${MOVED_GLOB} add the patterns ${MOVED_GLOBS}, leaving it where it is, since a copies config may read more and never less (in ${said(globs)})`);
   if (!/^Paths:.*\btasks\/.*\btools\//mu.test(p.manifest)) wrong.push('the "Paths:" line of `core-manifest.md` reads "one into floor/, roles/, tasks/, tools/, scripts/, setup/ or archive/ is under core/"');
   const named = [...new Set([...found.values()].flat())], written = new Set(sure(p, named)), unsure = named.filter(f => !written.has(f));

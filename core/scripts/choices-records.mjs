@@ -11,6 +11,8 @@
 // modules.
 import fs from "node:fs";
 import path from "node:path";
+import { seen } from "./guards.mjs";
+import { ownText, readOwn } from "./own-read.mjs";
 
 export const KIT = "docs/choices.md";
 
@@ -27,11 +29,14 @@ const trimmed = text => text.replace(/\r?\n$/u, "");
 // project's files alike).
 export const inFolder = (names, read) => names.filter(n => n.endsWith(".md")).sort().map(n => trimmed(String(read(n) ?? "")));
 
+// Whether `name` is a plain path inside the project (a name a slot may give; outline.mjs reads it as well).
+export const plainPath = name => /^[\w][\w.-]*(\/[\w][\w.-]*)*$/u.test(name);
+
 // The path a project's rules name for its *choice records* (the manifest's row, or a line of the core's AGENTS.md that
 // gives the slot), else KIT; null where the name is no plain path inside the project.
 export function where(rules) {
   const named = /\*choice records\*\s*(?:\|\s*|:\s*)`([^`\n]+)`/u.exec(String(rules ?? ""))?.[1] ?? KIT;
-  return /^[\w][\w.-]*(\/[\w][\w.-]*)*$/u.test(named) ? named : null;
+  return plainPath(named) ? named : null;
 }
 
 // (control characters, and those that reorder or hide text, so a name reads as its bytes)
@@ -41,6 +46,7 @@ export const plain = text => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u
 // the shape check reads on every run (shape.mjs, survey()), never a command.
 export const MEASURES = {
   files: ["files of code the shape check reads", r => r.found.read.files],
+  topscripts: ["files of code directly in scripts/", r => [...r.found.readers.keys()].filter(file => path.posix.dirname(file) === "scripts").length],
   functions: ["functions it reads", r => r.found.read.functions],
   imports: ["imports it reads", r => r.found.read.imports],
   listed: ["old breaches its baseline lists", r => r.listed],
@@ -82,13 +88,53 @@ const closesGaps = body => {
 const labelled = label => { const l = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"); return `^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*${l}\\*\\*|${l}(?!\\*))[ \\t]*`; };
 const opens = (body, label) => new RegExp(`${labelled(label)}\\S`, "mu").test(body);
 
-// The heading's end of the record of what a project would be built on today (tasks/choices.md, "What the project would
+// A negative or passive decision stands on its own. At a bare verb read only the immediate
+// cue: "dropped for ..." states a decision, "dropped no messages" can describe performance.
+// Review judges other prose. A number elsewhere in the reason tells us nothing about the decision.
+function explicitDrop(field) {
+  const verb = /\b(?:not\s+kept|drop(?:ped)?|reject(?:ed)?|discard(?:ed)?)\b(?!-)/iu.exec(field);
+  if (!verb) return false;
+  const before = field.slice(0, verb.index).trim();
+  const after = field.slice(verb.index + verb[0].length).trim();
+  if (after.startsWith("(found)") || (!before && after.includes("(found)"))) return true;
+  if (/(?:^|\(found\)\s*)(?:was|is|has been)$/iu.test(before)) return true;
+  if (before && !before.endsWith("(found)")) return false;
+  if (/^not\b/iu.test(verb[0]) || !/^[\p{L}\p{N}]/u.test(after)) return true;
+  return /^(?:for|from|because|due\s+to|as|on|against)\b/iu.test(after);
+}
+
+// The candidate needs a name apart from any reason. Neither a label nor a separator is required.
+function markedCandidate(entry) {
+  const item = entry.replace(/^(?:the )?long list\b[:.,]?/iu, "").replace(/^\|/u, "").replaceAll("`", "").trim();
+  const fields = item.split(/[:|,;—–]|\s-\s/u).map(field => field.trim());
+  if (fields.some(explicitDrop)) return false;
+  const keep = /^(?:keep|kept)[.!]?$/iu;
+  const name = keep.test(fields[0]) ? fields[1] : fields[0];
+  return /[\p{L}\p{N}]/u.test((name ?? "").replaceAll("(found)", "").replace(/\b(?:keep|kept)\b/giu, ""));
+}
+
+// A long list precedes the options and the argument (#1852). Review judges ambiguous prose and the search.
+const afterList = new RegExp([...ARGUED, "Reopens it:", "Trips when:", UNREAD].map(labelled).join("|"), "mu");
+function foundOption(body) {
+  if (!body.includes("(found)")) return false;
+  const visible = seen(body).split(afterList, 1)[0];
+  const start = visible.search(/^[ \t]*(?:#{3,6} |[-*+] )?(?:\*\*)?(?:the )?long list(?:[:.,]|$)/imu);
+  for (const line of visible.slice(Math.max(0, start)).split("\n")) {
+    const entry = line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/u, "").replaceAll("*", "");
+    if (/^(?:#{3,6} )?(?:the )?(?:options(?: kept)?|short ?list|trials?)(?:[.:,]|$)/iu.test(entry)) break;
+    if (!entry.includes("(found)") || /^(?:>|#|FILL IN:|criteria:|notes?:|(?:in the long list )?mark\s+`?\(found\))/iu.test(entry)) continue;
+    if (markedCandidate(entry)) return true;
+  }
+  return false;
+}
+
+// The heading's end of the record of what a project would be built on today (setup/rules/moves.md, "What the project would
 // be built on today"; #515), whose line "The suggestion:" names the issue filed to the project's owner.
 export const TODAY = /judged again as if written today\s*$/u;
 
 // What a records file holds: each record's name (cut to its printed length), whether its whole heading ends as TODAY's
-// (`today`), whether it names its sign, the lines of ARGUED it lacks (`lacks`), whether it records a choice already made
-// (a line "Stood before:"), the issue its line "The suggestion:" names ("#12", or null), and its line "Trips when:"
+// (`today`), whether it names its sign or marks an option (`found`), the lines of ARGUED it lacks (`lacks`),
+// whether it records a choice already made (a line "Stood before:"), the issue its line "The suggestion:" names ("#12", or null), and its line "Trips when:"
 // (`conditions`, `unknown`); the day of the last pass (null where the line is missing or holds no day); and how many
 // lines are still left to fill in (FILL IN). A record whose heading is still the starter kit's, left to fill in, is no
 // record yet, so a new project's file makes no pass due.
@@ -98,7 +144,7 @@ export function parse(text) {
   const records = heads.map((m, i) => {
     const body = t.slice(m.index + m[0].length, i + 1 < heads.length ? heads[i + 1].index : t.length).split(/^#{1,2} /mu)[0];
     return { name: plain(m[1]), today: TODAY.test(m[1]), sign: opens(body, "Reopens it:"), lacks: ARGUED.filter(label => !opens(body, label)),
-      gaps: !STACK.test(m[1]) || closesGaps(body),
+      found: foundOption(body), gaps: !STACK.test(m[1]) || closesGaps(body),
       stood: opens(body, "Stood before:"), suggestion: new RegExp(`${labelled("The suggestion:")}(#\\d+)\\b`, "mu").exec(body)?.[1] ?? null, ...tripsOf(body) };
   }).filter(r => !r.name.startsWith("FILL IN:"));
   const read = /^(?:\*\*)?Read whole:(?:\*\*)?[ \t]*(\d{4}-\d\d-\d\d)\b/mu.exec(t)?.[1] ?? null;
@@ -122,9 +168,9 @@ export function records(rules, root = ".") {
     if (i === parts.length && !stat.isFile()) return { file, unread: `${file} is no regular file (a folder)` };
     if (i === parts.length && stat.size > MOST) return { file, unread: `${file} is past ${MOST} bytes` };
   }
-  let text, unread = null, total = 0;
-  try { text = fs.readFileSync(path.join(root, file), "utf8"); } catch { return { file, unread: `${file} could not be read` }; }
-  total = Buffer.byteLength(text);
+  let text = ownText(path.join(root, file), { root, bound: MOST, linked: false }), unread = null;
+  if (text === null) return { file, unread: `${file} could not be read` };
+  let total = Buffer.byteLength(text);
   text = wholeOf(text, folder => {
     const at = folder.split("/");
     try {
@@ -135,7 +181,7 @@ export function records(rules, root = ".") {
       const names = fs.readdirSync(path.join(root, folder), { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name);
       return inFolder(names, name => {
         if ((total += fs.statSync(path.join(root, folder, name)).size) > MOST) throw new RangeError("past");
-        return fs.readFileSync(path.join(root, folder, name), "utf8");
+        return readOwn(path.join(root, folder, name), { root, bound: MOST });
       });
     } catch (e) {
       unread ??= e instanceof RangeError ? `${file} with ${folder}/ is past ${MOST} bytes` : `${folder}/ is no plain folder, or could not be read (a link, or none, stands on its way)`;
