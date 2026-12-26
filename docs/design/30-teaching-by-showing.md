@@ -76,8 +76,9 @@ lessons too, keeps these rules.
   board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's note, three
   lines long, stays on the board. Elsewhere the banner is at the board's top or foot, never its middle: it comes up in
   the first of the two that's clear of heads, the woodpecker's mark, a crackle, the steering hint and the number
-  showing how much length you lost. It leaves room for that number to rise even when your head is clear. It stays
-  while that place is clear, and with both places taken it fades where it is.
+  showing how much length you lost. It leaves room for that number to rise even when your head is clear. If the foot
+  is taken and only the number blocks the top, a new warning can trim spare paper beside its lines to clear it,
+  keeping the same type and height. It stays while its place is clear, and with both places taken it fades where it is.
 - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced
   motion it only fades. No slam, no throb, no shine. Each is dressed for its moment: a red ring for a knockout or the
   last two, gold for a golden apple, emerald for a beetle, orange for the woodpecker, a red ring for a warning, and a
