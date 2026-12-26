@@ -11,6 +11,7 @@ window.SnakeVersion = {
   build: 'dev',
   news: [
     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },
+    { on: '2026-12-26', line: 'On phones, names stay put when you pin rivals.' },
     { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },
     { on: '2026-11-19', line: 'Rivals’ names are easier to tap on a phone.' },
     { on: '2026-11-19', line: 'Hall of Fame tabs stay put as you switch pages.' },
