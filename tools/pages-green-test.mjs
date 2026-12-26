@@ -79,6 +79,21 @@ test('the writer checkout leaves no credentials and only origin gets the publish
   assert.match(publisher, /GIT_CONFIG_KEY_2="credential\.\$origin\.helper" GIT_CONFIG_VALUE_2='!gh auth git-credential'/);
 });
 
+test('ready pull requests and the main publication gate both run these checks', () => {
+  const tests = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
+  const node = tests.split('\n  node-tests:\n')[1].split('\n  headless:\n')[0];
+  assert.match(node, /if: github\.event_name == 'pull_request'\s+run: node tools\/pages-green-test\.mjs/);
+  assert.match(workflow.split('\n  green:\n')[1].split('\n  publish:\n')[0], /run: node tools\/pages-green-test\.mjs/);
+});
+
+function runPageJobs(f) {
+  f.job('ui').conclusion = 'success';
+  const first = f.job(skipped);
+  first.name = 'layout (1)';
+  first.conclusion = 'success';
+  for (let i = 2; i <= 5; i++) f.jobs.push({ ...first, id: 100 + i, name: `layout (${i})` });
+}
+
 test('code, docs, core-only and all five page jobs can pass on a push or dispatch', async () => {
   const f = fixture();
   await verify(env, f);
@@ -87,14 +102,28 @@ test('code, docs, core-only and all five page jobs can pass on a push or dispatc
   await verify({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, f);
   f.job('node-tests').conclusion = 'skipped';
   await verify(env, f);
-  f.job('headless').conclusion = f.job('node-tests').conclusion = f.job('ui').conclusion = 'success';
-  const first = f.job(skipped);
-  first.name = 'layout (1)';
-  first.conclusion = 'success';
-  for (let i = 2; i <= 5; i++) f.jobs.push({ ...first, id: 100 + i, name: `layout (${i})` });
+  f.job('headless').conclusion = f.job('node-tests').conclusion = 'success';
+  runPageJobs(f);
   await verify(env, f);
   f.jobs.pop();
   await assert.rejects(verify(env, f));
+});
+
+test('fonts/README.md selects UI and layout independently of code and core scripts', async () => {
+  const f = fixture();
+  runPageJobs(f);
+  f.job('headless').conclusion = 'skipped';
+  // A simultaneous core script change selects node-tests, still without headless.
+  for (const node of ['skipped', 'success']) {
+    f.job('node-tests').conclusion = node;
+    await verify(env, f);
+    await verify({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, f);
+    for (const name of ['changes', 'node', 'browser', 'ui', 'layout (3)']) {
+      f.job(name).conclusion = 'skipped';
+      await assert.rejects(verify(env, f));
+      f.job(name).conclusion = 'success';
+    }
+  }
 });
 
 test('a manual run never replaces a required push or authorizes another ref', async () => {
@@ -228,4 +257,36 @@ test('a paginated wait stops within the shared GitHub request budget', async () 
     read: route => { requests++; return f.read(route); }
   }), /request limit/);
   assert.equal(requests, 240);
+  assert.equal(clock, 59 * 20000); // four reads per poll, no sleep after the last allowance
+});
+
+test('slow reads and the last sleep share the same 30-minute deadline', async () => {
+  const f = fixture();
+  f.tests.status = 'in_progress';
+  for (const [cost, lastTimeout, lastSleep] of [[14280, 3280, 20000], [1000, 15000, 16000]]) {
+    let clock = 0, timeout, slept;
+    await assert.rejects(verify(env, {
+      wait: true, now: () => clock,
+      read: (route, ms = 15000) => {
+        timeout = ms;
+        clock += Math.min(cost, ms);
+        return f.read(route);
+      },
+      pause: ms => { slept = ms; clock += ms; }
+    }), /30-minute|Missing, pending/);
+    assert.equal(clock, 1800000);
+    assert.equal(timeout, lastTimeout);
+    assert.equal(slept, lastSleep);
+  }
+});
+
+test('a green result arriving at the deadline cannot authorize a push', async () => {
+  const f = fixture();
+  let clock = 0;
+  await assert.rejects(verify(env, {
+    wait: true, now: () => clock, read: route => {
+      if (route.endsWith('/git/ref/heads/main')) clock = 1800000;
+      return f.read(route);
+    }
+  }), /Missing, pending/);
 });

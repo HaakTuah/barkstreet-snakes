@@ -22,9 +22,9 @@ const REQUIRED = new Map([
 const id = n => Number.isSafeInteger(n) && n > 0;
 const passed = row => row.status === 'completed' && row.conclusion === 'success';
 
-function github(route) {
+function github(route, timeout) {
   try {
-    return parseBounded(ghCall([route], { timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 8 << 20 }));
+    return parseBounded(ghCall([route], { timeout, killSignal: 'SIGKILL', maxBuffer: 8 << 20 }));
   } catch {
     throw new Error('GitHub could not supply the check evidence');
   }
@@ -95,14 +95,14 @@ function pushJobs(path, jobs) {
 }
 
 // When no page test applies GitHub reports a single unexpanded, skipped matrix.
-// Once expanded all five legs must succeed alongside ui.
+// All five expanded legs must succeed alongside ui. Headless follows code, independently of page.
 function selectedJobs(results, jobs) {
   if (results.get('node-tests') === 'skipped' && results.get('headless') !== 'skipped') return false;
   const layout = jobs.filter(job => job.name.startsWith('layout ('));
   if (results.get('ui') === 'skipped') {
     return layout.length === 1 && results.get(NO_LAYOUT) === 'skipped';
   }
-  return !results.has(NO_LAYOUT) && results.get('headless') === 'success' && layout.length === 5 && layout.every(passed);
+  return !results.has(NO_LAYOUT) && layout.length === 5 && layout.every(passed);
 }
 
 function checkSource(check, sha) {
@@ -154,19 +154,31 @@ function sameAttempts(runs, latest) {
   });
 }
 
+function limitedReads(repo, read, wait, now) {
+  // Leave room in the repository's shared 1,000 requests/hour even on long, heavily paged runs.
+  // A single verification reads at most three ten-page lists, the combined status and the ref.
+  let left = wait ? 240 : 32;
+  const deadline = now() + 30 * 60 * 1000;
+  const allowance = limit => {
+    if (!left) throw new Error('Pages reached its GitHub request limit');
+    const ms = Math.floor(deadline - now());
+    if (!(ms > 0)) throw new Error('Pages reached its 30-minute limit'); // a zero timeout disables the limit
+    return Math.min(limit, ms);
+  };
+  const get = path => {
+    const timeout = allowance(15000);
+    left--;
+    return read(`repos/${repo}/${path}`, timeout);
+  };
+  return { get, deadline, delay: () => allowance(20000) };
+}
+
 export async function verify(env, { read = github, wait = false, now = () => performance.now(), pause = sleep } = {}) {
   const { GITHUB_REPOSITORY: repo, GITHUB_SHA: sha, GITHUB_REF: ref, GITHUB_EVENT_NAME: event } = env;
   if (!aRepository(repo) || !aCommit(sha) || ref !== 'refs/heads/main' || !['push', 'workflow_dispatch'].includes(event)) {
     throw new Error('Only a main push or a main dispatch can publish');
   }
-  // Leave room in the repository's shared 1,000 requests/hour even on long, heavily paged runs.
-  // A single verification reads at most three ten-page lists, the combined status and the ref.
-  let left = wait ? 240 : 32;
-  const get = path => {
-    if (left-- <= 0) throw new Error('Pages reached its GitHub request limit');
-    return read(`repos/${repo}/${path}`);
-  };
-  const deadline = now() + 30 * 60 * 1000;
+  const { get, deadline, delay } = limitedReads(repo, read, wait, now);
   do {
     const runs = workflows(get, repo, sha);
     // A rerun keeps its ID. Re-read the attempts after the other reports, then check the ref last.
@@ -176,7 +188,7 @@ export async function verify(env, { read = github, wait = false, now = () => per
     if (now() >= deadline) break;
     if (sameAttempts(runs, latest)) return;
     if (!wait) break;
-    await pause(20000);
+    await pause(delay());
   } while (now() < deadline);
   throw new Error('Missing, pending or changing main checks');
 }
