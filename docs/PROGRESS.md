@@ -6,8 +6,10 @@ Each lane has its own builder. Claim work with a draft PR as described in `AGENT
 
 ## State
 
-**2y++ step 4 leads the main lane.** Recover and verify the saved studies before continuing 2y++
-or Wildcard in 3b. Keep every completed block. See [the hand-off](https://github.com/HaakTuah/barkstreet-snakes/issues/856).
+**2y++ step 4 leads the main lane.** The 12 December data for 2y++ and Wildcard are unavailable.
+Keep work moving. Verify any recovered checkpoints before using them. Never repeat completed blocks.
+Keep fresh measurements separate, with a fixed plan and unused boards. See
+[the hand-off](https://github.com/HaakTuah/barkstreet-snakes/issues/856).
 The next 3b++ trial can proceed independently. Entry 4 can start in its own lane alongside polish
 and the workshop. Keep the main lane's merge order.
 
