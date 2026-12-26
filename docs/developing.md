@@ -44,6 +44,9 @@ The REST calls from a cloud session: `core/tasks/github-calls.md`. Updates, Depe
   request, so a ruleset can require it; until one does, merge only once it is green, and not by auto-merge alone.
 - **Node:** the core's one exact pin, `core/.node-version`, which CI and the cloud setup read ("Node" in
   `core/tasks/updates.md`); here a move also keeps the fingerprints.
+- **Pages** (`.github/workflows/pages.yml`) checks the newest commit on `main` before updating the root of
+  `gh-pages`. A manual run on `main` needs the same passing push. Run `node tools/pages-green-test.mjs` offline
+  when changing the push workflows, their job names or how Pages publishes.
 - **The description check** (`.github/workflows/pr-description.yml`) runs the core's on every pull request that is no
   draft: it fails one whose description lacks the heading "What the owner can try" or "Readings taken", and passes by
   itself once the description is put right. Where there is nothing to say, the heading stands with "None" under it.
