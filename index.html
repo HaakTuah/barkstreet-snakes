@@ -5,7 +5,7 @@
   <!-- The content security policy: SECURITY.md, point 7. It comes before anything it governs; tools/csp-test.js
        checks it, and prints the hashes to put here when an inline script changes. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none';
-    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-uZVpjUmzDG1iIWGt9aDlypvIyuiYMeemgEC2LMCP2x0=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
+    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-nX4lIl4y/KiJPO7nam4J1yHwXJGjeH4gM41liQ6pSiE=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
     connect-src 'self' https://0.peerjs.com wss://0.peerjs.com
       wss://relay.damus.io
       wss://nos.lol
@@ -250,17 +250,22 @@
       for (const button of buttons) button.disabled = true;
       const message = document.getElementById('overlay-text');
       let loaded = 0;
+      const showProgress = () => {
+        if (message.dataset.loading !== '') return;
+        const total = document.querySelectorAll('script[defer]').length;
+        if (total) message.textContent = 'Loading… ' + Math.floor(100 * loaded / total) + '%';
+      };
+      // The last script can be the slow one, with no more load events while we wait.
+      const timer = setTimeout(showProgress, Math.max(0, 10000 - performance.now()));
       const progress = e => {
         if (!e.target.defer || !message.hasAttribute('data-loading')) return;
-        if (e.type === 'error') message.dataset.loading = 'failed';
-        else if (++loaded % 5 === 0 && performance.now() > 10000) {
-          const total = document.querySelectorAll('script[defer]').length;
-          message.textContent = 'Loading… ' + Math.floor(100 * loaded / total) + '%';
-        }
+        if (e.type === 'error') { clearTimeout(timer); message.dataset.loading = 'failed'; }
+        else if (++loaded % 5 === 0 && performance.now() > 10000) showProgress();
       };
       document.addEventListener('load', progress, true);
       document.addEventListener('error', progress, true);
       document.addEventListener('DOMContentLoaded', () => {
+        clearTimeout(timer);
         document.removeEventListener('load', progress, true);
         document.removeEventListener('error', progress, true);
         if (message.hasAttribute('data-loading')) message.textContent = 'The game didn’t load. Reload to try again.';
