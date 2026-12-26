@@ -54,7 +54,7 @@ function renderRecords() {
   resetBtn.hidden = recordsTab === 'guide' || Records.isEmpty(); // (nothing there, or nothing yet, to clear)
   recordsBody.textContent = '';
   if (recordsTab === 'scores') {
-    Records.renderScores(recordsBody, theGame.entryId, scoresFilter, PLAYER_COLOR, dotByName);
+    Records.renderScores(recordsBody, newGame.rounds.get(theGame).entryId, scoresFilter, PLAYER_COLOR, dotByName);
   } else if (recordsTab === 'guide') {
     renderGuide();
   } else {
