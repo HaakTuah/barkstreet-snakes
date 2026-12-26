@@ -14,12 +14,17 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RETRIED } from "./removal-retries.mjs";
 import { aRepository } from "./guards.mjs";
 import { CORE } from "./core-address.mjs";
 import { readCore } from "./core-path.mjs";
+import { readOwn } from "./own-read.mjs";
 import { fetchCore, followsOf, greenMain, hostSaid, newestRelease, ownerOf, past, staysAt } from "./releases.mjs";
 import { started } from "./started.mjs";
 import { lookOnlyOnPath } from "./workflow-run.mjs";
+import { guardProcess } from "./revision.mjs";
+import { own } from "./own-mend.mjs";
+guardProcess();
 
 // (gh, started here in the project's own clone, is looked for on the PATH alone, as are the
 // programs what it imports starts in this process, git among them: workflow-run.mjs)
@@ -76,7 +81,7 @@ export function openIssue(lines) {
 }
 
 // The pin of the project's own copy; null, said, where a library carries the core, which moves with the library, whose
-// own repository keeps this issue (tasks/repositories.md).
+// own repository keeps this issue (kinds/repositories.md).
 function pinHere(manifest, fail) {
   const line = readCore(manifest);
   if (line.wrong) fail(line.wrong);
@@ -99,7 +104,7 @@ function newestOf(follows, pin, manifest) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "core-main-"));
     let green = null;
     try { fetchCore(dir); green = greenMain(dir); moved = !!green.sha && green.sha !== pin && past(pin, green.sha, dir); }
-    catch { /* (said below, once the folder is gone) */ } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    catch { /* (said below, once the folder is gone) */ } finally { fs.rmSync(dir, { recursive: true, force: true, ...RETRIED }); }
     if (!green) fail("the core's main could not be fetched");
     console.log(green.said);
     newest = green.sha ?? pin;
@@ -108,7 +113,7 @@ function newestOf(follows, pin, manifest) {
     // (which commit is past which takes the core's history: fetched into a folder of its own, removed again)
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "core-releases-"));
     let found, fetched = true;
-    try { fetchCore(dir); found = newestRelease(pin, dir); stays = !!found?.moved && staysAt(pin, manifest, dir); } catch { fetched = false; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    try { fetchCore(dir); found = newestRelease(pin, dir); stays = !!found?.moved && staysAt(pin, manifest, dir); } catch { fetched = false; } finally { fs.rmSync(dir, { recursive: true, force: true, ...RETRIED }); }
     if (!fetched) fail("the core's main and releases could not be fetched");
     ({ sha: newest, moved, name: release } = found ?? { sha: pin, moved: false, name: "" });
     if (stays) moved = false; // (a release that changes nothing the project takes asks no sync: #242)
@@ -140,14 +145,14 @@ function settle(what, { pin, manifest, repo, open, found }) {
 
 function main(dry) {
   let manifest;
-  try { manifest = fs.readFileSync("core-manifest.md", "utf8"); } catch { fail("run it from a project's root, beside core-manifest.md"); }
+  try { manifest = readOwn("core-manifest.md"); } catch { fail("run it from a project's root, beside core-manifest.md"); }
   const pin = pinHere(manifest, fail);
   if (!pin) return;
   const follows = followsOf(manifest, host);
   if (!follows) fail("core-manifest.md does not say what the project follows: its *follows* row is `main` or `releases`, once, or left out where the owner's account is read: its one row, or the repository's own account where the host says a person holds it");
   const found = newestOf(follows, pin, manifest);
   const repo = process.env.GITHUB_REPOSITORY;
-  if (!dry && !aRepository(repo)) fail("GITHUB_REPOSITORY names no repository as <owner>/<name>. Mend: run the check in the workflow, where GitHub sets it, or with --dry");
+  if (!dry && !aRepository(repo)) fail(own`GITHUB_REPOSITORY names no repository as <owner>/<name>. Mend: run the check in the workflow, where GitHub sets it, or with --dry`);
   const open = dry ? null : openIssue(run("gh", ["api", "--paginate",
     `repos/${repo}/issues?state=open&labels=enhancement&per_page=100`,
     "--jq", ISSUES]));

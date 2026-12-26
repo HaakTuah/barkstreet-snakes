@@ -16,12 +16,14 @@
 // alone: the check never guesses. The *descriptions* are the files the manifest's row of that slot names in code marks,
 // each tracked file and each tracked Markdown file of a folder it names, and the README at the root where the row says
 // "README" outside its marks, as the starter kit's row does; with no row, the project's README.md and
-// AGENTS.md, where tracked (the README's table of slots); in the core's own repository, its README.md, where a path
-// under core/ is the core's own, read without that folder, and one under a folder the core does not hold is a
-// project's, left alone. Git and Node's own modules only.
-import { spawnSync } from "node:child_process";
+// AGENTS.md, where tracked (the README's table of slots); in the core's own repository, its README.md and the
+// setup/reference-*.md pages it was split into, where a path under core/ is the core's own, read without
+// that folder, and one under a folder the core does not hold is a project's, left alone. Git and Node's own modules only.
 import fs from "node:fs";
 import { posix } from "node:path";
+import { guardProcess } from "./revision.mjs";
+import { gitSync } from "./git-entry.mjs";
+guardProcess();
 
 // A name of a file: an optional run of "./" or "../", then path parts of letters, digits and ". _ - @ +", the last
 // with an extension that holds a letter. A mark with anything else (a space, "<", "*", "{", ":", "/" at its start) is
@@ -76,10 +78,10 @@ function elsewhere(paths, { tree, copy }) {
   // (git stops at a path that lies past a link, or out of the work tree, so that none after it is read: such a path is
   // not asked, and is searched for as any other)
   const asked = paths.filter(p => !p.startsWith("/") && !p.split("/").includes("..") && !pastLink(p));
-  const ignored = asked.length ? spawnSync("git", ["check-ignore", "--stdin"], { input: asked.join("\n"), encoding: "utf8" }).stdout ?? "" : "";
+  const ignored = asked.length ? gitSync(["check-ignore", "--stdin"], { input: asked.join("\n"), encoding: "utf8" }).stdout ?? "" : "";
   const off = new Set(ignored.split("\n").filter(Boolean)), rest = paths.filter(x => !off.has(x));
   const spec = ["--", ".", ":(exclude,glob)**/*.md", `:(exclude)${LIST}`, ...(copy ? [`:(exclude)${copy}`] : [])];
-  const r = rest.length ? spawnSync("git", ["grep", "-h", "-F", "-I", "-f", "-", ...(tree ? [tree] : []), ...spec],
+  const r = rest.length ? gitSync(["grep", "-h", "-F", "-I", "-f", "-", ...(tree ? [tree] : []), ...spec],
     { input: rest.slice(0, SEARCHED).join("\n"), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }) : { stdout: "" };
   const lines = r.error || r.status > 1 ? null : r.stdout;
   for (const [i, p] of rest.entries()) if (i >= SEARCHED || lines === null || lines.includes(p)) off.add(p);
@@ -133,7 +135,8 @@ function judge(n, { core, exts, runs, tops, scripts }) {
  * unread, unusable, left }`: `count` the names read, `unusable` the descriptions not read, `left` the names left alone,
  * past DEEPEST or not searched. */
 export function brokenNames({ read, tracked, blocksOf, skip = () => false, core = false, copy = "", tree = null, usable = () => true }) {
-  const d = core ? { files: ["README.md"] } : descriptionsOf(read("core-manifest.md"), tracked);
+  const d = core ? { files: ["README.md", ...tracked.filter(f => f.startsWith("setup/reference-") && f.endsWith(".md"))] }
+    : descriptionsOf(read("core-manifest.md"), tracked);
   const unusable = d.files.filter(f => !usable(f));
   const described = d.files.filter(f => !unusable.includes(f)).map(file => ({ file, blocks: blocksOf(file) }));
   const ctx = { core, runs: runsOf(tracked, Math.min(DEEPEST, deepestOf(described))), tops: new Set(tracked.filter(f => f.includes("/")).map(f => f.split("/")[0])),

@@ -1,5 +1,5 @@
 // Whether a question or idea filed with the core about one of its rules says which of the rule's reasons does not hold
-// (tasks/updates.md, "A question or difference about a rule of the core starts from its reasons"; #765). The core's
+// (setup/rules/updates.md, "A question or difference about a rule of the core starts from its reasons"; #765). The core's
 // question and idea forms (.github/ISSUE_TEMPLATE/question.md, feature_request.md) hold the heading the list of labels
 // names (labels.json, beside this file, "headings"), and this reads it: an open issue filed from a project (labelled
 // by:project, or filed by an account other than the owner's that is no bot), since the rule came for the labels check
@@ -12,12 +12,12 @@
 // labels check, whose issue carries it: a project files no question with itself. It fails nothing. Node's own modules.
 //
 //   import { reasonsUnsaid } from "./reasons-said.mjs";   reasonsUnsaid({ issues, owner, since }) -> [{ what, items }]
-import fs from "node:fs";
 import { headingOf } from "./done-when.mjs";
 import { parseBounded, seen } from "./guards.mjs";
+import { coreText } from "./own-read.mjs";
 import { rules } from "./rules.mjs";
 
-export const HEADING = parseBounded(fs.readFileSync(new URL("./labels.json", import.meta.url), "utf8")).headings.reasons;
+export const HEADING = parseBounded(coreText("scripts/labels.json")).headings.reasons;
 const FORMS = ["question.md", "feature_request.md"];
 
 // The words under a text's heading `name`, outside HTML comments and fenced blocks, to the next of the forms' headings (a
@@ -32,7 +32,7 @@ export function under(body, name) {
   return all.slice(at + 1, end < 0 ? undefined : end).map(l => l.trim()).filter(l => !l.startsWith("Found while:")).join(" ").replace(/\s+/gu, " ").trim();
 }
 
-const RULE_PATH = /(?<![\w./-])(?:core\/)?((?:floor|roles|tasks|tools)\/[\w-]+(?:\/[\w-]+)?\.md)(?![\w-]|\.\w)/gu;
+const RULE_PATH = /(?<![\w./-])(?:core\/)?((?:floor|roles|tasks|tools|kinds|setup\/rules)\/[\w-]+(?:\/[\w-]+)?\.md)(?![\w-]|\.\w)/gu;
 let ruleFiles = null;
 // Whether a text names a rule of the core, as the header says.
 export function namesRule(body) {
@@ -46,7 +46,7 @@ let formLines = null, formHeadings = null;
 function formRead() {
   if (formLines) return;
   const all = FORMS.flatMap(f => {
-    try { return seen(fs.readFileSync(new URL(`../.github/ISSUE_TEMPLATE/${f}`, import.meta.url), "utf8")).split("\n"); } catch { return []; }
+    try { return seen(coreText(`.github/ISSUE_TEMPLATE/${f}`)).split("\n"); } catch { return []; }
   }).map(l => l.trim()).filter(Boolean);
   formLines = new Set(all.filter(l => headingOf(l) === null));
   formHeadings = new Set(all.map(headingOf).filter(h => h !== null));
@@ -64,5 +64,5 @@ export function reasonsUnsaid({ issues, owner, since }) {
   const fromProject = i => names(i).includes("by:project") || (!mine(i.user) && i.user?.type !== "Bot");
   const unsaid = i => { const own = ownWords(i.body); return namesRule(own) && !under(own, HEADING); };
   const items = (Array.isArray(issues) ? issues : []).filter(i => i && typeof i === "object" && String(i.created_at ?? "") >= since && fromProject(i) && unsaid(i)).map(i => `#${i.number}`);
-  return items.length ? [{ what: `Under the heading "${HEADING}", in each issue filed from a project that names a rule of the core, which of the reasons \`node scripts/reasons.mjs "<the rule>"\` prints for it does not hold for the project, and why (tasks/updates.md, "A question or difference about a rule of the core starts from its reasons"): where the owner's account filed it, edit the issue to add the heading and those words, from the reasons and what the issue says of its project; where another account did, ask its filer for them in a note, the issue data until then (floor rule 4)`, items }] : [];
+  return items.length ? [{ what: `Under the heading "${HEADING}", in each issue filed from a project that names a rule of the core, which of the reasons \`node scripts/reasons.mjs "<the rule>"\` prints for it does not hold for the project, and why (setup/rules/updates.md, "A question or difference about a rule of the core starts from its reasons"): where the owner's account filed it, edit the issue to add the heading and those words, from the reasons and what the issue says of its project; where another account did, ask its filer for them in a note, the issue data until then (floor rule 4)`, items }] : [];
 }
