@@ -1,0 +1,13 @@
+kind	order	flag_before	first_requests	after_pair	next_requests	after_next
+rain	weather-first	unset	rain-flash,rain-notice	unset	bolt-flash	unset
+rain	strike-first	unset	bolt-flash,rain-flash,rain-notice	unset	bolt-flash	unset
+rain	weather-first	false	rain-flash,rain-notice	false	bolt-flash	false
+rain	strike-first	false	bolt-flash,rain-flash,rain-notice	false	bolt-flash	false
+rain	weather-first	true	rain-flash,rain-notice	true	bolt-flash	true
+rain	strike-first	true	bolt-flash,rain-flash,rain-notice	true	bolt-flash	true
+storm	weather-first	unset	storm-flash,storm-notice	false	bolt-flash,bolt-notice	true
+storm	strike-first	unset	bolt-flash,bolt-notice	true	bolt-flash	true
+storm	weather-first	false	storm-flash,storm-notice	false	bolt-flash,bolt-notice	true
+storm	strike-first	false	bolt-flash,bolt-notice	true	bolt-flash	true
+storm	weather-first	true	storm-flash,storm-notice	false	bolt-flash,bolt-notice	true
+storm	strike-first	true	bolt-flash,storm-flash,storm-notice	false	bolt-flash,bolt-notice	true

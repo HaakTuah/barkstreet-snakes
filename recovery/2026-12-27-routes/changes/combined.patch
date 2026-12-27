@@ -1,0 +1,130 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -98,3 +98,127 @@
+   history.landWas && history.landWas !== memory.landWas && history.lostLand !== memory.lostLand &&
+   history.told !== memory.told && !memory.firstBlood && memory.told.lostColony,
+   'each board keeps its own first death and loss history');
++
++// A woodpecker can take a capital and a flag together. The other notice waits on its own board.
++function checkLandNotices() {
++  const banners = fs.readFileSync(path.join(__dirname, '..', 'game/banners.js'), 'utf8');
++  const log = [], grid = window.TUNING.GRID;
++  const view = {
++    TUNE: page.TUNE, Engine: page.Engine, touchFirst: page.touchFirst, inWords: page.inWords,
++    GRID_SIZE: grid, newGame: { rounds: new WeakMap() }, FLAVOR: {},
++    player: () => null, toast: text => { log.push(text); },
++  };
++  const news = vm.runInNewContext(banners + '\n' + source + '\nLessons', view);
++  function board(y) {
++    const realm = { home: { x: 2, y } }, colony = { colonies: [{ n: 1, x: 5, y }] };
++    const snakes = [realm, colony].map((memory, id) => ({ memory, id, alive: true }));
++    const g = { snakes, holes: new Set(), events: [] };
++    view.newGame.rounds.set(g, {});
++    const step = () => {
++      view.theGame = g;
++      log.length = 0;
++      news.announce([]);
++      return log.join('|');
++    };
++    const strike = () => {
++      for (const x of [2, 5]) g.holes.add(y * grid + x);
++      realm.home.x++;
++      colony.colonies.length = 0;
++    };
++    return { step, strike };
++  }
++
++  const a = board(3), b = board(6);
++  ok(!a.step() && !b.step(), 'standing flags and capitals need no notice');
++  a.strike();
++  ok(a.step() === words.lostCapital && !b.step(), 'a waiting flag notice stays off the other board');
++  b.strike();
++  ok(b.step() === words.lostCapital, 'the same rivals can lose their land in another round');
++  ok(a.step() === words.lostColony && b.step() === words.lostColony, 'both flag notices survive the switch');
++  ok(!a.step() && !b.step(), 'steady land adds no further notice');
++}
++checkLandNotices();
++
++// Give each board its own word table, lesson record and request log.
++function noticeView(theGame, round, me, note) {
++  const { TUNE, touchFirst, inWords, pick } = page;
++  const { seasonApples, suddenDeath } = page.Engine;
++  const view = {
++    TUNE, touchFirst, inWords, pick, Engine: { seasonApples, suddenDeath }, FLAVOR: {},
++    theGame, newGame: { rounds: new WeakMap([[theGame, round]]) },
++    player: () => me, playerAlive: () => !!me?.alive, landLost: () => [],
++    flashFrame: colour => note('flash ' + colour), toast: note, Sound: { play: note },
++  };
++  const lessons = vm.runInNewContext(source + '\nLessons', view);
++  return { lessons, words: view.FLAVOR, view };
++}
++
++{
++  // Every bolt requests a flash. Only the first in each storm requests a notice.
++  const sky = { snakes: [{ alive: true }, { alive: true }], weather: { kind: 'storm' } }, weatherRound = {};
++  let seen;
++  const { lessons, words } = noticeView(sky, weatherRound, null, text => { seen.push(text); });
++  words.strike = ['bolt'];
++  words.weather = { rain: ['rain'], storm: ['storm'] };
++  words.weatherWatch = {};
++  const report = event => {
++    if (event.type === 'weather') sky.weather = { kind: event.kind };
++    sky.events = [event];
++    seen = [];
++    lessons.announce([]);
++    const child = weatherRound.lessons;
++    return { calls: seen, child, struck: child?.struck, onParent: 'struck' in weatherRound };
++  };
++  const bolt = { type: 'strike' };
++  const first = report(bolt), repeat = report(bolt);
++  const rain = report({ type: 'weather', kind: 'rain' });
++  const storm = report({ type: 'weather', kind: 'storm' });
++  const again = report(bolt);
++  ok(first.calls.join('|') === 'flash storm|bolt', 'the first strike flashes and requests a notice');
++  ok(repeat.calls.length === 1 && repeat.calls[0] === 'flash storm', 'another strike only flashes');
++  ok(rain.calls.join('|') === 'flash rain|rain' && storm.calls.join('|') === 'flash storm|storm',
++    'rain and the next storm each announce their arrival');
++  ok(again.calls.join('|') === 'flash storm|bolt', 'the next storm gets its own strike notice');
++  ok([first, repeat, rain, again].every(row => row.struck === true) && storm.struck === false,
++    'the next storm clears the strike flag, rain leaves it set');
++  ok([first, repeat, rain, storm, again].every(row => row.child === first.child && !row.onParent),
++    'the same lesson record owns the strike flag throughout');
++}
++
++{
++  // A wrap warning takes the turn before hunger is sampled.
++  const { WRAP_MS: duration, WRAP_WARN_MS: due, MIN_LENGTH } = page.TUNE;
++  const runner = { id: 0, alive: true, body: Array(MIN_LENGTH + 1), leapArmed: -1, wrapUntil: duration };
++  const field = { snakes: [runner, { id: 1, alive: true }], events: [], tick: 0 }, warnings = {};
++  let seen;
++  const { lessons, words, view } = noticeView(field, warnings, runner, text => { seen.push(text); });
++  view.newsFree = () => false;
++  view.flashedEver = true;
++  words.youHungry = ['hungry'];
++  words.wrapEnding = () => ['wrap'];
++  const sample = (remaining, hunger) => {
++    field.time = runner.wrapUntil - remaining;
++    field.tick++;
++    seen = [];
++    view.Engine.hungerWarning = () => { seen.push('read'); return hunger; };
++    lessons.announce([]);
++    const child = warnings.lessons;
++    const parent = 'warnedHunger' in warnings || 'toldWrapEnd' in warnings;
++    return { calls: seen.join('|'), child, hunger: child.warnedHunger, wrap: child.toldWrapEnd, parent };
++  };
++  const start = sample(duration, 0.5), repeat = sample(duration / 2, 0.5);
++  const edge = sample(due, 1), inside = sample(due / 2, 0.5);
++  const expired = sample(0, 1), again = sample(-due, 0.5);
++  runner.wrapUntil = field.time + duration;
++  const extended = sample(duration / 2, 0.5), next = sample(due, 0.5);
++  const samples = [start, repeat, edge, inside, expired, again, extended, next];
++  ok(start.calls === 'read|hungerWarn|hungry' && repeat.calls === 'read', 'one hunger warning while hungry');
++  ok(edge.calls === 'wrap' && inside.calls === 'read', 'wrap skips the healthy reading and hunger stays quiet');
++  ok(expired.calls === 'read' && again.calls === 'read|hungerWarn|hungry', 'a healthy reading rearms hunger');
++  ok(extended.calls === 'read' && next.calls === 'wrap', 'the next wrap gets its warning');
++  ok(expired.hunger === false && samples.every(row => row === expired || row.hunger === true),
++    'only the healthy reading at expiry clears the hunger flag');
++  ok([start, repeat, extended].every(row => row.wrap === false) &&
++    [edge, inside, expired, again, next].every(row => row.wrap === true), 'expiry alone leaves the wrap flag set');
++  ok(samples.every(row => row.child === start.child && !row.parent), 'both warnings stay on one lesson record');
++}

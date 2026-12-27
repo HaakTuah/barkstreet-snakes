@@ -1,0 +1,3 @@
+input	patch	file	input_sha256	output_sha256	output_bytes	output_lines
+deferred-loss	changes/warnings.patch	tools/lesson-news-test.js	6911db53c8e2542b5ee76deb9ddcc3ee2159b1f94a65e921931c192b5e447325	0a44ecb87efb9957b0b54ae73dbbc8d775cdbb880b3b035a9b27dc05553c371c	7777	138
+deferred-loss	changes/combined.patch	tools/lesson-news-test.js	6911db53c8e2542b5ee76deb9ddcc3ee2159b1f94a65e921931c192b5e447325	5299b0321073a5afba1689a5b44cb7016052bc4fcceafa936b58706c9d97a4d1	12004	224

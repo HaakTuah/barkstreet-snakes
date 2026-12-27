@@ -1,0 +1,5 @@
+case	actors	reached	distance	nonempty	member	missing_reach	missing_distance
+A	-	-	-	0	-	-	-
+B	-	M	-	0	0	M	-
+C	X	XM	XM	1	0	X	X
+D	XM	XM	XM	1	1	X	X

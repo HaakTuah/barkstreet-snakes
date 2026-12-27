@@ -1,0 +1,44 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -98,3 +98,41 @@
+   history.landWas && history.landWas !== memory.landWas && history.lostLand !== memory.lostLand &&
+   history.told !== memory.told && !memory.firstBlood && memory.told.lostColony,
+   'each board keeps its own first death and loss history');
++
++// A wrap warning takes the turn before hunger is sampled.
++const { WRAP_MS: duration, WRAP_WARN_MS: due, MIN_LENGTH } = page.TUNE;
++const runner = { id: 0, alive: true, body: Array(MIN_LENGTH + 1), leapArmed: -1, wrapUntil: duration };
++const field = { snakes: [runner, { id: 1, alive: true }], events: [], tick: 0 }, warnings = {};
++page.newGame.rounds.set(field, warnings);
++page.theGame = field;
++player = runner;
++page.landLost = () => [];
++free = false;
++page.flashedEver = true;
++words.youHungry = ['hungry'];
++words.wrapEnding = () => ['wrap'];
++const sample = (remaining, hunger) => {
++  field.time = runner.wrapUntil - remaining;
++  field.tick++;
++  seen = [];
++  page.Engine.hungerWarning = () => { seen.push('read'); return hunger; };
++  lessons.announce([]);
++  const child = warnings.lessons;
++  const parent = 'warnedHunger' in warnings || 'toldWrapEnd' in warnings;
++  return { calls: seen.join('|'), child, hunger: child.warnedHunger, wrap: child.toldWrapEnd, parent };
++};
++const start = sample(duration, 0.5), repeat = sample(duration / 2, 0.5);
++const edge = sample(due, 1), inside = sample(due / 2, 0.5);
++const expired = sample(0, 1), again = sample(-due, 0.5);
++runner.wrapUntil = field.time + duration;
++const extended = sample(duration / 2, 0.5), next = sample(due, 0.5);
++const samples = [start, repeat, edge, inside, expired, again, extended, next];
++ok(start.calls === 'read|hungerWarn|hungry' && repeat.calls === 'read', 'one hunger warning while hungry');
++ok(edge.calls === 'wrap' && inside.calls === 'read', 'wrap skips the healthy reading and hunger stays quiet');
++ok(expired.calls === 'read' && again.calls === 'read|hungerWarn|hungry', 'a healthy reading rearms hunger');
++ok(extended.calls === 'read' && next.calls === 'wrap', 'the next wrap gets its warning');
++ok(expired.hunger === false && samples.every(row => row === expired || row.hunger === true),
++  'only the healthy reading at expiry clears the hunger flag');
++ok([start, repeat, extended].every(row => row.wrap === false) &&
++  [edge, inside, expired, again, next].every(row => row.wrap === true), 'expiry alone leaves the wrap flag set');
++ok(samples.every(row => row.child === start.child && !row.parent), 'both warnings stay on one lesson record');

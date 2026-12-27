@@ -1,0 +1,6 @@
+path	bytes	lines	label_check	enter_check	booked_check	sha256
+step-18	8401	155	no	no	no	9f9a6d4920b8bf33470136b972521b867f554ff70023c572d1f657a836a94ab3
+direct	9077	173	yes	no	no	ab623cb3e95955ff2e82970882f94c81dffad877b4080b48a20a13f98fe6a709
+three-cards	11834	233	no	yes	yes	fadbf2ca5756b86f29538009e897ee3d992fdf00e442754ca65aa847262dae79
+four-cards	12510	251	yes	yes	yes	8197d924960d3cf228408a2b347d9eb8f66b92aaaa1ac7f3ae4dbb5a54c0c8d9
+labels-check	12514	251	yes	yes	yes	2b7e0cc9cf21b2207b89fdd1418aef033ab1beea899844c6a081f6030090bec0
