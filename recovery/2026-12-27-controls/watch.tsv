@@ -1,0 +1,7 @@
+case	frames_ms	mouse_down_ms	label_at_click	expected_and_matched	pending_at_start
+running	before booking	2500	Keep watching	hide	-
+window	3300	3300	Keep watching	request AI start	yes
+untouched	3300,3599,3600,3616	none	-	present final	-
+blocked	3300,3599,3600,3616	3900	Watch rivals	block	-
+late	3300,3599,3600,3616	4200	Watch rivals	request AI start	no
+mash	3300,3599,3600,3616	1800,2100,2400,2700,3000,3300	Keep watching	block then present final	-

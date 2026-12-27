@@ -1,0 +1,10 @@
+control	input	sent_to	prevented	after	inert	focus_request	nap_requests
+hold	g.down	opener	1	guide	1	close	0
+hold	g.repeat	close	1	hidden	0	opener	0
+hold	g.repeat	opener	0	hidden	0	-	0
+lift	g.down	opener	1	guide	1	close	0
+lift	g.up	close	0	guide	1	-	0
+lift	g.down	close	1	hidden	0	opener	0
+other	p.repeat	opener	0	hidden	0	-	0
+other	p.up	opener	0	hidden	0	-	0
+other	p.down	opener	1	hidden	0	-	1

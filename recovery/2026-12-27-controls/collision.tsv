@@ -1,0 +1,9 @@
+case	tracked	hit_sweep	turns_at_5	mark_at_5	head_1	head_2	length_1	state_1
+coil free	coil	-	-	-	5,6	-	4	moving
+coil growing	coil	1	-	-	5,5	-	3	stunned
+owner first	follower	1	-	-	18,4	-	3	out
+follower first	follower	2	-	-	18,4	-	3	out
+Right 3 Down 4	head	-	Down	Down	5,1	5,2	3	moving
+Right 3 Down 5	head	-	Right Down	Down	6,0	6,1	3	moving
+Down 5	head	-	Down	Down	5,1	5,2	3	moving
+recoil	head	-	empty	none	5,1	5,2	3	moving

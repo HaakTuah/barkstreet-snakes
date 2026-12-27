@@ -1,0 +1,17 @@
+control	input	away	stand_in	away_reason	queued	quiet_reads	return_request
+quiet	750	0	0	0	1	1	-
+quiet	751	0	1	0	0	1	-
+quiet	900	0	1	0	0	1	-
+quiet	0	0	0	0	0	1	sample
+quiet	turn	0	0	0	0	0	-
+tab	away	1	0	0	1	0	-
+tab	0	1	1	1	0	0	-
+tab	back	0	1	1	0	0	-
+tab	0	0	1	1	0	1	-
+tab	turn	0	0	0	0	0	turn
+overlap	751	0	1	0	0	1	-
+overlap	away	1	1	0	0	0	-
+overlap	0	1	1	0	0	0	-
+overlap	back	0	1	0	0	0	-
+overlap	0	0	0	0	0	1	sample
+overlap	turn	0	0	0	0	0	-
