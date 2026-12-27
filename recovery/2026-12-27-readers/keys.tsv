@@ -1,0 +1,17 @@
+case	expected_static_key	source
+outer-dot	1	void (window.Peer);
+outer-optional	1	void (window?.Peer);
+inner-optional	1	void (window)?.Peer;
+double-dot	1	void ((window)).Peer;
+double-other	0	void ((window)).Port;
+literal	1	void window["Peer"];
+literal-other	0	void window["Port"];
+optional-literal	1	void window?.["Peer"];
+optional-other	0	void window?.["Port"];
+argument	1	void take(window.Peer);
+group-argument	1	void take((window).Peer);
+returned	0	void take(window).Peer;
+dynamic	0	void window[Peer];
+group-returned	0	void (take(window)).Peer;
+qualified	0	void box.window.Peer;
+chain-result	0	void (window?.Port).Peer;

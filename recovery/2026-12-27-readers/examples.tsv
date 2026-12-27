@@ -1,0 +1,5 @@
+case	synthetic_text_sha256	literal_at_line_column	tag_at_line_column	relative_targets	same_names	same_records	same_relative_files
+ordinary	69b53b4ed7c453e30b4dbf89615b7b81aecb02179152b4bb1c06f56c414f0cbb	alpha.js@1:1,beta.js@2:1	alpha.js@1:1,beta.js@2:1	alpha.js,beta.js	1	1	1
+old-note	e046c6c0f8dad1019bcf64ead8de53e0f4022b90584fac77a528e52b3f8a556d	alpha.js@1:1,prior.js@2:5	alpha.js@1:1,beta.js@3:1	alpha.js,beta.js	0	0	0
+same-name-note	939994f7071479080119c198495253d6ffc98675163e0485abab4aa0166aebb9	alpha.js@1:1,beta.js@2:5	alpha.js@1:1,beta.js@3:1	alpha.js,beta.js	1	0	1
+local-base	3854ab435badc8af5bbfd3d634988398211b11e2368dde74c3e70e80db08c31f	alpha.js@2:1,beta.js@3:1	alpha.js@2:1,beta.js@3:1	local/alpha.js,local/beta.js	1	1	0

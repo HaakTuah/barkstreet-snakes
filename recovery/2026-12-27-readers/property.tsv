@@ -1,0 +1,3 @@
+path	tag_lines	operation	property	line	access_columns	property_columns	property_byte0_in_body	line_bytes_with_lf	line_sha256
+index.html	241-244	write	snakeBrowserOk	243	40-60	47-60	159	71	85295951fd3fa76cb68d9f50c1d6ffd28c59a3fd7eba8d84141673df8393cf11
+index.html	245-252	read	snakeBrowserOk	247	10-30	17-30	130	34	859c926be775a4191c393e230b7ae651a7dbe20badc584cc3a2b9818da0444dd

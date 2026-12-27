@@ -1,0 +1,9 @@
+case	paths	listed_failures	manifest_pin_failures	missing	extra	size_differences	digest_differences	mode_differences	exact
+reference	233	0	0	0	0	0	0	0	yes
+extra-copy	234	0	0	0	1	0	0	0	no
+rename	233	1	0	1	1	0	0	0	no
+larger-file	233	1	0	0	0	1	1	0	no
+same-size-swap	233	2	0	0	0	0	2	0	no
+executable	233	0	0	0	0	0	0	1	no
+link-same-read	233	0	0	0	0	0	0	1	no
+manifest-order	233	0	1	0	0	0	1	0	no

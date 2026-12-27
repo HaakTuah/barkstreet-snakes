@@ -1,0 +1,44 @@
+cohort	row	case	source	ref_col	key_col	role	basis	external	reported	class	any	free
+scope	1	bare	typeof Peer;	8	-	presence	unbound Peer	1	1	TP	Peer	Peer
+scope	2	member	void window?.Peer;	6	14	optional member	free receiver	1	1	TP	window.Peer	window.Peer
+scope	3	grouped	void (window).Peer;	7	15	dot member	free receiver in parentheses	1	0	FN	window	window
+scope	4	shorthand	void ({ Peer });	9	-	shorthand	unbound value read	1	1	TP	Peer	Peer
+scope	5	property	void ({ Peer: 0 }).Peer;	-	20	object member	key and member only	0	0	TN	-	-
+scope	6	param	function f(Peer) { return { Peer }; }	29	-	shorthand	parameter of f	0	0	TN	Peer	-
+scope	7	receiver	function f(window) { return window.Peer; }	29	36	dot member	receiver parameter of f	0	0	TN	window.Peer	-
+scope	8	block	{ const Peer = 0; void Peer; }	24	-	identifier	block const	0	0	TN	Peer	-
+scope	9	loop	for (const Peer of [0]) { void Peer; }	32	-	identifier	iteration binding	0	1	FP	Peer	Peer
+scope	10	afterLoop	function f() { for (const Peer of [0]) {} return Peer; }	50	-	identifier	loop binding ended	1	0	FN	Peer	-
+scope	11	afterReceiver	function f() { for (const window of [0]) {} return window.Peer; }	52	59	dot member	loop receiver binding ended	1	0	FN	window.Peer	-
+scope	12	afterVar	function f() { { var Peer = 0; } return Peer; }	41	-	identifier	var belongs to f	0	1	FP	Peer	Peer
+scope	13	afterLet	function f() { { let Peer = 0; } return Peer; }	41	-	identifier	let block ended	1	1	TP	Peer	Peer
+member	1	outer-dot	void (window.Peer);	7	14	dot member	whole access grouped	1	1	TP	window.Peer@1	window.Peer@1
+member	2	outer-optional	void (window?.Peer);	7	15	optional member	whole access grouped	1	1	TP	window.Peer@1	window.Peer@1
+member	3	inner-optional	void (window)?.Peer;	7	16	optional member	only receiver grouped	1	0	FN	window@1	window@1
+member	4	double-dot	void ((window)).Peer;	8	17	dot member	receiver grouped twice	1	0	FN	window@1	window@1
+member	5	double-other	void ((window)).Port;	8	17	dot member	different property	0	0	TN	window@1	window@1
+member	6	literal	void window["Peer"];	6	14	literal key	static string Peer	1	0	FN	window@1	window@1
+member	7	literal-other	void window["Port"];	6	14	literal key	static string Port	0	0	TN	window@1	window@1
+member	8	optional-literal	void window?.["Peer"];	6	16	optional literal	static string Peer	1	0	FN	window@1	window@1
+member	9	optional-other	void window?.["Port"];	6	16	optional literal	static string Port	0	0	TN	window@1	window@1
+member	10	argument	void take(window.Peer);	11	18	argument	direct member read	1	1	TP	take@1,window.Peer@1	take@1,window.Peer@1
+member	11	group-argument	void take((window).Peer);	12	20	argument	direct read on grouped receiver	1	0	FN	take@1,window@1	take@1,window@1
+member	12	returned	void take(window).Peer;	11	19	call result	window is only an argument	0	0	TN	take@1,window@1	take@1,window@1
+binding	1	before-var	function f() { void Peer; if (true) { var Peer; } }	21	-	identifier	var binds throughout f	0	1	FP	Peer	Peer
+binding	2	before-let	function f() { void Peer; if (true) { let Peer; } }	21	-	identifier	separate let block	1	1	TP	Peer	Peer
+binding	3	body-var	function f() { void Peer; var Peer; }	21	-	identifier	body var binds throughout f	0	0	TN	Peer	-
+binding	4	inside-if	function f() { if (true) { var Peer; void Peer; } }	43	-	identifier	same function var	0	0	TN	Peer	-
+binding	5	closure-var	function f() { const g = () => Peer; { var Peer; } }	32	-	closure	captures var of f	0	1	FP	Peer	Peer
+binding	6	closure-let	function f() { const g = () => Peer; { let Peer; } }	32	-	closure	outside the let block	1	1	TP	Peer	Peer
+binding	7	receiver-var	function f() { if (true) { var window; } return window.Peer; }	49	56	dot member	receiver var belongs to f	0	1	FP	window.Peer	window.Peer
+binding	8	receiver-let	function f() { if (true) { let window; } return window.Peer; }	49	56	dot member	receiver let block ended	1	1	TP	window.Peer	window.Peer
+binding	9	other-function	function f() { function g() { { var Peer; } } return Peer; }	54	-	identifier	var confined to g	1	1	TP	Peer	Peer
+binding	10	other-arrow	function f() { const g = () => { var Peer; }; return Peer; }	54	-	identifier	var confined to arrow	1	1	TP	Peer	Peer
+binding	11	default-body	function f(x = Peer) { var Peer; }	16	-	default	body var unavailable to default	1	1	TP	Peer	Peer
+binding	12	default-param	function f(Peer, x = Peer) {}	22	-	default	earlier parameter	0	0	TN	Peer	-
+binding	13	fn-statement	function f() { function Peer() {} return Peer; }	42	-	identifier	function declared in f	0	0	TN	Peer	-
+binding	14	fn-expression	function f() { const x = function Peer() {}; return Peer; }	53	-	identifier	outside named function expression	1	0	FN	Peer	-
+binding	15	class-statement	function f() { class Peer {} return Peer; }	37	-	identifier	class declared in f	0	0	TN	Peer	-
+binding	16	class-expression	function f() { const x = class Peer {}; return Peer; }	48	-	identifier	outside named class expression	1	0	FN	Peer	-
+binding	17	receiver-expression	function f() { const x = function window() {}; return window.Peer; }	55	62	dot member	receiver outside named expression	1	0	FN	window.Peer	-
+binding	18	inner-expression	function f() { const x = function Peer() { return Peer; }; }	51	-	identifier	function expression self binding	0	0	TN	Peer	-

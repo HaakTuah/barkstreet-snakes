@@ -1,0 +1,3 @@
+finding	path	input_start	input_end	bytes	sha256	line	call_column	method_column
+clock	tools/chatter/01-playing-every-voice.js	21	25	310	fb219d9d0ef6f1f0715c8b2ec9003517611c4e28d44cc6eac6eb117824acbf1f	22	59	64
+process	tools/rules/99-fork-moves.js	5	5	114	d789f259921cb9d9dafbf7dcd927bb45e48c56f35af50f30b2d13a11bb97d193	5	29	54

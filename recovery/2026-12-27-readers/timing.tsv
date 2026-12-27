@@ -1,0 +1,24 @@
+decision	arm	row	condition	frame_input_ms	game_input_ms	page_set_ms	width_px	decision_read_ms	show_read_ms	page_reads	map_size_at_query	pending_before	pending_after	stored_show_ms	result
+anchor	query	1	empty	-	12000	10000	-	10000	-	1	0	-	-	-	false
+anchor	query	2	live only	-	12000	10000	-	10000	-	1	1	-	-	-	false
+anchor	query	3	before	-	12000	11999	-	11999	-	1	2	-	-	-	true
+anchor	query	4	game advanced	-	17000	11999	-	11999	-	1	2	-	-	-	true
+anchor	query	5	equality	-	17000	12000	-	12000	-	1	2	-	-	-	true
+anchor	query	6	repeat equality	-	17000	12000	-	12000	-	1	2	-	-	-	true
+anchor	query	7	after expiry	-	17000	12001	-	12001	-	1	2	-	-	-	false
+anchor	query	8	after both clears	-	17000	12001	-	12001	-	1	0	-	-	-	false
+live	width	1	before	-	-	12599	0	-	-	0	-	-	-	-	skip
+live	width	2	before	-	-	12599	320	12599	-	1	-	-	-	-	head
+live	width	3	equality	-	-	12600	0	-	-	0	-	-	-	-	skip
+live	width	4	equality	-	-	12600	320	12600	-	1	-	-	-	-	head
+live	width	5	after expiry	-	-	12601	0	-	-	0	-	-	-	-	skip
+live	width	6	after expiry	-	-	12601	320	12601	-	1	-	-	-	-	expired
+final	hidden	1	before frame deadline	10589	-	-	-	-	-	0	-	yes	yes	-	none
+final	hidden	2	due with anchor	10590	-	-	-	10600	-	1	-	yes	yes	-	query > 10600 > overlay
+final	hidden	3	before expiry	11998	-	-	-	11999	-	1	-	yes	yes	-	query > 11999 > overlay
+final	hidden	4	equality	11999	-	-	-	12000	-	1	-	yes	yes	-	query > 12000 > overlay
+final	hidden	5	after expiry	12000	-	-	-	12001	12002	2	-	yes	no	12002	query > 12001 > show > 12002 > clear > remove
+final	hidden	6	no pending	12003	-	-	-	12004	-	1	-	no	no	12002	query > 12004
+final	visible	1	before frame deadline	10589	-	-	-	-	-	0	-	yes	yes	-	none
+final	visible	2	due with anchor	10590	-	-	-	10600	10601	2	-	yes	no	10601	query > 10600 > overlay > show > 10601 > clear > remove
+final	visible	3	no pending	10602	-	-	-	10603	-	1	-	no	no	10601	query > 10603

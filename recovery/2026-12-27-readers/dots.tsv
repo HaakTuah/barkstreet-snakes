@@ -1,0 +1,6 @@
+case	queries	pit_hits	row_y	marked_x	expected_x	agrees
+clear-off	-	-	-	-	-	1
+clear-on	201,202,203,204,205	-	8	9,10,11,12,13	9,10,11,12,13	1
+pit-off	-	-	-	-	-	1
+pit-on	201,202,203	203	8	9,10	9,10	1
+pit-hidden	201,202,203,204,205	203	8	9,10,11,12,13	9,10	0

@@ -1,0 +1,15 @@
+case	object	modeled_output
+plain	pass	pass
+truthy	pass	pass
+whitespace	pass	pass
+extra-field	pass	pass
+prefix	pass	parse
+ordinary	pass	parse
+nonzero	pass	exit
+nonzero-text	pass	exit
+move	fields	fields
+unforced	fields	fields
+rounds-type	fields	fields
+uses-type	fields	fields
+output-only	pass	fields
+object-only	fields	pass

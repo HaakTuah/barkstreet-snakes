@@ -1,0 +1,4 @@
+path	tag_lines	content_lines	bytes_inside_tags	lf_inside_tags	src_present	body_sha256_hex	matched_digest_ordinal
+index.html	241-244	242-243	186	3	no	6ee5ec5b854c7cadd62a7f73f9660891558adab9ac4a8e693add747e5939f3cc	1
+index.html	245-252	246-251	449	7	no	3983168dd5337f52a21560823a19ee1dfb401020914750016297de551c032a54	2
+index.html	385-388	386-387	272	3	no	12901b9183182ab6032e962b5f6a820820efea9b1471c54de6da61832f1a73a1	3

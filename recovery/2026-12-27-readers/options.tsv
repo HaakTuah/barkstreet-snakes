@@ -1,0 +1,7 @@
+conditional_change	original_command_predicate	in_process_field_check_only	reason
+Omit JSON flag only	fails whole-output parsing	can pass	Fly prints ordinary text after result construction
+Omit forced flag only	fails required truthiness	fails if checked	Default forced flag is false
+Omit move option and its value	same move field	same move field	Default is fly
+Omit root argument at this ordinary path	same root by fallback	same if dirname is supplied faithfully	Root defaults two directories above the entry
+Synthetic extra non-JSON line before otherwise valid output	fails whole-output parsing	can pass	A last-line capture also misses the extra line
+Synthetic nonzero exit after otherwise valid output	throws before parsing	can pass	Status is separate from the result value
