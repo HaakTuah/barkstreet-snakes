@@ -1,0 +1,20 @@
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -13,11 +13,16 @@
+     }
+   },
+ 
++  // Each board keeps its own lessons. Banner handlers only need this part of the round.
++  memory(game) {
++    return newGame.rounds.get(game).lessons ||= {};
++  },
++
+   // Banners for the big moments of a round (one per tick, most important
+   // first). Spawns are news once a round; what happens to you is a lesson
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
+-    const round = newGame.rounds.get(theGame);
++    const round = Lessons.memory(theGame);
+     const was = (round.landWas ||= new Map());
+     // A loss waits its turn even when your death silences the news this tick.
+     for (const key of landLost(was)) {

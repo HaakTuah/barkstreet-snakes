@@ -1,0 +1,48 @@
+--- a/tools/dev/audit/free-names.js
++++ b/tools/dev/audit/free-names.js
+@@ -74,7 +74,7 @@
+ function freeNames(src) {
+   const text = readable(src), toks = tokenize(text);
+   const root = { parent: null, bound: new Set() }, at = new Set(); // (at: where a name is bound: no use)
+-  const heads = []; // the parameter lists: [from, to, names], where a default value sees the names before it
++  const heads = []; // [from, to, names] bound between the endpoints of a parameter list or a braced loop
+   const scopeOf = new Array(toks.length);
+   let cur = root, depth = 0;
+   const stack = [];       // [{ scope, depth }] for the blocks and expression-bodied arrows now open
+@@ -84,6 +84,16 @@
+   let pending = null;     // params waiting for the `{` of the function body
+   const arrows = [];      // expression-bodied arrows open: { scope, depth }
+ 
++  // Use the declaration boundary and paired brackets for a single let/const name.
++  function bracedLoopEnd(i, end) {
++    if (toks[i].t === 'var' || toks[i - 1]?.t !== '(' || toks[i - 2]?.t !== 'for') return;
++    if (end !== i + 2 || (toks[end]?.t !== 'in' && toks[end]?.t !== 'of')) return;
++    const head = closeOf.get(i - 1);
++    if (toks[head]?.t !== ')' || toks[head + 1]?.t !== '{') return;
++    const body = closeOf.get(head + 1);
++    if (toks[body]?.t === '}') return body;
++  }
++
+   for (let i = 0; i < toks.length; i++) {
+     const k = toks[i].t, prev = i ? toks[i - 1].t : '';
+     scopeOf[i] = cur;
+@@ -111,7 +121,7 @@
+       depth--; continue;
+     }
+     if (k === ')' || k === ']') { depth--; continue; }
+-    // declarations: const, let and var bind into the scope they stand in; a function's or class's name binds in the one round it
++    // A loop binding can have a shorter lifetime than the surrounding block.
+     if ((k === 'const' || k === 'let' || k === 'var') && prev !== '.') {
+       let end = i + 1, d = 0;
+       for (; end < toks.length; end++) {
+@@ -122,7 +132,9 @@
+       }
+       const sub = toks.slice(i + 1, end);
+       const names = bindings(sub, 0, () => false, at, i + 1);
+-      if (cur !== root) for (const n of names) cur.bound.add(n); // (a top-level name is the shared space's, not a local)
++      const last = bracedLoopEnd(i, end);
++      if (last !== undefined) heads.push([i - 1, last, new Set(names)]);
++      else if (cur !== root) for (const n of names) cur.bound.add(n); // (a top-level name is shared)
+       continue;
+     }
+     if ((k === 'function' || k === 'class') && toks[i + 1] && toks[i + 1].id && !KEYWORDS.has(toks[i + 1].t) && cur !== root) cur.bound.add(toks[i + 1].t);

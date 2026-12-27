@@ -1,0 +1,32 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -33,7 +33,10 @@
+ const gold = { type: 'spawn', kind: 'beetle', gold: true };
+ const squash = { type: 'squash', snake: me }, cut = { type: 'cut', snake: me, by: me.id };
+ ok(tick(gold) === words.lostColony, 'a watcher hears a lost flag before the beetle can flash');
+-ok(tick(squash, gold) === 'flash gold|flash beetle' && !round.told?.goldBeetle && !round.told?.beetle,
++const memory = round.lessons;
++ok(memory?.told?.lostColony && !('told' in round) && !('landWas' in round) && !('lostLand' in round),
++  'the flag and its lesson belong to the lesson record');
++ok(tick(squash, gold) === 'flash gold|flash beetle' && !memory.told?.goldBeetle && !memory.told?.beetle,
+   'busy watchers see both flashes without spending the beetle news');
+ free = true;
+ ok(tick(squash, gold) === 'flash gold|gold beetle', 'a watcher hears the spawn and skips personal lessons');
+@@ -49,5 +52,16 @@
+ 
+ const landed = { type: 'spat', snake: rival, hit: -1, lx: 0 };
+ const hit = { type: 'spat', snake: rival, hit: me.id, lx: null };
+-ok(tick(landed, hit) === words.youSpatOn(rival.name) && round.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
++ok(tick(landed, hit) === words.youSpatOn(rival.name) && memory.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
+ ok(tick({ ...landed, snake: me }) === words.youSpitWet, 'your own spit can still teach what happens where it lands');
++
++// The same player squashes a bead again on another board.
++const other = { ...game, events: [squash] }, fresh = {};
++page.newGame.rounds.set(other, fresh);
++page.theGame = other;
++seen = [];
++lessons.announce([]);
++ok(seen.length === 1 && seen[0] === words.youSquash && fresh.lessons?.told?.squash &&
++  fresh.lessons !== memory && fresh.lessons.told !== memory.told && !fresh.lessons.told.mushroom &&
++  lessons.memory(game) === memory && memory.told.mushroom,
++  'a second board teaches the same lesson without changing the first board');

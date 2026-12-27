@@ -1,0 +1,74 @@
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -35,7 +35,7 @@
+ 
+ ### Lessons
+ 
+-- **Once a round,** the first time its moment comes in that round (`round.told`), never once ever: a line missed in a
++- **Once a round,** the first time its moment comes in that round (`round.lessons.told`), never once ever: a line missed in a
+   busy moment comes back the next round. A few say what has changed and come each time: hunger's warning (each time
+   hunger comes back), a golden pickup's count, the edges coming back, and being cut ("Snip. Name dashed right through
+   you."). The dash's key is taught once a round, from 6 s in, until you've dashed (once a visit); the powers' lesson
+--- a/tools/input/04-banner-places-and-squashing.js
++++ b/tools/input/04-banner-places-and-squashing.js
+@@ -16,7 +16,7 @@
+   const step = E.step; E.step = g => { const out = step(g); if (window.__news) { g.events.push(window.__news); window.__news = null; } return out; }; // (news, on the next tick)
+   return 'ok';
+ })()`);
+-const golden = async () => { await ev('vadvance(6000)'); await ev(`(() => { delete newGame.rounds.get(SnakeDebug.game()).told?.golden; window.__news = { type: 'spawn', kind: 'golden' }; return 'ok'; })()`); await toTick(); }; // (the banner free: news)
++const golden = async () => { await ev('vadvance(6000)'); await ev(`(() => { delete Lessons.memory(SnakeDebug.game()).told?.golden; window.__news = { type: 'spawn', kind: 'golden' }; return 'ok'; })()`); await toTick(); }; // (the banner free: news)
+ await ev(`put(1, 12, 22, 'down')`); // (a rival's head at the foot)
+ await ev('put(0, 12, 2)'); // (yours at the top)
+ await golden();
+@@ -65,9 +65,8 @@
+   const E = SnakeEngine, A = SnakeAudio, play = A.play, g = SnakeDebug.game();
+   window.__heard = [];
+   A.play = (name, opts) => { if (name === 'squash') __heard.push({ name, rival: !!opts?.rival, tick: SnakeDebug.game().tick }); return play(name, opts); };
+-  const round = newGame.rounds.get(g);
+-  Object.assign(round.told ||= {}, { beetle: true, goldBeetle: true, leaf: true, goldcap: true, burrow: true, rainbow: true, baked: true }); // (no news on the tick to speak first)
+-  round.toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
++  Object.assign(Lessons.memory(g).told ||= {}, { beetle: true, goldBeetle: true, leaf: true, goldcap: true, burrow: true, rainbow: true, baked: true }); // (no news on the tick to speak first)
++  newGame.rounds.get(g).toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
+   const step = E.step; E.step = g => { const out = step(g); const f = window.__staged; window.__staged = null; if (f) f(g); return out; };
+   // A squash on the next tick.
+   window.stageSquash = id => { window.__staged = g => { const s = g.snakes[id], h = s.body[0]; g.events.push({ type: 'squash', snake: s, x: h.x, y: h.y }); }; return 'ok'; };
+--- a/tools/input/05-beetles-and-woodpecker.js
++++ b/tools/input/05-beetles-and-woodpecker.js
+@@ -107,7 +107,7 @@
+ const ate = await cues();
+ await ev(`SnakeDebug.game().woodpecker = null; 'ok'`);
+ // (The dig and its burrow untold again.)
+-await ev(`(() => { const t = newGame.rounds.get(SnakeDebug.game()).told; for (const k of ['dig', 'digBurrow', 'burrowHeal']) delete t[k]; return 'ok'; })()`);
++await ev(`(() => { const t = Lessons.memory(SnakeDebug.game()).told; for (const k of ['dig', 'digBurrow', 'burrowHeal']) delete t[k]; return 'ok'; })()`);
+ await ev('centre()');
+ await ev('vadvance(6000)');
+ await rivalDig();
+--- a/tools/input/06-flags-and-banners-in-turn.js
++++ b/tools/input/06-flags-and-banners-in-turn.js
+@@ -63,7 +63,7 @@
+ const inOrder = await inTurn(async () => {
+   await ev(`stageEvents(() => [{ type: 'weather', kind: 'snow' }])`);
+   await toTick();
+-  await ev(`(() => { delete newGame.rounds.get(SnakeDebug.game()).told.squash; return 'ok'; })()`);
++  await ev(`(() => { delete Lessons.memory(SnakeDebug.game()).told.squash; return 'ok'; })()`);
+   await ev('stageSquash(0)'); // (a lesson, a tick into the weather)
+   await toTick();
+   await ev(`stageEvents(g => { g.woodpecker = { x: 12, y: 0, at: g.time, target: [], strikeAt: -1, last: [], struckAt: -1, restUntil: g.tick + 12 }; return [{ type: 'woodpecker' }]; })`);
+@@ -84,7 +84,7 @@
+ const stale = await inTurn(async () => {
+   await ev(`stageEvents(() => [{ type: 'weather', kind: 'snow' }])`);
+   await toTick();
+-  await ev(`(() => { const g = SnakeDebug.game(), t = newGame.rounds.get(g).told; delete t.squash; delete t.lostColony; g.snakes[2].memory.colonies = [{ x: 20, y: 5, radius: 3, n: 1 }]; return 'ok'; })()`);
++  await ev(`(() => { const g = SnakeDebug.game(), t = Lessons.memory(g).told; delete t.squash; delete t.lostColony; g.snakes[2].memory.colonies = [{ x: 20, y: 5, radius: 3, n: 1 }]; return 'ok'; })()`);
+   await ev('stageSquash(0)');
+   await toTick(); // (the lesson, waiting; and the flag, seen standing)
+   await ev(`(() => { const g = SnakeDebug.game(); g.holes.add(5 * 24 + 20); g.snakes[2].memory.colonies = []; return 'ok'; })()`);
+@@ -132,7 +132,7 @@
+ { // 2s: the lesson, "The shaded piece is cut loose…", goes up the first time a mark cuts a piece of log loose (on the aim; with
+   // the banner busy, on the strike). (Not its first mark: that one's news is its first pecks', entry 6.)
+   const r = await inTurn(async () => {
+-    await ev(`(() => { const t = (newGame.rounds.get(SnakeDebug.game()).told ||= {}); delete t.cutLoose; t.firstPecks = t.fairPecks = true; /* (its first pecks' news told already: entry 6) */ return 'ok'; })()`);
++    await ev(`(() => { const t = (Lessons.memory(SnakeDebug.game()).told ||= {}); delete t.cutLoose; t.firstPecks = t.fairPecks = true; /* (its first pecks' news told already: entry 6) */ return 'ok'; })()`);
+     await ev(`stageEvents(g => { const k = 2 * 24 + 20; g.woodpecker = { x: 20, y: 2, at: g.time, target: [k, k + 1], fall: [k + 1], strikeAt: g.tick + 17, last: [], struckAt: -1, restUntil: g.tick + 40 }; return [{ type: 'aim', x: 20, y: 2 }]; })`);
+     await toTick();
+   }, 1500);

@@ -1,0 +1,21 @@
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -65,7 +65,9 @@
+   const showReward = card => {
+     const { reward } = card;
+     badgeEl.hidden = true;
+-    nameRow.hidden = true;
++    // Hiding the row can end an edit before the next card checks focus.
++    const editing = reward?.entryId && reward.entryId === namingEntry && document.activeElement === nameInput;
++    if (!editing) nameRow.hidden = true;
+     if (!reward?.entryId) return;
+     if (reward.newBest && !reward.celebrated) {
+       reward.celebrated = true;
+@@ -94,6 +96,6 @@
+     } else if (rank.personal === 1 && reward.newBest) {
+       nameRank.textContent = Records.hasName() ? `Top of your own list, as ${Records.getName()}.` : `Top of your own list. ${CARVE}`;
+       nameRow.hidden = false;
+-    }
++    } else nameRow.hidden = true;
+   };
+ }
