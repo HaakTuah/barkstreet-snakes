@@ -1,0 +1,32 @@
+diff --git a/tools/cards-test.js b/tools/cards-test.js
+--- a/tools/cards-test.js
++++ b/tools/cards-test.js
+@@ -139,4 +139,28 @@
+   assert.equal(element('name-row').classList.carved, true);
+ 
++  // The waiting result shares the award on the current card.
++  const badge = element('overlay-badge'), reset = element('records-reset');
++  page.newGame = { rounds: new WeakMap([[run('theGame'), reward]]) };
++  records.reset = () => { records.ranks.own = { overall: 0, personal: 0 }; };
++  page.renderRecords = () => {};
++  page.finalCard = { title: 'Final', reward };
++  run('pendingCard = finalCard');
++  const before = run('best');
++  assert.equal(badge.hidden, false);
++  page.confirm = () => false;
++  reset.click({ target: reset, detail: 0 });
++  assert.equal(run('best'), before);
++  assert.equal(reward.newBest, true);
++  assert.equal(badge.hidden, false);
++
++  page.confirm = () => true;
++  reset.click({ target: reset, detail: 0 });
++  assert.equal(run('best'), 0);
++  assert.equal(reward.newBest, false);
++  assert.equal(badge.hidden, true);
++  assert.equal(page.showPending(true), true);
++  assert.equal(badge.hidden, true);
++  expect('ui', 'ui', 'hide', 'close', undefined, 'Final.', '.card', true, 'controls', 'clock');
++
+   run("state = 'paused'");
+   page.showCard({ title: 'Nap', primary: 'Wake', focusCard: true });

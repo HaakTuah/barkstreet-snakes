@@ -1,0 +1,42 @@
+--- a/tools/frame-test.js
++++ b/tools/frame-test.js
+@@ -67,9 +67,39 @@
+   for (let i = 0; i < 2; i++) windowOf(10, 16, 22); // already at the lowest level
+ }
+ 
++// At a 160 ms tick the full 60 ms fits. At 96 ms only half a tick fits.
++function checkLead({ page, run, me, controls }) {
++  const leads = [];
++  Object.assign(page.TUNE, { DRAW_LEAD_MS: 60, DRAW_LEAD_MAX: 0.5 });
++  page.window.SnakeRender.setLead = value => leads.push(value);
++  page.think = () => {};
++  page.tick = () => {
++    assert(me.alive, 'only the supplied death tick');
++    me.alive = false;
++    run('freezeUntil = lastFrame + 350; pendingCard = {}');
++  };
++  function frame(now, expected) {
++    controls.clock = now;
++    page.onFrame(now);
++    assert.deepEqual(leads.splice(0), [expected], 'lead at ' + now);
++  }
++
++  run("state = 'running'; theGame = { time: 1000, snakes: [me, { alive: true }, { alive: true }] }");
++  run('tickLen = 160; acc = 152; lastFrame = 100');
++  frame(108, 3 / 8); // lead before the tick that takes us out
++  frame(418, 3 / 8); // still frozen
++  frame(458, 1 / 4); // 40 ms of easing
++  frame(554, 0); // watching alone
++
++  // Supply a guest watching without a seat. Online the board still draws ahead.
++  run("online = { role: 'guest', seat: -1, lastTickAt: 554 }; tickLen = 96");
++  frame(562, 1 / 2);
++}
++
+ function checkFrames() {
+   const core = fs.readFileSync(path.join(__dirname, '../game/core.js'), 'utf8');
+   checkGovernor(framePage(core));
++  checkLead(framePage(core));
+   const { page, run, events, record, me, controls } = framePage(core);
+   page.think = (dt, ticked) => record('think', dt, ticked);
+   page.tick = () => {

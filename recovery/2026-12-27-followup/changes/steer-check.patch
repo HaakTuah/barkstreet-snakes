@@ -1,0 +1,38 @@
+--- a/tools/steer-hint-test.js
++++ b/tools/steer-hint-test.js
+@@ -96,11 +96,24 @@
+     const move = hides ? null : 'translate(' + x + 'px, ' + y + 'px)';
+     assert.deepEqual([hidden, left, top, transform], [hides, x, y, move], id);
+     const writes = hides ? '' : ' set.x set.y get.x get.y write';
+-    assert.equal(events.join(' '), trace + writes, id);
++    if (typeof trace === 'function') trace(bubbles, id);
++    else assert.equal(events.join(' '), trace + writes, id);
+     previous = result.slot;
+     count[hides ? 'hidden' : 'placed']++;
+   }
+   return {check, element, count};
++}
++
++// Keep one element as the compact width limit changes. Check its dimensions
++// and the selected slot without prescribing the order of individual reads.
++function checkResizedBubble(check) {
++  const line = {style: {transform: 'translate(4px, 45px)'}, offsetWidth: 160, offsetHeight: 40};
++  const view = board => ({board, px: 17.5 * board / 24, py: 6.5 * board / 24, w: 96, h: 16, elements: [line]});
++  const measured = ([box], id) => assert.deepEqual([box.w, box.h], [line.offsetWidth, line.offsetHeight], id);
++  check('before compact speech', view(420), [0, 188, 62], measured);
++  line.offsetWidth = 210;
++  line.offsetHeight = 25;
++  check('same bubble after resize', {...view(419), initial: null}, [1, 187, 149], measured);
+ }
+ 
+ function testSteerHint() {
+@@ -172,7 +185,8 @@
+     four + ' west.t west.w west.h rect(121,89,8,12) south.t south.w south.h rect(133,105,8,12)' +
+     ' b0.x b0.w b1.x b1.w b1.x b1.y b1.h b1.y');
+ 
+-  assert.deepEqual(count, {hidden: 3, placed: 19});
++  checkResizedBubble(check);
++  assert.deepEqual(count, {hidden: 3, placed: 21});
+   return count;
+ }
+ 

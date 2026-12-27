@@ -1,0 +1,29 @@
+diff --git a/tools/cards-test.js b/tools/cards-test.js
+--- a/tools/cards-test.js
++++ b/tools/cards-test.js
+@@ -43,7 +43,25 @@
+   return { page, element, run, records, expect: (...expected) => assert.deepEqual(events.splice(0), expected) };
+ }
+ 
++function checkCardLabels({ page, run }) {
++  const pick = run('pick'), draws = [];
++  page.Math = Object.create(run('Math'));
++  page.Math.random = () => {
++    assert.ok(draws.length, 'unexpected extra label draw');
++    return draws.shift();
++  };
++
++  // The same words in two different lists have separate histories.
++  const [single, titles, notes] = run("[['only'], ['A', 'B'], ['A', 'B']]");
++  assert.deepEqual([pick(single), pick(single)], ['only', 'only']);
++
++  // Each list draws A again before getting B.
++  draws.push(0, 0, 0, 0.75, 0, 0.75);
++  assert.deepEqual([pick(titles), pick(notes), pick(titles), pick(notes)], ['A', 'A', 'B', 'B']);
++}
++
+ function checkCards() {
++  checkCardLabels(cardPage());
+   const { page, element, run, records, expect } = cardPage();
+   const card = element('.card'), input = element('name-input'), row = element('name-row');
+   card.scrollTop = 72;

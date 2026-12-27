@@ -1,0 +1,92 @@
+--- a/tools/frame-test.js
++++ b/tools/frame-test.js
+@@ -5,21 +5,21 @@
+ const path = require('node:path');
+ const vm = require('node:vm');
+ 
+-function checkFrames() {
++function framePage(core) {
+   const events = [], record = (...args) => events.push(...args);
+   const me = { isPlayer: true, alive: true };
+   const element = { querySelectorAll: () => [], classList: { contains: key => key === 'hidden' } };
+-  let clock = 100, words = true;
++  const controls = { clock: 100, words: true };
+   const page = vm.createContext({
+     document: { getElementById: () => element, querySelector: () => element, querySelectorAll: () => [] },
+-    location: {}, URLSearchParams, matchMedia: () => ({}), performance: { now: () => clock },
++    location: {}, URLSearchParams, matchMedia: () => ({}), performance: { now: () => controls.clock },
+     window: {
+       SnakeRecords: { getBest: () => 0 }, SnakeEngine: { actOf: () => 0 },
+       SnakeAudio: { music: stage => record(stage) },
+       SnakeRender: { setLead: lead => record('lead', lead), frame: (a, time) => record('board', a, time), holding: () => false },
+       SnakeChatter: {
+         layout: (a, width, player) => record('layout', a, width, player === me),
+-        lastWordsUp: () => words, clearBubbles: () => record('clear'),
++        lastWordsUp: () => controls.words, clearBubbles: () => record('clear'),
+       },
+     },
+     TUNE: { OPENING_TICK: 32, RAMP_MS: 1000, MAX_FRAME_MS: 96, SOLO_CATCHUP: 2, MAX_CATCHUP: 3, DRAW_LEAD_MS: 16, DRAW_LEAD_MAX: 0.5 },
+@@ -29,11 +29,52 @@
+     toastFade: () => record('fade'), perf: { record: (total, ticks) => record('cost', total, ticks) },
+   });
+   const run = source => vm.runInContext(source, page);
+-  run(fs.readFileSync(path.join(__dirname, '../game/core.js'), 'utf8'));
++  run(core);
++  return { page, run, events, record, me, controls };
++}
++
++// The shortest frame can come last. Only frames above both limits count as late.
++function checkGovernor({ page, run }) {
++  const render = page.window.SnakeRender, drops = [];
++  render.quality = 2;
++  render.setQuality = q => { render.quality = q; drops.push(q); };
++  run("state = 'running'; theGame = { time: 1499 }");
++  page.govern(12); // still warming up
++  run('theGame.time = 1500');
++  page.document.hidden = true;
++  page.govern(12);
++  page.document.hidden = false;
++  page.govern(0);
++
++  function windowOf(shortest, threshold, late, ...expected) {
++    run('dirty = false');
++    for (let i = 0; i < 179; i++) page.govern(i < late ? threshold + 1 : threshold);
++    assert.deepEqual(drops, []);
++    page.govern(shortest);
++    assert.deepEqual(drops.splice(0), expected);
++    assert.equal(run('dirty'), expected.length > 0);
++  }
++
++  // 21 of 180 breaks a streak. 22 counts as a strike.
++  windowOf(7, 12, 22);
++  windowOf(7, 12, 21);
++  windowOf(7, 12, 22);
++  windowOf(10, 16, 21);
++  windowOf(10, 16, 22);
++  windowOf(7, 12, 22, 1);
++  windowOf(10, 16, 22);
++  windowOf(10, 16, 22, 0);
++  for (let i = 0; i < 2; i++) windowOf(10, 16, 22); // already at the lowest level
++}
++
++function checkFrames() {
++  const core = fs.readFileSync(path.join(__dirname, '../game/core.js'), 'utf8');
++  checkGovernor(framePage(core));
++  const { page, run, events, record, me, controls } = framePage(core);
+   page.think = (dt, ticked) => record('think', dt, ticked);
+   page.tick = () => {
+     record('tick');
+-    clock += 3;
++    controls.clock += 3;
+     if (me.alive) { me.alive = false; run("freezeUntil = 196; pendingCard = 'death'"); }
+   };
+   function frame(now, ...expected) {
+@@ -59,7 +100,7 @@
+   // The last words stay up through the final glide. Once the card is shown, the board rests.
+   run("state = 'over'; pendingCard = 'winner'; cardAt = 244; online.lastTickAt = 93");
+   frame(244, 'title', ...paint(0.5, 0.5, 276, false), 'cost', 0, 0);
+-  words = false;
++  controls.words = false;
+   run('online.lastTickAt = 77');
+   frame(260, 'winner', 'clear', 'title', ...paint(0.5, 1, 292, false), 'cost', 0, 0);
+   frame(276, 'title', 'cost', 0, 0);

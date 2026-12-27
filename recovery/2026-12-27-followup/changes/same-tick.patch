@@ -1,0 +1,43 @@
+--- a/render/sprites.js
++++ b/render/sprites.js
+@@ -438,7 +438,7 @@
+ // came from, if it moved this tick), not by its object (a guest online
+ // gets fresh ones every tick). bugs: { x, y, ang, at (when it popped out,
+ // or 0), t0 (its wings' beat), gold, dig (how far it has sunk, as last
+-// drawn), spray (its next spray of sawdust), frame (last drawn) }.
++// drawn), spray (its next spray of sawdust), frame and tick (last drawn) }.
+ const bugs = [], bugFor = new Map(); // (bugFor: this frame's beetles -> their looks)
+ const bugPops = [], scurries = []; // (this tick's: where one came out, { x, y, tick, at }; one sent scurrying, { x, y, tx, ty, tick })
+ let bugFrame = 0;
+@@ -446,8 +446,9 @@
+   for (const k of scurries) if (k.tick === game.tick && k.tx === f.x && k.ty === f.y) return k;
+   return null;
+ }
+-function bugAt(x, y) {
+-  for (const b of bugs) if (b.frame !== bugFrame && b.x === x && b.y === y) return b;
++// A second frame of the same tick sees current cells, even for movers.
++function bugAt(x, y, skipTick = null) {
++  for (const b of bugs) if (b.frame !== bugFrame && b.x === x && b.y === y && b.tick !== skipTick) return b;
+   return null;
+ }
+ function trackBugs(now) {
+@@ -459,8 +460,8 @@
+       let b = null;
+       if (!pass) {
+         const k = scurryOf(f);
+-        if (k) b = bugAt(k.x, k.y);
+-        else if (f.movedAt === game.tick - 1 && f.px != null) b = bugAt(f.px, f.py);
++        if (k) b = bugAt(k.x, k.y, game.tick);
++        else if (f.movedAt === game.tick - 1 && f.px != null) b = bugAt(f.px, f.py, game.tick);
+         if (!b) continue;
+       } else {
+         b = bugAt(f.x, f.y);
+@@ -470,7 +471,7 @@
+           bugs.push(b);
+         }
+       }
+-      b.x = f.x; b.y = f.y; b.gold = !!f.gold; b.frame = bugFrame;
++      b.x = f.x; b.y = f.y; b.gold = !!f.gold; b.frame = bugFrame; b.tick = game.tick;
+       bugFor.set(f, b);
+     }
+   }

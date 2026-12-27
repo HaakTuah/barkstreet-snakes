@@ -1,0 +1,63 @@
+--- /dev/null
++++ b/tools/beetles-test.js
+@@ -0,0 +1,60 @@
++#!/usr/bin/env node
++// The renderer tracks a beetle by its cells, even with a new food object on every tick.
++// No canvas or drawing needed. The extra names expose only the assignment records.
++'use strict';
++
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++const ok = require('./ok.js');
++
++const game = { tick: 92, food: [] };
++const file = path.join(__dirname, '../render/sprites.js');
++const source = fs.readFileSync(file, 'utf8');
++const { trackBugs, bugs, bugFor, scurries, bugPops } = vm.runInNewContext(
++  source + '\n({ trackBugs, bugs, bugFor, scurries, bugPops })',
++  { game, GRID: 24, CELL: 32, SIZE: 768 }, { filename: file }
++);
++
++const beetle = (x, y) => ({ kind: 'beetle', x, y });
++const a = beetle(7, 8), b = beetle(13, 10);
++game.food = [a, { kind: 'apple', x: 5, y: 6 }, b];
++bugPops.push({ x: 7, y: 8, tick: 92, at: 5090 });
++trackBugs(5100);
++const left = bugFor.get(a), right = bugFor.get(b);
++ok(bugs.length === 2 && bugFor.size === 2 && left !== right && left.at === 5090 && !right.at,
++  'a pop belongs only to the beetle at that cell');
++ok(left.t0 === 5100 && right.t0 === 3400, 'the two beetles start with separate wing beats');
++
++game.tick++;
++const walk = { ...beetle(8, 8), px: 7, py: 8, movedAt: 92, gold: true };
++const run = beetle(12, 10);
++scurries.push({ x: 13, y: 10, tx: 12, ty: 10, tick: 93 });
++game.food = [run, walk];
++trackBugs(5180);
++ok(bugFor.get(run) === right && bugFor.get(walk) === left, 'a scurry and a step retain their looks in reverse order');
++ok(!bugFor.has(a) && !bugFor.has(b) && left.gold && left.x === 8 && right.x === 12,
++  'only the new objects own the updated looks');
++
++// Place an arrival first at the cell the other beetle is leaving.
++game.tick++;
++const newcomer = beetle(12, 10);
++const moved = { ...beetle(11, 10), px: 12, py: 10, movedAt: 93 };
++game.food = [newcomer, moved];
++bugPops.push({ x: 12, y: 10, tick: 94, at: 5250 });
++trackBugs(5260);
++const arrived = bugFor.get(newcomer);
++ok(bugFor.get(moved) === right && arrived !== right && arrived.at === 5250,
++  'a new arrival cannot take a moving beetle’s appearance');
++ok(!bugs.includes(left) && bugs.length === 2, 'a departed beetle is retired');
++
++game.tick++;
++const still = { ...moved }, other = { ...newcomer };
++game.food = [still, other];
++trackBugs(5340);
++ok(bugFor.get(still) === right && bugFor.get(other) === arrived,
++  'last tick’s move and older scurry no longer select an origin');
++game.tick++;
++game.food = [];
++trackBugs(5420);
++ok(!bugFor.size && !bugs.length, 'an empty board clears all bindings');

@@ -1,0 +1,50 @@
+--- a/tools/frame-test.js
++++ b/tools/frame-test.js
+@@ -70,7 +70,47 @@
+   frame(292, 'tick', 'think', 16, true, 'title', ...paint(0.5, 1, 324, false), 'cost', 0, 0);
+   frame(308, 'end', 'clear', 'title', 'cost', 0, 0);
++  checkCardHandoff(page, run);
+   console.log('ok   frame order through Go, death, online play and the last card');
+ }
+ 
++// A held tick can decide the round in the frame that shows your death card.
++function checkCardHandoff(page, run) {
++  run("online = null; state = 'running'; speed = 1; me.alive = false");
++  run('theGame = { time: 1000, snakes: [me, { alive: true }, { alive: true }] }');
++  const thaw = run('freezeUntil = 1000');
++  run('lastFrame = freezeUntil - 16; acc = tickLen - 16');
++  page.window.SnakeChatter.lastWordsUp = () => false;
++  function frame(now) {
++    page.performance.now = () => now;
++    page.onFrame(now);
++  }
++
++  const shown = [], death = run('pendingCard = {}');
++  let due, result;
++  page.showCard = card => {
++    assert.equal(run('pendingCard'), null, 'take the card before presenting it');
++    shown.push(card);
++  };
++  page.tick = () => {
++    assert.equal(shown[0], death, 'show the death card before the tick');
++    assert.equal(result, undefined, 'only one last tick');
++    run("theGame.snakes[1].alive = false; state = 'over'");
++    due = run('cardAt = lastFrame + 32'); // Two supplied frames to wait.
++    result = run('pendingCard = {}');
++  };
++
++  frame(thaw);
++  assert(result, 'the round ended in this frame');
++  assert.equal(run('pendingCard'), result);
++  frame(due - 16);
++  assert.equal(shown.length, 1);
++  assert.equal(run('pendingCard'), result);
++  frame(due);
++  assert.equal(shown[1], result);
++  assert.equal(run('pendingCard'), null);
++  frame(due + 16);
++  assert.equal(shown.length, 2);
++}
++
+ module.exports = checkFrames;
+ if (require.main === module) checkFrames();

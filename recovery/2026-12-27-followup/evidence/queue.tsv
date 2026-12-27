@@ -1,0 +1,5 @@
+case	credit-ms	timer-ms	game-age-ms	claims	fates	length-reads	announcements	fit	hold-until-ms
+raw-90	0	5240	4680	crash atThree	shown queued shown	2	2	220px	9740
+credit-90	1350	6590	6030	crash atThree	shown queued stale	0	1	-	0
+limit-small	1350	6590	6000	crash atThree	shown queued shown	2	2	220px	11090
+limit-grown	1350	6590	6000	crash atThree	shown queued skipped	1	1	-	0

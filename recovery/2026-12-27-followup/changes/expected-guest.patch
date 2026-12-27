@@ -1,0 +1,45 @@
+--- a/tools/end-round-test.js
++++ b/tools/end-round-test.js
+@@ -39,7 +39,7 @@
+   [
+     { id: 'guest-seat-one', role: 'guest', winner: 'self', result: 'win' },
+     'clear flush pick.win read cue.win all flash.self time.184 waiting due controls',
+-    { actions: { secondary: 'leave' }, flavor: 'win', lobby: { players: true, status: 'wait' },
++    { actions: { secondary: 'leave' }, focusCard: true, flavor: 'win', lobby: { players: true, status: 'wait' },
+       primary: null, reward: 'round', secondary: 'Leave room', text: 'Won in T184 · score 6',
+       title: 'You win!' },
+   ],
+@@ -74,14 +74,14 @@
+     { id: 'guest-earlier-loss', role: 'guest', winner: 'rival', result: 'third', why: true, chosen: true,
+       previous: true },
+     'clear flush pick.rival read at.R flash.other reason rank.3 time.93 waiting due controls',
+-    { actions: { secondary: 'leave' }, flavor: 'rival', lobby: { players: true, status: 'wait' },
++    { actions: { secondary: 'leave' }, focusCard: true, flavor: 'rival', lobby: { players: true, status: 'wait' },
+       primary: null, reward: 'round', secondary: 'Leave room',
+       text: 'Reason · O3 place · lasted T93 · score 6', title: 'R wins' },
+   ],
+   [
+     { id: 'guest-watching', role: 'late', winner: 'friend' },
+     'clear flush pick.friend at.F flash.other waiting due controls',
+-    { actions: { secondary: 'leave' }, flavor: 'friend', lobby: { players: true, status: 'wait' },
++    { actions: { secondary: 'leave' }, focusCard: true, flavor: 'friend', lobby: { players: true, status: 'wait' },
+       primary: null, reward: null, secondary: 'Leave room', text: '', title: 'F wins' },
+   ],
+   [
+@@ -92,14 +92,14 @@
+   [
+     { id: 'fallback-share', role: 'guest', winner: 'none', result: 'tie' },
+     'clear flush pick.draw read time.184 waiting due controls',
+-    { actions: { secondary: 'leave' }, flavor: 'draw', lobby: { players: true, status: 'wait' },
++    { actions: { secondary: 'leave' }, focusCard: true, flavor: 'draw', lobby: { players: true, status: 'wait' },
+       primary: null, reward: 'round', secondary: 'Leave room',
+       text: 'You shared 1st · lasted T184 · score 6', title: 'Draw' },
+   ],
+   [
+     { id: 'fallback-place', role: 'guest', winner: 'friend', result: 'second' },
+     'clear flush pick.friend read at.F flash.other rank.2 time.184 waiting due controls',
+-    { actions: { secondary: 'leave' }, flavor: 'friend', lobby: { players: true, status: 'wait' },
++    { actions: { secondary: 'leave' }, focusCard: true, flavor: 'friend', lobby: { players: true, status: 'wait' },
+       primary: null, reward: 'round', secondary: 'Leave room',
+       text: 'You finished O2 · lasted T184 · score 6', title: 'F wins' },
+   ],

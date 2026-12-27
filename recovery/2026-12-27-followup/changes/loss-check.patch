@@ -1,0 +1,43 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -51,3 +51,40 @@
+ const hit = { type: 'spat', snake: rival, hit: me.id, lx: null };
+ ok(tick(landed, hit) === words.youSpatOn(rival.name) && round.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
+ ok(tick({ ...landed, snake: me }) === words.youSpitWet, 'your own spit can still teach what happens where it lands');
++
++// A woodpecker can take a capital and a flag together. The other notice waits on its own board.
++function checkLandNotices() {
++  const banners = fs.readFileSync(path.join(__dirname, '..', 'game/banners.js'), 'utf8');
++  const log = [], grid = window.TUNING.GRID;
++  const view = { ...page, GRID_SIZE: grid, player: () => null, toast: text => { log.push(text); } };
++  delete view.landLost; // Let the banner script supply the detector.
++  const news = vm.runInNewContext(banners + '\n' + source + '\nLessons', view);
++  function board(y) {
++    const realm = { home: { x: 2, y } }, colony = { colonies: [{ n: 1, x: 5, y }] };
++    const snakes = [realm, colony].map((memory, id) => ({ memory, id, alive: true }));
++    const g = { snakes, holes: new Set(), events: [] };
++    view.newGame.rounds.set(g, {});
++    const step = () => {
++      view.theGame = g;
++      log.length = 0;
++      news.announce([]);
++      return log.join('|');
++    };
++    const strike = () => {
++      for (const x of [2, 5]) g.holes.add(y * grid + x);
++      realm.home.x++;
++      colony.colonies.length = 0;
++    };
++    return { step, strike };
++  }
++
++  const a = board(3), b = board(6);
++  ok(!a.step() && !b.step(), 'standing flags and capitals need no notice');
++  a.strike();
++  ok(a.step() === words.lostCapital && !b.step(), 'a waiting flag notice stays off the other board');
++  b.strike();
++  ok(b.step() === words.lostCapital, 'the same rivals can lose their land in another round');
++  ok(a.step() === words.lostColony && b.step() === words.lostColony, 'both flag notices survive the switch');
++  ok(!a.step() && !b.step(), 'steady land adds no further notice');
++}
++checkLandNotices();

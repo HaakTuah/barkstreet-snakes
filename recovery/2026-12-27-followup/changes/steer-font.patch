@@ -1,0 +1,21 @@
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -375,3 +375,18 @@
+     bubbles.push({ x: Number(m[1]), y: Number(m[2]), w: size.w, h: size.h });
+   }
+ }
++
++// A font can change speech size without a resize. Forget the live entries
++// even while the hint is off. Its next placement measures only what it needs.
++if (globalThis.document?.fonts && document.querySelectorAll) {
++  const fonts = document.fonts;
++  let lastReady;
++  const forgetBubbleSizes = () => {
++    const ready = fonts.ready;
++    if (fonts.status === 'loading' || (ready && ready === lastReady)) return;
++    lastReady = ready;
++    for (const el of document.querySelectorAll('.board .bubble')) bubbleSize.delete(el);
++  };
++  fonts.ready?.then?.(forgetBubbleSizes);
++  fonts.addEventListener?.('loadingdone', forgetBubbleSizes);
++}

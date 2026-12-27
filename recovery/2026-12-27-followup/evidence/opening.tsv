@@ -1,0 +1,7 @@
+version	case	opening_sample	start_requests	first_detection	land_request	claimed	pending
+original	loss	-	WSR	-	-	-	-
+original	absent	-	WSR	-	-	-	-
+original	no-hole	-	WSR	-	-	-	-
+seeded	loss	F	WSR	F	F	F	empty
+seeded	absent	0	WSR	-	-	-	-
+seeded	no-hole	F	WSR	-	-	-	-

@@ -1,0 +1,4 @@
+case	current-preference	current-row	fresh-preference	fresh-row
+both-rejected	new	new	old	old
+next-saved	new	new	new	new
+only-first-fit	new	new	new	old

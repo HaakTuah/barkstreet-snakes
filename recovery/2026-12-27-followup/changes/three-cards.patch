@@ -1,0 +1,120 @@
+--- a/tools/cards-test.js
++++ b/tools/cards-test.js
+@@ -18,7 +18,12 @@
+     });
+     return elements.get(id);
+   }
+-  const document = { getElementById: element, querySelector: element, querySelectorAll: () => [], addEventListener() {} };
++  const keys = [];
++  const document = {
++    getElementById: element, querySelector: element, querySelectorAll: () => [],
++    addEventListener(type, fn) { if (type === 'keydown') keys.push(fn); },
++    keydown(e) { for (const fn of keys) fn(e); },
++  };
+   const records = {
+     getBest: () => 128, hasName: () => !!records.name, getName: () => records.name,
+     ranks: {}, rankOf: id => records.ranks[id], MAX_SCORES: 10,
+@@ -106,18 +111,67 @@
+   // While typing, the field and the unsaved name survive the next card.
+   records.ranks.third = { overall: 3, personal: 1 };
+   const typing = { entryId: 'third' };
+-  page.showCard({ title: 'Bonk', reward: typing });
++  function finishName(target, changed) {
++    let prevented = false;
++    input.blur = () => {
++      assert(prevented && page.document.activeElement === input);
++      page.document.activeElement = null;
++      if (changed) input.change();
++    };
++    page.document.keydown({ key: 'Enter', target: input, preventDefault() { prevented = true; } });
++    assert(page.document.activeElement === target && !target.hidden, 'Enter must return to the expected visible target');
++  }
++  page.showCard({ title: 'Bonk', reward: typing, primary: 'Keep watching', secondary: 'Leave room' });
++  page.document.activeElement = input;
++  finishName(element('start'), false);
++
++  // The same field is active again when the final hides Keep watching.
+   input.value = 'Sprout';
+   page.document.activeElement = input;
+-  page.showCard({ title: 'Over', reward: typing });
+-  input.change();
+-  expect('hide', 'close', undefined, 'Bonk. Hall of Fame #3. Tab to carve your name:', '.card', true, 'controls',
+-    'hide', 'close', undefined, 'Over. Hall of Fame #3. Tab to carve your name:', 'controls', 'rename', 'third', 'Sprout');
++  page.showCard({ title: 'Over', reward: typing, secondary: 'Leave room' });
++  assert(element('start').hidden && !element('watch').hidden && page.document.activeElement === input);
++  finishName(card, true);
++  expect('hide', 'close', undefined, 'Bonk. Hall of Fame #3. Tab to carve your name:', '.card', true, 'controls', 'start', true,
++    'hide', 'close', undefined, 'Over. Hall of Fame #3. Tab to carve your name:', 'controls', 'rename', 'third', 'Sprout', '.card', true);
+   assert.equal(row.classList.carved, true);
+   assert.equal(element('name-rank').textContent, 'Carved: Sprout.');
+   assert.equal(typing.carveOffered, 'Over');
++  checkBookedResult();
+   checkRanks();
+   console.log('ok   cards, actions, pending rewards and the name field');
++}
++
++// Supply the same booked result with and without a keyboard click on the old card.
++function checkBookedResult() {
++  for (const dismiss of [false, true]) {
++    const { page, element, run } = cardPage();
++    page.keepAwake = () => {};
++    run("state = 'running'; online = { role: 'host', seat: 0 }; firstCard = false");
++    const old = { title: 'Out', primary: 'Keep watching', actions: { primary: page.hideCard } };
++    page.showCard(old);
++
++    const due = run("state = 'over'; cardAt = 200");
++    const result = run("pendingCard = { title: 'Rival wins', primary: 'Play again' }");
++    const show = page.showCard, displays = [];
++    page.showCard = card => { displays.push(card); show(card); };
++
++    const start = element('start'), overlay = element('overlay');
++    if (dismiss) start.click({ target: start, detail: 0 });
++    assert.equal(overlay.classList.hidden, dismiss);
++    assert.equal(run('shownCard'), dismiss ? null : old);
++    assert.equal(run('pendingCard'), result);
++    assert.equal(run('cardAt'), due);
++    assert.equal(page.showPending(false), false);
++    assert.equal(displays.length, 0);
++
++    page.performance.now = () => due;
++    assert.equal(page.showPending(true), true);
++    assert.equal(run('pendingCard'), null);
++    assert.equal(run('shownCard'), result);
++    assert.equal(page.showPending(true), false);
++    assert.equal(overlay.classList.hidden, false);
++    assert.deepEqual(displays, [result]);
++  }
+ }
+ 
+ function checkRanks() {
+@@ -138,6 +192,30 @@
+   assert.equal(element('name-input').value, 'Moss');
+   assert.equal(element('name-row').classList.carved, true);
+ 
++  // The waiting result shares the award on the current card.
++  const badge = element('overlay-badge'), reset = element('records-reset');
++  page.newGame = { rounds: new WeakMap([[run('theGame'), reward]]) };
++  records.reset = () => { records.ranks.own = { overall: 0, personal: 0 }; };
++  page.renderRecords = () => {};
++  page.finalCard = { title: 'Final', reward };
++  run('pendingCard = finalCard');
++  const before = run('best');
++  assert.equal(badge.hidden, false);
++  page.confirm = () => false;
++  reset.click({ target: reset, detail: 0 });
++  assert.equal(run('best'), before);
++  assert.equal(reward.newBest, true);
++  assert.equal(badge.hidden, false);
++
++  page.confirm = () => true;
++  reset.click({ target: reset, detail: 0 });
++  assert.equal(run('best'), 0);
++  assert.equal(reward.newBest, false);
++  assert.equal(badge.hidden, true);
++  assert.equal(page.showPending(true), true);
++  assert.equal(badge.hidden, true);
++  expect('ui', 'ui', 'hide', 'close', undefined, 'Final.', '.card', true, 'controls', 'clock');
++
+   run("state = 'paused'");
+   page.showCard({ title: 'Nap', primary: 'Wake', focusCard: true });
+   expect('hide', 'close', undefined, 'Nap.', '.card', true, 'controls');

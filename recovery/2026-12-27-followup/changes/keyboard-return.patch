@@ -1,0 +1,20 @@
+--- a/tools/ui/01-desktop-picker-cards-and-notes.js
++++ b/tools/ui/01-desktop-picker-cards-and-notes.js
+@@ -83,7 +83,7 @@
+ 
+ await key('g');
+ p = await P();
+-check(p.book && p.tab === 'guide' && p.label === 'Field guide', 'G opens the guide');
++check(p.book && p.tab === 'guide' && p.label === 'Field guide' && p.focus === 'records-close', 'G opens the guide with focus on Close', p.focus);
+ await key('h');
+ p = await P();
+ check(p.book && p.tab === 'scores' && p.label === 'Hall of Fame', 'in the book, H goes to the Hall of Fame', `${p.tab} / ${p.label}`);
+@@ -92,7 +92,7 @@
+ check(p.book && p.tab === 'guide', '...and G back to the guide', p.tab);
+ await key('g');
+ p = await P();
+-check(!p.book, '...and G again closes it');
++check(!p.book && p.focus === 'start', '...and G again closes it with focus back on Play', p.focus);
+ await key('h');
+ p = await P();
+ check(p.book && p.tab === 'scores' && p.label === 'Hall of Fame', 'H opens the Hall of Fame, even after a visit to the guide', `${p.tab} / ${p.label}`);

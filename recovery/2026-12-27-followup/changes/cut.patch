@@ -1,0 +1,51 @@
+--- a/render/events.js
++++ b/render/events.js
+@@ -18,7 +18,7 @@
+     for (let i = bugPops.length - 1; i >= 0; i--) if (bugPops[i].tick < game.tick) bugPops.splice(i, 1);
+     // Every cut spends the same tick's allowance, even on cells that already
+     // have beads. Index each previous body once and start afresh next tick.
+-    const cuts = { beads: GRID * GRID, prevAt: new Map() };
++    const cuts = { beads: GRID * GRID, prevAt: null };
+     for (const e of events) {
+       const type = e.type;
+       if (typeof type === 'string') effects[type]?.(e, now, cuts);
+@@ -64,6 +64,21 @@
+     return { hx, hy, bx, by };
+   };
+ 
++  // If a cell occurs twice, keep the segment nearest the head.
++  const cutStart = (cuts, e, prev) => {
++    if (!cuts.prevAt) cuts.prevAt = new Map();
++    let firstAt = cuts.prevAt.get(e.snake);
++    if (!firstAt) {
++      firstAt = new Map();
++      prev.forEach((cell, index) => {
++        const key = cell.y * GRID + cell.x;
++        if (!firstAt.has(key)) firstAt.set(key, index);
++      });
++      cuts.prevAt.set(e.snake, firstAt);
++    }
++    return firstAt.get(e.y * GRID + e.x) ?? -1;
++  };
++
+   const bugPop = (e, now) => {
+     bugPops.push({ x: e.x, y: e.y, tick: game.tick, at: now }); // (it pops out of its burrow, kicking up a little sawdust)
+     if (e.x >= 0) spawn(e.x * CELL + CELL / 2, e.y * CELL + CELL / 2, 6, 110, 420, 2, '#d6b480', '#a16207');
+@@ -188,16 +203,7 @@
+     cut(e, now, cuts) { // a flash cut through it, a plain one or a golden one (a dash); its own tail dropped, by its own flash (the woodpecker's cuts, its "Ouch!", went in round four)
+       floater(e.x * CELL + CELL / 2, Math.max(CELL * 1.3, e.y * CELL - CELL * 0.2), e.by != null ? 'Snip!' : 'Ouch!');
+       const prev = e.snake.prev || []; // (its tail falls as beads in its markings: segment p0 + i lay at prev[p0 + i])
+-      let at = cuts.prevAt.get(e.snake);
+-      if (!at) {
+-        at = new Map();
+-        prev.forEach((c, k) => {
+-          const key = c.y * GRID + c.x;
+-          if (!at.has(key)) at.set(key, k);
+-        });
+-        cuts.prevAt.set(e.snake, at);
+-      }
+-      const p0 = at.get(e.y * GRID + e.x) ?? -1;
++      const p0 = cutStart(cuts, e, prev);
+       if (p0 >= 0) for (let i = 1; i < e.lost && p0 + i < prev.length && cuts.beads > 0; i++, cuts.beads--) {
+         const key = prev[p0 + i].y * GRID + prev[p0 + i].x;
+         if (!born.has(key)) born.set(key, { kind: 'pellet', at: now + i * RIPPLE_MS, i, next: 0, gen: bornGen, v: beadOf(e.snake, p0 + i) });

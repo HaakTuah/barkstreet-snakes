@@ -1,0 +1,13 @@
+diff --git a/game/book.js b/game/book.js
+--- a/game/book.js
++++ b/game/book.js
+@@ -148,6 +148,9 @@
+   Records.reset();
+   best = 0;
+   bestEl.textContent = 0;
++  const round = newGame.rounds.get(theGame);
++  if (round) round.newBest = false;
++  badgeEl.hidden = true;
+   nameRow.hidden = true;
+   renderRecords();
+ });

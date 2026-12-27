@@ -1,0 +1,52 @@
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -304,17 +304,19 @@
+   const glide = lastLayout ? 1 - Math.exp(-Math.min(64, now - lastLayout) / GLIDE_MS) : 1;
+   lastLayout = now;
+   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
+-  if (bannerStale || bannerPx !== boardPx) readBanner(boardPx);
++  const expired = b => now > b.until || (!b.snake.alive && !b.at);
++  const resized = bannerPx !== boardPx;
++  if (bannerStale || resized) readBanner(boardPx, expired);
+   taken.length = 0;
+   const mine = keepClear?.alive ? window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine) : null;
+   if (mine) window.SnakeRender.playerLabels(taken);
+   const labels = taken.length;
+   if (banner) taken.push(banner);
+   for (const [id, b] of chatBubbles) {
+-    if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
++    if (expired(b)) { b.el.remove(); chatBubbles.delete(id); continue; }
+     if (b.at) { headAt.x = (b.at.x + 0.5) * cellPx; headAt.y = (b.at.y + 0.5) * cellPx; } // (last words: where it went out)
+     else window.SnakeRender.headPx(b.snake, alpha, boardPx, headAt);
+-    if (!b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; } // (measured once, as it first shows)
++    if (!resized && !b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; } // (first shown at this width)
+     const w = b.w, h = b.h;
+     const inX = v => Math.min(boardPx - w - 4, Math.max(4, v)), inY = v => Math.min(boardPx - h - 4, Math.max(4, v));
+     // Its top-left corner relative to the head, then on the board.
+@@ -359,7 +361,7 @@
+     taken.push(b.box);
+     const near = !!mine && Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+     if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
+-    if (x === b.x && y === b.y) continue;
++    if (!resized && x === b.x && y === b.y) continue; // (a wider bubble can stay put and need a new tail)
+     // The tail points at the head, even when the bubble is pushed along at an edge.
+     const across = b.side === 'above' || b.side === 'below';
+     // (in steps of 5%: every change restyles the bubble)
+@@ -446,7 +448,16 @@
+ // comes first and bubbles may cross it; above the board (a phone held
+ // upright: game/toasts.js placeToast), it's in nobody's way.
+ let banner = null, bannerStale = true, bannerPx = 0;
+-function readBanner(boardPx) {
++function readBanner(boardPx, expired) {
++  // A resize can rewrap speech too. Read all the sizes before moving anything:
++  // a glide may cross a later bubble at its old position with its new size.
++  if (boardPx !== bannerPx) {
++    for (const b of chatBubbles.values()) {
++      if (expired(b)) { b.w = 0; continue; } // (ignored by crosses until layout removes it)
++      b.w = b.el.offsetWidth;
++      b.h = b.el.offsetHeight;
++    }
++  }
+   bannerStale = false;
+   bannerPx = boardPx;
+   if (!bannerEl || bannerEl.hidden || bannerEl.classList.contains('under') || bannerEl.classList.contains('above')) { banner = null; return; }

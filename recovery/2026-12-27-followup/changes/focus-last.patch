@@ -1,0 +1,11 @@
+--- a/game/round.js
++++ b/game/round.js
+@@ -292,7 +292,7 @@
+         ? { title, flavor, text: yours, reward, primary: 'Play again', secondary: 'Close room', lobby: { players: true },
+           actions: { primary: startOnlineRound, secondary: leaveRoom } }
+         : { title, flavor, text: yours, reward, primary: null, secondary: 'Leave room', lobby: { players: true, status: FLAVOR.waiting(online.hostName, true) },
+-          actions: { secondary: leaveRoom } };
++          focusCard: true, actions: { secondary: leaveRoom } };
+     } else pendingCard = theGame.withPlayer
+       ? { title, flavor, reward, primary: 'Play again', secondary: 'Watch rivals', text: yours, ...(how && guideFor(me)) } // (it says how you died, so it names what got you too: when your death ended the round, it's your death's card)
+       : { title, flavor, primary: 'Play', secondary: 'Watch again' };

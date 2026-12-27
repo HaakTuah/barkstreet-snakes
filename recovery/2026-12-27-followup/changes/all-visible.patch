@@ -1,0 +1,11 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -264,7 +264,7 @@
+       hintBox.w = steerHintEl.offsetWidth;
+       hintBox.h = steerHintEl.offsetHeight;
+     }
+-    if (toastEl.hidden || !aboveBand || toastEl.parentElement !== headerEl || toastEl.classList.contains('leaving')) return;
++    if (toastEl.hidden || toastEl.classList.contains('leaving')) return;
+     placeToast();
+     toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
+   };

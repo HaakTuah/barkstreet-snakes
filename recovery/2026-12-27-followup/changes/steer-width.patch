@@ -1,0 +1,31 @@
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -339,7 +339,7 @@
+ // rival's speech bubble (else the other side, else level with your head's
+ // other side: a line a rival's just started saying stays readable). It
+ // rides along with your head (a transform: the compositor's work).
+-const bubbles = [], bubbleSize = new WeakMap(); // (the bubbles' boxes this frame; each one's size, measured once, as the chatter does)
++const bubbles = [], bubbleSize = new WeakMap(); // (this frame's boxes and the sizes at the last board width)
+ let hintSpot = 0;
+ function placeSteerHint() {
+   const me = player();
+@@ -361,14 +361,17 @@
+   steerHintEl.style.transform = `translate(${hintBox.x}px, ${hintBox.y}px)`;
+ }
+ // The rivals' speech bubbles on the board, as the chatter placed them (its
+-// transforms: no layout read but a new bubble's size, once).
++// transforms). The width limit can change even when a bubble stays put.
+ function bubbleBoxes() {
+   bubbles.length = 0;
+   for (const el of boardEl.querySelectorAll('.bubble')) {
+     const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform);
+     if (!m) continue;
+     let size = bubbleSize.get(el);
+-    if (!size) bubbleSize.set(el, size = { w: el.offsetWidth, h: el.offsetHeight });
++    if (!size || size.boardPx !== boardPx) {
++      size = { boardPx, w: el.offsetWidth, h: el.offsetHeight };
++      bubbleSize.set(el, size);
++    }
+     bubbles.push({ x: Number(m[1]), y: Number(m[2]), w: size.w, h: size.h });
+   }
+ }

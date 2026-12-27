@@ -1,0 +1,17 @@
+diff --git a/tools/input/06-flags-and-banners-in-turn.js b/tools/input/06-flags-and-banners-in-turn.js
+--- a/tools/input/06-flags-and-banners-in-turn.js
++++ b/tools/input/06-flags-and-banners-in-turn.js
+@@ -95,6 +95,13 @@
+ const staleOrder = stale.shown.map(s => s.text), staleFates = stale.log.filter(l => l.text === CHOKE).map(l => l.fate).join(' ');
+ check(staleOrder.length === 2 && SNOW.includes(staleOrder[0]) && staleOrder[1] === LOST && staleFates === 'queued stale',
+   'a lesson whose moment has passed while it waited (6 s of the round) is let go; the round news behind it still comes', `${staleOrder.join(' / ')}; the lesson: ${staleFates}`);
++// The virtual clock stays fixed while this timer callback runs.
++const staleSlot = stale.log.filter(l =>
++  (l.text === CHOKE && l.fate === 'stale') ||
++  (l.text === LOST && (l.fate === 'queued' || l.fate === 'shown')));
++check(staleSlot.map(l => l.fate).join(' ') === 'queued stale shown' &&
++  Number.isFinite(staleSlot[1].t) && staleSlot[1].t === staleSlot[2].t,
++  'Waiting round news appears as the lesson expires', staleSlot.map(l => l.fate + '@' + l.t).join(' '));
+ // A lesson that stops holding while it shows fades early, not after its
+ // reading time: your crash's lesson ("…the next one ends you."), once
+ // you're out (the polish lane).

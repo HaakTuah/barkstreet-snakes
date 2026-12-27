@@ -1,0 +1,49 @@
+--- a/render/sprites.js
++++ b/render/sprites.js
+@@ -446,29 +446,31 @@
+   for (const k of scurries) if (k.tick === game.tick && k.tx === f.x && k.ty === f.y) return k;
+   return null;
+ }
+-function bugAt(x, y) {
++function bugAt(f, origin) {
++  let x, y;
++  if (origin) {
++    const k = scurryOf(f);
++    if (k) { x = k.x; y = k.y; }
++    else if (f.movedAt === game.tick - 1 && f.px != null) { x = f.px; y = f.py; }
++    else return null;
++  } else { x = f.x; y = f.y; }
+   for (const b of bugs) if (b.frame !== bugFrame && b.x === x && b.y === y) return b;
+   return null;
+ }
+ function trackBugs(now) {
+   bugFrame++;
+   bugFor.clear();
+-  for (let pass = 0; pass < 2; pass++) { // (those that moved this tick first, by where they came from; then the rest, by where they are)
++  // Claim moving beetles by their old cells before assigning the rest by their current cells.
++  for (let pass = 0; pass < 2; pass++) {
++    const origin = pass === 0;
+     for (const f of game.food) {
+       if (f.kind !== 'beetle' || bugFor.has(f)) continue;
+-      let b = null;
+-      if (!pass) {
+-        const k = scurryOf(f);
+-        if (k) b = bugAt(k.x, k.y);
+-        else if (f.movedAt === game.tick - 1 && f.px != null) b = bugAt(f.px, f.py);
+-        if (!b) continue;
+-      } else {
+-        b = bugAt(f.x, f.y);
+-        if (!b) {
+-          b = { x: f.x, y: f.y, ang: null, at: 0, t0: now - 1700 * bugs.length, gold: false, dig: 0, spray: 0, frame: 0 };
+-          for (const p of bugPops) if (p.tick === game.tick && p.x === f.x && p.y === f.y) b.at = p.at;
+-          bugs.push(b);
+-        }
++      let b = bugAt(f, origin);
++      if (!b && origin) continue;
++      if (!b) {
++        b = { x: f.x, y: f.y, ang: null, at: 0, t0: now - 1700 * bugs.length, gold: false, dig: 0, spray: 0, frame: 0 };
++        for (const p of bugPops) if (p.tick === game.tick && p.x === f.x && p.y === f.y) b.at = p.at;
++        bugs.push(b);
+       }
+       b.x = f.x; b.y = f.y; b.gold = !!f.gold; b.frame = bugFrame;
+       bugFor.set(f, b);

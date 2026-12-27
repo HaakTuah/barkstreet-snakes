@@ -1,0 +1,31 @@
+--- a/render/core.js
++++ b/render/core.js
+@@ -501,11 +501,23 @@
+   if (!nextLeaf) nextLeaf = now + 1500 + Math.random() * 3000;
+   const blow = Math.max(sky.wind, sky.storm * 0.7); // (wind: leaves stream across from the left)
+-  if (blow > 0.3 && nextLeaf - now > 700) nextLeaf = now + 200; // (the wind gets up: leaves at once)
++  const gust = blow > 0.3;
++  if (gust && nextLeaf - now > 700) nextLeaf = now + 200; // (the wind gets up: leaves at once)
+   if (now > nextLeaf && fallen.length < 3 + Math.round(blow * 9)) {
+-    nextLeaf = now + (blow > 0.3 ? 250 + Math.random() * 600 : 4500 + Math.random() * 6500);
+-    const gust = blow > 0.3;
++    let x, y, vx, vy;
++    if (gust) {
++      nextLeaf = now + (250 + Math.random() * 600);
++      x = -CELL;
++      y = Math.random() * SIZE * 0.9;
++      vx = 160 + Math.random() * 120;
++      vy = 10 + Math.random() * 30;
++    } else {
++      nextLeaf = now + (4500 + Math.random() * 6500);
++      x = SIZE * (0.1 + Math.random() * 0.8);
++      y = -CELL;
++      vx = (Math.random() - 0.5) * 30;
++      vy = 26 + Math.random() * 18;
++    }
+     fallen.push({
+-      x: gust ? -CELL : SIZE * (0.1 + Math.random() * 0.8), y: gust ? Math.random() * SIZE * 0.9 : -CELL,
+-      vx: gust ? 160 + Math.random() * 120 : (Math.random() - 0.5) * 30, vy: gust ? 10 + Math.random() * 30 : 26 + Math.random() * 18,
++      x, y, vx, vy,
+       rot: Math.random() * TAU, spin: (Math.random() - 0.5) * 1.4, ph: Math.random() * TAU, col: LEAVES[Math.floor(Math.random() * LEAVES.length)],
+     });

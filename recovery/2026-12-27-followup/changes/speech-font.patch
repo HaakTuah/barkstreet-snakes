@@ -1,0 +1,21 @@
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -464,3 +464,18 @@
+   const w = bannerEl.offsetWidth;
+   banner = { x: bannerEl.offsetLeft - w / 2, y: bannerEl.offsetTop, w, h: bannerEl.offsetHeight };
+ }
++
++// A font can rewrap speech on the same board. Let the next layout measure
++// every surviving box before it tests whether they cross.
++if (globalThis.document?.fonts) {
++  const fonts = document.fonts;
++  let lastReady;
++  const invalidateSpeech = () => {
++    const ready = fonts.ready;
++    if (fonts.status === 'loading' || (ready && ready === lastReady)) return;
++    lastReady = ready;
++    bannerPx = 0;
++  };
++  fonts.ready?.then?.(invalidateSpeech);
++  fonts.addEventListener?.('loadingdone', invalidateSpeech);
++}

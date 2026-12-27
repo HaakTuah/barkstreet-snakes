@@ -1,0 +1,15 @@
+--- a/tools/ui/02-desktop-death-and-round-cards.js
++++ b/tools/ui/02-desktop-death-and-round-cards.js
+@@ -59,10 +59,10 @@
+ check(ended.title === 'Ouroboros wins' && /^You /.test(ended.text) && !!endRow, 'your death ended the round: its card says how, and names what got you, in the Field guide', `${ended.title} / ${ended.text} / ${ended.how}`);
+ await mouse(await at('#how'));
+ p = await P();
+-check(p.book && p.tab === 'guide' && p.spot === endRow && p.spotIn && p.closeOn, '...which opens the guide at that row, lit and in view', `${p.spot} / in view: ${p.spotIn}`);
++check(p.book && p.tab === 'guide' && p.spot === endRow && p.spotIn && p.closeOn && p.focus === 'records-close', '...which opens the guide at that row, lit and in view, with focus on Close', `${p.spot} / in view: ${p.spotIn} / ${p.focus}`);
+ await key('Escape');
+ p = await P();
+-check(!p.book && p.card && p.title === 'Ouroboros wins', '...and Esc brings the round’s card back');
++check(!p.book && p.card && p.title === 'Ouroboros wins' && p.focus === 'how', '...and Esc returns focus to the guide link on the round’s card', p.focus);
+ await mouse(await nameAt('Ouroboros'));
+ p = await P();
+ check(p.note.startsWith('Ouroboros') && p.title === 'Ouroboros wins', 'the round’s card takes a note too', p.note.slice(0, 30));

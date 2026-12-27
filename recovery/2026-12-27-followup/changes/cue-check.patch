@@ -1,0 +1,24 @@
+diff --git a/tools/lesson-news-test.js b/tools/lesson-news-test.js
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -51,3 +51,20 @@
+ const hit = { type: 'spat', snake: rival, hit: me.id, lx: null };
+ ok(tick(landed, hit) === words.youSpatOn(rival.name) && round.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
+ ok(tick({ ...landed, snake: me }) === words.youSpitWet, 'your own spit can still teach what happens where it lands');
++
++// A first warning at minimum length competes with a ready dash hint.
++const minimumRound = { told: { crash: true } };
++me.body.length = window.TUNING.MIN_LENGTH;
++me.wrapUntil = 0;
++game.events = [];
++game.tick = 76;
++game.time = 9120;
++player = me;
++free = true;
++page.flashedEver = false;
++page.Engine.flashIn = () => 0;
++seen = [];
++lessons.news([], minimumRound);
++ok(seen.length === 1 && words.youAtThree.includes(seen[0]), 'The first minimum warning gets the free slot');
++ok(minimumRound.told.crash && minimumRound.told.atThree && !minimumRound.told.flashKey,
++  'The minimum warning leaves the dash lesson available');

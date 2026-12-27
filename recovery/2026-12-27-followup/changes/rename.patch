@@ -1,0 +1,47 @@
+diff --git a/tools/records-test.js b/tools/records-test.js
+--- a/tools/records-test.js
++++ b/tools/records-test.js
+@@ -170,6 +170,43 @@
+ I.renderScores(page, null, 'all', '#4ade80');
+ I.renderStats(page, {});
+ ok(!find(page, 'records-note').length, 'storage that works says nothing about it');
++
++function checkRenameRecovery(source) {
++  const saved = new Map();
++  let full = false;
++  const localStorage = {
++    getItem: key => saved.get(key) ?? null,
++    setItem(key, value) {
++      if (full) throw new Error('full');
++      saved.set(key, String(value));
++    },
++    removeItem: key => saved.delete(key),
++  };
++
++  // Readers share the store, but each gets its own fallback memory.
++  function open() {
++    const window = {}, math = Object.create(Math);
++    math.random = () => 0.125;
++    vm.runInNewContext(source, { window, localStorage, Math: math, Date: { now: () => 1700000000000 } });
++    return window.SnakeRecords;
++  }
++
++  const current = open();
++  current.setName('first');
++  const id = current.recordPlayer({ place: 1, won: true, eaten: 4, survived: 3000 });
++  function named(reader, name) {
++    const rows = reader.scores();
++    return reader.getName() === name && rows.length === 1 && rows[0].id === id && rows[0].name === name;
++  }
++
++  full = true;
++  current.rename(id, 'second');
++  full = false;
++  ok(named(current, 'second') && named(open(), 'first'), 'A failed rename stays with the original reader');
++  current.rename(id, 'third');
++  ok(named(current, 'third') && named(open(), 'third'), 'The next saved rename reaches both readers');
++}
++checkRenameRecovery(srcs[0]);
+ 
+ // The line-up: the deck deals every rival once before any comes round again,
+ // in this browser and across reloads; chosen seats are kept, swap, and are skipped by the deck.

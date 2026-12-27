@@ -1,0 +1,29 @@
+--- a/game/input.js
++++ b/game/input.js
+@@ -181,6 +181,14 @@
+ let lastSwipe = null; // the last swipe to register: { dir, sw (its touch), up (when it lifted; 0 while it's down), turn (it turned, not flashed) }
+ 
+ {
++  const onNameKey = e => {
++    if (e.key !== 'Enter') return;
++    e.preventDefault();
++    nameInput.blur();
++    // On a guest result, leave the next Enter on the card instead of Leave room.
++    const target = startBtn.hidden ? overlay.querySelector('.card') : startBtn;
++    target.focus({ preventScroll: true });
++  };
+   // A key or swipe can arrive while screen.js, which sets up the game, is still loading.
+   const onInput = (type, handle, options) => document.addEventListener(type, e => { if (theGame) handle(e); }, options);
+   let shiftAlone = false;
+@@ -190,10 +198,7 @@
+     Sound.unlock();
+     tabbing = e.key === 'Tab';
+     if (e.ctrlKey || e.metaKey || e.altKey) return;
+-    if (e.target === nameInput) {
+-      if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
+-      return;
+-    }
++    if (e.target === nameInput) return onNameKey(e);
+     if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
+     if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
+     // The powers: Space jumps; E (by where it sits, like WASD) or either Shift

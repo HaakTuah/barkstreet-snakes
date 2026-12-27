@@ -1,0 +1,23 @@
+--- a/game/book.js
++++ b/game/book.js
+@@ -50,7 +50,9 @@
+   mainEl.inert = false;
+   const card = !overlay.classList.contains('hidden');
+   const back = card && recordsOpener && overlay.contains(recordsOpener) ? recordsOpener : card ? (startBtn.hidden ? watchBtn : startBtn) : recordsOpener;
+-  back?.focus?.({ preventScroll: true });
++  const preferCard = back === watchBtn && back !== recordsOpener && shownCard?.focusCard;
++  const target = card && (preferCard || back?.closest('[hidden]')) ? overlay.querySelector('.card') : back;
++  target?.focus?.({ preventScroll: true });
+ }
+ 
+ function renderRecordsSafely() {
+@@ -148,6 +150,9 @@
+   Records.reset();
+   best = 0;
+   bestEl.textContent = 0;
++  const round = newGame.rounds.get(theGame);
++  if (round) round.newBest = false;
++  badgeEl.hidden = true;
+   nameRow.hidden = true;
+   renderRecords();
+ });

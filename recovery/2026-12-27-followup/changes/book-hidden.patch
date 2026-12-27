@@ -1,0 +1,12 @@
+--- a/game/book.js
++++ b/game/book.js
+@@ -50,7 +50,8 @@
+   mainEl.inert = false;
+   const card = !overlay.classList.contains('hidden');
+   const back = card && recordsOpener && overlay.contains(recordsOpener) ? recordsOpener : card ? (startBtn.hidden ? watchBtn : startBtn) : recordsOpener;
+-  back?.focus?.({ preventScroll: true });
++  const target = card && back?.closest('[hidden]') ? overlay.querySelector('.card') : back;
++  target?.focus?.({ preventScroll: true });
+ }
+ 
+ function renderRecordsSafely() {

@@ -1,0 +1,20 @@
+--- a/tools/render/02-beads-and-pips.js
++++ b/tools/render/02-beads-and-pips.js
+@@ -59,10 +59,15 @@
+     R.onTick([...Array(n + 1).fill(cut(a, 8, n)), cut(b, 12, 3)]);
+     const one = born.has(12 * n + 1), two = born.has(12 * n + 2);
+     g.tick++;
+-    R.onTick([cut(b, 16, 3)]);
+-    return { one, two, next: born.has(16 * n + 2) };
++    // The previous body crosses (4, 6) at indices 3 and 7.
++    setBody(a, [[7, 6], [6, 6], [5, 6], [4, 6], [3, 6], [3, 7], [4, 7], [4, 6], [4, 5]], 'right');
++    a.body.length = 3;
++    const crossing = { type: 'cut', snake: a, by: you.id, x: 4, y: 6, lost: 6 };
++    R.onTick([cut(b, 16, 3), crossing]);
++    return { one, two, next: born.has(16 * n + 2), afterFirst: born.has(6 * n + 3), afterSecond: born.has(5 * n + 4) };
+   })()`);
+   check(cutLimit.one && !cutLimit.two && cutLimit.next, 'cuts share a board of beads per tick, then use the new body and a fresh allowance', JSON.stringify(cutLimit));
++  check(cutLimit.afterFirst && cutLimit.afterSecond, 'a cut at a repeated cell drops beads behind the crossing nearest the head', JSON.stringify(cutLimit));
+ }
+ 
+ // A peer's tick with food off the board (or between cells), each bead its

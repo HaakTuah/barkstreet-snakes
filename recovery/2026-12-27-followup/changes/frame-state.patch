@@ -1,0 +1,44 @@
+--- a/game/core.js
++++ b/game/core.js
+@@ -248,20 +248,7 @@
+ const localName = () => (Records.hasName() ? Records.getName() : 'Green');
+ const spectating = () => !playerAlive();
+ 
+-// Which part of the soundtrack fits this moment (see SnakeAudio.music).
+-const mood = { intensity: 0, watching: false, paused: false, danger: 0 };
+ let dangerNow = 0; // (worked out once a tick)
+-function musicStage() {
+-  if (state !== 'running' && state !== 'paused' && !waking) return 'title'; // (the beat back from a nap is still the round)
+-  let alive = 0;
+-  for (const s of theGame.snakes) if (s.alive) alive++;
+-  mood.intensity = Math.min(1, theGame.time / TUNE.RAMP_MS);
+-  mood.danger = state === 'running' ? dangerNow : 0;
+-  mood.watching = spectating();
+-  mood.paused = state === 'paused' || waking;
+-  const act = Engine.actOf(theGame); // (entry 6: the woodpecker's acts each have their own)
+-  return alive <= 2 ? 'duel' : act === 3 ? 'sudden' : act === 2 ? 'pecks' : act === 1 ? 'watch' : theGame.time > TUNE.MUSIC_MID_MS ? 'mid' : 'early';
+-}
+ 
+ // -------------------------------------------------------------- the loop
+ 
+@@ -348,6 +335,20 @@
+     if (Render.particles > 0 || Render.holding() || pendingCard) dirty = true;
+   };
+ 
++  // Which part of the soundtrack fits this moment (see SnakeAudio.music).
++  const mood = { intensity: 0, watching: false, paused: false, danger: 0 };
++  const musicStage = () => {
++    if (state !== 'running' && state !== 'paused' && !waking) return 'title'; // (the beat back from a nap is still the round)
++    let alive = 0;
++    for (const s of theGame.snakes) if (s.alive) alive++;
++    mood.intensity = Math.min(1, theGame.time / TUNE.RAMP_MS);
++    mood.danger = state === 'running' ? dangerNow : 0;
++    mood.watching = spectating();
++    mood.paused = state === 'paused' || waking;
++    const act = Engine.actOf(theGame); // (entry 6: the woodpecker's acts each have their own)
++    return alive <= 2 ? 'duel' : act === 3 ? 'sudden' : act === 2 ? 'pecks' : act === 1 ? 'watch' : theGame.time > TUNE.MUSIC_MID_MS ? 'mid' : 'early';
++  };
++
+   const paintIfNeeded = () => {
+     if (dirty && !document.hidden) {
+       Render.setLead(leadAt);

@@ -1,0 +1,73 @@
+--- a/tools/banner-font-listener-test.js
++++ b/tools/banner-font-listener-test.js
+@@ -5,7 +5,7 @@
+ const vm = require('node:vm');
+ 
+ // Only this interval receives the simulated font notifications. No layout event is sent.
+-function observeBannerFonts(source) {
++function observeBannerFonts(source, home = 'header', initial = [2, 1], final = initial) {
+   const listeners = [], continuations = [], deliveries = [];
+   const fitColumn = [], placements = [], widthReads = [], heightReads = [];
+   let event = null, calls = 0, widths = 0, heights = 0;
+@@ -17,21 +17,24 @@
+       listeners.push(fn);
+     }
+   };
+-  const headerEl = Object.freeze({});
++  const homes = {header: {}, board: {}, foot: {}};
++  let measured = initial, pending = initial;
+   const toastEl = Object.freeze({
+-    hidden: false, parentElement: headerEl, dataset: Object.freeze({kind: 'warn'}),
++    hidden: false, parentElement: homes[home],
++    dataset: Object.freeze({kind: home === 'foot' ? 'note' : 'warn'}),
+     classList: Object.freeze({contains: () => false}),
+-    get offsetWidth() { widths++; return 2; },
+-    get offsetHeight() { heights++; return 1; }
++    get offsetWidth() { widths++; return measured[0]; },
++    get offsetHeight() { heights++; return measured[1]; }
+   });
+   const env = Object.assign(Object.create(null), {
+-    document: Object.freeze({fonts}), headerEl, toastEl, aboveBand: Object.freeze({}),
+-    toastW: 0, toastH: 0,
++    document: Object.freeze({fonts}), headerEl: homes.header, boardEl: homes.board, footEl: homes.foot,
++    theGame: {}, steerHintOn: false, toastEl, aboveBand: home === 'board' ? null : {},
++    toastW: initial[0], toastH: initial[1],
+     fitColumn(received) {
+       if (!event || received !== event) throw new Error('unwitnessed delivery');
+       deliveries.push(event.batch);
+     },
+-    placeToast() { calls++; }
++    placeToast() { calls++; measured = pending; }
+   });
+   vm.runInNewContext(source, env, {filename: 'screen-font-interval', contextCodeGeneration: {strings: false, wasm: false}});
+   if (calls || widths || heights || deliveries.length) throw new Error('setup changed the counters');
+@@ -53,11 +56,12 @@
+   sample();
+   fonts.status = 'loading';
+   fonts.ready = token();
++  pending = final; // The new offsets are available only after placement.
+   finish('B');
+   const once = counts => counts.join() === '1,1,2';
+   if (deliveries.join() !== 'A,B' || !once(fitColumn)) throw new Error('fitColumn delivery control failed');
+   const cache = [env.toastW, env.toastH];
+-  const met = once(placements) && once(widthReads) && once(heightReads) && cache.join() === '2,1';
++  const met = once(placements) && once(widthReads) && once(heightReads) && cache.join() === final.join();
+   return {deliveries, fitColumn, placements, widthReads, heightReads, cache, met};
+ }
+ 
+@@ -70,8 +74,13 @@
+   });
+   if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error('ambiguous font registration boundary');
+   const source = lines.slice(starts[0], ends[0]).join('\n') + '\n';
+-  const row = observeBannerFonts(source);
+-  check(row.met, 'a visible header warning refits once per completed font load at fixed geometry', JSON.stringify(row));
++  const rows = {
++    header: observeBannerFonts(source),
++    board: observeBannerFonts(source, 'board', [246, 31], [256, 48]),
++    foot: observeBannerFonts(source, 'foot', [232, 47], [232, 64])
++  };
++  check(Object.values(rows).every(row => row.met),
++    'visible banners refit once per completed font load and cache the placed dimensions', JSON.stringify(rows));
+ }
+ 
+ module.exports = checkBannerFonts;

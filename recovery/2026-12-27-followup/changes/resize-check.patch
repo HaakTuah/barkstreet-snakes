@@ -1,0 +1,35 @@
+--- a/tools/render-test.js
++++ b/tools/render-test.js
+@@ -184,7 +184,32 @@
+     check(seen.both === 'foot faded' && seen.back === 'foot' && seen.stayed === 'foot' && seen.fresh === 'top', `${motion}: both places busy, a banner fades in place, stays when clear and frees the next banner's choice`, detail);
+     check(seen.crowded.every(s => s === 'top') && seen.fits, `${motion}: a rival at the foot still leaves both warnings clear of the loss, full size`, detail);
+     check(seen.blocked === 'top faded' && seen.reset, `${motion}: a mark at the top keeps the full banner faded when the foot is busy`, detail);
++    await lossScale(b, motion);
+   }
++}
++
++// The same device pixels can span different CSS widths. Find the left
++// edge of this loss as a fraction of the board, without assuming a font.
++async function lossScale(b, motion) {
++  const [a, z] = await b.ev(`(() => {
++    const canvas = document.getElementById('game'), pixels = canvas.width;
++    const width = pixels / window.devicePixelRatio;
++    function edge(css) {
++      R.resize(css, pixels);
++      let left = 0, right = 1;
++      for (let i = 0; i < 14; i++) {
++        const mid = (left + right) / 2;
++        if (R.lossIn(0, 0, mid * css, css)) right = mid;
++        else left = mid;
++      }
++      return { left, right, same: canvas.width === pixels };
++    }
++    try { return [edge(width + 0.2), edge(width - 0.2)]; }
++    finally { R.resize(boardPx, pixels); }
++  })()`);
++  const found = v => v.same && v.left > 0 && v.right < 1;
++  check(found(a) && found(z) && a.left <= z.right && z.left <= a.right,
++    motion + ' keeps the loss in the same place on a resized board', JSON.stringify([a, z]));
+ }
+ 
+ // Staged boards, drawn by hand (the page's loop stopped), and pixels read off them.

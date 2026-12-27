@@ -1,0 +1,26 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -256,15 +256,20 @@
+ if (document.fonts) {
+   const fonts = document.fonts;
+   let lastReady = null;
+-  const fitHeaderBanner = () => {
++  const fitLoadedText = () => {
+     if (fonts.status !== 'loaded' || fonts.ready === lastReady) return;
+     lastReady = fonts.ready;
++    // Keep the current slot. Normal painting positions the hint before checking the banner.
++    if (theGame && steerHintOn) {
++      hintBox.w = steerHintEl.offsetWidth;
++      hintBox.h = steerHintEl.offsetHeight;
++    }
+     if (toastEl.hidden || !aboveBand || toastEl.parentElement !== headerEl || toastEl.classList.contains('leaving')) return;
+     placeToast();
+     toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
+   };
+-  fonts.ready.then(fitHeaderBanner);
+-  fonts.addEventListener?.('loadingdone', fitHeaderBanner);
++  fonts.ready.then(fitLoadedText);
++  fonts.addEventListener?.('loadingdone', fitLoadedText);
+ }
+ Chatter.init({ boardEl, logEl: chatlogEl });
+ 
