@@ -1,0 +1,5 @@
+case	wall_ms	waiting_age_game_ms	free	request	claimed	waiting	release	validity_reads
+before	16239	-	0	-	0	0	-	0
+edge	16240	-	1	dash	1	0	-	0
+limit	16240	6000	0	-	0	1	minimum	1
+older	16240	6001	0	-	0	1	stale	0

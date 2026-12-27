@@ -1,0 +1,9 @@
+route_a	route_b	parent_a	parent_b	target	patch_path	patch_bytes	shared_output_sha256	reported_shared_tree_id
+card-1	follow-editor	s18	s18	game/input.js	same	same	cd2e4df467108e6e402272785bc0114eff53abaeb1683cb778d98c4dd5d1c335	c0474f645782e060cc47f5c6f7257aa7e5b15209
+follow-book-whole	follow-book-default	s18	follow-book-hidden	game/book.js	different	different	ee470378011b99ff6f57d180509da321ed65158861ff2542353ef6cbd38a5935	997aa702615b61c65b56551501415475c3100937
+follow-end-base	choice-end-18	s18	s18	game/round.js	same	same	aa0017d4df11afec8ccbbaf5217a507beff2c504bfde245ffbc0b6e623d5852a	1e3d9c5a4952067ee3e58c6082f82634a83cf58b
+follow-end-last	follow-focus-last	follow-guest	follow-end-base	game/round.js	different	different	953f4b1e41fa8beeb0858263c67e9985f68b75a02928c668274632eee3ae6f91	56b791528c47b5cb8330ac8fe605e6d1fa83e061
+follow-expected-base	test-end-round-test	s18	s18	tools/end-round-test.js	same	same	c3a96173535dbd9e85c5c86ff9de361ea075ff5651b1e4b3ab6c1a0881acad17	266335b3b378eb101d3d1976a970711080bba272
+follow-font-base	alt-font	s18	s18	game/screen.js	same	same	6153e53319da447b33e15434def8daf5e3214d7aeaaedac5c7fdfc73fa26f859	2537e67dbf021c97c5a9b1b46f5abee903391931
+follow-font-check-base	alt-font-test	s18	s18	tools/banner-font-listener-test.js	same	same	f96ea25674b43c308b969868cf9ca8f5cc530aae0b736755f1160299f5bb3ff4	1396a3dae6e2082f45cda8f4dc7e2fead551fcaa
+follow-steer-base	test-steer-hint-test	s18	s18	tools/steer-hint-test.js	same	same	99889e86e2bcd5aa7deb01241525f52627b21fe9cf6637913069ff85617c8971	b5d5a9cc5e90bec8abce9e8ff0ec2568e45050f9

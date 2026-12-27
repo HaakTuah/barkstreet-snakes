@@ -1,0 +1,13 @@
+consumer	owner	name	path	line	column	form	binding	binding_line	binding_column
+game	ai	DIRS	game/input.js	23	16	indexed base	ai/core.js	54	7
+game	ai	TUNE	game/core.js	225	24	receiver	ai/core.js	62	7
+game	engine	PLAYER_COLOR	game/round.js	15	72	value	engine/core.js	36	7
+game	render	inRingReach	game/banners.js	89	77	call	render/jumps.js	137	7
+render	ai	PERSONAS	render/looks.js	63	64	indexed base	ai/rivals.js	87	7
+render	engine	GRID	render/core.js	77	14	value	engine/core.js	34	7
+render	engine	T	render/looks.js	13	24	receiver	engine/core.js	33	7
+render	engine	T	render/looks.js	13	55	receiver	engine/core.js	33	7
+render	engine	T	render/looks.js	13	69	receiver	engine/core.js	33	7
+render	engine	actOf	render/cut.js	71	15	call	engine/core.js	181	7
+render	engine	newIsles	render/cut.js	62	17	call	engine/woodpecker.js	249	10
+render	engine	pieceStanding	render/cut.js	72	158	call	engine/woodpecker.js	263	10

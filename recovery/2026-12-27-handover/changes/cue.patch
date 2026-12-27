@@ -1,0 +1,29 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -222,3 +222,26 @@
+     [edge, inside, expired, again, next].every(row => row.wrap === true), 'expiry alone leaves the wrap flag set');
+   ok(samples.every(row => row.child === start.child && !row.parent), 'both warnings stay on one lesson record');
+ }
++
++{
++  // The earlier crash was above minimum. Now the warning at three and the dash are both due.
++  const me = { id: 0, alive: true, body: Array(page.TUNE.MIN_LENGTH), wrapUntil: 0, leapArmed: -1 };
++  const game = { snakes: [me, { id: 1, alive: true }], events: [], tick: 76, time: 9120 };
++  const memory = { told: { crash: true } }, round = { lessons: memory }, seen = [];
++  const { lessons, words, view } = noticeView(game, round, me, text => { seen.push(text); });
++  view.newsFree = () => true;
++  view.flashedEver = false;
++  view.Engine.hungerWarning = () => 1;
++  view.Engine.flashIn = () => 0;
++  view.bridgeNear = () => false;
++  lessons.announce([]);
++  ok(seen.length === 1 && words.youAtThree.includes(seen[0]), 'The first minimum warning gets the free slot');
++  ok(memory.told.crash && memory.told.atThree && !memory.told.flashKey && !('told' in round),
++    'The minimum warning leaves the dash lesson available');
++  seen.length = 0;
++  game.tick = 78;
++  game.time = 9360;
++  lessons.announce([]);
++  ok(seen.length === 1 && words.flashKey && seen[0] === words.flashKey && round.lessons === memory &&
++    memory.told.flashKey, 'The next free slot teaches the ready dash');
++}

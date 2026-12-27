@@ -1,0 +1,6 @@
+resolved_parent	public_tree_id	public_table	anchor_row	anchor_column	alternatives_input_rows	routes	file_rows
+alt-warning-base	1acc2b086cb559f74b249de5c7c61e5d0c2d75b5	alternatives/trees.tsv	2	output_tree	14	1	1
+main	540abe9b561eacc56774fbebe7224e378109a5d1	sequence/trees.tsv	2	input_tree	8,9,11,13	4	4
+s00	9762e44ebd89850b800440c335731ace5ab38ccf	sequence/trees.tsv	2	output_tree	2	1	10
+s12	8b970c8c8972b6d28d304b821da3f2986311c1ba	sequence/trees.tsv	14	output_tree	12	1	1
+s18	f4f525102196ac99ebc64e1ecf3f7a56341b2896	sequence/trees.tsv	20	output_tree	3,4,5,6,7,10	6	6

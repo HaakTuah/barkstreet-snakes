@@ -1,0 +1,94 @@
+patch_from_recovery	tables_in_routes_and_line_numbers	route_labels_for_lookup
+2026-12-27-followup/changes/all-visible.patch	chains.tsv#21	follow-all-visible
+2026-12-27-followup/changes/beetles.patch	chains.tsv#35	follow-beetles
+2026-12-27-followup/changes/book-clear.patch	chains.tsv#24	follow-book-clear
+2026-12-27-followup/changes/book-default.patch	chains.tsv#26	follow-book-default
+2026-12-27-followup/changes/book-hidden.patch	chains.tsv#25	follow-book-hidden
+2026-12-27-followup/changes/book-whole.patch	chains.tsv#27	follow-book-whole
+2026-12-27-followup/changes/card-handoff.patch	chains.tsv#10	follow-card-handoff
+2026-12-27-followup/changes/clear-check.patch	chains.tsv#30	follow-clear-check
+2026-12-27-followup/changes/crossing.patch	chains.tsv#3	follow-crossing
+2026-12-27-followup/changes/cut.patch	chains.tsv#2	follow-cut
+2026-12-27-followup/changes/end-last.patch	chains.tsv#42	follow-end-last
+2026-12-27-followup/changes/expected-guest.patch	chains.tsv#44	follow-expected-guest
+2026-12-27-followup/changes/focus-last.patch	chains.tsv#41	follow-focus-last
+2026-12-27-followup/changes/font-check.patch	chains.tsv#23	follow-font-check
+2026-12-27-followup/changes/frame-check.patch	chains.tsv#17	follow-frame-check
+2026-12-27-followup/changes/frame-state.patch	chains.tsv#15	follow-frame-state
+2026-12-27-followup/changes/hint-font.patch	chains.tsv#13	follow-hint-font
+2026-12-27-followup/changes/keyboard-return.patch	chains.tsv#36	follow-keyboard-return
+2026-12-27-followup/changes/lead-check.patch	chains.tsv#16	follow-lead-check
+2026-12-27-followup/changes/leaf.patch	chains.tsv#34	follow-leaf
+2026-12-27-followup/changes/mouse-return.patch	chains.tsv#37	follow-mouse-return
+2026-12-27-followup/changes/origin.patch	chains.tsv#38	follow-origin
+2026-12-27-followup/changes/rename.patch	chains.tsv#20	follow-rename
+2026-12-27-followup/changes/resize-check.patch	chains.tsv#4	follow-resize-check
+2026-12-27-followup/changes/same-tick.patch	chains.tsv#33	follow-same-tick
+2026-12-27-followup/changes/speech-font.patch	chains.tsv#18	follow-speech-font
+2026-12-27-followup/changes/speech-width.patch	chains.tsv#5	follow-speech-width
+2026-12-27-followup/changes/speed-check.patch	chains.tsv#11	follow-speed-check
+2026-12-27-followup/changes/steer-check.patch	chains.tsv#9	follow-steer-check
+2026-12-27-followup/changes/steer-font.patch	chains.tsv#19	follow-steer-font
+2026-12-27-followup/changes/steer-width.patch	chains.tsv#6	follow-steer-width
+2026-12-27-followup/changes/warning-queue.patch	chains.tsv#14	follow-warning-queue
+2026-12-27-isolation/award/book-options.patch	chains.tsv#50 | chains.tsv#55 | chains.tsv#56	award-book-options | award-group-clear | award-group-hidden
+2026-12-27-isolation/award/cards-check.patch	chains.tsv#53 | chains.tsv#57	award-cards-check | award-group-check
+2026-12-27-isolation/award/result-check.patch	chains.tsv#51 | chains.tsv#52	award-result-check | award-guest-check
+2026-12-27/alternatives/caption-test.patch	options.tsv#18	alt-caption-test
+2026-12-27/alternatives/cause-test.patch	options.tsv#17	alt-cause-test
+2026-12-27/alternatives/close-test.patch	options.tsv#16	alt-close-test
+2026-12-27/alternatives/early-fade.patch	options.tsv#22	alt-early-fade
+2026-12-27/alternatives/font-test.patch	options.tsv#14 | chains.tsv#22	alt-font-test | follow-font-check-base
+2026-12-27/alternatives/font.patch	options.tsv#15 | chains.tsv#12	alt-font | follow-font-base
+2026-12-27/alternatives/notice-order.patch	options.tsv#21	alt-notice-order
+2026-12-27/alternatives/round-test.patch	options.tsv#20	alt-round-test
+2026-12-27/alternatives/scale-test.patch	options.tsv#12	alt-scale-test
+2026-12-27/alternatives/warning-base.patch	options.tsv#2 | options.tsv#3 | options.tsv#4 | options.tsv#5 | options.tsv#6 | options.tsv#7 | options.tsv#8 | options.tsv#9 | options.tsv#10 | options.tsv#11	alt-warning-base
+2026-12-27/alternatives/warning-fade.patch	options.tsv#23	alt-warning-fade
+2026-12-27/alternatives/warning-test.patch	options.tsv#19	alt-warning-test
+2026-12-27/checks/banner-cells-test.patch	options.tsv#73	test-banner-cells-test
+2026-12-27/checks/banner-requests-test.patch	options.tsv#71	test-banner-requests-test
+2026-12-27/checks/end-round-test.patch	options.tsv#64 | chains.tsv#43	test-end-round-test | follow-expected-base
+2026-12-27/checks/guest-dispatch-test.patch	options.tsv#63	test-guest-dispatch-test
+2026-12-27/checks/host-dispatch-test.patch	options.tsv#62	test-host-dispatch-test
+2026-12-27/checks/hud-controls-test.patch	options.tsv#67	test-hud-controls-test
+2026-12-27/checks/key-release-test.patch	options.tsv#68	test-key-release-test
+2026-12-27/checks/local-steering-test.patch	options.tsv#70	test-local-steering-test
+2026-12-27/checks/steer-hint-test.patch	options.tsv#72 | chains.tsv#8	test-steer-hint-test | follow-steer-base
+2026-12-27/checks/touch-dispatch-test.patch	options.tsv#69	test-touch-dispatch-test
+2026-12-27/choices/board.patch	options.tsv#48 | options.tsv#49	choice-board-12 | choice-board-18
+2026-12-27/choices/chatter.patch	options.tsv#50 | options.tsv#51	choice-chatter-12 | choice-chatter-18
+2026-12-27/choices/danger.patch	options.tsv#36 | options.tsv#37	choice-danger-12 | choice-danger-18
+2026-12-27/choices/direction.patch	options.tsv#56 | options.tsv#57 | chains.tsv#63	choice-direction-12 | choice-direction-18 | card-6
+2026-12-27/choices/drum.patch	options.tsv#42 | options.tsv#43	choice-drum-12 | choice-drum-18
+2026-12-27/choices/host.patch	options.tsv#24 | options.tsv#25	choice-host-12 | choice-host-18
+2026-12-27/choices/island.patch	options.tsv#44 | options.tsv#45	choice-island-12 | choice-island-18
+2026-12-27/choices/keyboard.patch	options.tsv#38 | options.tsv#39 | chains.tsv#59	choice-keyboard-12 | choice-keyboard-18 | card-2
+2026-12-27/choices/placement.patch	options.tsv#60 | options.tsv#61	choice-placement-12 | choice-placement-18
+2026-12-27/choices/release.patch	options.tsv#52 | options.tsv#53 | chains.tsv#61	choice-release-12 | choice-release-18 | card-4
+2026-12-27/choices/request.patch	options.tsv#58 | options.tsv#59	choice-request-12 | choice-request-18
+2026-12-27/choices/speed.patch	options.tsv#32 | options.tsv#33	choice-speed-12 | choice-speed-18
+2026-12-27/choices/steer.patch	options.tsv#34 | options.tsv#35	choice-steer-12 | choice-steer-18
+2026-12-27/choices/tail.patch	options.tsv#46 | options.tsv#47	choice-tail-12 | choice-tail-18
+2026-12-27/choices/touch.patch	options.tsv#40 | options.tsv#41 | chains.tsv#60	choice-touch-12 | choice-touch-18 | card-3
+2026-12-27/choices/turn.patch	options.tsv#54 | options.tsv#55 | chains.tsv#62	choice-turn-12 | choice-turn-18 | card-5
+2026-12-27/choices/wording.patch	options.tsv#28 | options.tsv#29	choice-wording-12 | choice-wording-18
+2026-12-27/sequence/00-foundation.patch	ordered.tsv#2 | ordered.tsv#3 | ordered.tsv#4 | ordered.tsv#5 | ordered.tsv#6 | ordered.tsv#7 | ordered.tsv#8 | ordered.tsv#9 | ordered.tsv#10 | ordered.tsv#11	s00
+2026-12-27/sequence/01-land.patch	ordered.tsv#12 | ordered.tsv#13 | ordered.tsv#14	s01
+2026-12-27/sequence/02-events.patch	ordered.tsv#15 | ordered.tsv#16 | ordered.tsv#17 | ordered.tsv#18	s02
+2026-12-27/sequence/03-go.patch	ordered.tsv#19 | ordered.tsv#20 | ordered.tsv#21 | ordered.tsv#22	s03
+2026-12-27/sequence/04-room-deal.patch	ordered.tsv#23 | ordered.tsv#24 | ordered.tsv#25 | ordered.tsv#26 | ordered.tsv#27	s04
+2026-12-27/sequence/05-lesson-memory.patch	ordered.tsv#28 | ordered.tsv#29 | ordered.tsv#30 | ordered.tsv#31 | ordered.tsv#32 | ordered.tsv#33	s05
+2026-12-27/sequence/06-chosen.patch	ordered.tsv#34 | ordered.tsv#35 | ordered.tsv#36 | ordered.tsv#37 | ordered.tsv#38 | ordered.tsv#39	s06
+2026-12-27/sequence/07-sound.patch	ordered.tsv#40 | ordered.tsv#41 | ordered.tsv#42 | ordered.tsv#43	s07
+2026-12-27/sequence/08-effects.patch	ordered.tsv#44 | ordered.tsv#45 | ordered.tsv#46	s08
+2026-12-27/sequence/09-frame.patch	ordered.tsv#47 | ordered.tsv#48 | ordered.tsv#49 | ordered.tsv#50	s09
+2026-12-27/sequence/10-card.patch	ordered.tsv#51 | ordered.tsv#52 | ordered.tsv#53 | ordered.tsv#54	s10
+2026-12-27/sequence/11-notes.patch	ordered.tsv#55 | ordered.tsv#56 | ordered.tsv#57 | ordered.tsv#58 | ordered.tsv#59 | ordered.tsv#60 | ordered.tsv#61 | ordered.tsv#62 | ordered.tsv#63 | ordered.tsv#64	s11
+2026-12-27/sequence/12-other-heads.patch	ordered.tsv#65 | ordered.tsv#66 | ordered.tsv#67 | ordered.tsv#68 | ordered.tsv#69 | ordered.tsv#70 | ordered.tsv#71 | ordered.tsv#72 | ordered.tsv#73 | ordered.tsv#74 | ordered.tsv#75 | ordered.tsv#76 | ordered.tsv#77 | ordered.tsv#78 | ordered.tsv#79 | ordered.tsv#80 | ordered.tsv#81 | ordered.tsv#82 | ordered.tsv#83 | ordered.tsv#84 | ordered.tsv#85 | ordered.tsv#86	s12
+2026-12-27/sequence/13-guest-test.patch	ordered.tsv#87 | ordered.tsv#88	s13
+2026-12-27/sequence/14-guest-cases.patch	ordered.tsv#89 | ordered.tsv#90	s14
+2026-12-27/sequence/15-fade-test.patch	ordered.tsv#91	s15
+2026-12-27/sequence/16-fade.patch	ordered.tsv#92	s16
+2026-12-27/sequence/17-start-test.patch	ordered.tsv#93	s17
+2026-12-27/sequence/18-start.patch	ordered.tsv#94	s18
