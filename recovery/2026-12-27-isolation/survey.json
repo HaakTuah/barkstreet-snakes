@@ -1,0 +1,226 @@
+{
+  "revision": "626653aed2edf3842c4e19ae5f5fdf1189582b7c",
+  "syntaxMissing": 0,
+  "page": 132,
+  "pageImports": 0,
+  "classifiedTests": 20,
+  "testImports": 86,
+  "parts": 92,
+  "partFunctions": 300,
+  "partImports": 19,
+  "main": {
+    "tests": 20,
+    "code": 339,
+    "unassigned": 0,
+    "functions": 2188,
+    "imports": 328,
+    "unresolved": 18,
+    "denominator": 2516,
+    "baseline": 3079,
+    "entriesPerHundred": 122.4,
+    "selectedFindings": {
+      "function": 201,
+      "global": 2869,
+      "inside": 1,
+      "process": 3,
+      "timed": 4
+    },
+    "selectedKeys": "37b29d5d9ba80a5388d49a9032058dc2529489af0d5565deff727db1a6acc62a"
+  },
+  "measurement": {
+    "tests": 112,
+    "code": 339,
+    "unassigned": 0,
+    "functions": 1888,
+    "imports": 328,
+    "unresolved": 18,
+    "denominator": 2216,
+    "baseline": 3079,
+    "entriesPerHundred": 138.9,
+    "selectedFindings": {
+      "function": 193,
+      "global": 2407,
+      "inside": 1,
+      "process": 4,
+      "timed": 5
+    },
+    "selectedKeys": "5a514ad054bc8d104551d9e761bbc096a8be5b434d0668c68d6f6ef86f043abb"
+  },
+  "removed": {
+    "function": 8,
+    "global": 462
+  },
+  "removedListed": {
+    "function": 8,
+    "global": 462
+  },
+  "removedInParts": 469,
+  "added": {
+    "process": 1,
+    "timed": 1
+  },
+  "addedListed": 0,
+  "exactNewCalls": [
+    "process: tools/rules/99-fork-moves.js -> child_process",
+    "timed: tools/chatter/01-playing-every-voice.js -> Date.now"
+  ],
+  "otherAdded": 0,
+  "systems": {
+    "tuning": {
+      "code": 1,
+      "page": 1,
+      "tests": 0,
+      "parts": 0,
+      "functions": 0,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "engine": {
+      "code": 16,
+      "page": 16,
+      "tests": 0,
+      "parts": 0,
+      "functions": 148,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "ai": {
+      "code": 36,
+      "page": 36,
+      "tests": 0,
+      "parts": 0,
+      "functions": 118,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "audio": {
+      "code": 4,
+      "page": 4,
+      "tests": 0,
+      "parts": 0,
+      "functions": 133,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "render": {
+      "code": 34,
+      "page": 34,
+      "tests": 0,
+      "parts": 0,
+      "functions": 572,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "chatter": {
+      "code": 22,
+      "page": 22,
+      "tests": 0,
+      "parts": 0,
+      "functions": 37,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "records": {
+      "code": 3,
+      "page": 3,
+      "tests": 0,
+      "parts": 0,
+      "functions": 36,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "online": {
+      "code": 2,
+      "page": 1,
+      "tests": 0,
+      "parts": 0,
+      "functions": 16,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "net": {
+      "code": 2,
+      "page": 2,
+      "tests": 0,
+      "parts": 0,
+      "functions": 123,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "update": {
+      "code": 3,
+      "page": 2,
+      "tests": 0,
+      "parts": 0,
+      "functions": 24,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "game": {
+      "code": 11,
+      "page": 11,
+      "tests": 0,
+      "parts": 0,
+      "functions": 234,
+      "partFunctions": 0,
+      "testFunctions": 0,
+      "imports": 0,
+      "testImports": 0,
+      "partImports": 0,
+      "pageImports": 0
+    },
+    "tools": {
+      "code": 205,
+      "page": 0,
+      "tests": 20,
+      "parts": 92,
+      "functions": 747,
+      "partFunctions": 300,
+      "testFunctions": 213,
+      "imports": 328,
+      "testImports": 86,
+      "partImports": 19,
+      "pageImports": 0
+    }
+  }
+}

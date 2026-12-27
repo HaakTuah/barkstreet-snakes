@@ -1,0 +1,22 @@
+--- a/tools/end-round-test.js
++++ b/tools/end-round-test.js
+@@ -133,8 +133,8 @@
+   if (me) assert.ok(me.alive === won && (third || draw === !live.length), 'terminal result');
+   const theGame = freeze({ snakes, withPlayer: role !== 'watch', time: 184 });
+   const saved = me && freeze({ won, draw, place, survived: third ? 93 : 184, eaten: score });
+-  const reward = freeze({ result: saved, chosen, newBest: best, celebrated: false, entryId: 'token' });
+-  return { online, host, guest, rivalWin, live, player, isMe, me, won, theGame, saved, reward };
++  const reward = freeze({ entryId: 'token', newBest: best, celebrated: false, carveOffered: null });
++  return { online, host, guest, rivalWin, live, player, isMe, me, won, theGame, saved, reward, record: freeze({ result: saved, chosen, reward }) };
+ }
+ 
+ function recorders(round, effect) {
+@@ -154,7 +154,7 @@
+     },
+     newGame: { rounds: { get(...args) {
+       effect('read', me && args.length === 1 && args[0] === theGame);
+-      return reward;
++      return round.record;
+     } } },
+     Sound: { play(...args) { effect('cue.' + args[0], args.length === 1); } },
+     Render: { celebrate(...args) {

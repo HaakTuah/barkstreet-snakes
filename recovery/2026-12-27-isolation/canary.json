@@ -1,0 +1,7 @@
+{
+  "append": "\n<script src=\"engine/member-canary.js\"></script>\n<script src=\"peer-canary.js\"></script>\n",
+  "scripts": {
+    "engine/member-canary.js": "throw 1;\nvoid window.SnakeAI.PERSONAS;\n",
+    "peer-canary.js": "throw 2;\nif (window.Peer) void 0;\n"
+  }
+}

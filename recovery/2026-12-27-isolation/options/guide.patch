@@ -1,0 +1,33 @@
+--- a/docs/developing.md
++++ b/docs/developing.md
+@@ -32,3 +32,4 @@
+   `tools/node_modules/`, never committed), and Dependabot's npm updates aim at it; the licence check reads each
+-  package's licence from the lock at every version. The game itself ships no dependencies.
++  package's licence from the lock at every version. The page needs no package install. Playing with friends
++  can load PeerJS on demand.
+ - **The mutation tool** (Stryker, the manifest's *mutation tool*, at the version the core's list pins,
+@@ -79,9 +80,11 @@
+ 
+-- **The part check** (`tools/crossings-test.js` with `tools/crossings.json`, run by `scripts/test.sh crossings` and by CI beside the unused
+-  check): the parts (a folder of script files, or `root`) share one global space, so this reads the uses with the audit's `uses.js` and holds
+-  them to the config. A bare shared name of one part used in another is a crossing and must be in the config's baseline (today's 19, of 17
+-  names); one the baseline lists that no longer happens fails too, so the count only goes down. A namespace is taken only by the parts its
+-  `mayUse` names (engine takes only `SnakeAI.decide`); engine and ai never use render, audio, chatter or game; a use of a namespace with no member
+-  to read (`window.SnakeX`, or an alias of it passed on bare) fails, whatever else the part reads of it. The suite also stages each of those failures. Something new goes through the part's
+-  namespace, never into the baseline.
++- **The part check** runs with `scripts/test.sh crossings` and in CI beside the unused check. The page's scripts
++  share one global scope. The audit's `uses.js` groups them by folder. Scripts beside `index.html` share the `root`
++  part, even across systems such as `records` and `online`. [`checks/shape.json`](../checks/shape.json) gives
++  each system's paths, domain, declared uses and [one entrance](../core/tasks/code-shape.md).
++  `tools/crossings-test.js` checks the uses against [`tools/crossings.json`](../tools/crossings.json).
++  A bare name crossing parts must be in the baseline. A listed crossing that disappears fails too. New uses go
++  through the part's namespace. `mayUse` names who may use it. The engine may use just `SnakeAI.decide`
++  from `SnakeAI` (see `only`). Engine and AI never use render, audio, chatter or game. A bare use of a namespace or its
++  alias fails even if the part reads a member elsewhere. The suite stages each failure.
+ 
+@@ -191,3 +194,4 @@
+ | `index.html`, `style/`, `fonts/`, `sw.js` | The page; its styles, a file for each part of the page (listed in `style/base.css`); the lettering's files (Fredoka, linked by `style/font.css`); the service worker that keeps it playable offline. |
+-| `tools/` | The suites (`*-test.js`, each running its folder of parts, such as `tools/rules/`, through `tools/parts.js`), the simulation (`simulate.js`, its parts in `tools/sim/`), `abtest.js`, `bench-ai.js`, the headless-Chrome driver `browser.js`, and `protocol-shapes.json`, the online messages' pinned shapes. |
++| `tools/` | Suite runners (`*-test.js`), the simulation (`simulate.js`, its parts in `tools/sim/`), `abtest.js`, `bench-ai.js`, the headless-Chrome driver `browser.js`, and `protocol-shapes.json`, the online messages' pinned shapes. |
++| [`tools/parts.js`](../tools/parts.js) | Gives a suite's parts one shared scope. For example, `tools/rules-test.js` runs `tools/rules/*.js` in name order. The shape check matches its `tests` patterns against each path separately. |
+ | `jsconfig.json`, `types/globals.d.ts` | The online messages' types, with the JSDoc in `net.js`, `net-relays.js` and `online.js`: checked by `tsc` (the types suite), never shipped. |

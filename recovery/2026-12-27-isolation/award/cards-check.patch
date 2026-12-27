@@ -1,0 +1,11 @@
+--- a/tools/cards-test.js
++++ b/tools/cards-test.js
+@@ -194,7 +194,7 @@
+ 
+   // The waiting result shares the award on the current card.
+   const badge = element('overlay-badge'), reset = element('records-reset');
+-  page.newGame = { rounds: new WeakMap([[run('theGame'), reward]]) };
++  page.newGame = { rounds: new WeakMap([[run('theGame'), { reward }]]) };
+   records.reset = () => { records.ranks.own = { overall: 0, personal: 0 }; };
+   page.renderRecords = () => {};
+   page.finalCard = { title: 'Final', reward };

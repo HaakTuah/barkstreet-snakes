@@ -1,0 +1,13 @@
+diff --git a/tools/chatter/01-playing-every-voice.js b/tools/chatter/01-playing-every-voice.js
+--- a/tools/chatter/01-playing-every-voice.js
++++ b/tools/chatter/01-playing-every-voice.js
+@@ -19,7 +19,8 @@
+ const M = Object.create(Math);
+ M.random = () => (roll != null ? roll : rng());
+ const ctx = vm.createContext({
+-  window: {}, console, Math: M, performance: { now: () => Date.now() }, innerHeight: 800,
++  // Speech gaps use g.time. This page creates bubbles without checking their expiry.
++  window: {}, console, Math: M, performance: { now: () => 0 }, innerHeight: 800,
+   document: { createElement: () => new El(), body: new El(), hidden: false },
+   addEventListener() {}, ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} },
+ });

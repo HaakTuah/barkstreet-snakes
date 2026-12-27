@@ -1,0 +1,10 @@
+--- a/checks/shape.json
++++ b/checks/shape.json
+@@ -55,6 +55,7 @@
+       "paths": ["net.js", "net-relays.js"],
+       "domain": "network",
+       "entrance": "net.js",
++      "wraps": ["peerjs"],
+       "uses": ["online"]
+     },
+     "update": {

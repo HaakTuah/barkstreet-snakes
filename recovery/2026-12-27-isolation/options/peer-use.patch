@@ -1,0 +1,58 @@
+--- a/tools/dev/audit/uses.js
++++ b/tools/dev/audit/uses.js
+@@ -174,7 +174,8 @@
+   rulesReachingIntoTheDisplay: { sharedNames: reach, namespaces: reachNs, ofThePageOrClock: rulesOutward },
+ };
+ 
+-module.exports = { result, nsMatrix, nsIn, part, opaque, RULES, DISPLAY }; // (tools/crossings-test.js reads these; run as a script it prints)
++const filesUsing = reads => files.filter(file => reads(info[file].free));
++module.exports = { result, nsMatrix, nsIn, part, filesUsing, opaque, RULES, DISPLAY }; // (tools/crossings-test.js reads these; run as a script it prints)
+ if (require.main === module) {
+   const cell = (A, B) => { const m = matrix[A][B]; return A === B ? '·' : m.names.size ? `${m.names.size}/${m.files.size}` : '-'; };
+   console.log(`files: ${files.length} script files in ${PARTS.length} parts; ${names.length} shared names, ${nsIn.size} namespaces; ${result.namesDeclaredInMoreThanOneFile.length} names declared in more than one file`);
+--- a/tools/crossings-test.js
++++ b/tools/crossings-test.js
+@@ -14,13 +14,22 @@
+ //   node tools/crossings-test.js
+ const ok = require('./ok.js');
+ const config = require('./crossings.json');
+-const { result, nsMatrix, nsIn, part, opaque, RULES, DISPLAY } = require('./dev/audit/uses.js');
++const { result, nsMatrix, nsIn, part, filesUsing, opaque, RULES, DISPLAY } = require('./dev/audit/uses.js');
++const freeNames = require('./dev/audit/free-names.js');
++const netEntrance = require('../checks/shape.json').systems.net?.entrance;
++
++// PeerJS arrives as a browser global. A root script can take it without importing anything.
++function takesPeer(free) {
++  return free.has('Peer') || ['window', 'globalThis', 'self'].some(name =>
++    free.get(name)?.some(use => use.member === 'Peer'));
++}
+ 
+ const measured = {
+   parts: result.parts,
+   declaredBy: Object.fromEntries([...nsIn].map(([ns, file]) => [ns, part(file)])),
+   takes: Object.fromEntries(Object.entries(nsMatrix).map(([p, nss]) => [p, Object.fromEntries(Object.entries(nss).map(([ns, v]) => [ns, [...v.members].sort()]))])),
+   names: result.matrixNames,
++  peerFiles: filesUsing(takesPeer),
+   opaque,
+   rulesIntoDisplay: result.rulesReachingIntoTheDisplay.sharedNames.length + result.rulesReachingIntoTheDisplay.namespaces.length,
+ };
+@@ -39,6 +48,7 @@
+   if (m.rulesIntoDisplay) out.push(`engine or ai uses ${m.rulesIntoDisplay} names or namespaces of the display (render, audio, chatter, game)`);
+   // a use the reader cannot follow
+   for (const o of m.opaque) out.push(`${o.file}:${o.line} uses ${o.namespace}${o.alias ? ` (as ${o.alias})` : ''} with no member to read: write \`const X = window.${o.namespace}\` and take its members by name`);
++  for (const file of m.peerFiles) if (file !== netEntrance) out.push(file + ' takes PeerJS directly. Keep it at the net entrance named in checks/shape.json');
+   // namespaces
+   for (const [a, nss] of Object.entries(m.takes)) for (const [ns, members] of Object.entries(nss)) {
+     const may = cfg.mayUse[ns];
+@@ -66,6 +76,11 @@
+   const got = check(m, cfg);
+   ok(got.some(p => p.includes(expect)), `fails ${what}`, got.join(' | ') || 'nothing failed');
+ };
++const peersInOnline = source => takesPeer(freeNames(source).free) ? ['online.js'] : [];
++for (const source of ['window.Peer', 'globalThis?.Peer', 'self.Peer', 'new Peer()']) {
++  fails('another root script taking ' + source, m => { m.peerFiles = peersInOnline(source); }, 'online.js takes PeerJS directly');
++}
++ok(!peersInOnline('function use(Peer) { return new Peer(); } // window.Peer').length, 'a local Peer and a comment are harmless');
+ fails('a new crossing', m => { (m.names.render ||= {}).ai = [...(m.names.render.ai || []), 'TUNE']; }, 'render uses TUNE of ai: a new crossing');
+ fails('a crossing that no longer happens', (m, cfg) => { cfg.baseline.render.engine.push('gone'); }, 'no longer uses gone of engine');
+ fails('a baseline that lets the rules use the display', (m, cfg) => { m.names.engine.render = ['CELL']; cfg.baseline.engine.render = ['CELL']; }, 'rules) may never use CELL');

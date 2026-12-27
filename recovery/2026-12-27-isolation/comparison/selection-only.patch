@@ -1,0 +1,28 @@
+--- a/checks/shape.json
++++ b/checks/shape.json
+@@ -1,7 +1,24 @@
+ {
+   "baseline": "checks/shape-baseline.json",
+   "code": [".", ":!core/"],
+-  "tests": [":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*-test.*", ":(glob)**/test/**", ":(glob)**/tests/**", ":(glob)**/__tests__/**", ":(glob)**/test_*.py", ":(glob)**/*_test.py", ":(glob)**/*Tests.cs", ":(glob)**/*.Tests/**"],
++  "tests": [
++    ":(glob)**/*.test.*",
++    ":(glob)**/*.spec.*",
++    ":(glob)**/*-test.*",
++    ":(glob)**/test/**",
++    ":(glob)**/tests/**",
++    ":(glob)**/__tests__/**",
++    ":(glob)**/test_*.py",
++    ":(glob)**/*_test.py",
++    ":(glob)**/*Tests.cs",
++    ":(glob)**/*.Tests/**",
++    ":(glob)tools/chatter/*.js",
++    ":(glob)tools/input/*.js",
++    ":(glob)tools/layout/*.js",
++    ":(glob)tools/render/*.js",
++    ":(glob)tools/rules/*.js",
++    ":(glob)tools/ui/*.js"
++  ],
+   "systems": {
+     "tuning": {
+       "paths": ["tuning.js"],

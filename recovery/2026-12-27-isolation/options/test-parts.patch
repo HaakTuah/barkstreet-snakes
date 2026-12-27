@@ -1,0 +1,52 @@
+diff --git a/tools/dev/check-test-parts.mjs b/tools/dev/check-test-parts.mjs
+new file mode 100644
+--- /dev/null
++++ b/tools/dev/check-test-parts.mjs
+@@ -0,0 +1,47 @@
++// Check test-only rules in the shared scopes without making fragments runnable tests.
++// From the project root, CORE_PACKAGES_UNREACHED=1 node tools/dev/check-test-parts.mjs
++import assert from 'node:assert/strict';
++import { readdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++
++assert.equal(process.cwd(), resolve(import.meta.dirname, '../..'));
++assert.equal(process.argv.length, 2, 'Check all six suites together');
++assert.equal(process.env.CORE_PACKAGES_UNREACHED, '1', 'Disable automatic installation before loading the readers');
++const { installed } = await import('../../core/scripts/packages.mjs');
++const { unreachedReaders } = await import('../../core/scripts/shape-readers.mjs');
++const { readOwn } = await import('../../core/scripts/own-read.mjs');
++const { fileOf, notLinked, parseConfig, standing, survey } = await import('../../core/scripts/shape.mjs');
++assert(installed('ajv') && !unreachedReaders().includes('javascript-tree'), 'Missing config or JavaScript reader');
++
++const at = 'checks/shape.json';
++const config = parseConfig(readOwn(notLinked(at)), at);
++const { texts, tests, missing } = standing(config);
++assert.equal(missing, null);
++assert(Object.hasOwn(texts, 'tools/parts.js'), 'Missing shared runner');
++
++// Match tools/parts.js before layout divides its work among jobs.
++const parts = new Set();
++for (const suite of ['rules', 'layout', 'render', 'ui', 'input', 'chatter']) {
++  const dir = `tools/${suite}`, runner = `${dir}-test.js`;
++  assert(tests.has(runner) && Object.hasOwn(texts, runner), runner);
++  const names = readdirSync(notLinked(dir)).filter(name => name.endsWith('.js'));
++  assert(names.length, `No parts in ${dir}`);
++  for (const name of names) {
++    const file = `${dir}/${name}`;
++    assert(Object.hasOwn(texts, file) && !tests.has(file), `Expected a shared part at ${file}`);
++    parts.add(file);
++  }
++}
++
++const { entries, readers } = survey(texts, config, new Set([...tests, ...parts]));
++for (const file of parts) {
++  assert.equal(readers.get(file), 'javascript-tree', file);
++  assert(!entries.has(`lost: ${file}`), `Could not read ${file}`);
++}
++const testRules = new Set(['screen', 'timed', 'process', 'not run']);
++for (const [id, { kind }] of entries) {
++  if (!testRules.has(kind) || tests.has(fileOf(id))) continue;
++  assert(parts.has(fileOf(id)), `Unattributed finding ${id}`);
++  console.error(id);
++  process.exitCode = 1;
++}
