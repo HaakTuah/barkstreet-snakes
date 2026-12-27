@@ -1,0 +1,179 @@
+--- /dev/null
++++ b/tools/banner-paths-test.js
+@@ -0,0 +1,176 @@
++'use strict';
++// Banner movement under supplied board positions. No page or timer.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function readPlacement() {
++  const lines = fs.readFileSync(path.join(__dirname, '..', 'game/toasts.js'), 'utf8').split(/\r?\n/);
++  function start(prefix) {
++    const hits = lines.flatMap((s, i) => s.startsWith(prefix) ? [i] : []);
++    assert.equal(hits.length, 1, prefix);
++    return hits[0];
++  }
++  const fade = start('function toastFade('), fit = start('toastFade.fit = ');
++  const labels = start('toastFade.labels = '), end = lines.indexOf('};', fit + 1);
++  assert.ok(fade < labels && labels < fit && fit < end);
++  return new vm.Script([lines[start('const SLOTS = ')], ...lines.slice(fade, end + 1), 'toastFade'].join('\n'));
++}
++
++const up = {x:0, y:-1}, down = {x:0, y:1}, right = {x:1, y:0};
++function head(x, y, dir, ...queue) {
++  return {alive:true, body:[{x,y}], dir, queue};
++}
++
++function board(script, reduced) {
++  const classes = new Set();
++  const signals = {time:0, moves:[]};
++  const state = {
++    GRID_SIZE:24, boardPx:480, toastW:200, toastH:48,
++    toastFresh:true, toastUnder:false, toastSlot:'', toastAbove:false,
++    toastFaded:0, toastFadedAt:0, toastLevel:'lesson', toastOpts:{}, toastKind:'warn',
++    steerHintOn:false, theGame:{snakes:[], tick:20}, reducedMQ:{matches:reduced},
++    Render:{lossIn:() => false}, performance:{now:() => signals.time},
++    toastEl:{
++      hidden:false,
++      classList:{
++        contains:key => classes.has(key),
++        toggle(key, on) { if (on) classes.add(key); else classes.delete(key); }
++      },
++      animate() { signals.moves.push(signals.time); }
++    }
++  };
++  const fade = script.runInNewContext(state, {contextCodeGeneration:{strings:false, wasm:false}});
++  function at(time, expected, arriving = false) {
++    const fresh = state.toastFresh, moves = signals.moves.length;
++    signals.time = time;
++    fade(arriving);
++    assert.equal(state.toastFresh, false);
++    if (fresh) assert.equal(signals.moves.length, moves, 'initial placement must not shift');
++    const slot = classes.has('low') ? 'foot' : 'top';
++    const shown = classes.has('under') ? slot + ' faded' : slot;
++    assert.equal(shown, expected, 'position at ' + time + ' ms, reduced=' + reduced);
++    assert.equal(state.toastSlot, slot === 'foot' ? 'low' : '');
++    assert.equal(state.toastUnder, classes.has('under'));
++  }
++  return {state, game:state.theGame, signals, at, fade};
++}
++
++function paths(script) {
++  // Each cell spans 20 px. Columns 7 to 16 and rows 0 to 2 touch the top area.
++  const items = [
++    [[head(6,0), head(17,0), head(12,3)], 'top'],
++    [[head(7,2)], 'foot'],
++    [[head(16,1)], 'foot'],
++    [[{...head(12,0,up), alive:false}], 'top'],
++    [[head(12,4,up)], 'foot'],
++    [[head(12,5,up)], 'top'],
++    [[head(12,4,up,right)], 'top'],
++    [[head(12,4,right,up,right)], 'foot'],
++    [[head(12,4,up), head(12,19,down)], 'top'],
++    [[head(12,4,up), head(12,21)], 'top'],
++    [[head(12,0), head(12,20,down)], 'foot']
++  ];
++  for (const [snakes, expected] of items) {
++    const b = board(script, true);
++    b.game.snakes = snakes;
++    b.at(0, expected, true);
++  }
++}
++
++function hazards(script) {
++  const strike = (from, armed) => new Map([[12, {strike:armed, from}]]);
++  const cases = [
++    [{fires:strike(20,true)}, 'top'],
++    [{fires:strike(21,false)}, 'top'],
++    [{fires:strike(21,true)}, 'foot'],
++    [{woodpecker:{target:[7 + 2 * 24]}}, 'foot'],
++    [{woodpecker:{target:[17, 12 + 23 * 24]}, fires:strike(21,true)}, 'top faded']
++  ];
++  for (const [hazard, expected] of cases) {
++    const b = board(script, false);
++    Object.assign(b.game, hazard);
++    b.at(0, expected, true);
++  }
++  // Independent snapshots with centered heads and a supplied 44 by 32 hint.
++  // Left of the first head, right of the others. Touching either limit is clear.
++  const b = board(script, false);
++  b.state.steerHintOn = true;
++  b.game.snakes = [head(20,5,up)];
++  const box = b.state.hintBox = {x:340,y:44,w:44,h:32};
++  b.at(0, 'top', true);
++  b.game.snakes = [head(15,6,up)];
++  box.x = 336; box.y = 64;
++  b.at(10, 'top');
++  b.game.snakes = [head(15,5,up)];
++  box.y = 44;
++  b.at(20, 'foot');
++}
++
++function holdPosition(script, reduced) {
++  const {game, state, signals, at} = board(script, reduced);
++  at(0, 'top', true);
++  game.snakes = [head(12,4,up)];
++  at(20, 'top'); // A predicted move alone does not dislodge a settled banner.
++  game.snakes = [head(12,2,up)];
++  at(40, 'foot');
++  game.snakes = [];
++  at(60, 'foot');
++  game.snakes = [head(12,1),head(12,21)];
++  at(80, 'foot faded');
++  at(180, 'foot faded');
++  assert.deepEqual([state.toastFadedAt, state.toastFaded], [80, 0]);
++  game.snakes.shift();
++  at(400, 'top');
++  assert.equal(state.toastFaded, 320);
++
++  // A second covered interval ends without a move. Retain the first interval.
++  game.snakes.push(head(12,1,right));
++  at(420, 'top faded');
++  game.snakes.pop();
++  at(470, 'top');
++  assert.equal(state.toastFaded, 370);
++  assert.deepEqual(signals.moves, reduced ? [] : [40, 400]);
++}
++
++// Narrowing a newly arrived warning is allowed only if the loss alone blocks
++// the top and the foot is occupied. The separate fit check measures the words.
++function narrowing(script, reduced) {
++  const foot = head(12,21);
++  const cases = [
++    [[foot], true, 'warn', 'lesson', 'top', 1],
++    [[], true, 'warn', 'lesson', 'foot', 0],
++    [[foot], false, 'warn', 'lesson', 'top faded', 0],
++    [[foot, head(12,4,up)], true, 'warn', 'lesson', 'top faded', 0],
++    [[foot, head(12,0)], true, 'warn', 'lesson', 'top faded', 0],
++    [[foot], true, 'bird', 'lesson', 'top faded', 0],
++    [[foot], true, 'warn', 'news', 'top faded', 0]
++  ];
++  for (const [snakes, arriving, toastKind, toastLevel, expected, count] of cases) {
++    const {game,state,fade,at} = board(script, reduced);
++    game.snakes = snakes;
++    Object.assign(state,{toastKind, toastLevel});
++    const calls = [];
++    state.Render.lossIn = (left, top, right, bottom) => left < 337 && 337 < right && top < 42 && 42 < bottom;
++    fade.fit = (...edges) => { calls.push(edges); return true; };
++    at(10, expected, arriving);
++    assert.deepEqual(calls, count ? [[reduced ? 12 : 6, 60]] : []);
++  }
++}
++
++function checkBannerPaths() {
++  const script = readPlacement();
++  paths(script);
++  hazards(script);
++  for (const reduced of [false, true]) {
++    holdPosition(script, reduced);
++    narrowing(script, reduced);
++  }
++}
++
++module.exports = checkBannerPaths;
++if (require.main === module) {
++  checkBannerPaths();
++  console.log('Banner paths checked for heads, hazards, hints, narrowing and both motions.');
++}

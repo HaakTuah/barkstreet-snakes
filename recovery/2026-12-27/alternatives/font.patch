@@ -1,0 +1,24 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -251,6 +251,21 @@
+ };
+ window.addEventListener('resize', fitColumn, { passive: true });
+ document.fonts?.addEventListener?.('loadingdone', fitColumn);
++// A new font can change the words' width without resizing a watched box.
++// The first load can signal both ways. Each later load has its own ready promise.
++if (document.fonts) {
++  const fonts = document.fonts;
++  let lastReady = null;
++  const fitHeaderBanner = () => {
++    if (fonts.status !== 'loaded' || fonts.ready === lastReady) return;
++    lastReady = fonts.ready;
++    if (toastEl.hidden || !aboveBand || toastEl.parentElement !== headerEl || toastEl.classList.contains('leaving')) return;
++    placeToast();
++    toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
++  };
++  fonts.ready.then(fitHeaderBanner);
++  fonts.addEventListener?.('loadingdone', fitHeaderBanner);
++}
+ Chatter.init({ boardEl, logEl: chatlogEl });
+ 
+ const sizer = new ResizeObserver(entries => {

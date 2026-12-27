@@ -1,0 +1,57 @@
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -31,7 +31,7 @@
+   if (toastLevel === 'lesson' && toastOpts.still && !toastEl.hidden && !toastEl.classList.contains('leaving') && !toastOpts.still()) return hideToast(true); // (a lesson showing that no longer holds, as yours once you're out, fades early)
+   if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
+   const busy = { '': false, low: false }, soon = { '': false, low: false };
+-  if (boardPx && theGame) {
++  const markObstacles = () => {
+     const cell = boardPx / GRID_SIZE, inset = 12;
+     const rows = Math.ceil((toastH + inset) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
+     const under = (x, y, into = busy) => { // (a cell the banner would hide, if it's one that matters)
+@@ -48,26 +48,31 @@
+     for (const k of theGame.woodpecker?.target || []) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (the patch it's warning about)
+     if (theGame.fires) for (const [k, f] of theGame.fires) if (f.strike && f.from > theGame.tick) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (a crackle about to strike)
+     toastFade.labels(busy, inset, arriving && !soon['']);
+-  }
++  };
++  const applySlot = (slot, faded) => {
++    const moved = !toastFresh && slot !== toastSlot;
++    toastFresh = false;
++    if (faded !== toastUnder) {
++      const now = performance.now();
++      if (toastUnder) toastFaded += now - toastFadedAt;
++      else toastFadedAt = now;
++      toastEl.classList.toggle('under', faded);
++      toastUnder = faded;
++    }
++    if (slot === toastSlot) return;
++    toastEl.classList.toggle('low', slot === 'low');
++    toastSlot = slot;
++    if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
++  };
++
++  if (boardPx && theGame) markObstacles();
+   let slot = toastFresh ? '' : toastSlot, faded = false;
+   if (toastFresh || busy[slot]) { // (new, or something's come into its place)
+     const clear = SLOTS.filter(k => !busy[k]);
+     if (clear.length) slot = clear.find(k => !soon[k]) ?? clear[0];
+     else faded = true;
+   }
+-  const moved = !toastFresh && slot !== toastSlot;
+-  toastFresh = false;
+-  if (faded !== toastUnder) {
+-    const now = performance.now();
+-    if (toastUnder) toastFaded += now - toastFadedAt;
+-    else toastFadedAt = now;
+-    toastEl.classList.toggle('under', faded);
+-    toastUnder = faded;
+-  }
+-  if (slot === toastSlot) return;
+-  toastEl.classList.toggle('low', slot === 'low');
+-  toastSlot = slot;
+-  if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
++  applySlot(slot, faded);
+ }
+ // These can reach under a banner even when the head is clear.
+ toastFade.labels = (busy, inset, canFit) => {

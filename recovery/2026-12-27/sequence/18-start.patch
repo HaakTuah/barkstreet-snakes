@@ -1,0 +1,15 @@
+--- a/index.html
++++ b/index.html
+@@ -7,3 +7,3 @@
+   <meta http-equiv="Content-Security-Policy" content="default-src 'none';
+-    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-nX4lIl4y/KiJPO7nam4J1yHwXJGjeH4gM41liQ6pSiE=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
++    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-SljvEtyt9FChHnmP1cGk1Lkaz1Vt8CYcB8Mh1+aAS00=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
+     connect-src 'self' https://0.peerjs.com wss://0.peerjs.com
+@@ -271,3 +271,6 @@
+         if (message.hasAttribute('data-loading')) message.textContent = 'The game didn’t load. Reload to try again.';
+-        else for (const button of buttons) button.disabled = false;
++        else for (const button of buttons) {
++          // updateControls already set Music and Voices for the saved mute switch.
++          if (button.id !== 'music' && button.id !== 'voices-toggle') button.disabled = false;
++        }
+       });

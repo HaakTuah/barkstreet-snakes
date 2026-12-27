@@ -1,0 +1,178 @@
+diff --git a/tools/banner-requests-test.js b/tools/banner-requests-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/banner-requests-test.js
+@@ -0,0 +1,173 @@
++'use strict';
++// Read the queue decision only. Supply a clock, banner records and call recorders.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function requestController() {
++  const file = 'game/toasts.js';
++  const lines = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split(/\r?\n/);
++  function index(prefix) {
++    const hits = lines.flatMap((line, i) => line.startsWith(prefix) ? [i] : []);
++    assert.equal(hits.length, 1, 'expected one ' + prefix);
++    return hits[0];
++  }
++  const start = index('function toast(text,');
++  const stop = index('function showToast(text,');
++  assert(start < stop && lines[stop - 1] === '}');
++  return new vm.Script(lines.slice(start, stop).join('\n') + '\ntoast', {filename: file, lineOffset: start});
++}
++
++function records(spec, queue) {
++  const outgoing = { short: 'P' }, incoming = { short: 'I' };
++  const seen = [], shown = [], decisions = [], delays = [];
++  const showResult = {}, logResult = {};
++  function visit(field, value) { seen.push(field); return value; }
++  const timer = {requests: 0, executions: 0};
++  function nextToast() {
++    timer.executions++;
++    throw Error('unexpected timer execution');
++  }
++  // Record the requested delay and return a handle without scheduling work.
++  function recordTimerRequest(callback, delay) {
++    timer.requests++;
++    assert.equal(callback, nextToast);
++    delays.push(delay);
++    return visit('timer', 73);
++  }
++  const page = {
++    performance: {now: () => visit('now', 75)},
++    overlay: {classList: {contains(name) {
++      assert.equal(name, 'hidden');
++      return visit('overlay', !spec.card);
++    }}},
++    toastEl: {
++      get hidden() { return visit('hidden', !!spec.hidden); },
++      classList: {contains(name) {
++        assert.equal(name, 'leaving');
++        return visit('leaving', !!spec.leaving);
++      }}
++    },
++    get toastKind() { return visit('kind', spec.currentKind || 'warn'); },
++    get toastLevel() { return visit('level', spec.currentLevel || 'lesson'); },
++    toastOpts: outgoing, bannerText: 'previous',
++    get theGame() { return visit('round', spec.absent ? null : {time:spec.time ?? 19}); },
++    get freeAt() { return visit('free', spec.free ?? 75); },
++    waiting: queue, toastTimer: spec.timer || 0, nextToast,
++    setTimeout: recordTimerRequest,
++    showToast(...args) {
++      shown.push(args);
++      return visit('show', showResult);
++    },
++    logBanner(...args) {
++      decisions.push(args);
++      return visit('log', logResult);
++    }
++  };
++  return {page, outgoing, incoming, seen, shown, decisions, delays, timer, showResult, logResult};
++}
++
++function run(script, spec, expected) {
++  const old = (spec.waiting || []).map((level, i) => Object.freeze({level, i}));
++  const queue = [...old];
++  const f = records(spec, queue);
++  const toast = script.runInNewContext(f.page, {contextCodeGeneration: {strings: false, wasm: false}});
++  assert.equal(toast.length, 1);
++  const kind = spec.kind || '', level = spec.level || 'news';
++  const result = spec.defaults ? toast('incoming') : toast('incoming', 37, kind, level, f.incoming);
++  const want = expected.result === 'show' ? f.showResult : expected.result === 'log' ? f.logResult : undefined;
++  assert.equal(result, want);
++  assert.equal(f.seen.join(' '), expected.events);
++  assert.deepEqual(f.decisions, expected.fate ? [['incoming', level, expected.fate]] : []);
++  assert.equal(f.timer.executions, 0);
++  assert.equal(f.timer.requests, expected.delay == null ? 0 : 1);
++  assert.deepEqual(f.delays, expected.delay == null ? [] : [expected.delay]);
++  assert.equal(f.page.toastTimer, expected.delay == null ? spec.timer || 0 : 73);
++  assert.equal(f.shown.length, Number(!!expected.shown));
++  if (expected.shown) {
++    const [word, ms, shownKind, shownLevel, opts] = f.shown[0];
++    assert.equal(f.shown[0].length, 5);
++    assert.deepEqual([word, ms, shownKind, shownLevel], ['incoming', spec.defaults ? 2800 : 37, kind, level]);
++    if (spec.defaults) assert.deepEqual(Object.keys(opts), []);
++    else assert.equal(opts, f.incoming);
++  }
++  checkQueue(queue, old, f, spec, expected);
++  return f.timer.requests;
++}
++
++function checkQueue(queue, old, f, spec, expected) {
++  const after = expected.enqueue;
++  const item = after === 'prior' ? queue.shift() : after === 'incoming' ? queue.pop() : null;
++  if (after) {
++    assert.deepEqual(Object.keys(item).sort(), ['at', 'kind', 'level', 'ms', 'opts', 'text']);
++    const record = [item.text, item.ms, item.kind, item.level, item.at];
++    if (after === 'prior') {
++      assert.deepEqual(record, ['previous', 0, spec.currentKind || 'warn', spec.currentLevel || 'lesson', expected.at]);
++      assert.equal(item.opts, f.outgoing);
++    } else {
++      assert.deepEqual(record, ['incoming', 37, spec.kind || '', spec.level || 'news', expected.at]);
++      assert.equal(item.opts, f.incoming);
++    }
++  }
++  assert.equal(queue.length, old.length);
++  old.forEach((v, i) => assert.equal(queue[i], v));
++}
++
++function checkRequests() {
++  const script = requestController();
++  let count = 0, requests = 0;
++  function check(label, spec, expected) {
++    try { requests += run(script, spec, expected); count++; }
++    catch (error) { error.message = label + ' / ' + error.message; throw error; }
++  }
++  const show = {shown: true, result: 'show'};
++  const card = {result: 'log', fate: 'card', events: 'now overlay log'};
++  const asked = {level: 'asked', kind: 'note'};
++  const three = ['lesson', 'news', 'lesson', 'lesson'];
++  const retained = 'now overlay hidden leaving kind level kind level round show';
++  check('defaults on a free board', {defaults: true}, {shown: true, events: 'now overlay free show'});
++  check('ordinary at equality', {free: 75, timer: 2}, {shown: true, events: 'now overlay free show'});
++  check('round ignores a card', {level: 'round', card: true}, {shown: true, events: 'now free show'});
++  check('card blocks news', {card: true}, card);
++  check('card blocks an asked note', {...asked, card: true}, card);
++  check('card blocks Go outside a round', {kind: 'go', card: true}, card);
++  check('Go on a card in round', {kind: 'go', level: 'round', card: true}, {...show, events: 'now show'});
++  check('Go ignores a full queue', {kind: 'go', waiting: three, free: 250}, {...show, events: 'now overlay show'});
++  check('note returns the interrupted lesson ahead of three', {...asked, waiting: three, timer: 4, free: 200},
++    {...show, enqueue: 'prior', at: 19, events: retained});
++  check('note returns news without a round', {...asked, currentLevel: 'news', absent: true},
++    {...show, enqueue: 'prior', at: 0, events: retained});
++  check('zero round time', {...asked, time: 0}, {...show, enqueue: 'prior', at: 0, events: retained});
++  check('note over hidden', {...asked, hidden: true}, {...show, events: 'now overlay hidden show'});
++  check('note over leaving', {...asked, leaving: true}, {...show, events: 'now overlay hidden leaving show'});
++  check('note over Go', {...asked, currentKind: 'go'}, {...show, events: 'now overlay hidden leaving kind show'});
++  check('note over note', {...asked, currentLevel: 'asked', currentKind: 'note'},
++    {...show, events: 'now overlay hidden leaving kind level show'});
++  const push = {enqueue: 'incoming', at: 19, fate: 'queued'};
++  const scheduled = 'now overlay free round log free timer';
++  const active = 'now overlay free round log';
++  check('a quarter unit early', {free: 75.25}, {...push, delay: 0.25, events: scheduled});
++  check('one lesson below the limit', {level: 'lesson', waiting: three.slice(0, 3), free: 105},
++    {...push, delay: 30, events: scheduled});
++  check('at the limit', {level: 'lesson', waiting: three, free: 100},
++    {result: 'log', fate: 'dropped', events: 'now overlay free log'});
++  check('at the limit while idle', {level: 'lesson', waiting: three, free: 40, timer: 71},
++    {result: 'log', fate: 'dropped', events: 'now overlay free log'});
++  check('news behind three lessons', {waiting: three, free: 110, timer: 7}, {...push, events: active});
++  check('news at equality behind one', {waiting: ['lesson']}, {...push, delay: 0, events: scheduled});
++  check('news after release behind one', {waiting: ['news'], free: 44, absent: true},
++    {...push, at: 0, delay: 0, events: scheduled});
++  check('round waits behind three on a card', {level: 'round', card: true, waiting: three, free: 80},
++    {...push, delay: 5, events: 'now free round log free timer'});
++  check('an empty queue with an active timer', {level: 'lesson', free: 98, timer: 6, time: 88},
++    {...push, at: 88, events: active});
++  assert.equal(count, 24);
++  assert.equal(requests, 5);
++}
++
++module.exports = checkRequests;
++if (require.main === module) {
++  checkRequests();
++  console.log('ok   24 banner requests, interruptions and queue limits');
++}

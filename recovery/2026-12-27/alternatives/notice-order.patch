@@ -1,0 +1,13 @@
+--- a/version.js
++++ b/version.js
+@@ -10,9 +10,9 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
+-    { on: '2026-12-26', line: 'Play appears as soon as the board is ready.' },
+     { on: '2026-12-26', line: 'Crash warnings leave your lost length in view.' },
+     { on: '2026-12-26', line: 'See how much tail you lost while rivals talk.' },
++    { on: '2026-12-26', line: 'Play appears as soon as the board is ready.' },
+     { on: '2026-12-26', line: 'Read a rival’s note and still see why you lost.' },
+     { on: '2026-12-26', line: 'Crashed? Pick your next turn while you see stars.' },
+     { on: '2026-12-26', line: 'Phone banners keep the last word in view.' },

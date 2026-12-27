@@ -1,0 +1,672 @@
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -86,7 +86,7 @@
+ const toldThisRound = new Set();
+ const chatBubbles = new Map(); // snake id -> { el, snake, until, at, w, h, side, x, y, ... }, oldest first
+ const headAt = { x: 0, y: 0 }, headMine = { x: 0, y: 0 };
+-const taken = []; // (this frame: the banner's box and the bubbles placed so far)
++const taken = []; // (this frame: the banner, your labels and the bubbles placed so far)
+ 
+ try { enabled = localStorage.getItem('snake-chatter') !== 'off'; } catch { /* storage unavailable */ }
+ 
+@@ -306,6 +306,9 @@
+   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
+   if (bannerStale || bannerPx !== boardPx) readBanner(boardPx);
+   taken.length = 0;
++  const mine = keepClear?.alive ? window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine) : null;
++  if (mine) window.SnakeRender.playerLabels(taken);
++  const labels = taken.length;
+   if (banner) taken.push(banner);
+   for (const [id, b] of chatBubbles) {
+     if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
+@@ -314,30 +317,30 @@
+     if (!b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; } // (measured once, as it first shows)
+     const w = b.w, h = b.h;
+     const inX = v => Math.min(boardPx - w - 4, Math.max(4, v)), inY = v => Math.min(boardPx - h - 4, Math.max(4, v));
+-    // Where it sits on a side, relative to the head (its top-left corner),
+-    // and where that is on the board; whether that side fits on the board,
+-    // whether it's clear there too, or can be nudged clear (see nudge).
++    // Its top-left corner relative to the head, then on the board.
+     const offX = side => side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2;
+     const offY = side => side === 'above' ? -gap - h : side === 'below' ? gap : -h / 2;
+     const spotX = side => inX(headAt.x + offX(side)), spotY = side => inY(headAt.y + offY(side));
+     const fits = side => side === 'above' ? headAt.y - gap - h >= 0 : side === 'below' ? headAt.y + gap + h <= boardPx
+       : side === 'left' ? headAt.x - gap - w >= 0 : headAt.x + gap + w <= boardPx;
+     const clear = side => fits(side) && free(spotX(side), spotY(side), w, h);
+-    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx);
+-    const choose = room => b.snake.dir.y !== 0
+-      ? (b.side === 'left' || b.side === 'right') && room(b.side) ? b.side : room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left'
+-      : b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
++    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx, labels);
++    const choose = room => {
++      if (!b.snake.dir.y) return b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
++      if ((b.side === 'left' || b.side === 'right') && room(b.side)) return b.side;
++      return room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left';
++    };
+     let want = choose(clear);
+-    if (!clear(want)) want = choose(movable); // (no side's clear as it is: one it can be nudged clear on,
+-    if (!movable(want)) want = choose(fits); //  or failing that, the side it'd have alone)
+-    if (!b.side) b.side = want;
+-    else if (want !== b.side) {
+-      if (b.want !== want) { b.want = want; b.wantSince = now; }
+-      if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
+-    } else b.want = null;
++    if (!clear(want)) want = choose(movable);
++    const room = movable(want);
++    if (!room) want = choose(fits);
++    // When making room for you and an older line, compare the distance
++    // to the speaker on each side, so the pointer stays close.
++    if (labels && (!room || taken.length > labels) && !free(spotX(want), spotY(want), w, h)) want = nudged.nearest(want, room, movable);
++    layout.turn(b, want, now, fits, movable);
+     // Where it goes, relative to the head, eased toward.
+     let tx = offX(b.side), ty = offY(b.side);
+-    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx) && (nudged.x || nudged.y)) {
++    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx, labels) && (nudged.x || nudged.y)) {
+       tx = spotX(b.side) + nudged.x - headAt.x; ty = spotY(b.side) + nudged.y - headAt.y;
+     }
+     if (b.side !== b.shown) {
+@@ -347,19 +350,14 @@
+     }
+     b.ox += (tx - b.ox) * glide;
+     b.oy += (ty - b.oy) * glide;
+-    // (a glide that would carry it over another bubble or the banner on its
+-    // way: it hops straight to where it's going instead)
+-    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h)) { b.ox = tx; b.oy = ty; }
++    // A glide across a label, the banner or another bubble hops straight there.
++    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h, labels)) { b.ox = tx; b.oy = ty; }
+     const x = Math.round(inX(headAt.x + b.ox));
+     const y = Math.round(inY(headAt.y + b.oy));
+     // (where it's going, not where it's got to: newer bubbles keep clear of that)
+     b.box.x = inX(headAt.x + tx); b.box.y = inY(headAt.y + ty); b.box.w = w; b.box.h = h;
+     taken.push(b.box);
+-    let near = false;
+-    if (keepClear?.alive) {
+-      const mine = window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine);
+-      near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+-    }
++    const near = !!mine && Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+     if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
+     if (x === b.x && y === b.y) continue;
+     // The tail points at the head, even when the bubble is pushed along at an edge.
+@@ -372,41 +370,71 @@
+   }
+ }
+ 
+-// Is this box clear of the banner and the bubbles placed so far?
+-function free(x, y, w, h) {
+-  for (const r of taken) if (x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR) return false;
++// Wait out a turn unless staying on this side would put it in the way.
++layout.turn = (b, want, now, fits, movable) => {
++  if (!b.side) b.side = want;
++  else if (want !== b.side) {
++    if (b.want !== want) { b.want = want; b.wantSince = now; }
++    if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
++  } else b.want = null;
++};
++
++// Is this box clear of everything placed so far (or just your labels)?
++function free(x, y, w, h, end = taken.length) {
++  for (let i = 0; i < end; i++) {
++    const r = taken[i];
++    if (x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h) return false;
++  }
+   return true;
+ }
+ 
+-// Is this bubble, drawn here, over the banner or another bubble as drawn?
+-function crosses(me, x, y, w, h) {
++// Is this bubble, drawn here, over a player label, the banner or another bubble?
++function crosses(me, x, y, w, h, labels) {
+   const over = r => x < r.x + r.w && r.x < x + w && y < r.y + r.h && r.y < y + h;
+-  if (banner && over(banner)) return true;
+-  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over({ x: o.x, y: o.y, w: o.w, h: o.h })) return true;
++  if ((banner && over(banner)) || !free(x, y, w, h, labels)) return true;
++  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over(o)) return true;
+   return false;
+ }
+ 
+ // A bubble with no clear side moves out of the way by as little as it can:
+ // along its side (its tail still on the head, headAt) or further off, never
+ // back over its snake. Whether it's clear, there or so moved; nudged: the
+-// shift (none, if it was clear already or nothing helps).
+-const nudged = { x: 0, y: 0 };
+-function nudge(side, x, y, w, h, boardPx) {
++// shift (none, if it was clear already or nothing helps). Pushed off your
++// label, it can meet another bubble. Look past that too. Test the edge
++// itself. Subtracting the old position and adding it back can move an
++// exact fit just inside the box on a fractional pixel.
++const nudged = {
++  x: 0, y: 0, sides: ['above', 'below', 'left', 'right'],
++  // Along a side, the tail still points at the head. Only count how
++  // far the bubble would move away from it.
++  away(side) { return Math.abs(side === 'left' || side === 'right' ? this.x : this.y); },
++  nearest(want, room, movable) {
++    let pick = want, best = room ? this.away(want) : Infinity;
++    for (const side of this.sides) {
++      if (!best) break;
++      if ((room && side === want) || !movable(side)) continue;
++      const d = this.away(side);
++      if (d < best) { best = d; pick = side; }
++    }
++    return pick;
++  },
++};
++function nudge(side, x, y, w, h, boardPx, labels) {
+   nudged.x = nudged.y = 0;
+   if (free(x, y, w, h)) return true;
+   const across = side === 'above' || side === 'below';
+   let best = Infinity;
+   for (const r of taken) {
+-    if (!(x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR)) continue;
++    if (!labels && !(x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h)) continue;
+     for (let k = 0; k < 4; k++) { // (past its right, left, bottom or top)
+-      const dx = k === 0 ? r.x + r.w + CLEAR - x : k === 1 ? r.x - CLEAR - w - x : 0;
+-      const dy = k === 2 ? r.y + r.h + CLEAR - y : k === 3 ? r.y - CLEAR - h - y : 0;
+-      const d = Math.abs(dx) + Math.abs(dy);
+-      if (d >= best || x + dx < 4 || x + dx > boardPx - w - 4 || y + dy < 4 || y + dy > boardPx - h - 4) continue;
++      const tx = k === 0 ? r.x + r.w + CLEAR : k === 1 ? r.x - CLEAR - w : x;
++      const ty = k === 2 ? r.y + r.h + CLEAR : k === 3 ? r.y - CLEAR - h : y;
++      const dx = tx - x, dy = ty - y, d = Math.abs(dx) + Math.abs(dy);
++      if (d >= best || Math.min(tx, ty) < 4 || tx > boardPx - w - 4 || ty > boardPx - h - 4) continue;
+       const along = across ? dx : dy, off = across ? dy : dx;
+       const toward = side === 'above' || side === 'left' ? off > 0 : off < 0;
+-      const head = across ? headAt.x - x - dx : headAt.y - y - dy, span = across ? w : h;
+-      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(x + dx, y + dy, w, h)) continue;
++      const head = across ? headAt.x - tx : headAt.y - ty, span = across ? w : h;
++      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(tx, ty, w, h)) continue;
+       best = d; nudged.x = dx; nudged.y = dy;
+     }
+   }
+--- a/docs/design/13-lines-and-announcements.md
++++ b/docs/design/13-lines-and-announcements.md
+@@ -23,8 +23,9 @@
+ - **A bubble** follows the speaker's gliding head for 2.6 s (`BUBBLE_MS`, real time, so it goes on time when the round
+   is over or napping), one a snake: above the head for a snake going sideways (below it near the top), beside it for
+   one going up or down, moving to another side only once that side has been right for 0.45 s, and gliding there. It
+-  keeps off the banner and older bubbles, and a glide that would carry it over one on the way hops straight
+-  there instead; it fades near your own head.
++  keeps off the banner, older bubbles, the YOU arrow and the number of segments you lost. If a long line or a
++  second speaker has to make room for your marks, the bubble tries the other sides too, favouring a spot near
++  the speaker. A glide that would cross any of them hops straight there instead. The bubble fades near your head.
+ - **On a small board** a line over 32 characters (`COMPACT_CHARS`) goes to the log alone while the log is on screen; a
+   reply always gets its bubble (it's the joke).
+ - **Last words** of a snake that's out show in a bubble where it went out, for 2 s (`LAST_WORDS_MS`), only where the
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -77,8 +77,10 @@
+   an ellipsis no words of the game's need), and never taller than the row; under 22 px of row it would go on the
+   board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's note, three
+   lines long, stays on the board. Elsewhere the banner is at the board's top or foot, never its middle: it comes up in
+-  the first of the two that's clear of heads (and the woodpecker's mark, a crackle, the steering hint), stays while
+-  that place is clear, and with heads in both it fades where it is.
++  the first of the two that's clear of heads, the woodpecker's mark, a crackle, the steering hint and the number
++  showing how much length you lost. It leaves room for that number to rise even when your head is clear. If the foot
++  is taken and only the number blocks the top, a new warning can trim spare paper beside its lines to clear it,
++  keeping the same type and height. It stays while its place is clear, and with both places taken it fades where it is.
+ - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced
+   motion it only fades. No slam, no throb, no shine. Each is dressed for its moment: a red ring for a knockout or the
+   last two, gold for a golden apple, emerald for a beetle, orange for the woodpecker, a red ring for a warning, and a
+@@ -98,7 +100,8 @@
+   the middle; above the board on a phone; every banner one line over the title row at 360 and 320 px), layout-test
+   (every phone held upright, and every height of the upright sweep, put up and as the screen changes: one line, words
+   whole, inside the safe area, never over the board, your tag or the pause button; elsewhere top or foot), ui-test (a
+-  note you ask for, nothing cutting it short).
++  note you ask for, nothing cutting it short), render-test (a warning and your −3 together at the edge, with and
++  without motion).
+ 
+ ### The Field guide
+ 
+@@ -135,7 +138,8 @@
+ - **Your death's card,** playing alone, names what got you: "Field guide: Crashes" (or Hunger, Fire, Holes, Golden
+   leaf). It opens the guide at that row, scrolled into view and lit in Honey for 2.4 s (with reduced motion, lit and
+   still); focus goes to the book's Close without scrolling the page back up, and the book's tabs and its × stay at the
+-  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. **The round's card,** when
++  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. For Crashes, the Steering
++  row above it stays in view too when both fit. **The round's card,** when
+   your death ends the round (you came second, or a draw), is your death's card: it names what got you too, and so does
+   the round's card after your death's. Every rule needs a cue and a lesson; this is the lesson, when it's wanted.
+ - **The keys** under the board say "G opens the Field guide" too, and the start card's say it instead of H's (a
+--- a/game/book.js
++++ b/game/book.js
+@@ -25,10 +25,23 @@
+   const page = recordsEl.querySelector('.records-card'), spot = row && recordsTab === 'guide' && recordsBody.querySelector(`li[data-kind="${row}"]`);
+   page.scrollTop = 0; // (a door opens its page at the top)
+   if (spot) {
+-    page.scrollTop = Math.max(0, spot.getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientHeight / 3);
++    page.scrollTop = Math.max(0, guideOffset());
+     spot.classList.add('spot');
+   }
+   $('records-close').focus({ preventScroll: true }); // (a plain focus scrolls the page back up to its Close: the lit row would be out of sight)
++
++  function guideOffset() {
++    const card = page.getBoundingClientRect(), target = spot.getBoundingClientRect();
++    const usual = target.top - card.top - page.clientHeight / 3;
++    if (row !== 'basic-crash') return usual;
++    // Keep Steering with Crashes when both fit under the sticky tabs.
++    // The card scales as it opens, but scrollTop is in unscaled pixels.
++    const head = page.querySelector('.records-head').getBoundingClientRect().bottom;
++    const steer = spot.previousElementSibling.getBoundingClientRect().top, scale = page.clientHeight / card.height;
++    const first = (target.bottom - card.bottom) * scale, last = Math.round((steer - head) * scale);
++    if (Math.round(first) > last) return Math.floor((target.top - head) * scale);
++    return Math.min(last, Math.max(Math.ceil(first), usual));
++  }
+ }
+ 
+ function closeRecords() {
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -13,13 +13,13 @@
+ // the board.)
+ //
+ // On the board it keeps out of the way of heads (and the woodpecker's
+-// mark, a crackle, the steering hint). It comes up in the first of its
++// mark, a crackle, the steering hint and your loss). It comes up in the first of its
+ // two places that's clear (the top, the foot), and stays there while
+ // that place is clear: only something coming into it moves it on, to the
+ // other if that's clear; with both taken, it fades where it is while they
+ // pass. (Picked afresh every frame, a banner on a short phone hopped about
+ // three times in its three seconds, half its stays under 0.4 s.) Its size
+-// is measured once a banner, so this reads no layout. Its time runs while
++// is measured on arrival, so later frames read no layout. Its time runs while
+ // you can read it: faded, it stays that much longer (once, up to its hold
+ // again).
+ let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
+@@ -27,13 +27,13 @@
+ let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words; whether it's above the board; where it may go there, measured in placeBoard: null where it's on the board)
+ const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
+ const headerEl = document.querySelector('header');
+-function toastFade() {
++function toastFade(arriving = false) {
+   if (toastLevel === 'lesson' && toastOpts.still && !toastEl.hidden && !toastEl.classList.contains('leaving') && !toastOpts.still()) return hideToast(true); // (a lesson showing that no longer holds, as yours once you're out, fades early)
+   if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
+   const busy = { '': false, low: false }, soon = { '': false, low: false };
+   if (boardPx && theGame) {
+-    const cell = boardPx / GRID_SIZE;
+-    const rows = Math.ceil((toastH + 12) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
++    const cell = boardPx / GRID_SIZE, inset = 12;
++    const rows = Math.ceil((toastH + inset) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
+     const under = (x, y, into = busy) => { // (a cell the banner would hide, if it's one that matters)
+       if (Math.abs(x + 0.5 - GRID_SIZE / 2) >= half + 0.5 || y < 0 || y >= GRID_SIZE) return;
+       if (y < rows) into[''] = true;
+@@ -45,13 +45,9 @@
+       under(h.x, h.y);
+       if (d) for (let i = 1; i <= 2; i++) under(h.x + d.x * i, h.y + d.y * i, soon); // (where it's going)
+     }
+-    if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) { // (the steering hint, by YOU: the banner makes way)
+-      const y0 = hintBox.y, y1 = hintBox.y + hintBox.h;
+-      if (y0 < toastH + 16) busy[''] = true;
+-      if (y1 > boardPx - toastH - 16) busy.low = true;
+-    }
+     for (const k of theGame.woodpecker?.target || []) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (the patch it's warning about)
+     if (theGame.fires) for (const [k, f] of theGame.fires) if (f.strike && f.from > theGame.tick) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (a crackle about to strike)
++    toastFade.labels(busy, inset, arriving && !soon['']);
+   }
+   let slot = toastFresh ? '' : toastSlot, faded = false;
+   if (toastFresh || busy[slot]) { // (new, or something's come into its place)
+@@ -73,6 +69,37 @@
+   toastSlot = slot;
+   if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
+ }
++// These can reach under a banner even when the head is clear.
++toastFade.labels = (busy, inset, canFit) => {
++  const left = (boardPx - toastW) / 2, right = boardPx - left, edge = inset + toastH;
++  if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) {
++    if (hintBox.y < edge + 4) busy[''] = true;
++    if (hintBox.y + hintBox.h > boardPx - edge - 4) busy.low = true;
++  }
++  const drop = reducedMQ.matches ? 0 : 6; // (the banner settles in from above)
++  busy.low ||= Render.lossIn(left, boardPx - edge - drop, right, boardPx - inset);
++  if (busy[''] || !Render.lossIn(left, inset - drop, right, edge)) return;
++  busy[''] = true;
++  if (canFit && busy.low && toastKind === 'warn' && toastLevel === 'lesson') busy[''] = !toastFade.fit(inset - drop, edge);
++};
++// Only the number blocks the top and the foot is taken. Trim spare paper
++// beside the existing lines once, before the warning appears. Never grow
++// taller into the board or change width as the number rises and fades.
++toastFade.fit = (top, bottom) => {
++  if (document.fonts?.status !== 'loaded') return false;
++  const words = document.createRange(), css = getComputedStyle(toastEl);
++  words.selectNodeContents(toastEl);
++  const width = Math.ceil(words.getBoundingClientRect().width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight));
++  const left = (boardPx - width) / 2;
++  if (width >= toastW || Render.lossIn(left, top, boardPx - left, bottom)) return false;
++  toastEl.style.width = `${width}px`;
++  if (toastEl.offsetWidth !== width || toastEl.offsetHeight !== toastH || toastEl.scrollWidth > toastEl.clientWidth) {
++    toastEl.style.removeProperty('width');
++    return false;
++  }
++  toastW = width;
++  return true;
++};
+ // The banner showing, put where it goes (and moved, if the screen's turned
+ // since): above the board, its words on one line as big as fit the title
+ // row across (no smaller than BANNER_MIN_FONT of its own size, then cut
+@@ -92,6 +119,7 @@
+   if (toastEl.textContent !== words) toastEl.textContent = words;
+   toastEl.style.removeProperty('--toast-fs');
+   if (!above) return;
++  toastEl.style.removeProperty('width');
+   const band = aboveBand, room = band.bottom - band.top;
+   toastEl.style.setProperty('--toast-max', `${band.width}px`);
+   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
+@@ -185,11 +213,12 @@
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
+   toastEl.dataset.kind = kind;
+   toastEl.hidden = false;
++  toastEl.style.removeProperty('width');
+   placeToast();
+-  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight; // (measured once a banner)
++  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
+   toastFaded = 0; toastFadedAt = now; toastLonger = false;
+   toastFresh = true;
+-  toastFade(); // (placed before it's first drawn: a new banner doesn't start where the last one was)
++  toastFade(true); // (placed before it's first drawn: a new banner doesn't start where the last one was)
+   if (!opts.quiet && (level !== 'news' || kind in FLAVOR.weather)) say(text);
+   logBanner(text, level, 'shown');
+   if (waiting[0]?.opts.follows) waiting[0].at = theGame?.time ?? 0; // (a lesson that goes with this banner, next in line: its moment is this one's)
+--- a/render/sprites.js
++++ b/render/sprites.js
+@@ -695,7 +695,7 @@
+ // A word's sprite: two cells tall like any other, and as wide as the word
+ // needs (a long word used to shrink to fit, which left a death's Crunch!
+ // smaller than the Bonk! you survive). Drawn once per resolution.
+-const floatHalf = new Map(); // word -> half its width with its ink edge, in units
++const floatHalf = new Map(); // word -> half its width and its reach above and below the middle, with the ink edge
+ let measureG = null; // (a tiny canvas's context, for measuring a word before its sprite is made)
+ function floatSprite(text) {
+   let byText = sprites.get('float');
+@@ -704,8 +704,10 @@
+   if (s) return s;
+   if (!measureG) measureG = makeLayer(1, 1).getContext('2d');
+   measureG.font = FLOAT_FONT;
+-  const w = measureG.measureText(text[0] === '~' ? text.slice(1) : text).width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
+-  floatHalf.set(text, w / 2);
++  measureG.textBaseline = 'middle';
++  const ink = measureG.measureText(text[0] === '~' ? text.slice(1) : text);
++  const w = ink.width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
++  floatHalf.set(text, { half: w / 2, up: ink.actualBoundingBoxAscent + CELL * 0.07, down: ink.actualBoundingBoxDescent + CELL * 0.07 });
+   s = makeLayer(Math.max(2, Math.round(span * k)), Math.max(2, Math.round(SPRITE * CELL * k)));
+   const g = s.getContext('2d');
+   g.setTransform(s.width / span, 0, 0, s.height / (SPRITE * CELL), s.width / 2, s.height / 2);
+@@ -714,7 +716,7 @@
+   return s;
+ }
+ // Half a word's width, as it's kept inside the board (its sprite made, if it isn't yet).
+-const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text)); };
++const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text).half); };
+ let fNext = 0;
+ function floater(x, y, text) {
+   const half = floatHalfOf(text); // (kept inside the board, words and all)
+@@ -729,12 +731,19 @@
+     if (flife[i] <= 0) continue;
+     flife[i] -= dt;
+     const t = Math.max(0, flife[i] / T.FLOAT_MS);
+-    const y = fy[i] - (reduced ? 0 : (1 - t) * CELL * 0.8); // rises, unless motion is reduced
++    const y = fy[i] - drawFloaters.rise(t); // rises, unless motion is reduced
+     const sp = floatSprite(ftext[i]);
+-    if (reduced || t < 0.86) blitCrisp(sp, fx[i], y, Math.min(1, t * 1.6));
++    const crisp = reduced || t < 0.86, pop = crisp ? 1 : drawFloaters.pop(t);
++    if (t && ftext[i][0] === '-') {
++      const ink = floatHalf.get(ftext[i]), half = ink.half * pop;
++      frame.labels.keep(fx[i] - half, y - ink.up * pop, fx[i] + half, y + ink.down * pop);
++    }
++    if (crisp) blitCrisp(sp, fx[i], y, Math.min(1, t * 1.6));
+     else { // ...after popping in, from big
+-      const grow = (1 + (t - 0.86) / 0.14 * 0.7) / k, w = sp.width * grow, h = sp.height * grow;
++      const grow = pop / k, w = sp.width * grow, h = sp.height * grow;
+       ctx.drawImage(sp, fx[i] - w / 2, y - h / 2, w, h);
+     }
+   }
+ }
++drawFloaters.rise = t => reduced ? 0 : (1 - t) * CELL * 0.8;
++drawFloaters.pop = t => 1 + (t - 0.86) / 0.14 * 0.7;
+--- a/render/world.js
++++ b/render/world.js
+@@ -84,12 +84,25 @@
+   drawMotes(dt);
+   drawBlasts(now);
+   drawParticles(dt);
+-  drawYou(now);
+-  drawFloaters(dt);
++  frame.labels.draw(now, dt);
+   drawPress(); // (over the Bonk! a crash puts where you'll press)
+   drawFlash(now);
+   drawWoodpecker(alpha, now, dt);
+ }
++
++// The speech bubbles need the ink on this frame, including a bounce, pop
++// or shake. Reuse one box per possible number and one for your marker.
++frame.labels = {
++  boxes: Array.from({ length: MAX_F + 1 }, () => ({})), count: 0,
++  draw(now, dt) { this.count = 0; drawYou(now); drawFloaters(dt); },
++  keep(left, top, right, bottom) {
++    // A bubble grows from 8 CSS px outside its edge. Allow the other
++    // four beyond the chatter's usual 4 px gap, for its tail as it pops.
++    const box = this.boxes[this.count++], scale = k / devPerCss, pad = 4;
++    box.x = left * scale + shakeX / devPerCss - pad; box.y = top * scale + shakeY / devPerCss - pad;
++    box.w = (right - left) * scale + 2 * pad; box.h = (bottom - top) * scale + 2 * pad;
++  },
++};
+ 
+ function shake(px) {
+   shakePx = px;
+@@ -109,6 +122,9 @@
+ }
+ 
+ window.SnakeRender = {
++  playerLabels(out) {
++    for (let i = 0; i < frame.labels.count; i++) out.push(frame.labels.boxes[i]);
++  },
+   showYou,
+   // (your jump's back, or with 'flash' your flash: the ring's flick in its colour; the renderer sees both itself, so this only makes sure)
+   ready: (s, kind) => { const a = animOf(s, lastNow || performance.now()), now = lastNow || performance.now(); if (kind === 'flash') { if (!(now - a.flashFx < 600)) a.flashFx = now; } else if (!(now - a.readyAt < 600)) a.readyAt = now; },
+@@ -118,6 +134,22 @@
+   setViewer(id) { viewerId = id; },
+   setReducedMotion(v) { reduced = v; },
+   setLead(ticks) { leadTicks = ticks; },
++  // Would this banner (CSS pixels from the board's corner) hide your
++  // loss? It can come up before the first draw. Keep room for the whole
++  // flight so a pop, rise or shake won't send it back and forth.
++  lossIn(left, top, right, bottom) {
++    const scale = k / devPerCss, shake = !reduced && lastNow < shakeUntil ? shakePx : 0;
++    const pop = reduced ? 1 : drawFloaters.pop(1), rise = drawFloaters.rise(0);
++    for (let i = 0; i < MAX_F; i++) {
++      if (flife[i] <= 0 || ftext[i][0] !== '-') continue;
++      if (!floatHalf.has(ftext[i])) floatSprite(ftext[i]); // (the font just arrived)
++      const ink = floatHalf.get(ftext[i]), half = ink.half * pop + shake;
++      if ((fx[i] + half) * scale <= left || (fx[i] - half) * scale >= right) continue;
++      const up = Math.max(ink.up * pop, ink.up + rise) + shake, down = ink.down * pop + shake;
++      if ((fy[i] - up) * scale < bottom && (fy[i] + down) * scale > top) return true;
++    }
++    return false;
++  },
+   guideSprite, // (the Field guide's pictures)
+   get particles() { return pLive; },
+   get motes() { let n = 0; for (let i = 0; i < MAX_M; i++) if (mlife[i] > 0) n++; return n; }, // (dust, smoke and the like in the air: for the tests)
+--- a/render/you.js
++++ b/render/you.js
+@@ -93,9 +93,12 @@
+   ctx.font = markerFont(Math.round(c * (label === 'YOU' ? 0.85 : 0.62)));
+   ctx.textAlign = 'center';
+   ctx.textBaseline = 'middle';
+-  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ctx.measureText(label).width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
++  const ink = ctx.measureText(label);
++  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ink.width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
+   ctx.lineWidth = c * 0.16; ctx.strokeStyle = 'rgba(58,38,20,0.9)'; ctx.strokeText(label, lx, ly);
+   ctx.fillStyle = col; ctx.fillText(label, lx, ly);
++  if (scale === 1) frame.labels.keep(lx - half, Math.min(tip, ly - ink.actualBoundingBoxAscent - ctx.lineWidth / 2),
++    lx + half, Math.max(tip, ly + ink.actualBoundingBoxDescent + ctx.lineWidth / 2));
+ }
+ const markerFonts = new Map(); // size -> font (a size or two: no string built per frame)
+ function markerFont(px) {
+--- a/tools/render-test.js
++++ b/tools/render-test.js
+@@ -125,6 +125,68 @@
+   window.requestIdleCallback = cb => { if (cb.name === 'makeNext') window.__nextLog = cb; return 0; };
+ })();`;
+ 
++// At the right edge the warning misses the head but can cover all of
++// your −3. Check its first place as well as where it stays after a draw.
++async function lossBanner(b, site) {
++  await b.viewport(780, 360, { scale: 2, mobile: true });
++  for (const motion of ['no-preference', 'reduce']) {
++    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
++    await b.go(site.url + '?debug', { settle: 0 });
++    await b.ev('document.fonts.ready.then(__settle)');
++    await b.ev(STAGE);
++    const seen = await b.ev(`(() => {
++      const g = stage(['mason']), [me, other] = g.snakes, t = document.getElementById('toast');
++      theGame = g;
++      const rivalAt = (y, x = 12) => setBody(other, [[x, y], [x - 1, y], [x - 2, y]], 'right');
++      const warn = (text = FLAVOR.youCrash[0]) => SnakeDebug.banner(text, 'warn', 'lesson');
++      const slot = () => t.hidden ? 'hidden' : (t.offsetTop > boardPx / 2 ? 'foot' : 'top') + (t.classList.contains('under') ? ' faded' : '');
++      const hit = (y, lost = 3) => {
++        setBody(me, [23, 22, 21, 20].map(x => [x, y]), 'right');
++        show(g);
++        me.stunUntil = g.tick + TUNING.STUN_TICKS;
++        R.onTick([{ type: 'crash', snake: me, lost }]);
++        warn();
++        const first = slot();
++        drawN(1, 1, 40); toastFade();
++        return [first, slot()];
++      };
++      rivalAt(12);
++      const quiet = hit(3, 0), clear = hit(reducedMQ.matches ? 6 : 7), next = hit(4), edge = hit(3);
++      const d = pixels(21, 0, 3, 3).data;
++      const loss = (v, i, data) => i % 4 === 0 && v === 252 && data[i + 1] === 165 && data[i + 2] === 165;
++      const pink = d.some(loss);
++      rivalAt(22); toastFade(); const both = slot();
++      rivalAt(12); toastFade(); const back = slot();
++      drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); toastFade(); const stayed = slot();
++      warn();
++      const fresh = slot(), wide = t.offsetWidth, tall = t.offsetHeight, size = getComputedStyle(t).fontSize;
++      // A rival already at the foot. Only the ends of the paper would cover the loss.
++      rivalAt(20, 22);
++      const crowded = hit(3), band = pixels(0, 0, 24, 3);
++      let left = band.width;
++      band.data.forEach((v, i, data) => { if (loss(v, i, data)) left = Math.min(left, (i / 4) % band.width); });
++      const number = document.getElementById('game').getBoundingClientRect().left + left * boardPx / band.width;
++      const fits = FLAVOR.youCrash.every(text => {
++        warn(text);
++        const width = t.offsetWidth;
++        toastFade();
++        return slot() === 'top' && left < band.width && t.getBoundingClientRect().right < number && t.offsetWidth === width &&
++          t.textContent === text && t.scrollWidth <= t.clientWidth && t.offsetHeight === tall && getComputedStyle(t).fontSize === size;
++      });
++      g.woodpecker = { target: [12 + 24] }; // (the top really is busy too)
++      warn();
++      const blocked = slot(), reset = t.offsetWidth === wide;
++      return { quiet, clear, next, edge, pink, both, back, stayed, fresh, crowded, fits, blocked, reset };
++    })()`);
++    const detail = JSON.stringify(seen);
++    check(seen.pink && [...seen.edge, ...seen.next].every(s => s === 'foot'), `${motion}: the warning clears the −3 at the edge from the start`, detail);
++    check([...seen.quiet, ...seen.clear].every(s => s === 'top'), `${motion}: no move without a loss or when the number clears the warning`, detail);
++    check(seen.both === 'foot faded' && seen.back === 'foot' && seen.stayed === 'foot' && seen.fresh === 'top', `${motion}: both places busy, a banner fades in place, stays when clear and frees the next banner's choice`, detail);
++    check(seen.crowded.every(s => s === 'top') && seen.fits, `${motion}: a rival at the foot still leaves both warnings clear of the loss, full size`, detail);
++    check(seen.blocked === 'top faded' && seen.reset, `${motion}: a mark at the top keeps the full banner faded when the foot is busy`, detail);
++  }
++}
++
+ // Staged boards, drawn by hand (the page's loop stopped), and pixels read off them.
+ const STAGE = `(() => {
+   window.__autoRaf = false;
+@@ -147,6 +209,79 @@
+   return 'ok';
+ })()`;
+ 
++// A rival speaking across your first crash, then Crashes from your card.
++// Stage the hit on the phone's board. Check the bubble against the label and
++// number on that board, independently of how the chatter finds room for them.
++async function crashInfo(b, site) {
++  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
++  await b.viewport(320, 460, { scale: 2, mobile: true });
++  await b.go(site.url + '?debug', { settle: 0 });
++  await b.ev('__settle()');
++  await b.ev(STAGE);
++  const looks = await b.ev(`(() => {
++    const g = stage(['metagamer']), [me, rival] = g.snakes, C = SnakeChatter;
++    setBody(me, [[22, 6], [21, 6], [20, 6]], 'right');
++    setBody(rival, [[23, 4], [23, 5], [23, 6], [23, 7]], 'up');
++    show(g); C.reset(g);
++    const board = document.querySelector('.board').getBoundingClientRect(), cell = board.width / TUNING.GRID;
++    const bounds = el => {
++      const r = el.getBoundingClientRect();
++      return { l: (r.left - board.left) / cell, t: (r.top - board.top) / cell, r: (r.right - board.left) / cell, b: (r.bottom - board.top) / cell };
++    };
++    const see = () => { drawN(1, 1); C.layout(1, board.width, me); return bounds(document.querySelector('.bubble')); };
++    const speak = () => C.replay(rival, 'Pathing error, Green.');
++    speak();
++    const alone = see();
++    me.stunUntil = g.tick + TUNING.STUN_TICKS;
++    R.onTick([{type: 'crash', snake: me, lost: 1, killerId: rival.id}]);
++    const hit = see();
++    R.showYou(true);
++    const both = see();
++    drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); // (the number gone, the arrow still up)
++    speak();
++    const arrow = see();
++    // At the top right, your arrow goes underneath. A second line can
++    // clear it by sitting immediately below the first, on a fractional pixel.
++    const corner = stage(['metagamer', 'sniper']), [you, first, next] = corner.snakes;
++    setBody(you, [[20, 1], [19, 1], [18, 1]], 'right');
++    setBody(first, [[21, 3], [21, 2], [21, 1], [21, 0]], 'down');
++    setBody(next, [[23, 0], [23, 1], [23, 2]], 'up');
++    show(corner); C.reset(corner); drawN(1, 1, 16);
++    you.stunUntil = corner.tick + TUNING.STUN_TICKS;
++    R.onTick([{type: 'crash', snake: you, lost: 1, killerId: first.id}]);
++    C.replay(first, 'Pathing error, Green.'); C.replay(next, 'Bad angle.');
++    drawN(1, 1, 16); C.layout(1, board.width, you);
++    return { alone, hit, both, arrow, pair: [...document.querySelectorAll('.bubble')].map(bounds) };
++  })()`);
++  // In cells, the number just behind the head, the label directly over it.
++  const clearLoss = r => r.r < 20.9 || r.l > 21.7 || r.b < 4.2 || r.t > 5;
++  const clearYou = r => r.r < 21.5 || r.l > 23.5 || r.b < 3.5 || r.t > 4.4;
++  check(!clearLoss(looks.alone) && clearLoss(looks.hit) && clearLoss(looks.both), 'the rival’s speech makes room for your −1 at once', JSON.stringify(looks));
++  check(!clearYou(looks.alone) && clearYou(looks.both) && clearYou(looks.arrow), 'speech clears YOU with and without the −1', JSON.stringify(looks));
++  const [first, next] = looks.pair;
++  check(looks.pair.length === 2 && looks.pair.every(r => r.r < 19.5 || r.l > 21.9 || r.b < 1.9 || r.t > 4.4)
++    && (next.t >= first.b || next.b <= first.t || next.l >= first.r || next.r <= first.l), 'two speakers in a corner clear you and each other', JSON.stringify(looks.pair));
++  check(Object.values(looks).flat().every(r => r.r > r.l && r.l >= 0 && r.r <= 24 && r.t >= 0 && r.b <= 24), 'whole lines stay on the board', JSON.stringify(looks));
++
++  for (const h of [320, 360, 412, 0]) {
++    if (h) await b.viewport(780, h, { scale: 2, mobile: true });
++    const view = await b.ev(`(() => {
++      const page = document.querySelector('.records-card');
++      if (!${h}) { // (a card with room for the highlighted row alone)
++        const head = page.querySelector('.records-head').getBoundingClientRect().bottom - page.getBoundingClientRect().top;
++        page.style.maxHeight = head + page.querySelector('li.spot').offsetHeight + 4 + 'px';
++      }
++      openRecords('guide', 'basic-crash');
++      const rect = sel => document.querySelector('#records ' + sel).getBoundingClientRect();
++      const crash = rect('[data-kind="basic-crash"].spot');
++      return { head: rect('.records-head').bottom, steering: rect('[data-kind="basic-steer"]').top, start: crash.top, end: crash.bottom,
++        bottom: rect('.records-card').bottom, focus: document.activeElement.id };
++    })()`);
++    check((h ? view.steering : view.start) >= view.head - 0.5 && view.end <= view.bottom && view.focus === 'records-close',
++      h ? `the Crashes link shows Steering too under the tabs at 780 × ${h}` : 'with room for only one row, Crashes takes priority', JSON.stringify(view));
++  }
++}
++
+ (async () => {
+   const site = await serve();
+   const b = await launch();
+@@ -156,6 +291,8 @@
+     await b.viewport(800, 800);
+ 
+     await runParts.inside(path.join(__dirname, 'render'), { SEED, CELL, check, STAGE, site, b, ev });
++    await crashInfo(b, site);
++    await lossBanner(b, site);
+   } finally {
+     await b.close();
+     site.close();
+--- a/version.js
++++ b/version.js
+@@ -10,6 +10,8 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
++    { on: '2026-12-26', line: 'Crash warnings leave your lost length in view.' },
++    { on: '2026-12-26', line: 'See how much tail you lost while rivals talk.' },
+     { on: '2026-12-26', line: 'Crashed? Pick your next turn while you see stars.' },
+     { on: '2026-12-26', line: 'Phone banners keep the last word in view.' },
+     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },

@@ -1,0 +1,16 @@
+patch	test_after_hud_reuse	sha256	lines	as_module
+alternatives/cause-test.patch	tools/cause-test.js	3e03b43cf6db007f3414f581adf67e229d43e41dedaeb3199c4b6cab202fa514	118	load
+checks/host-dispatch-test.patch	tools/host-dispatch-test.js	c70c5b0826fa741d1535f642c6aaab041ffcc8454d0d2df77c1a45d48d48c2d4	169	load
+checks/guest-dispatch-test.patch	tools/guest-dispatch-test.js	098b09e15e6ec6c798d0a0b6951901f6b3730dffe9ed2830f1b99e0c8e1a6813	287	load
+checks/end-round-test.patch	tools/end-round-test.js	c3a96173535dbd9e85c5c86ff9de361ea075ff5651b1e4b3ab6c1a0881acad17	277	call export
+checks/hud-test.patch	tools/hud-test.js	3b738d17844588b9b93f3fea35e173ce7e5328b8ab0b61673e702d6cb980c0e2	339	call export
+checks/hud-controls-test.patch	tools/hud-controls-test.js	b6a0d99538cfb70cfdc0235716c67a0b908a1eb449e06741d331a465f6089fda	185	call export
+checks/key-release-test.patch	tools/key-release-test.js	35cab9a69305fb52a36df7bfc23a61671934a2ebd174546223ad13feaada0479	167	call export
+checks/touch-dispatch-test.patch	tools/touch-dispatch-test.js	68101197b9ca0289da7f358df6e780138bd60fd60a065492e3008b8883c12799	178	call export
+checks/local-steering-test.patch	tools/local-steering-test.js	dcf9e8c626e1ad96bfa92015f968c8f4fb08dcc91543e9adb0901d24e7cf8f82	76	call export
+checks/banner-requests-test.patch	tools/banner-requests-test.js	0fac589c8aa0e9a1f50b4f635de8fc7b0fee330cf3bfc0cf0effaf3d56e10726	173	call export
+checks/steer-hint-test.patch	tools/steer-hint-test.js	99889e86e2bcd5aa7deb01241525f52627b21fe9cf6637913069ff85617c8971	183	call export
+checks/banner-cells-test.patch	tools/banner-cells-test.js	b3245fa833c8aab52f9a71d83ba26c5a2b59eb5b5111f2ea8729519b18414638	117	call export
+alternatives/caption-test.patch	tools/caption-bounds-test.js	ce281c11015f7c24b72891b9ebe9c7f2b216aab591a2734549df309b9ade6e3a	88	call export
+alternatives/warning-test.patch	tools/banner-paths-test.js	2dea6bfa2bf65b90949fa5288f629c371e40f684a8857c470053179789b15110	176	call export
+alternatives/round-test.patch	tools/round-cues-test.js	9c35bc786250573a3294db5ce91ca45d487298d2fa32b5a2313767c1bb2ede9d	176	call export

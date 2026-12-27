@@ -1,0 +1,22 @@
+--- a/game/input.js
++++ b/game/input.js
+@@ -370,6 +370,10 @@
+ // finger resting on the glass the browser wouldn't).
+ const endSwipe = e => {
+   const now = performance.now();
++  const isTap = (sw, far) => {
++    return sw.tap && e.type === 'touchend' &&
++      (far <= TUNE.TAP_STILL_PX || (far < swipeMin() && now - sw.at < TUNE.TAP_QUICK_MS));
++  };
+   for (const c of e.changedTouches) {
+     const sw = swipes.get(c.identifier);
+     swipes.delete(c.identifier);
+@@ -377,7 +381,7 @@
+     clearTimeout(sw.timer);
+     if (lastSwipe?.sw === sw) lastSwipe.up = now;
+     const far = Math.max(sw.far, Math.hypot(c.clientX - sw.x0, c.clientY - sw.y0));
+-    if (sw.tap && e.type === 'touchend' && (far <= TUNE.TAP_STILL_PX || (far < swipeMin() && now - sw.at < TUNE.TAP_QUICK_MS))) tapped(sw);
++    if (isTap(sw, far)) tapped(sw);
+     if (sw.jumped) power('letgo'); // (the finger off the glass: a quick tap, a plain-length hop; a golden flight held past it flies on)
+     sw.tap = false;
+     if (e.type === 'touchend' && sw.run < cardShownAt + TUNE.CARD_TAP_MS && (!sw.button || overlay.contains(sw.button))) { e.preventDefault(); continue; } // (begun as a card came up by itself, or in a run of touches that was: no click, the browser's or ours)

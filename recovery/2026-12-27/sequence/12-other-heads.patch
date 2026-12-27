@@ -1,0 +1,2035 @@
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -86,7 +86,7 @@
+ const toldThisRound = new Set();
+ const chatBubbles = new Map(); // snake id -> { el, snake, until, at, w, h, side, x, y, ... }, oldest first
+ const headAt = { x: 0, y: 0 }, headMine = { x: 0, y: 0 };
+-const taken = []; // (this frame: the banner's box and the bubbles placed so far)
++const taken = []; // (this frame: the banner, your labels and the bubbles placed so far)
+ 
+ try { enabled = localStorage.getItem('snake-chatter') !== 'off'; } catch { /* storage unavailable */ }
+ 
+@@ -306,6 +306,9 @@
+   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
+   if (bannerStale || bannerPx !== boardPx) readBanner(boardPx);
+   taken.length = 0;
++  const mine = keepClear?.alive ? window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine) : null;
++  if (mine) window.SnakeRender.playerLabels(taken);
++  const labels = taken.length;
+   if (banner) taken.push(banner);
+   for (const [id, b] of chatBubbles) {
+     if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
+@@ -314,30 +317,30 @@
+     if (!b.w) { b.w = b.el.offsetWidth; b.h = b.el.offsetHeight; } // (measured once, as it first shows)
+     const w = b.w, h = b.h;
+     const inX = v => Math.min(boardPx - w - 4, Math.max(4, v)), inY = v => Math.min(boardPx - h - 4, Math.max(4, v));
+-    // Where it sits on a side, relative to the head (its top-left corner),
+-    // and where that is on the board; whether that side fits on the board,
+-    // whether it's clear there too, or can be nudged clear (see nudge).
++    // Its top-left corner relative to the head, then on the board.
+     const offX = side => side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2;
+     const offY = side => side === 'above' ? -gap - h : side === 'below' ? gap : -h / 2;
+     const spotX = side => inX(headAt.x + offX(side)), spotY = side => inY(headAt.y + offY(side));
+     const fits = side => side === 'above' ? headAt.y - gap - h >= 0 : side === 'below' ? headAt.y + gap + h <= boardPx
+       : side === 'left' ? headAt.x - gap - w >= 0 : headAt.x + gap + w <= boardPx;
+     const clear = side => fits(side) && free(spotX(side), spotY(side), w, h);
+-    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx);
+-    const choose = room => b.snake.dir.y !== 0
+-      ? (b.side === 'left' || b.side === 'right') && room(b.side) ? b.side : room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left'
+-      : b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
++    const movable = side => fits(side) && nudge(side, spotX(side), spotY(side), w, h, boardPx, labels);
++    const choose = room => {
++      if (!b.snake.dir.y) return b.side === 'below' && headAt.y < cellPx * 4 ? 'below' : room('above') ? 'above' : 'below';
++      if ((b.side === 'left' || b.side === 'right') && room(b.side)) return b.side;
++      return room('right') && (headAt.x < boardPx / 2 || !room('left')) ? 'right' : 'left';
++    };
+     let want = choose(clear);
+-    if (!clear(want)) want = choose(movable); // (no side's clear as it is: one it can be nudged clear on,
+-    if (!movable(want)) want = choose(fits); //  or failing that, the side it'd have alone)
+-    if (!b.side) b.side = want;
+-    else if (want !== b.side) {
+-      if (b.want !== want) { b.want = want; b.wantSince = now; }
+-      if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
+-    } else b.want = null;
++    if (!clear(want)) want = choose(movable);
++    const room = movable(want);
++    if (!room) want = choose(fits);
++    // When making room for you and an older line, compare the distance
++    // to the speaker on each side, so the pointer stays close.
++    if (labels && (!room || taken.length > labels) && !free(spotX(want), spotY(want), w, h)) want = nudged.nearest(want, room, movable);
++    layout.turn(b, want, now, fits, movable);
+     // Where it goes, relative to the head, eased toward.
+     let tx = offX(b.side), ty = offY(b.side);
+-    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx) && (nudged.x || nudged.y)) {
++    if (taken.length && nudge(b.side, spotX(b.side), spotY(b.side), w, h, boardPx, labels) && (nudged.x || nudged.y)) {
+       tx = spotX(b.side) + nudged.x - headAt.x; ty = spotY(b.side) + nudged.y - headAt.y;
+     }
+     if (b.side !== b.shown) {
+@@ -347,19 +350,14 @@
+     }
+     b.ox += (tx - b.ox) * glide;
+     b.oy += (ty - b.oy) * glide;
+-    // (a glide that would carry it over another bubble or the banner on its
+-    // way: it hops straight to where it's going instead)
+-    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h)) { b.ox = tx; b.oy = ty; }
++    // A glide across a label, the banner or another bubble hops straight there.
++    if ((b.ox !== tx || b.oy !== ty) && crosses(b, inX(headAt.x + b.ox), inY(headAt.y + b.oy), w, h, labels)) { b.ox = tx; b.oy = ty; }
+     const x = Math.round(inX(headAt.x + b.ox));
+     const y = Math.round(inY(headAt.y + b.oy));
+     // (where it's going, not where it's got to: newer bubbles keep clear of that)
+     b.box.x = inX(headAt.x + tx); b.box.y = inY(headAt.y + ty); b.box.w = w; b.box.h = h;
+     taken.push(b.box);
+-    let near = false;
+-    if (keepClear?.alive) {
+-      const mine = window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine);
+-      near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+-    }
++    const near = !!mine && Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+     if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
+     if (x === b.x && y === b.y) continue;
+     // The tail points at the head, even when the bubble is pushed along at an edge.
+@@ -372,41 +370,71 @@
+   }
+ }
+ 
+-// Is this box clear of the banner and the bubbles placed so far?
+-function free(x, y, w, h) {
+-  for (const r of taken) if (x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR) return false;
++// Wait out a turn unless staying on this side would put it in the way.
++layout.turn = (b, want, now, fits, movable) => {
++  if (!b.side) b.side = want;
++  else if (want !== b.side) {
++    if (b.want !== want) { b.want = want; b.wantSince = now; }
++    if (now - b.wantSince >= SIDE_DELAY || !fits(b.side) || (!movable(b.side) && movable(want))) { b.side = want; b.want = null; }
++  } else b.want = null;
++};
++
++// Is this box clear of everything placed so far (or just your labels)?
++function free(x, y, w, h, end = taken.length) {
++  for (let i = 0; i < end; i++) {
++    const r = taken[i];
++    if (x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h) return false;
++  }
+   return true;
+ }
+ 
+-// Is this bubble, drawn here, over the banner or another bubble as drawn?
+-function crosses(me, x, y, w, h) {
++// Is this bubble, drawn here, over a player label, the banner or another bubble?
++function crosses(me, x, y, w, h, labels) {
+   const over = r => x < r.x + r.w && r.x < x + w && y < r.y + r.h && r.y < y + h;
+-  if (banner && over(banner)) return true;
+-  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over({ x: o.x, y: o.y, w: o.w, h: o.h })) return true;
++  if ((banner && over(banner)) || !free(x, y, w, h, labels)) return true;
++  for (const o of chatBubbles.values()) if (o !== me && o.w && Number.isFinite(o.x) && over(o)) return true;
+   return false;
+ }
+ 
+ // A bubble with no clear side moves out of the way by as little as it can:
+ // along its side (its tail still on the head, headAt) or further off, never
+ // back over its snake. Whether it's clear, there or so moved; nudged: the
+-// shift (none, if it was clear already or nothing helps).
+-const nudged = { x: 0, y: 0 };
+-function nudge(side, x, y, w, h, boardPx) {
++// shift (none, if it was clear already or nothing helps). Pushed off your
++// label, it can meet another bubble. Look past that too. Test the edge
++// itself. Subtracting the old position and adding it back can move an
++// exact fit just inside the box on a fractional pixel.
++const nudged = {
++  x: 0, y: 0, sides: ['above', 'below', 'left', 'right'],
++  // Along a side, the tail still points at the head. Only count how
++  // far the bubble would move away from it.
++  away(side) { return Math.abs(side === 'left' || side === 'right' ? this.x : this.y); },
++  nearest(want, room, movable) {
++    let pick = want, best = room ? this.away(want) : Infinity;
++    for (const side of this.sides) {
++      if (!best) break;
++      if ((room && side === want) || !movable(side)) continue;
++      const d = this.away(side);
++      if (d < best) { best = d; pick = side; }
++    }
++    return pick;
++  },
++};
++function nudge(side, x, y, w, h, boardPx, labels) {
+   nudged.x = nudged.y = 0;
+   if (free(x, y, w, h)) return true;
+   const across = side === 'above' || side === 'below';
+   let best = Infinity;
+   for (const r of taken) {
+-    if (!(x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR)) continue;
++    if (!labels && !(x < r.x + r.w + CLEAR && x > r.x - CLEAR - w && y < r.y + r.h + CLEAR && y > r.y - CLEAR - h)) continue;
+     for (let k = 0; k < 4; k++) { // (past its right, left, bottom or top)
+-      const dx = k === 0 ? r.x + r.w + CLEAR - x : k === 1 ? r.x - CLEAR - w - x : 0;
+-      const dy = k === 2 ? r.y + r.h + CLEAR - y : k === 3 ? r.y - CLEAR - h - y : 0;
+-      const d = Math.abs(dx) + Math.abs(dy);
+-      if (d >= best || x + dx < 4 || x + dx > boardPx - w - 4 || y + dy < 4 || y + dy > boardPx - h - 4) continue;
++      const tx = k === 0 ? r.x + r.w + CLEAR : k === 1 ? r.x - CLEAR - w : x;
++      const ty = k === 2 ? r.y + r.h + CLEAR : k === 3 ? r.y - CLEAR - h : y;
++      const dx = tx - x, dy = ty - y, d = Math.abs(dx) + Math.abs(dy);
++      if (d >= best || Math.min(tx, ty) < 4 || tx > boardPx - w - 4 || ty > boardPx - h - 4) continue;
+       const along = across ? dx : dy, off = across ? dy : dx;
+       const toward = side === 'above' || side === 'left' ? off > 0 : off < 0;
+-      const head = across ? headAt.x - x - dx : headAt.y - y - dy, span = across ? w : h;
+-      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(x + dx, y + dy, w, h)) continue;
++      const head = across ? headAt.x - tx : headAt.y - ty, span = across ? w : h;
++      if (toward || (along && (head < span * 0.15 || head > span * 0.85)) || !free(tx, ty, w, h)) continue;
+       best = d; nudged.x = dx; nudged.y = dy;
+     }
+   }
+--- a/docs/design/13-lines-and-announcements.md
++++ b/docs/design/13-lines-and-announcements.md
+@@ -23,8 +23,9 @@
+ - **A bubble** follows the speaker's gliding head for 2.6 s (`BUBBLE_MS`, real time, so it goes on time when the round
+   is over or napping), one a snake: above the head for a snake going sideways (below it near the top), beside it for
+   one going up or down, moving to another side only once that side has been right for 0.45 s, and gliding there. It
+-  keeps off the banner and older bubbles, and a glide that would carry it over one on the way hops straight
+-  there instead; it fades near your own head.
++  keeps off the banner, older bubbles, the YOU arrow and the number of segments you lost. If a long line or a
++  second speaker has to make room for your marks, the bubble tries the other sides too, favouring a spot near
++  the speaker. A glide that would cross any of them hops straight there instead. The bubble fades near your head.
+ - **On a small board** a line over 32 characters (`COMPACT_CHARS`) goes to the log alone while the log is on screen; a
+   reply always gets its bubble (it's the joke).
+ - **Last words** of a snake that's out show in a bubble where it went out, for 2 s (`LAST_WORDS_MS`), only where the
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -78,8 +78,10 @@
+   board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's longer
+   note tries below the speed buttons or beside the log ("A rival's note" in `43-the-start-card-and-records.md`).
+   On the board the banner takes the top or foot, never the middle. It comes up in
+-  the first of the two that's clear of heads (and the woodpecker's mark, a crackle, the steering hint), stays while
+-  that place is clear, and with heads in both it fades where it is.
++  the first of the two that's clear of heads, the woodpecker's mark, a crackle, the steering hint and the number
++  showing how much length you lost. It leaves room for that number to rise even when your head is clear. If the foot
++  is taken and only the number blocks the top, a new warning can trim spare paper beside its lines to clear it,
++  keeping the same type and height. It stays while its place is clear, and with both places taken it fades where it is.
+ - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced
+   motion it only fades. No slam, no throb, no shine. Each is dressed for its moment: a red ring for a knockout or the
+   last two, gold for a golden apple, emerald for a beetle, orange for the woodpecker, a red ring for a warning, and a
+@@ -99,7 +101,8 @@
+   the middle; above the board on a phone; every banner one line over the title row at 360 and 320 px), layout-test
+   (every phone held upright, and every height of the upright sweep, put up and as the screen changes: one line, words
+   whole, inside the safe area, never over the board, your tag or the pause button; elsewhere top or foot), ui-test (a
+-  note you ask for, nothing cutting it short).
++  note you ask for, nothing cutting it short), render-test (a warning and your −3 together at the edge, with and
++  without motion).
+ 
+ ### The Field guide
+ 
+@@ -136,7 +139,8 @@
+ - **Your death's card,** playing alone, names what got you: "Field guide: Crashes" (or Hunger, Fire, Holes, Golden
+   leaf). It opens the guide at that row, scrolled into view and lit in Honey for 2.4 s (with reduced motion, lit and
+   still); focus goes to the book's Close without scrolling the page back up, and the book's tabs and its × stay at the
+-  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. **The round's card,** when
++  top of its page as it scrolls, inside its ring. The lit row is wholly in view under them. For Crashes, the Steering
++  row above it stays in view too when both fit. **The round's card,** when
+   your death ends the round (you came second, or a draw), is your death's card: it names what got you too, and so does
+   the round's card after your death's. Every rule needs a cue and a lesson; this is the lesson, when it's wanted.
+ - **The keys** under the board say "G opens the Field guide" too, and the start card's say it instead of H's (a
+--- a/docs/design/45-performance.md
++++ b/docs/design/45-performance.md
+@@ -17,6 +17,11 @@
+ On a mid-range phone the first visit should take **at most 2.5 seconds** from navigation start until a player can
+ tap Play on the start card. That card is the game's main content (`core/tasks/screens.md`, “Speed and waiting”).
+ A button drawn before it works still leaves the player waiting.
++
++The game scripts use `defer` so the browser can fetch them together and still run them in page order.
++The card says “Loading…” until the last script sets up the board, then offers Play. The header and sound
++switches wait too. A key or tap during loading cannot start a round or open the Field guide. After ten
++seconds the card shows progress through the scripts. If a script fails to load, it asks you to reload.
+ 
+ - Take the median of five visits to the same Pages build, each in a fresh browser profile with no cached files,
+   site data or service worker. Report all five. A failed load or tap fails the run.
+--- a/game/book.js
++++ b/game/book.js
+@@ -25,10 +25,23 @@
+   const page = recordsEl.querySelector('.records-card'), spot = row && recordsTab === 'guide' && recordsBody.querySelector(`li[data-kind="${row}"]`);
+   page.scrollTop = 0; // (a door opens its page at the top)
+   if (spot) {
+-    page.scrollTop = Math.max(0, spot.getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientHeight / 3);
++    page.scrollTop = Math.max(0, guideOffset());
+     spot.classList.add('spot');
+   }
+   $('records-close').focus({ preventScroll: true }); // (a plain focus scrolls the page back up to its Close: the lit row would be out of sight)
++
++  function guideOffset() {
++    const card = page.getBoundingClientRect(), target = spot.getBoundingClientRect();
++    const usual = target.top - card.top - page.clientHeight / 3;
++    if (row !== 'basic-crash') return usual;
++    // Keep Steering with Crashes when both fit under the sticky tabs.
++    // The card scales as it opens, but scrollTop is in unscaled pixels.
++    const head = page.querySelector('.records-head').getBoundingClientRect().bottom;
++    const steer = spot.previousElementSibling.getBoundingClientRect().top, scale = page.clientHeight / card.height;
++    const first = (target.bottom - card.bottom) * scale, last = Math.round((steer - head) * scale);
++    if (Math.round(first) > last) return Math.floor((target.top - head) * scale);
++    return Math.min(last, Math.max(Math.ceil(first), usual));
++  }
+ }
+ 
+ function closeRecords() {
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -384,12 +384,16 @@
+ 
+ // The host's new round, laid out on a friend's screen.
+ function guestRound(msg) {
++  if (!Array.isArray(msg.humans) || !Array.isArray(msg.personas)) return;
++  const first = Online.readTick(msg.first, msg.humans.length + msg.personas.length, DIRS);
++  // createGame omits unknown rivals. Every row must have a seat on the resulting board.
++  if (!first || !msg.personas.every(k => typeof k === 'string' && Object.prototype.hasOwnProperty.call(CAST, k))) return;
+   online.seat = msg.humans.findIndex(h => h.peer === online.room.id);
+   newGame({ humans: msg.humans, personas: msg.personas, chosen: msg.chosen === true });
+   const round = newGame.rounds.get(theGame);
+   round.roundId = typeof msg.id === 'string' ? msg.id : '';
+   theGame.snakes.forEach((s, i) => { if (msg.humans[i]) s.owner = msg.humans[i].owner; });
+-  Online.apply(theGame, msg.first, DIRS);
++  first(theGame);
+   for (const s of theGame.snakes) rememberPrev(s);
+   updateHud(true);
+   round.rivalsLine = online.seat < 0 ? pick(FLAVOR.spectators) : msg.rivals;
+@@ -402,11 +406,13 @@
+ // A tick from the host, on a friend's screen.
+ function hostTick(msg) {
+   if (!theGame || (state !== 'running' && state !== 'countdown')) return;
++  const apply = Online.readTick(msg, theGame.snakes.length, DIRS);
++  if (!apply) return;
+   if (state === 'countdown') go();
+   const wasAlive = playerAlive();
+   for (const s of theGame.snakes) rememberPrev(s);
+   const wasPiloted = !!player()?.autopilot;
+-  const dying = Online.apply(theGame, msg, DIRS);
++  const dying = apply(theGame);
+   // If the host had an AI steer for you for a while (your connection
+   // hiccupped), say so once you're back.
+   const piloted = !!player()?.autopilot;
+--- a/game/input.js
++++ b/game/input.js
+@@ -173,126 +173,132 @@
+   e.clipboardData.setData('text/html', text.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]));
+   e.preventDefault();
+ });
+-let shiftAlone = false;
+-document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
+-document.addEventListener('keydown', e => {
+-  if (e.key !== 'Shift') shiftAlone = false;
+-  Sound.unlock();
+-  tabbing = e.key === 'Tab';
+-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+-  if (e.target === nameInput) {
+-    if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
+-    return;
+-  }
+-  if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
+-  if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
+-  // The powers: Space jumps; E (by where it sits, like WASD) or either Shift
+-  // flashes. They're the keys you mash in a fight: a held one fires once,
+-  // and they never start, wake or dismiss anything.
+-  const pow = e.key === ' ' ? 'leap' : e.code === 'KeyE' || e.key === 'Shift' ? 'flash' : null;
+-  if (pow) {
+-    if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
+-    e.preventDefault();
+-    if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
+-    if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
+-    return;
+-  }
+-  if (!pickerEl.hidden) {
+-    if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+-    return;
+-  }
+-  if (!recordsEl.hidden) {
+-    if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
+-    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
+-    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
+-    return;
+-  }
+-  const dir = KEYS[e.key] || CODES[e.code];
+-  if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
+-  // A held key repeats nothing, not even a focused button (holding Enter on
+-  // Play would otherwise start the round and then skip its countdown).
+-  if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
+-  // Enter on a focused button belongs to the button.
+-  if (e.key === 'Enter' && e.target.closest?.('button')) {
+-    // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
+-    // the speed buttons, a tag), in a round, they're the game's keys again.
+-    if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
+-    e.target.blur();
+-  }
+-  if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
+-  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
+-  else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+-    e.preventDefault();
+-    const key = e.key === 'Enter' ? 'Enter' : 'R';
+-    if (cardComing()) return; // (the result's card first)
+-    if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
+-    else if (state === 'paused' && askingStartOver) start();
+-    else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
+-    else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
+-    else start({ aiOnly: false });
+-  }
+-  else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
+-  else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
+-  else if (e.key === 'm' || e.key === 'M') toggleMute();
+-  else if (e.key === 'n' || e.key === 'N') toggleMusic();
+-  else if (e.key === 'v' || e.key === 'V') toggleVoices();
+-  else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
+-  else if (e.key === '`' && DEV) perf.toggle();
+-});
+-
+-// Swipes and taps, on the board always, and during a round anywhere on the
+-// screen (over the countdown card too); the page never scrolls.
+-// - A swipe steers: a turn registers once the finger has travelled half a
+-//   cell (at least SWIPE_MIN_PX), without lifting, its way clearly the
+-//   finger's (half again the other: a slant waits, until the finger has
+-//   gone SWIPE_SURE times that far, when its main way counts). One touch
+-//   chains turns, each after SWIPE_CHAIN_PX more, counted from where the
+-//   finger turned. A fresh swipe the way you're going flashes; a finger
+-//   that keeps going that way doesn't, nor does a second swipe the way the
+-//   last one turned you, just after it lifted (POWER_AFTER_TURN_MS: the
+-//   turn swiped twice, to make sure).
+-// - A tap jumps: a touch that lifts without travelling (TAP_STILL_PX), or
+-//   quickly (TAP_QUICK_MS) without travelling as far as a swipe (a finger
+-//   rolls as it lifts), anywhere but a working button or a name tag. Held
+-//   still for TAP_JUMP_MS, it jumps without waiting for the lift, but only
+-//   with something to hop on the way: a thumb resting on the glass, ready
+-//   to steer, isn't a jump. A touch that becomes a swipe never jumps (a
+-//   jump its hold asked for that hasn't gone yet is taken back), and nor
+-//   does a thumb that was resting while another one swiped (its jump is
+-//   taken back too, if it's still resting). One that lifted first was a
+-//   tap: a swipe after it leaves its jump be.
+-// Every finger on the glass is its own: a thumb left resting doesn't block
+-// the other, and can still steer once the other lifts. Buttons stay
+-// buttons: during a round a swipe may start on one (the Go! in the middle
+-// of the board, the header's), and once it's travelled it steers and the
+-// button's click is swallowed; a short tap is still a click. But a card
+-// that comes up by itself (your death's, the round's end) takes no touch
+-// that began as it came up, nor one of a run of quick touches that did
+-// (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
+-// focuses the name field it offers (the phone's keyboard over the round).
++
+ const swipes = new Map(); // touch id -> { x, y (the anchor), x0, y0 (where it touched), at, far (furthest from there), run (when its run of touches began), last, button, tapOnly, moved, tap, timer, held (when its hold asked for a jump that may not have gone yet) }
+ const swiping = () => (state === 'running' || state === 'countdown') && playerAlive();
+ const swipeMin = () => Math.max(TUNE.SWIPE_MIN_PX, (boardPx || 320) / GRID_SIZE * TUNE.SWIPE_CELLS); // (how far a fresh swipe goes before it counts)
+ let touchAt = -Infinity, runFrom = -Infinity; // (the last touch, and when the run of quick touches it's in began)
+ let lastSwipe = null; // the last swipe to register: { dir, sw (its touch), up (when it lifted; 0 while it's down), turn (it turned, not flashed) }
+-document.addEventListener('touchstart', e => {
+-  Sound.unlock();
+-  const now = performance.now();
+-  if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
+-  touchAt = now;
+-  if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
+-  if (e.target.closest?.('input, a, #records, #picker')) return;
+-  const button = e.target.closest?.('button:not(:disabled), [role="switch"], .chatter[aria-expanded] > :is(.chatlog, .chatter-head)'); // (the chatter's panel, held upright on a phone: a tap opens or folds it; its box's empty rest under the panel is the board's, a tap there a jump)
+-  if (!button && !swiping() && !canvasEl.contains(e.target)) return;
+-  const tapOnly = !!button && !swiping(); // (outside a round a button touch is a tap or a scroll, never a swipe)
+-  const taps = !button && !e.target.closest?.('#scoreboard') && state === 'running' && playerAlive(); // (a tap here would be a jump)
+-  for (const t of e.changedTouches) {
+-    const sw = { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, at: now, far: 0, run: runFrom, last: null, button, tapOnly, moved: false, tap: taps, timer: 0, held: 0 };
+-    if (taps) sw.timer = setTimeout(() => held(sw), TUNE.TAP_JUMP_MS);
+-    swipes.set(t.identifier, sw);
+-  }
+-  if (swiping() && !button) e.preventDefault(); // (not on a button: its tap must still be a click)
+-}, { passive: false });
++
++{
++  // A key or swipe can arrive while screen.js, which sets up the game, is still loading.
++  const onInput = (type, handle, options) => document.addEventListener(type, e => { if (theGame) handle(e); }, options);
++  let shiftAlone = false;
++  document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
++  onInput('keydown', e => {
++    if (e.key !== 'Shift') shiftAlone = false;
++    Sound.unlock();
++    tabbing = e.key === 'Tab';
++    if (e.ctrlKey || e.metaKey || e.altKey) return;
++    if (e.target === nameInput) {
++      if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
++      return;
++    }
++    if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
++    if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
++    // The powers: Space jumps; E (by where it sits, like WASD) or either Shift
++    // flashes. They're the keys you mash in a fight: a held one fires once,
++    // and they never start, wake or dismiss anything.
++    const pow = e.key === ' ' ? 'leap' : e.code === 'KeyE' || e.key === 'Shift' ? 'flash' : null;
++    if (pow) {
++      if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
++      e.preventDefault();
++      if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
++      if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
++      return;
++    }
++    if (!pickerEl.hidden) {
++      if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
++      return;
++    }
++    if (!recordsEl.hidden) {
++      if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
++      else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
++      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
++      return;
++    }
++    const dir = KEYS[e.key] || CODES[e.code];
++    if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
++    // A held key repeats nothing, not even a focused button (holding Enter on
++    // Play would otherwise start the round and then skip its countdown).
++    if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
++    // Enter on a focused button belongs to the button.
++    if (e.key === 'Enter' && e.target.closest?.('button')) {
++      // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
++      // the speed buttons, a tag), in a round, they're the game's keys again.
++      if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
++      e.target.blur();
++    }
++    if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
++    if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
++    else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
++      e.preventDefault();
++      const key = e.key === 'Enter' ? 'Enter' : 'R';
++      if (cardComing()) return; // (the result's card first)
++      if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
++      else if (state === 'paused' && askingStartOver) start();
++      else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
++      else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
++      else start({ aiOnly: false });
++    }
++    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
++    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
++    else if (e.key === 'm' || e.key === 'M') toggleMute();
++    else if (e.key === 'n' || e.key === 'N') toggleMusic();
++    else if (e.key === 'v' || e.key === 'V') toggleVoices();
++    else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
++    else if (e.key === '`' && DEV) perf.toggle();
++  });
++
++  // Swipes and taps, on the board always, and during a round anywhere on the
++  // screen (over the countdown card too); the page never scrolls.
++  // - A swipe steers: a turn registers once the finger has travelled half a
++  //   cell (at least SWIPE_MIN_PX), without lifting, its way clearly the
++  //   finger's (half again the other: a slant waits, until the finger has
++  //   gone SWIPE_SURE times that far, when its main way counts). One touch
++  //   chains turns, each after SWIPE_CHAIN_PX more, counted from where the
++  //   finger turned. A fresh swipe the way you're going flashes; a finger
++  //   that keeps going that way doesn't, nor does a second swipe the way the
++  //   last one turned you, just after it lifted (POWER_AFTER_TURN_MS: the
++  //   turn swiped twice, to make sure).
++  // - A tap jumps: a touch that lifts without travelling (TAP_STILL_PX), or
++  //   quickly (TAP_QUICK_MS) without travelling as far as a swipe (a finger
++  //   rolls as it lifts), anywhere but a working button or a name tag. Held
++  //   still for TAP_JUMP_MS, it jumps without waiting for the lift, but only
++  //   with something to hop on the way: a thumb resting on the glass, ready
++  //   to steer, isn't a jump. A touch that becomes a swipe never jumps (a
++  //   jump its hold asked for that hasn't gone yet is taken back), and nor
++  //   does a thumb that was resting while another one swiped (its jump is
++  //   taken back too, if it's still resting). One that lifted first was a
++  //   tap: a swipe after it leaves its jump be.
++  // Every finger on the glass is its own: a thumb left resting doesn't block
++  // the other, and can still steer once the other lifts. Buttons stay
++  // buttons: during a round a swipe may start on one (the Go! in the middle
++  // of the board, the header's), and once it's travelled it steers and the
++  // button's click is swallowed; a short tap is still a click. But a card
++  // that comes up by itself (your death's, the round's end) takes no touch
++  // that began as it came up, nor one of a run of quick touches that did
++  // (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
++  // focuses the name field it offers (the phone's keyboard over the round).
++  onInput('touchstart', e => {
++    Sound.unlock();
++    const now = performance.now();
++    if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
++    touchAt = now;
++    if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
++    if (e.target.closest?.('input, a, #records, #picker')) return;
++    const button = e.target.closest?.('button:not(:disabled), [role="switch"], .chatter[aria-expanded] > :is(.chatlog, .chatter-head)'); // (the chatter's panel, held upright on a phone: a tap opens or folds it; its box's empty rest under the panel is the board's, a tap there a jump)
++    if (!button && !swiping() && !canvasEl.contains(e.target)) return;
++    const tapOnly = !!button && !swiping(); // (outside a round a button touch is a tap or a scroll, never a swipe)
++    const taps = !button && !e.target.closest?.('#scoreboard') && state === 'running' && playerAlive(); // (a tap here would be a jump)
++    for (const t of e.changedTouches) {
++      const sw = { x: t.clientX, y: t.clientY, x0: t.clientX, y0: t.clientY, at: now, far: 0, run: runFrom, last: null, button, tapOnly, moved: false, tap: taps, timer: 0, held: 0 };
++      if (taps) sw.timer = setTimeout(() => held(sw), TUNE.TAP_JUMP_MS);
++      swipes.set(t.identifier, sw);
++    }
++    if (swiping() && !button) e.preventDefault(); // (not on a button: its tap must still be a click)
++  }, { passive: false });
++}
+ // A tap: one jump (unless the finger travelled, or swiped, first).
+ function tapped(sw) {
+   if (!sw.tap) return;
+@@ -394,6 +400,7 @@
+ const MOUSE_POWER = { 0: 'leap', 2: 'flash' }, MOUSE_BIT = { 0: 1, 1: 4, 2: 2 }; // (button -> power; button -> its bit in e.buttons)
+ let mouseAt = -Infinity, mouseRun = -Infinity; // (the last mouse press, and when the run of quick presses it's in began)
+ function mousePress(e) {
++  if (!theGame) return;
+   if (e.pointerType !== 'mouse' || !(e.button in MOUSE_BIT)) return;
+   if (e.type === 'pointermove' && !(e.buttons & MOUSE_BIT[e.button])) return; // (a chord's button let go)
+   const now = performance.now();
+@@ -414,7 +421,7 @@
+ document.addEventListener('click', keepField, true);
+ 
+ // Buttons. (ok: whether a click counts.)
+-const click = (el, fn, ok = null) => el.addEventListener('click', e => { if (ok && !ok(e)) return; Sound.unlock(); Sound.play('ui'); fn(e); });
++const click = (el, fn, ok = null) => el.addEventListener('click', e => { if (!theGame || (ok && !ok(e))) return; Sound.unlock(); Sound.play('ui'); fn(e); });
+ // A card that came up by itself takes no pointer's click for a moment, nor
+ // one of a run of mouse presses that began then (keys are fine: Space never
+ // presses its buttons unless you Tabbed to one).
+@@ -442,7 +449,7 @@
+ // button does (its buttons and links keep their own jobs).
+ overlay.addEventListener('click', e => { if (performance.now() - touchAt < 800 && performance.now() - noteShutAt > 800 && state === 'paused' && !e.target.closest('button, a, input') && cardSettled(e)) wakes(); }); // (a touch's, just now, which Safari's clicks don't say: a mouse's click there stays nothing, as it was)
+ click(pauseBtn, () => (state === 'paused' ? resume() : state === 'running' && !playerAlive() && shownCard?.reward && !overlay.classList.contains('hidden') ? hideCard() : napNow()));
+-muteBtn.addEventListener('click', () => { Sound.unlock(); toggleMute(); }); // (its tap comes after the toggle: see toggleMute)
++muteBtn.addEventListener('click', () => { if (theGame) { Sound.unlock(); toggleMute(); } }); // (its tap comes after the toggle: see toggleMute)
+ click(musicBtn, () => toggleMusic());
+ click(voicesBtn, () => toggleVoices());
+ click(speedEl, e => { const b = e.target.closest('button'); if (b) setSpeed(Number(b.dataset.speed)); });
+@@ -530,6 +537,7 @@
+   }
+ }
+ window.addEventListener('blur', () => {
++  if (!theGame) return;
+   power('letgo'); // (Space held as the window lost focus: its key-up never comes)
+   if (online || !playerAlive() || pendingCard) return;
+   napNow();
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -402,18 +402,22 @@
+   t.innerHTML = '<svg class="glyph" viewBox="0 0 10 12" role="img" aria-label="pause"><rect x="1" y="1" width="3" height="10" rx="1.5"/><rect x="6" y="1" width="3" height="10" rx="1.5"/></svg>';
+   return t.content.firstChild;
+ }
+-setHint(hintEl, touchFirst ? FLAVOR.hintTouch : FLAVOR.hintStart);
+-updateHelp();
+-showChatterState();
+-ready();
+-updateControls();
+-requestAnimationFrame(loop);
+-// A friend's link (?join=CODE) goes straight to their room.
+-if (params.get('join')) joinRoom(params.get('join'));
++if (cardText.dataset.loading !== 'failed') {
++  cardText.removeAttribute('role');
++  setHint(hintEl, touchFirst ? FLAVOR.hintTouch : FLAVOR.hintStart);
++  updateHelp();
++  showChatterState();
++  ready();
++  updateControls();
++  requestAnimationFrame(loop);
++  // A friend's link (?join=CODE) goes straight to their room.
++  if (params.get('join')) joinRoom(params.get('join'));
++  delete cardText.dataset.loading;
++}
+ 
+ // Test hooks, only with ?debug. The test pane runs hidden, where browsers
+ // pause requestAnimationFrame, so frames(n) drives the loop by hand.
+-if (params.has('debug')) {
++if (params.has('debug') && theGame) {
+   let fake = performance.now();
+   window.SnakeDebug = {
+     game: () => theGame,
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -13,13 +13,13 @@
+ // the speed buttons and beside the frame before it goes on the board.
+ //
+ // On the board it keeps out of the way of heads (and the woodpecker's
+-// mark, a crackle, the steering hint). It comes up in the first of its
++// mark, a crackle, the steering hint and your loss). It comes up in the first of its
+ // two places that's clear (the top, the foot), and stays there while
+ // that place is clear: only something coming into it moves it on, to the
+ // other if that's clear; with both taken, it fades where it is while they
+ // pass. (Picked afresh every frame, a banner on a short phone hopped about
+ // three times in its three seconds, half its stays under 0.4 s.) Its size
+-// is measured once a banner, so this reads no layout. Its time runs while
++// is measured on arrival, so later frames read no layout. Its time runs while
+ // you can read it: faded, it stays that much longer (once, up to its hold
+ // again).
+ let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
+@@ -27,13 +27,13 @@
+ let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words, whether it's off the board, and the space over the title measured in placeBoard)
+ const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
+ const headerEl = document.querySelector('header');
+-function toastFade() {
++function toastFade(arriving = false) {
+   if (toastLevel === 'lesson' && toastOpts.still && !toastEl.hidden && !toastEl.classList.contains('leaving') && !toastOpts.still()) return hideToast(true); // (a lesson showing that no longer holds, as yours once you're out, fades early)
+   if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
+   const busy = { '': false, low: false }, soon = { '': false, low: false };
+   if (boardPx && theGame) {
+-    const cell = boardPx / GRID_SIZE;
+-    const rows = Math.ceil((toastH + 12) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
++    const cell = boardPx / GRID_SIZE, inset = 12;
++    const rows = Math.ceil((toastH + inset) / cell), half = toastW / 2 / cell; // (its real size: a long banner on a phone wraps to several lines)
+     const under = (x, y, into = busy) => { // (a cell the banner would hide, if it's one that matters)
+       if (Math.abs(x + 0.5 - GRID_SIZE / 2) >= half + 0.5 || y < 0 || y >= GRID_SIZE) return;
+       if (y < rows) into[''] = true;
+@@ -45,13 +45,9 @@
+       under(h.x, h.y);
+       if (d) for (let i = 1; i <= 2; i++) under(h.x + d.x * i, h.y + d.y * i, soon); // (where it's going)
+     }
+-    if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) { // (the steering hint, by YOU: the banner makes way)
+-      const y0 = hintBox.y, y1 = hintBox.y + hintBox.h;
+-      if (y0 < toastH + 16) busy[''] = true;
+-      if (y1 > boardPx - toastH - 16) busy.low = true;
+-    }
+     for (const k of theGame.woodpecker?.target || []) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (the patch it's warning about)
+     if (theGame.fires) for (const [k, f] of theGame.fires) if (f.strike && f.from > theGame.tick) under(k % GRID_SIZE, Math.floor(k / GRID_SIZE)); // (a crackle about to strike)
++    toastFade.labels(busy, inset, arriving && !soon['']);
+   }
+   let slot = toastFresh ? '' : toastSlot, faded = false;
+   if (toastFresh || busy[slot]) { // (new, or something's come into its place)
+@@ -73,6 +69,37 @@
+   toastSlot = slot;
+   if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
+ }
++// These can reach under a banner even when the head is clear.
++toastFade.labels = (busy, inset, canFit) => {
++  const left = (boardPx - toastW) / 2, right = boardPx - left, edge = inset + toastH;
++  if (steerHintOn && Math.abs(hintBox.x + hintBox.w / 2 - boardPx / 2) < (toastW + hintBox.w) / 2) {
++    if (hintBox.y < edge + 4) busy[''] = true;
++    if (hintBox.y + hintBox.h > boardPx - edge - 4) busy.low = true;
++  }
++  const drop = reducedMQ.matches ? 0 : 6; // (the banner settles in from above)
++  busy.low ||= Render.lossIn(left, boardPx - edge - drop, right, boardPx - inset);
++  if (busy[''] || !Render.lossIn(left, inset - drop, right, edge)) return;
++  busy[''] = true;
++  if (canFit && busy.low && toastKind === 'warn' && toastLevel === 'lesson') busy[''] = !toastFade.fit(inset - drop, edge);
++};
++// Only the number blocks the top and the foot is taken. Trim spare paper
++// beside the existing lines once, before the warning appears. Never grow
++// taller into the board or change width as the number rises and fades.
++toastFade.fit = (top, bottom) => {
++  if (document.fonts?.status !== 'loaded') return false;
++  const words = document.createRange(), css = getComputedStyle(toastEl);
++  words.selectNodeContents(toastEl);
++  const width = Math.ceil(words.getBoundingClientRect().width + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight));
++  const left = (boardPx - width) / 2;
++  if (width >= toastW || Render.lossIn(left, top, boardPx - left, bottom)) return false;
++  toastEl.style.width = `${width}px`;
++  if (toastEl.offsetWidth !== width || toastEl.offsetHeight !== toastH || toastEl.scrollWidth > toastEl.clientWidth) {
++    toastEl.style.removeProperty('width');
++    return false;
++  }
++  toastW = width;
++  return true;
++};
+ // The banner showing, put where it goes (and moved, if the screen's turned
+ // since): above the board, its words on one line as big as fit the title
+ // row across (no smaller than BANNER_MIN_FONT of its own size, then cut
+@@ -112,6 +139,7 @@
+     toastSlot = ''; toastUnder = false; toastFresh = true;
+   }
+   if (!above) return;
++  toastEl.style.removeProperty('width');
+   const band = aboveBand, room = band.bottom - band.top;
+   toastEl.style.setProperty('--toast-max', `${band.width}px`);
+   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
+@@ -205,11 +233,12 @@
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
+   toastEl.dataset.kind = kind;
+   toastEl.hidden = false;
++  toastEl.style.removeProperty('width');
+   placeToast();
+-  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight; // (measured once a banner)
++  toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight;
+   toastFaded = 0; toastFadedAt = now; toastLonger = false;
+   toastFresh = true;
+-  toastFade(); // (placed before it's first drawn: a new banner doesn't start where the last one was)
++  toastFade(true); // (placed before it's first drawn: a new banner doesn't start where the last one was)
+   if (!opts.quiet && (level !== 'news' || kind in FLAVOR.weather)) say(text);
+   logBanner(text, level, 'shown');
+   if (waiting[0]?.opts.follows) waiting[0].at = theGame?.time ?? 0; // (a lesson that goes with this banner, next in line: its moment is this one's)
+--- a/index.html
++++ b/index.html
+@@ -5,7 +5,7 @@
+   <!-- The content security policy: SECURITY.md, point 7. It comes before anything it governs; tools/csp-test.js
+        checks it, and prints the hashes to put here when an inline script changes. -->
+   <meta http-equiv="Content-Security-Policy" content="default-src 'none';
+-    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-buXsW4VMfK3WKn9z+WYIkVWK2rmsSo5pOt10flk588w=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
++    script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js 'sha256-nX4lIl4y/KiJPO7nam4J1yHwXJGjeH4gM41liQ6pSiE=' 'sha256-OYMWjdUzf1KiFWCCOhnuHftAECCRR1ABYpfeVRwDKlQ=' 'sha256-EpAbkYMYKrYDLpYrX2qCCCDv6psUccVN5tphgy8ac6E=';
+     connect-src 'self' https://0.peerjs.com wss://0.peerjs.com
+       wss://relay.damus.io
+       wss://nos.lol
+@@ -84,7 +84,10 @@
+       </div>
+     </header>
+ 
+-    <ul id="scoreboard" class="scoreboard" aria-label="Snakes"></ul>
++    <!-- Keep the board in place until buildTags fills the four seats. -->
++    <ul id="scoreboard" class="scoreboard" aria-label="Snakes" style="visibility: hidden">
++      <li>&nbsp;</li><li>&nbsp;</li><li>&nbsp;</li><li>&nbsp;</li>
++    </ul>
+ 
+     <div class="frame">
+       <!-- Light running along the wood now and then, and a glow round the edge for the big moments. -->
+@@ -106,7 +109,7 @@
+         <div id="overlay" class="overlay">
+           <div class="card" role="dialog" tabindex="-1" aria-labelledby="overlay-title">
+             <h2 id="overlay-title">Barkstreet Snakes</h2>
+-            <p id="overlay-text"></p>
++            <p id="overlay-text" role="status" data-loading>Loading…</p>
+             <!-- A rival's note takes the place of the card's words, except for what got you. -->
+             <p id="note-cause"></p>
+             <div id="rival-note" class="rival-note" hidden>
+@@ -140,7 +143,7 @@
+               <p id="lobby-status" class="lobby-status" role="status"></p>
+             </div>
+             <div class="buttons">
+-              <button id="start">Play</button>
++              <button id="start" hidden disabled>Play</button>
+               <button id="watch" class="secondary" hidden>Watch</button>
+               <!-- The card's quieter ways on: how to play (the Field guide), and playing with friends. -->
+               <div id="card-links" class="card-links" hidden>
+@@ -241,7 +244,35 @@
+ 
+   <script>
+     // Only a browser new enough for the game's code (2020 on) can read this script, so only there does it run.
+-    { const a = {}; a.b ??= a?.c ?? 1; window.snakeBrowserOk = true; }
++    {
++      const a = {}; a.b ??= a?.c ?? 1; window.snakeBrowserOk = true;
++      // The card can paint before the controls work, even if a script never arrives.
++      const buttons = document.querySelectorAll('.hud button:enabled, .foot button:enabled');
++      for (const button of buttons) button.disabled = true;
++      const message = document.getElementById('overlay-text');
++      let loaded = 0;
++      const showProgress = () => {
++        if (message.dataset.loading !== '') return;
++        const total = document.querySelectorAll('script[defer]').length;
++        if (total) message.textContent = 'Loading… ' + Math.floor(100 * loaded / total) + '%';
++      };
++      // The last script can be the slow one, with no more load events while we wait.
++      const timer = setTimeout(showProgress, Math.max(0, 10000 - performance.now()));
++      const progress = e => {
++        if (!e.target.defer || !message.hasAttribute('data-loading')) return;
++        if (e.type === 'error') { clearTimeout(timer); message.dataset.loading = 'failed'; }
++        else if (++loaded % 5 === 0 && performance.now() > 10000) showProgress();
++      };
++      document.addEventListener('load', progress, true);
++      document.addEventListener('error', progress, true);
++      document.addEventListener('DOMContentLoaded', () => {
++        clearTimeout(timer);
++        document.removeEventListener('load', progress, true);
++        document.removeEventListener('error', progress, true);
++        if (message.hasAttribute('data-loading')) message.textContent = 'The game didn’t load. Reload to try again.';
++        else for (const button of buttons) button.disabled = false;
++      });
++    }
+   </script>
+   <script>
+     // Browsers too old for the game's code (before 2020) get a word instead of a Play button that does nothing.
+@@ -251,138 +282,139 @@
+       document.querySelector('.buttons').style.display = 'none';
+     }
+   </script>
+-  <script src="tuning.js"></script>
+-  <script src="ai/core.js"></script>
+-  <script src="ai/rivals.js"></script>
+-  <script src="ai/rivals/sniper.js"></script>
+-  <script src="ai/rivals/gobbler.js"></script>
+-  <script src="ai/rivals/ghost.js"></script>
+-  <script src="ai/rivals/sovereign.js"></script>
+-  <script src="ai/rivals/colonist.js"></script>
+-  <script src="ai/rivals/drab.js"></script>
+-  <script src="ai/rivals/vulture.js"></script>
+-  <script src="ai/rivals/mason.js"></script>
+-  <script src="ai/rivals/wildcard.js"></script>
+-  <script src="ai/rivals/creeper.js"></script>
+-  <script src="ai/rivals/metagamer.js"></script>
+-  <script src="ai/rivals/capricious.js"></script>
+-  <script src="ai/rivals/copycat.js"></script>
+-  <script src="ai/rivals/desperado.js"></script>
+-  <script src="ai/rivals/mute.js"></script>
+-  <script src="ai/rivals/ouroboros.js"></script>
+-  <script src="ai/rivals/joker.js"></script>
+-  <script src="ai/rivals/star.js"></script>
+-  <script src="ai/moods.js"></script>
+-  <script src="ai/buffers.js"></script>
+-  <script src="ai/room.js"></script>
+-  <script src="ai/sight.js"></script>
+-  <script src="ai/risk.js"></script>
+-  <script src="ai/portals.js"></script>
+-  <script src="ai/spit.js"></script>
+-  <script src="ai/food.js"></script>
+-  <script src="ai/beetles.js"></script>
+-  <script src="ai/evaluate.js"></script>
+-  <script src="ai/search.js"></script>
+-  <script src="ai/powers.js"></script>
+-  <script src="ai/flash.js"></script>
+-  <script src="ai/styles.js"></script>
+-  <script src="ai/leaps.js"></script>
+-  <script src="ai/decide.js"></script>
+-  <script src="engine/core.js"></script>
+-  <script src="engine/luck.js"></script>
+-  <script src="engine/food.js"></script>
+-  <script src="engine/roll.js"></script>
+-  <script src="engine/beetles.js"></script>
+-  <script src="engine/weather.js"></script>
+-  <script src="engine/pits.js"></script>
+-  <script src="engine/woodpecker.js"></script>
+-  <script src="engine/outline.js"></script>
+-  <script src="engine/fight.js"></script>
+-  <script src="engine/landings.js"></script>
+-  <script src="engine/portals.js"></script>
+-  <script src="engine/view.js"></script>
+-  <script src="engine/powers.js"></script>
+-  <script src="engine/crashes.js"></script>
+-  <script src="engine/step.js"></script>
+-  <script src="records.js"></script>
+-  <script src="lineup.js"></script>
+-  <script src="scores-screen.js"></script>
+-  <script src="chatter/voices.js"></script>
+-  <script src="chatter/voices/sniper.js"></script>
+-  <script src="chatter/voices/gobbler.js"></script>
+-  <script src="chatter/voices/ghost.js"></script>
+-  <script src="chatter/voices/sovereign.js"></script>
+-  <script src="chatter/voices/colonist.js"></script>
+-  <script src="chatter/voices/drab.js"></script>
+-  <script src="chatter/voices/vulture.js"></script>
+-  <script src="chatter/voices/mason.js"></script>
+-  <script src="chatter/voices/wildcard.js"></script>
+-  <script src="chatter/voices/creeper.js"></script>
+-  <script src="chatter/voices/metagamer.js"></script>
+-  <script src="chatter/voices/capricious.js"></script>
+-  <script src="chatter/voices/copycat.js"></script>
+-  <script src="chatter/voices/desperado.js"></script>
+-  <script src="chatter/voices/mute.js"></script>
+-  <script src="chatter/voices/ouroboros.js"></script>
+-  <script src="chatter/voices/joker.js"></script>
+-  <script src="chatter/voices/star.js"></script>
+-  <script src="chatter/impressions.js"></script>
+-  <script src="chatter/talk.js"></script>
+-  <script src="chatter/moments.js"></script>
+-  <script src="audio/cues.js"></script>
+-  <script src="audio/music.js"></script>
+-  <script src="audio/weather.js"></script>
+-  <script src="audio/sound.js"></script>
+-  <script src="render/core.js"></script>
+-  <script src="render/sprites.js"></script>
+-  <script src="render/looks.js"></script>
+-  <script src="render/gaze.js"></script>
+-  <script src="render/hunger.js"></script>
+-  <script src="render/jumps.js"></script>
+-  <script src="render/lead.js"></script>
+-  <script src="render/shadows.js"></script>
+-  <script src="render/bodies.js"></script>
+-  <script src="render/marks.js"></script>
+-  <script src="render/tongues.js"></script>
+-  <script src="render/faces.js"></script>
+-  <script src="render/stamina.js"></script>
+-  <script src="render/shield.js"></script>
+-  <script src="render/land.js"></script>
+-  <script src="render/flags.js"></script>
+-  <script src="render/food.js"></script>
+-  <script src="render/burrows.js"></script>
+-  <script src="render/weather.js"></script>
+-  <script src="render/bird-perch.js"></script>
+-  <script src="render/bird.js"></script>
+-  <script src="render/bird-drum.js"></script>
+-  <script src="render/bird-draw.js"></script>
+-  <script src="render/holes.js"></script>
+-  <script src="render/watch.js"></script>
+-  <script src="render/cut.js"></script>
+-  <script src="render/portals.js"></script>
+-  <script src="render/blasts.js"></script>
+-  <script src="render/edges.js"></script>
+-  <script src="render/you.js"></script>
+-  <script src="render/corpses.js"></script>
+-  <script src="render/events.js"></script>
+-  <script src="render/setup.js"></script>
+-  <script src="render/world.js"></script>
+-  <script src="online.js"></script>
+-  <script src="net-relays.js"></script>
+-  <script src="net.js"></script>
+-  <script src="version.js"></script>
+-  <script src="update.js"></script>
+-  <script src="game/core.js"></script>
+-  <script src="game/round.js"></script>
+-  <script src="game/banners.js"></script>
+-  <script src="game/lessons.js"></script>
+-  <script src="game/toasts.js"></script>
+-  <script src="game/cards.js"></script>
+-  <script src="game/hud.js"></script>
+-  <script src="game/input.js"></script>
+-  <script src="game/book.js"></script>
+-  <script src="game/friends.js"></script>
+-  <script src="game/screen.js"></script>
++  <!-- Fetch the scripts together. They share names, so they must still run in order. -->
++  <script src="tuning.js" defer></script>
++  <script src="ai/core.js" defer></script>
++  <script src="ai/rivals.js" defer></script>
++  <script src="ai/rivals/sniper.js" defer></script>
++  <script src="ai/rivals/gobbler.js" defer></script>
++  <script src="ai/rivals/ghost.js" defer></script>
++  <script src="ai/rivals/sovereign.js" defer></script>
++  <script src="ai/rivals/colonist.js" defer></script>
++  <script src="ai/rivals/drab.js" defer></script>
++  <script src="ai/rivals/vulture.js" defer></script>
++  <script src="ai/rivals/mason.js" defer></script>
++  <script src="ai/rivals/wildcard.js" defer></script>
++  <script src="ai/rivals/creeper.js" defer></script>
++  <script src="ai/rivals/metagamer.js" defer></script>
++  <script src="ai/rivals/capricious.js" defer></script>
++  <script src="ai/rivals/copycat.js" defer></script>
++  <script src="ai/rivals/desperado.js" defer></script>
++  <script src="ai/rivals/mute.js" defer></script>
++  <script src="ai/rivals/ouroboros.js" defer></script>
++  <script src="ai/rivals/joker.js" defer></script>
++  <script src="ai/rivals/star.js" defer></script>
++  <script src="ai/moods.js" defer></script>
++  <script src="ai/buffers.js" defer></script>
++  <script src="ai/room.js" defer></script>
++  <script src="ai/sight.js" defer></script>
++  <script src="ai/risk.js" defer></script>
++  <script src="ai/portals.js" defer></script>
++  <script src="ai/spit.js" defer></script>
++  <script src="ai/food.js" defer></script>
++  <script src="ai/beetles.js" defer></script>
++  <script src="ai/evaluate.js" defer></script>
++  <script src="ai/search.js" defer></script>
++  <script src="ai/powers.js" defer></script>
++  <script src="ai/flash.js" defer></script>
++  <script src="ai/styles.js" defer></script>
++  <script src="ai/leaps.js" defer></script>
++  <script src="ai/decide.js" defer></script>
++  <script src="engine/core.js" defer></script>
++  <script src="engine/luck.js" defer></script>
++  <script src="engine/food.js" defer></script>
++  <script src="engine/roll.js" defer></script>
++  <script src="engine/beetles.js" defer></script>
++  <script src="engine/weather.js" defer></script>
++  <script src="engine/pits.js" defer></script>
++  <script src="engine/woodpecker.js" defer></script>
++  <script src="engine/outline.js" defer></script>
++  <script src="engine/fight.js" defer></script>
++  <script src="engine/landings.js" defer></script>
++  <script src="engine/portals.js" defer></script>
++  <script src="engine/view.js" defer></script>
++  <script src="engine/powers.js" defer></script>
++  <script src="engine/crashes.js" defer></script>
++  <script src="engine/step.js" defer></script>
++  <script src="records.js" defer></script>
++  <script src="lineup.js" defer></script>
++  <script src="scores-screen.js" defer></script>
++  <script src="chatter/voices.js" defer></script>
++  <script src="chatter/voices/sniper.js" defer></script>
++  <script src="chatter/voices/gobbler.js" defer></script>
++  <script src="chatter/voices/ghost.js" defer></script>
++  <script src="chatter/voices/sovereign.js" defer></script>
++  <script src="chatter/voices/colonist.js" defer></script>
++  <script src="chatter/voices/drab.js" defer></script>
++  <script src="chatter/voices/vulture.js" defer></script>
++  <script src="chatter/voices/mason.js" defer></script>
++  <script src="chatter/voices/wildcard.js" defer></script>
++  <script src="chatter/voices/creeper.js" defer></script>
++  <script src="chatter/voices/metagamer.js" defer></script>
++  <script src="chatter/voices/capricious.js" defer></script>
++  <script src="chatter/voices/copycat.js" defer></script>
++  <script src="chatter/voices/desperado.js" defer></script>
++  <script src="chatter/voices/mute.js" defer></script>
++  <script src="chatter/voices/ouroboros.js" defer></script>
++  <script src="chatter/voices/joker.js" defer></script>
++  <script src="chatter/voices/star.js" defer></script>
++  <script src="chatter/impressions.js" defer></script>
++  <script src="chatter/talk.js" defer></script>
++  <script src="chatter/moments.js" defer></script>
++  <script src="audio/cues.js" defer></script>
++  <script src="audio/music.js" defer></script>
++  <script src="audio/weather.js" defer></script>
++  <script src="audio/sound.js" defer></script>
++  <script src="render/core.js" defer></script>
++  <script src="render/sprites.js" defer></script>
++  <script src="render/looks.js" defer></script>
++  <script src="render/gaze.js" defer></script>
++  <script src="render/hunger.js" defer></script>
++  <script src="render/jumps.js" defer></script>
++  <script src="render/lead.js" defer></script>
++  <script src="render/shadows.js" defer></script>
++  <script src="render/bodies.js" defer></script>
++  <script src="render/marks.js" defer></script>
++  <script src="render/tongues.js" defer></script>
++  <script src="render/faces.js" defer></script>
++  <script src="render/stamina.js" defer></script>
++  <script src="render/shield.js" defer></script>
++  <script src="render/land.js" defer></script>
++  <script src="render/flags.js" defer></script>
++  <script src="render/food.js" defer></script>
++  <script src="render/burrows.js" defer></script>
++  <script src="render/weather.js" defer></script>
++  <script src="render/bird-perch.js" defer></script>
++  <script src="render/bird.js" defer></script>
++  <script src="render/bird-drum.js" defer></script>
++  <script src="render/bird-draw.js" defer></script>
++  <script src="render/holes.js" defer></script>
++  <script src="render/watch.js" defer></script>
++  <script src="render/cut.js" defer></script>
++  <script src="render/portals.js" defer></script>
++  <script src="render/blasts.js" defer></script>
++  <script src="render/edges.js" defer></script>
++  <script src="render/you.js" defer></script>
++  <script src="render/corpses.js" defer></script>
++  <script src="render/events.js" defer></script>
++  <script src="render/setup.js" defer></script>
++  <script src="render/world.js" defer></script>
++  <script src="online.js" defer></script>
++  <script src="net-relays.js" defer></script>
++  <script src="net.js" defer></script>
++  <script src="version.js" defer></script>
++  <script src="update.js" defer></script>
++  <script src="game/core.js" defer></script>
++  <script src="game/round.js" defer></script>
++  <script src="game/banners.js" defer></script>
++  <script src="game/lessons.js" defer></script>
++  <script src="game/toasts.js" defer></script>
++  <script src="game/cards.js" defer></script>
++  <script src="game/hud.js" defer></script>
++  <script src="game/input.js" defer></script>
++  <script src="game/book.js" defer></script>
++  <script src="game/friends.js" defer></script>
++  <script src="game/screen.js" defer></script>
+   <script>
+     // Offline play once it's served (see sw.js); never from a file, where there's nothing to cache.
+     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+--- a/online.js
++++ b/online.js
+@@ -95,6 +95,99 @@
+  *   | 'letgo' (the jump let go: Space up, the finger lifted; over the plain hop's cells, a golden jump is the plain hop)
+  * @typedef {{ t: 'away' | 'back' }} AwayMsg  the page went out of sight, and came back
+  */
++
++// The required rows must all be readable before the guest moves a single snake.
++// Optional details (looks, landings, individual effects) still have their own filters.
++const guestTick = {
++  /** @param {any} rows @param {number} limit @param {(row: any) => boolean} check */
++  list(rows, limit, check) {
++    if (!Array.isArray(rows) || rows.length > limit) return false;
++    for (const row of rows) if (!check(row)) return false;
++    return true;
++  },
++  /** @param {number} k */
++  bodyCell(k) {
++    const side = window.TUNING.GRID;
++    return Number.isInteger(k) && k >= 0 && k % 1000 < side && k < side * 1000;
++  },
++  /** @param {SnakeRow[]} rows @param {number} count */
++  snakes(rows, count) {
++    if (!Array.isArray(rows) || rows.length !== count) return false;
++    // A jump can cross the snake's own body. Count segments, including repeated cells, against
++    // the larger channel's 65,536 characters (net-relays.js, MAX_DATA). A JSON list needs at least 2n + 1.
++    let left = 65536 / 2 - 1;
++    for (const row of rows) {
++      if (!this.snake(row, left)) return false;
++      left -= row[5].length;
++    }
++    return true;
++  },
++  /** @param {SnakeRow} row @param {number} left */
++  snake(row, left) {
++    if (!Array.isArray(row) || row.length !== 28 || !row[5]?.length || !this.list(row[5], left, this.bodyCell)) return false;
++    const finite = Number.isFinite;
++    for (let i = 0; i < row.length; i++) if (i !== 5 && i !== 6 && !finite(row[i])) return false;
++    return [row[0], row[7], row[23]].every(v => v === 0 || v === 1) &&
++      Number.isInteger(row[1]) && row[1] >= 0 && row[1] < 4 && Number.isSafeInteger(row[2]) && row[2] >= 0;
++  },
++  /** @param {FoodRow} row @param {string[]} kinds */
++  food(row, kinds) {
++    if (!Array.isArray(row) || !Number.isInteger(row[2]) || !kinds[row[2]]) return false;
++    const side = window.TUNING.GRID, beetle = kinds[row[2]] === 'beetle', finite = Number.isFinite;
++    if (row.length !== (beetle ? 12 : 10) || ![row[0], row[1]].every(v => Number.isInteger(v) && v >= 0 && v < side)) return false;
++    if (row[4] !== 0 && (typeof row[4] !== 'string' || !/^#(?:[0-9a-f]{3}){1,2}$/i.test(row[4]))) return false;
++    // The final beetle field is its optional dig time, filtered at the point of use.
++    for (let i = 3; i < row.length; i++) if (i !== 4 && i !== 11 && !finite(row[i])) return false;
++    return true;
++  },
++  /** @param {any[]} row @param {number} count */
++  death(row, count) {
++    return row.length === 7 && typeof row[2] === 'string' && (row[3] === null || typeof row[3] === 'string') &&
++      (row[4] === null || Number.isInteger(row[4]) && row[4] >= 0 && row[4] < count) &&
++      Number.isFinite(row[5]) && row[5] >= 0 && (row[6] === 0 || typeof row[6] === 'string');
++  },
++  /** @param {any} row @param {number} count @param {number} squares @param {string[]} kinds */
++  event(row, count, squares, kinds) {
++    if (!Array.isArray(row) || !row.length || row.length > 11 || typeof row[0] !== 'string') return false;
++    if (!row.every(v => this.eventField(v, row[0], squares))) return false;
++    if (!['death', 'eat', 'crash'].includes(row[0])) return true;
++    if (!Number.isInteger(row[1]) || row[1] < 0 || row[1] >= count) return false;
++    if (row[0] === 'death') return this.death(row, count);
++    if (row[0] === 'eat') return row.length === 8 && Number.isInteger(row[2]) && !!kinds[row[2]];
++    return row.length === 11 && typeof row[4] === 'string';
++  },
++  /** @param {any} v @param {string} kind @param {number} squares */
++  eventField(v, kind, squares) {
++    if (kind === 'peck' && Array.isArray(v)) return v.length <= squares;
++    return v === null || Number.isFinite(v) || typeof v === 'string' && v.length <= 200;
++  },
++  /** @param {any} w @param {number} squares */
++  bird(w, squares) {
++    if (w === 0) return true;
++    if (!Array.isArray(w) || w.length < 10 || w.length > 20) return false;
++    for (const i of [0, 1, 2, 4, 6, 7, 8, 12]) if (i < w.length && !Number.isFinite(w[i])) return false;
++    for (const i of [3, 5, 9, 10, 19]) if (Array.isArray(w[i]) && w[i].length > squares) return false;
++    const plan = w[18];
++    return !Array.isArray(plan) || ![plan[0], plan[1]].some(a => Array.isArray(a) && a.length > squares);
++  },
++  /** @param {TickMsg} m */
++  clock(m) {
++    return m && m.t === 'tick' && Number.isSafeInteger(m.k) && m.k >= 0 && [m.ms, m.len].every(v => Number.isFinite(v) && v >= 0) &&
++      this.list(m.sky, 4, Number.isFinite) && m.sky.length === 4 && this.list(m.ac, 3, Number.isFinite) && m.ac.length === 3 &&
++      m.ac[0] >= 0 && m.ac[0] < m.ac[1] && m.ac[1] < m.ac[2];
++  },
++  /** @param {TickMsg} m @param {number} count @param {string[]} kinds */
++  valid(m, count, kinds) {
++    if (!this.clock(m)) return false;
++    const squares = window.TUNING.GRID ** 2;
++    if (!this.snakes(m.s, count)) return false;
++    // Allow a boardful of effects per seat. Portals and spits have their own, smaller caps below.
++    return this.list(m.f, squares, f => this.food(f, kinds)) && this.list(m.h, squares, k => Number.isInteger(k) && k >= 0 && k < squares) &&
++      this.list(m.e, 4 * squares, e => this.event(e, count, squares, kinds)) && this.bird(m.w, squares) &&
++      [m.po, m.sp].every(Array.isArray) && [m.bu, m.un, m.fi].every(a => Array.isArray(a) && a.length <= squares);
++  },
++};
++
+ window.SnakeOnline = (() => {
+   const VERSION = 32; // 2: burrows, fire and weather; 3: the woodpecker's chunks, winter; 4: crashes, burning snakes, cooking, rot; 5: golden beetles and leaps, Ouroboros; 6: powers (everyone leaps; golden leaves, dashes; golden mushrooms, wrap); 7: jump and flash apart (everyone flashes), beads' owners and rot, holes under bodies, the last apples; 8: plans, so friends draw everyone ahead the way they're going, and a held jump taken back; 9: choking on your own beads (each snake's cough; chokes and nudges, and where each piece rolled); 10: beetles that dig in (each one's digUntil; digs, and dives that were digs), several beetles underground, and food the woodpecker knocks aside (where each piece flew, and a bead's colour; where its strike promised each would land); burrows as the engine keeps them (when each was last used, and whether a dig left it), a dug burrow opening and one closing over; 11: burrows grow shut (when each started and will close over, and one starting to); 12: rivals chosen (a round's, and a shared best round's, chosen flag); 13: the lobby shows the line-up (the host's rivals, seat by seat, and which were chosen); 14: Capricious does every rival (its mood any of them, worn as a costume); 15: Copycat plays as its model plays (the style it reads, for its note); 16: round six B's island hop (a jump in the air: where it comes down, how many cells it still flies over, golden); 17: round six B's bridges (no message changed: a rule both sides must play by); 18: round six B's cuts (a failed flash's crash says so; the plain flash cuts, its own tail too: a rule both sides play by) and your own beads squashed (no choke, cough or nudge: each snake's cough gone; a squash where each went); 19: round six B's mushrooms come back up (each snake's cheek, and when it's spat; a spat mushroom's strength; a spit, where it came down, whom it hit, where it lies); 20: 2s, a piece cut loose falls (the woodpecker's mark says which of its cells fall, and its strike which fell); 21: round six B's golden flight, leap now and bumps in the air (a jump let go, a crash in the air); 22: 2y, the held golden flight always flies 5 (where each jump's ring is); 23: part 5, portals (each open portal in the tick; portal, through, portalShut); 24: 2x, the spitter slides over its own mushroom (a spat one's slideUntil, so it shows wet while it does); 25: 2u, one stamina for jump and flash (each snake's restedAt, in place of its two rests); 26: 2u+, stamina banks above the full bar, and a golden apple's shield (each snake's bank and shieldUntil; a crash it took says so); 27: 3b+, the spit flies along the line (each mushroom in the air; a spit where it left, a spat where it stopped); 28: round six B's dropped charges (a knocked-out snake's golden jumps and dashes, spilled as a pickup, and the spill); 29: 2i, food seasons (the round's season, drawn by the host, with the weather); 30: entry 6, the woodpecker's three acts (when each starts, drawn by the host; the tick it came, its strikes in the frenzy, and act 1's gaze and when that look began); 31: entry 6, part 2, its outline and its fight (the plan: the cut's cells left, the piece, when it began waiting; a fight's plus); 32: entry 6, part 3+, islands that stay (no message changed: a rule both sides play by, and the rim each screen draws from it)
+   const POWERS = ['leap', 'flash', 'unleap', 'letgo'];
+@@ -307,42 +400,35 @@
+     return Number.isFinite(v);
+   }
+ 
+-  // Bring a guest's game up to the host's tick. Returns the snakes that died in it.
++  // Check even the last event before the guest starts a round or saves its previous cells.
++  /** @param {TickMsg} msg @param {number} count @param {Engine.Dirs} DIRS */
++  function readTick(msg, count, DIRS) {
++    if (count < 1 || count > MAX_PEOPLE || !guestTick.valid(msg, count, KINDS)) return null;
++    if (!WEATHER[msg.sky[0]] || !SEASONS[msg.sky[3]]) return null;
++    return (/** @type {Engine.Game} */ game) => apply(game, msg, DIRS);
++  }
++  // Only readTick calls this, with a checked tick. Keep each snake and its body cells for the renderer.
+   // DIRS: the engine's direction objects (shared, so `s.dir === DIRS.up` holds).
+   /** @param {Engine.Game} game @param {TickMsg} msg @param {Engine.Dirs} DIRS @returns {Engine.Snake[]} */
+   function apply(game, msg, DIRS) {
+     game.tick = msg.k;
+     game.time = msg.ms;
+-    /** @param {unknown} v */
+-    const num = v => Number.isFinite(v);
++    const num = Number.isFinite;
+     /** @param {any} v */
+     const cell = v => Number.isInteger(v) && v >= 0 && v < window.TUNING.GRID; // (an x or y on the board: the renderer draws or rolls a thing there)
+     /** @param {any} v */
+     const way = v => v === -1 || v === 0 || v === 1;
+     // The portals, checked once and at most PORTALS_MAX (a flight's path below reads them, then the board).
+-    const portals = (Array.isArray(msg.po) ? msg.po.slice(0, PORTALS_MAX) : []).filter(p => Array.isArray(p) && p.length === 8 && p.every(num) && cell(p[0]) && cell(p[1]) && way(p[2]) && way(p[3]) && Math.abs(p[2]) + Math.abs(p[3]) === 1 && cell(p[4]) && cell(p[5]))
++    const portals = msg.po.slice(0, PORTALS_MAX).filter(p => Array.isArray(p) && p.length === 8 && p.every(num) && cell(p[0]) && cell(p[1]) && way(p[2]) && way(p[3]) && Math.abs(p[2]) + Math.abs(p[3]) === 1 && cell(p[4]) && cell(p[5]))
+       .map(([x, y, dx, dy, tx, ty, owner, shutAt]) => ({ x, y, dx, dy, tx, ty, owner, shutAt }));
+     msg.s.forEach(([alive, dir, eaten, lastAte, nextStarve, cells, memory, autopilot, stunUntil, burnUntil, burnFrom, leaps, leapArmed, dashes, restedAt, bank, shieldUntil, wrapUntil, flight, flashArmed, mealMs, land, airLeft, airGold, cheek, spitAt, ring, ringIn], id) => {
+       const s = game.snakes[id];
+-      if (!s) return;
+-      s.alive = !!alive;
+-      s.dir = DIRS[DIR_NAMES[dir]] || s.dir;
+-      s.eaten = eaten;
+-      s.lastAte = lastAte;
+-      s.nextStarve = nextStarve;
+-      s.autopilot = !!autopilot;
+-      s.stunUntil = num(stunUntil) ? stunUntil : -1;
+-      s.burnUntil = num(burnUntil) ? burnUntil : -1;
+-      s.burnFrom = num(burnFrom) ? burnFrom : -1;
+-      s.leaps = num(leaps) ? leaps : 0;
+-      s.leapArmed = num(leapArmed) ? leapArmed : -1;
+-      s.dashes = num(dashes) ? dashes : 0;
+-      s.restedAt = num(restedAt) ? restedAt : 0;
+-      s.bank = num(bank) ? Math.max(0, bank) : 0;
+-      s.shieldUntil = num(shieldUntil) ? shieldUntil : -1;
+-      s.wrapUntil = num(wrapUntil) ? wrapUntil : -1;
++      Object.assign(s, {
++        alive: !!alive, dir: DIRS[DIR_NAMES[dir]], eaten, lastAte, nextStarve, autopilot: !!autopilot,
++        stunUntil, burnUntil, burnFrom, leaps, leapArmed, dashes, restedAt, bank: Math.max(0, bank), shieldUntil, wrapUntil, flashArmed,
++      });
+       // (In the air: on over airLeft more cells, straight on, then down at land.)
+-      const fd = num(flight) && flight >= 0 && num(land) && land >= 0 ? DIRS[DIR_NAMES[flight]] : null, head = cells[0], left = num(airLeft) ? Math.max(0, Math.min(8, airLeft)) : 0;
++      const fd = flight >= 0 && land >= 0 ? DIRS[DIR_NAMES[flight]] : null, head = cells[0], left = Math.max(0, Math.min(8, airLeft));
+       // (Over the wrapped edge, or through a portal, as the host has it: it keeps one open while a flight's through it.)
+       const G = window.TUNING.GRID, over = [];
+       for (let i = 0, x = head % 1000, y = Math.floor(head / 1000); fd && i < left; i++) {
+@@ -351,9 +437,8 @@
+         if (through) { x = (x + G) % G; y = (y + G) % G; }
+         over.push({ x, y });
+       }
+-      s.flight = fd ? { dir: fd, over, land: { x: land % 1000, y: (land - land % 1000) / 1000 }, gold: airGold ? 1 : 0, ...(num(ring) && ring >= 0 ? { ring: { x: ring % 1000, y: (ring - ring % 1000) / 1000, n: num(ringIn) ? Math.max(0, Math.min(8, ringIn)) : 1 } } : {}) } : null;
+-      s.flashArmed = num(flashArmed) ? flashArmed : -1;
+-      s.mealMs = num(mealMs) && mealMs > 0 ? mealMs : s.mealMs; // (for the hunger bar)
++      s.flight = fd ? { dir: fd, over, land: { x: land % 1000, y: (land - land % 1000) / 1000 }, gold: airGold ? 1 : 0, ...(ring >= 0 ? { ring: { x: ring % 1000, y: (ring - ring % 1000) / 1000, n: Math.max(0, Math.min(8, ringIn)) } } : {}) } : null;
++      s.mealMs = mealMs > 0 ? mealMs : s.mealMs; // (for the hunger bar)
+       s.cheek = Number.isInteger(cheek) && cheek > 0 && Number.isInteger(spitAt) ? { power: Math.min(window.TUNING.SHRINK_MAX, cheek), spitAt, left: 0 } : null; // (the bulge and its dotted line)
+       s.planned = null; s.plannedTick = -1; s.queue.length = 0; // (the last tick's plan is spent: this one's follows, see applyPlan)
+       const body = s.body;
+@@ -402,20 +487,18 @@
+       ...(Number(w[8]) > 0 ? { pecks: Number(w[8]) } : {}), ...(Number(w[12]) > 0 ? { fury: Number(w[12]) } : {}), ...(cellsOf(w[10]).length ? { fall: cellsOf(w[10]) } : {}), ...(landings.length ? { landings } : {}),
+       ...(Array.isArray(w[18]) && w[18].length === 3 && num(w[18][2]) ? { plan: { cut: uniqueCells(w[18][0]), piece: uniqueCells(w[18][1]), waitFrom: w[18][2] } } : {}), // (part 2: its outline)
+       ...(uniqueCells(w[19]).length && uniqueCells(w[19]).length <= 5 ? { zone: uniqueCells(w[19]) } : {}) } : null; // (part 2: a fight's plus, five cells at most)
+-    game.burrows = (Array.isArray(msg.bu) ? msg.bu : []).filter(b => Array.isArray(b) && b.length >= 3 && b.every(num) && cell(b[0]) && cell(b[1]) && Number.isInteger(b[2])) // (on the board, opened on a tick)
++    game.burrows = msg.bu.filter(b => Array.isArray(b) && b.length >= 3 && b.length <= 7 && b.every(num) && cell(b[0]) && cell(b[1]) && Number.isInteger(b[2])) // (on the board, opened on a tick)
+       .map(([x, y, at, used, dug, shutFrom, shutAt]) => ({ x, y, at, ...(used >= 0 ? { used } : {}), ...(dug ? { dug: 1 } : {}), ...(shutAt > 0 && shutFrom >= 0 && shutFrom < shutAt ? { shutFrom, shutAt } : {}) })); // (the renderer draws a dug one freshly bored, and one growing shut closing)
+     game.portals = portals;
+-    game.spits = (Array.isArray(msg.sp) ? msg.sp.slice(0, 2 * game.snakes.length) : []).filter(m => Array.isArray(m) && m.length === 6 && m.every(Number.isInteger) && cell(m[0]) && cell(m[1]) && DIRS[DIR_NAMES[m[2]]] && m[3] > 0 && m[4] > 0 && game.snakes[m[5]]) // (in the air: on the board, flying a way, whose; a snake spits one a cheek, so at most two each at once)
++    game.spits = msg.sp.slice(0, 2 * game.snakes.length).filter(m => Array.isArray(m) && m.length === 6 && m.every(Number.isInteger) && cell(m[0]) && cell(m[1]) && DIRS[DIR_NAMES[m[2]]] && m[3] > 0 && m[4] > 0 && game.snakes[m[5]]) // (in the air: on the board, flying a way, whose; a snake spits one a cheek, so at most two each at once)
+       .map(([x, y, dir, left, power, by]) => ({ x, y, dir: DIRS[DIR_NAMES[dir]], left: Math.min(window.TUNING.SPIT_REACH, left), power: Math.min(window.TUNING.SHRINK_MAX, power), wilt: 0, by, wrap: false }));
+-    game.unders = (Array.isArray(msg.un) ? msg.un : []).filter(u => Array.isArray(u) && u.every(num) && Number.isInteger(u[2]) && u[2] >= 0 && u[2] < window.TUNING.GRID * window.TUNING.GRID)
++    game.unders = msg.un.filter(u => Array.isArray(u) && u.length === 4 && u.every(num) && Number.isInteger(u[2]) && u[2] >= 0 && u[2] < window.TUNING.GRID * window.TUNING.GRID)
+       .map(([until, expires, from, gold]) => ({ until, expires, from, gold: !!gold }));
+-    game.fires = new Map((Array.isArray(msg.fi) ? msg.fi : []).filter(f => Array.isArray(f) && f.every(num))
++    game.fires = new Map(msg.fi.filter(f => Array.isArray(f) && f.length === 5 && f.every(num))
+       .map(([k, from, until, strike, group]) => [k, strike === 2 ? { from, until, group, strike: false, ember: true } : { from, until, strike: !!strike, group }]));
+-    if (Array.isArray(msg.sky) && msg.sky.every(num)) {
+-      game.weather = { kind: WEATHER[msg.sky[0]] || 'clear', since: msg.sky[1], until: msg.sky[2] };
+-      game.season = /** @type {Engine.Game['season']} */ (SEASONS[msg.sky[3]] || 'normal');
+-    }
+-    if (Array.isArray(msg.ac) && msg.ac.length === 3 && msg.ac.every(num) && msg.ac[0] < msg.ac[1] && msg.ac[1] < msg.ac[2]) game.acts = { watch: msg.ac[0], pecks: msg.ac[1], frenzy: msg.ac[2] }; // (entry 6)
++    game.weather = { kind: WEATHER[msg.sky[0]], since: msg.sky[1], until: msg.sky[2] };
++    game.season = /** @type {Engine.Game['season']} */ (SEASONS[msg.sky[3]]);
++    game.acts = { watch: msg.ac[0], pecks: msg.ac[1], frenzy: msg.ac[2] }; // (entry 6)
+ 
+     /** @type {Engine.Snake[]} */
+     const dying = [];
+@@ -426,7 +509,7 @@
+         case 'leap': return snake ? { type: 'leap', snake, x: e[2], y: e[3], gold: e[4] ? 1 : 0, reach: Number(e[5]) || 1, ...(e[6] === 1 ? { now: 1 } : {}) } : null;
+         case 'dash': return snake ? { type: 'dash', snake, x: e[2], y: e[3], n: Number(e[4]) || 1, ...(e[5] ? { plain: 1 } : {}) } : null;
+         case 'death':
+-          if (!snake) throw new Error('death'); // (the tick can't be used: the guest waits for the next)
++          if (!snake) return null;
+           Object.assign(snake, { alive: false, cause: e[2], killer: e[3], killerId: e[4], diedAt: e[5], fatal: typeof e[6] === 'string' ? e[6] : null });
+           dying.push(snake);
+           return { type: 'death', snake };
+@@ -470,5 +553,10 @@
+     return dying;
+   }
+ 
+-  return { VERSION, MAX_PEOPLE, HUMAN_COLORS, DIR_NAMES, POWERS, newCode, cleanCode, isCode, cleanName, round, tick, apply, plan, applyPlan };
++  // Direct callers already have a board. Null means the tick was refused, [] means nobody died.
++  /** @param {Engine.Game} game @param {TickMsg} msg @param {Engine.Dirs} DIRS */
++  function applyTick(game, msg, DIRS) {
++    return readTick(msg, game.snakes.length, DIRS)?.(game) ?? null;
++  }
++  return { VERSION, MAX_PEOPLE, HUMAN_COLORS, DIR_NAMES, POWERS, newCode, cleanCode, isCode, cleanName, round, tick, readTick, apply: applyTick, plan, applyPlan };
+ })();
+--- a/render/sprites.js
++++ b/render/sprites.js
+@@ -695,7 +695,7 @@
+ // A word's sprite: two cells tall like any other, and as wide as the word
+ // needs (a long word used to shrink to fit, which left a death's Crunch!
+ // smaller than the Bonk! you survive). Drawn once per resolution.
+-const floatHalf = new Map(); // word -> half its width with its ink edge, in units
++const floatHalf = new Map(); // word -> half its width and its reach above and below the middle, with the ink edge
+ let measureG = null; // (a tiny canvas's context, for measuring a word before its sprite is made)
+ function floatSprite(text) {
+   let byText = sprites.get('float');
+@@ -704,8 +704,10 @@
+   if (s) return s;
+   if (!measureG) measureG = makeLayer(1, 1).getContext('2d');
+   measureG.font = FLOAT_FONT;
+-  const w = measureG.measureText(text[0] === '~' ? text.slice(1) : text).width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
+-  floatHalf.set(text, w / 2);
++  measureG.textBaseline = 'middle';
++  const ink = measureG.measureText(text[0] === '~' ? text.slice(1) : text);
++  const w = ink.width + CELL * 0.3, span = Math.max(SPRITE * CELL, w); // (room for its ink edge)
++  floatHalf.set(text, { half: w / 2, up: ink.actualBoundingBoxAscent + CELL * 0.07, down: ink.actualBoundingBoxDescent + CELL * 0.07 });
+   s = makeLayer(Math.max(2, Math.round(span * k)), Math.max(2, Math.round(SPRITE * CELL * k)));
+   const g = s.getContext('2d');
+   g.setTransform(s.width / span, 0, 0, s.height / (SPRITE * CELL), s.width / 2, s.height / 2);
+@@ -714,7 +716,7 @@
+   return s;
+ }
+ // Half a word's width, as it's kept inside the board (its sprite made, if it isn't yet).
+-const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text)); };
++const floatHalfOf = text => { floatSprite(text); return Math.max(CELL * (text.length > 3 ? 1.15 : 0.7), floatHalf.get(text).half); };
+ let fNext = 0;
+ function floater(x, y, text) {
+   const half = floatHalfOf(text); // (kept inside the board, words and all)
+@@ -729,12 +731,19 @@
+     if (flife[i] <= 0) continue;
+     flife[i] -= dt;
+     const t = Math.max(0, flife[i] / T.FLOAT_MS);
+-    const y = fy[i] - (reduced ? 0 : (1 - t) * CELL * 0.8); // rises, unless motion is reduced
++    const y = fy[i] - drawFloaters.rise(t); // rises, unless motion is reduced
+     const sp = floatSprite(ftext[i]);
+-    if (reduced || t < 0.86) blitCrisp(sp, fx[i], y, Math.min(1, t * 1.6));
++    const crisp = reduced || t < 0.86, pop = crisp ? 1 : drawFloaters.pop(t);
++    if (t && ftext[i][0] === '-') {
++      const ink = floatHalf.get(ftext[i]), half = ink.half * pop;
++      frame.labels.keep(fx[i] - half, y - ink.up * pop, fx[i] + half, y + ink.down * pop);
++    }
++    if (crisp) blitCrisp(sp, fx[i], y, Math.min(1, t * 1.6));
+     else { // ...after popping in, from big
+-      const grow = (1 + (t - 0.86) / 0.14 * 0.7) / k, w = sp.width * grow, h = sp.height * grow;
++      const grow = pop / k, w = sp.width * grow, h = sp.height * grow;
+       ctx.drawImage(sp, fx[i] - w / 2, y - h / 2, w, h);
+     }
+   }
+ }
++drawFloaters.rise = t => reduced ? 0 : (1 - t) * CELL * 0.8;
++drawFloaters.pop = t => 1 + (t - 0.86) / 0.14 * 0.7;
+--- a/render/world.js
++++ b/render/world.js
+@@ -84,12 +84,25 @@
+   drawMotes(dt);
+   drawBlasts(now);
+   drawParticles(dt);
+-  drawYou(now);
+-  drawFloaters(dt);
++  frame.labels.draw(now, dt);
+   drawPress(); // (over the Bonk! a crash puts where you'll press)
+   drawFlash(now);
+   drawWoodpecker(alpha, now, dt);
+ }
++
++// The speech bubbles need the ink on this frame, including a bounce, pop
++// or shake. Reuse one box per possible number and one for your marker.
++frame.labels = {
++  boxes: Array.from({ length: MAX_F + 1 }, () => ({})), count: 0,
++  draw(now, dt) { this.count = 0; drawYou(now); drawFloaters(dt); },
++  keep(left, top, right, bottom) {
++    // A bubble grows from 8 CSS px outside its edge. Allow the other
++    // four beyond the chatter's usual 4 px gap, for its tail as it pops.
++    const box = this.boxes[this.count++], scale = k / devPerCss, pad = 4;
++    box.x = left * scale + shakeX / devPerCss - pad; box.y = top * scale + shakeY / devPerCss - pad;
++    box.w = (right - left) * scale + 2 * pad; box.h = (bottom - top) * scale + 2 * pad;
++  },
++};
+ 
+ function shake(px) {
+   shakePx = px;
+@@ -109,6 +122,9 @@
+ }
+ 
+ window.SnakeRender = {
++  playerLabels(out) {
++    for (let i = 0; i < frame.labels.count; i++) out.push(frame.labels.boxes[i]);
++  },
+   showYou,
+   // (your jump's back, or with 'flash' your flash: the ring's flick in its colour; the renderer sees both itself, so this only makes sure)
+   ready: (s, kind) => { const a = animOf(s, lastNow || performance.now()), now = lastNow || performance.now(); if (kind === 'flash') { if (!(now - a.flashFx < 600)) a.flashFx = now; } else if (!(now - a.readyAt < 600)) a.readyAt = now; },
+@@ -118,6 +134,22 @@
+   setViewer(id) { viewerId = id; },
+   setReducedMotion(v) { reduced = v; },
+   setLead(ticks) { leadTicks = ticks; },
++  // Would this banner (CSS pixels from the board's corner) hide your
++  // loss? It can come up before the first draw. Keep room for the whole
++  // flight so a pop, rise or shake won't send it back and forth.
++  lossIn(left, top, right, bottom) {
++    const scale = k / devPerCss, shake = !reduced && lastNow < shakeUntil ? shakePx : 0;
++    const pop = reduced ? 1 : drawFloaters.pop(1), rise = drawFloaters.rise(0);
++    for (let i = 0; i < MAX_F; i++) {
++      if (flife[i] <= 0 || ftext[i][0] !== '-') continue;
++      if (!floatHalf.has(ftext[i])) floatSprite(ftext[i]); // (the font just arrived)
++      const ink = floatHalf.get(ftext[i]), half = ink.half * pop + shake;
++      if ((fx[i] + half) * scale <= left || (fx[i] - half) * scale >= right) continue;
++      const up = Math.max(ink.up * pop, ink.up + rise) + shake, down = ink.down * pop + shake;
++      if ((fy[i] - up) * scale < bottom && (fy[i] + down) * scale > top) return true;
++    }
++    return false;
++  },
+   guideSprite, // (the Field guide's pictures)
+   get particles() { return pLive; },
+   get motes() { let n = 0; for (let i = 0; i < MAX_M; i++) if (mlife[i] > 0) n++; return n; }, // (dust, smoke and the like in the air: for the tests)
+--- a/render/you.js
++++ b/render/you.js
+@@ -93,9 +93,12 @@
+   ctx.font = markerFont(Math.round(c * (label === 'YOU' ? 0.85 : 0.62)));
+   ctx.textAlign = 'center';
+   ctx.textBaseline = 'middle';
+-  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ctx.measureText(label).width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
++  const ink = ctx.measureText(label);
++  const ly = tip + sgn * (ah * 1.7 + c * 0.6), half = Math.min(SIZE / 2, ink.width / 2 + 4), lx = Math.min(SIZE - half, Math.max(half, hx));
+   ctx.lineWidth = c * 0.16; ctx.strokeStyle = 'rgba(58,38,20,0.9)'; ctx.strokeText(label, lx, ly);
+   ctx.fillStyle = col; ctx.fillText(label, lx, ly);
++  if (scale === 1) frame.labels.keep(lx - half, Math.min(tip, ly - ink.actualBoundingBoxAscent - ctx.lineWidth / 2),
++    lx + half, Math.max(tip, ly + ink.actualBoundingBoxDescent + ctx.lineWidth / 2));
+ }
+ const markerFonts = new Map(); // size -> font (a size or two: no string built per frame)
+ function markerFont(px) {
+--- a/tools/dev/audit/start.js
++++ b/tools/dev/audit/start.js
+@@ -8,8 +8,8 @@
+ //
+ // Each number is the median of the runs. A run is a fresh Chrome with an empty profile, so a first visit has no cache and no service worker.
+ //   paint        ms from the start of the navigation to the first contentful paint (the card's first look)
+-//   dcl, load    ms to DOMContentLoaded and to the load event. The page's 130 scripts are plain, none deferred, so every one has run, and the
+-//                Play button works, at DOMContentLoaded: that is when the start card can be used
++//   dcl, load    ms to DOMContentLoaded and to the load event. DOMContentLoaded waits for the deferred scripts.
++//                For time to a working Play button see the touch test in docs/design/45-performance.md.
+ //   second       the same, on a second visit with the service worker and the HTTP cache the first left
+ //   round        ms from pressing Play until the round shows (its state changes) and until its first tick has passed
+ //   requests, kb what the server sent in the first 8 s of a first visit (the page's files and the service worker's own fetches),
+--- a/tools/online-test.js
++++ b/tools/online-test.js
+@@ -34,6 +34,7 @@
+ //
+ //   node tools/online-test.js [rounds] [--seed N] [--pin]
+ const assert = require('node:assert/strict');
++require('./online-tick-test.js');
+ const fs = require('fs');
+ const path = require('path');
+ const vm = require('vm');
+--- /dev/null
++++ b/tools/online-tick-test.js
+@@ -0,0 +1,136 @@
++// A refused host tick leaves a guest's entire board and pending turns alone (#817).
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++const root = path.join(__dirname, '..');
++const read = file => fs.readFileSync(path.join(root, file), 'utf8');
++const ctx = vm.createContext({ window: {}, console });
++for (const file of [...require('./game-files.js')(root), 'records.js', 'online.js']) vm.runInContext(read(file), ctx, { filename: file });
++const { SnakeEngine: E, SnakeOnline: O } = ctx.window;
++const humans = [{ name: 'A', peer: 'p0', color: O.HUMAN_COLORS[0] }];
++const g = E.createGame({ humans, seed: 2 });
++const round = O.round(g, humans, '', 'R1');
++const first = g.snakes[0], head = first.body[0];
++first.queue.push(E.DIRS.up);
++g.holes.add(0);
++const before = structuredClone(g);
++const next = JSON.parse(JSON.stringify(O.tick(g, { holesFrom: 1, tickLen: 120 })));
++next.k = 5; next.ms = 9; next.h.push(1);
++next.s[0][2]++;
++next.s[1][0] = 0;
++next.e.push(['death', 1, 'starved', 'hunger', null, 5, 'hunger']);
++function refused(msg) {
++  const result = O.apply(g, msg, E.DIRS);
++  assert.deepEqual(structuredClone(g), before);
++  assert.equal(g.snakes[0], first);
++  assert.equal(first.body[0], head);
++  assert.equal(result, null);
++}
++refused({ k: 5, ms: 9 });
++refused(null);
++refused({});
++for (const key of ['s', 'f', 'h', 'e', 'bu', 'po', 'sp', 'fi', 'un', 'sky', 'ac', 'w']) {
++  const msg = { ...next };
++  delete msg[key];
++  refused(msg);
++}
++for (const change of [
++  { t: 'plan' }, { k: -1 }, { ms: '9' }, { len: Infinity }, { s: [] }, { s: [...next.s, next.s[0]] },
++  { sky: [-1, 0, 10, 0] }, { ac: [1, 1, 2] }, { w: [0] }, { f: [[1, 1, 0]] },
++  { s: [...next.s.slice(0, -1), null] }, { f: [...next.f, null] }, { h: [E.GRID ** 2] },
++  { e: [['death', 0]] }, { e: [['eat', 1, -1, 0, 0, 0, 0, 0]] }, { e: [['crash', 1]] },
++  { e: [...next.e, null] }, { e: [...next.e, ['death', next.s.length, 'starved', 'hunger', null, 5, 'hunger']] },
++]) refused({ ...next, ...change });
++const maxData = Number(/\bMAX_DATA = (\d+)/.exec(read('net-relays.js'))[1]);
++for (const [field, bad] of [
++  [0, 2], [1, 4], [2, -1], [3, 'late'], [5, null], [5, []], [5, [E.GRID]], [5, ['<b>']], [5, ['../x']],
++  [5, Array(maxData / 2).fill(0)], [27, NaN],
++]) {
++  const msg = structuredClone(next);
++  msg.s.at(-1)[field] = bad;
++  refused(msg);
++}
++const dying = O.apply(g, next, E.DIRS);
++assert.equal(g.tick, 5);
++assert.equal(g.time, 9);
++assert.equal(first.eaten, next.s[0][2]);
++assert.equal(first.body[0], head);
++assert.equal(first.queue.length, 0);
++assert.deepEqual([...g.holes], [0, 1]);
++assert.equal(dying[0], g.snakes[1]);
++assert.equal(g.events[0].snake, dying[0]);
++
++// A growing snake crosses its own body. It fills the board except for its landing (3, 0).
++// The second airborne tick has more segments than there are squares.
++{
++  const host = E.createGame({ seed: 2, personas: [] }), guest = E.createGame({ seed: 2, personas: [] });
++  const s = host.snakes[0], body = [];
++  for (let x = 0; x < E.GRID; x++) {
++    const top = x < 3 ? 0 : 1;
++    if (x % 2) for (let y = E.GRID - 1; y >= top; y--) body.push({ x, y });
++    else for (let y = top; y < E.GRID; y++) body.push({ x, y });
++  }
++  for (let x = E.GRID - 1; x > 3; x--) body.push({ x, y: 0 });
++  s.grow = 3;
++  s.eaten = body.length - s.body.length + s.grow;
++  s.body = body;
++  host.food = [];
++  E.leap(host, s);
++  for (let step = 0; step < 3; step++) {
++    E.step(host);
++    const tick = JSON.parse(JSON.stringify(O.tick(host, { holesFrom: 0, tickLen: E.tickMs(host) })));
++    assert.equal(s.body.length, E.GRID ** 2 + step);
++    assert.ok(O.apply(guest, tick, E.DIRS));
++    assert.deepEqual(structuredClone(guest.snakes[0].body), structuredClone(s.body));
++  }
++}
++
++// The guest must wait for a usable board before it starts, or remembers the old cells for drawing.
++const calls = [];
++Object.assign(ctx, {
++  Online: O, DIRS: E.DIRS, CAST: E.PERSONAS, theGame: g, state: 'countdown', online: { seat: -1, room: { id: 'p0' } },
++  guesting: () => true, playerAlive: () => true, player: () => ctx.theGame.snakes[0], performance: { now: () => 10 },
++  newGame: opts => { calls.push('new'); ctx.theGame = E.createGame({ ...opts, seed: 3 }); },
++  go: () => { calls.push('go'); ctx.state = 'running'; },
++  rememberPrev: s => calls.push(s.id), afterTick: () => calls.push('after'),
++  updateHud() {}, updateControls() {}, showCard() {}, markYou() {},
++});
++// A guest on an older browser has the same seats, including the host's rivals.
++vm.runInContext('Object.hasOwn = undefined', ctx);
++const source = read('game/friends.js');
++vm.runInContext(source.slice(source.indexOf('function fromHost('), source.indexOf('function hostLost(')), ctx);
++ctx.fromHost({ ...round, first: { k: 5, ms: 9 } });
++ctx.fromHost({ ...round, personas: round.personas.map(() => 'unknown') });
++assert.equal(ctx.online.seat, -1);
++assert.equal(ctx.theGame, g);
++ctx.fromHost({ ...next, e: null });
++assert.deepEqual(calls, []);
++ctx.fromHost(round);
++assert.equal(ctx.online.seat, 0);
++assert.deepEqual(calls, ['new', 0, 1, 2, 3]);
++calls.length = 0;
++ctx.fromHost(next);
++assert.deepEqual(calls, ['go', 0, 1, 2, 3, 'after']);
++assert.equal(ctx.tickLen, 120);
++assert.equal(ctx.theGame.tick, 5);
++calls.length = 0;
++ctx.fromHost({ ...next, k: 6, len: 80, s: null });
++assert.deepEqual(calls, []);
++assert.equal(ctx.theGame.tick, 5);
++assert.equal(ctx.tickLen, 120);
++ctx.fromHost({ ...next, k: 6, ms: 130, e: [] });
++assert.deepEqual(calls, [0, 1, 2, 3, 'after']);
++assert.equal(ctx.theGame.tick, 6);
++
++// A spectator joining a round already in progress sees the current tick before the separate Go.
++calls.length = 0;
++ctx.online.room.id = 'viewer';
++ctx.FLAVOR = { spectators: ['Watching'] };
++ctx.pick = words => words[0];
++ctx.fromHost(O.round(g, humans, '', 'R1'));
++assert.equal(ctx.online.seat, -1);
++assert.equal(ctx.theGame.tick, g.tick);
++assert.equal(ctx.state, 'countdown');
++ctx.fromHost({ t: 'phase', s: 'go' });
++assert.deepEqual(calls, ['new', 0, 1, 2, 3, 'go']);
+--- a/tools/render-test.js
++++ b/tools/render-test.js
+@@ -125,6 +125,68 @@
+   window.requestIdleCallback = cb => { if (cb.name === 'makeNext') window.__nextLog = cb; return 0; };
+ })();`;
+ 
++// At the right edge the warning misses the head but can cover all of
++// your −3. Check its first place as well as where it stays after a draw.
++async function lossBanner(b, site) {
++  await b.viewport(780, 360, { scale: 2, mobile: true });
++  for (const motion of ['no-preference', 'reduce']) {
++    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
++    await b.go(site.url + '?debug', { settle: 0 });
++    await b.ev('document.fonts.ready.then(__settle)');
++    await b.ev(STAGE);
++    const seen = await b.ev(`(() => {
++      const g = stage(['mason']), [me, other] = g.snakes, t = document.getElementById('toast');
++      theGame = g;
++      const rivalAt = (y, x = 12) => setBody(other, [[x, y], [x - 1, y], [x - 2, y]], 'right');
++      const warn = (text = FLAVOR.youCrash[0]) => SnakeDebug.banner(text, 'warn', 'lesson');
++      const slot = () => t.hidden ? 'hidden' : (t.offsetTop > boardPx / 2 ? 'foot' : 'top') + (t.classList.contains('under') ? ' faded' : '');
++      const hit = (y, lost = 3) => {
++        setBody(me, [23, 22, 21, 20].map(x => [x, y]), 'right');
++        show(g);
++        me.stunUntil = g.tick + TUNING.STUN_TICKS;
++        R.onTick([{ type: 'crash', snake: me, lost }]);
++        warn();
++        const first = slot();
++        drawN(1, 1, 40); toastFade();
++        return [first, slot()];
++      };
++      rivalAt(12);
++      const quiet = hit(3, 0), clear = hit(reducedMQ.matches ? 6 : 7), next = hit(4), edge = hit(3);
++      const d = pixels(21, 0, 3, 3).data;
++      const loss = (v, i, data) => i % 4 === 0 && v === 252 && data[i + 1] === 165 && data[i + 2] === 165;
++      const pink = d.some(loss);
++      rivalAt(22); toastFade(); const both = slot();
++      rivalAt(12); toastFade(); const back = slot();
++      drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); toastFade(); const stayed = slot();
++      warn();
++      const fresh = slot(), wide = t.offsetWidth, tall = t.offsetHeight, size = getComputedStyle(t).fontSize;
++      // A rival already at the foot. Only the ends of the paper would cover the loss.
++      rivalAt(20, 22);
++      const crowded = hit(3), band = pixels(0, 0, 24, 3);
++      let left = band.width;
++      band.data.forEach((v, i, data) => { if (loss(v, i, data)) left = Math.min(left, (i / 4) % band.width); });
++      const number = document.getElementById('game').getBoundingClientRect().left + left * boardPx / band.width;
++      const fits = FLAVOR.youCrash.every(text => {
++        warn(text);
++        const width = t.offsetWidth;
++        toastFade();
++        return slot() === 'top' && left < band.width && t.getBoundingClientRect().right < number && t.offsetWidth === width &&
++          t.textContent === text && t.scrollWidth <= t.clientWidth && t.offsetHeight === tall && getComputedStyle(t).fontSize === size;
++      });
++      g.woodpecker = { target: [12 + 24] }; // (the top really is busy too)
++      warn();
++      const blocked = slot(), reset = t.offsetWidth === wide;
++      return { quiet, clear, next, edge, pink, both, back, stayed, fresh, crowded, fits, blocked, reset };
++    })()`);
++    const detail = JSON.stringify(seen);
++    check(seen.pink && [...seen.edge, ...seen.next].every(s => s === 'foot'), `${motion}: the warning clears the −3 at the edge from the start`, detail);
++    check([...seen.quiet, ...seen.clear].every(s => s === 'top'), `${motion}: no move without a loss or when the number clears the warning`, detail);
++    check(seen.both === 'foot faded' && seen.back === 'foot' && seen.stayed === 'foot' && seen.fresh === 'top', `${motion}: both places busy, a banner fades in place, stays when clear and frees the next banner's choice`, detail);
++    check(seen.crowded.every(s => s === 'top') && seen.fits, `${motion}: a rival at the foot still leaves both warnings clear of the loss, full size`, detail);
++    check(seen.blocked === 'top faded' && seen.reset, `${motion}: a mark at the top keeps the full banner faded when the foot is busy`, detail);
++  }
++}
++
+ // Staged boards, drawn by hand (the page's loop stopped), and pixels read off them.
+ const STAGE = `(() => {
+   window.__autoRaf = false;
+@@ -147,6 +209,79 @@
+   return 'ok';
+ })()`;
+ 
++// A rival speaking across your first crash, then Crashes from your card.
++// Stage the hit on the phone's board. Check the bubble against the label and
++// number on that board, independently of how the chatter finds room for them.
++async function crashInfo(b, site) {
++  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
++  await b.viewport(320, 460, { scale: 2, mobile: true });
++  await b.go(site.url + '?debug', { settle: 0 });
++  await b.ev('__settle()');
++  await b.ev(STAGE);
++  const looks = await b.ev(`(() => {
++    const g = stage(['metagamer']), [me, rival] = g.snakes, C = SnakeChatter;
++    setBody(me, [[22, 6], [21, 6], [20, 6]], 'right');
++    setBody(rival, [[23, 4], [23, 5], [23, 6], [23, 7]], 'up');
++    show(g); C.reset(g);
++    const board = document.querySelector('.board').getBoundingClientRect(), cell = board.width / TUNING.GRID;
++    const bounds = el => {
++      const r = el.getBoundingClientRect();
++      return { l: (r.left - board.left) / cell, t: (r.top - board.top) / cell, r: (r.right - board.left) / cell, b: (r.bottom - board.top) / cell };
++    };
++    const see = () => { drawN(1, 1); C.layout(1, board.width, me); return bounds(document.querySelector('.bubble')); };
++    const speak = () => C.replay(rival, 'Pathing error, Green.');
++    speak();
++    const alone = see();
++    me.stunUntil = g.tick + TUNING.STUN_TICKS;
++    R.onTick([{type: 'crash', snake: me, lost: 1, killerId: rival.id}]);
++    const hit = see();
++    R.showYou(true);
++    const both = see();
++    drawN(Math.ceil(TUNING.FLOAT_MS / 64), 1, 64); // (the number gone, the arrow still up)
++    speak();
++    const arrow = see();
++    // At the top right, your arrow goes underneath. A second line can
++    // clear it by sitting immediately below the first, on a fractional pixel.
++    const corner = stage(['metagamer', 'sniper']), [you, first, next] = corner.snakes;
++    setBody(you, [[20, 1], [19, 1], [18, 1]], 'right');
++    setBody(first, [[21, 3], [21, 2], [21, 1], [21, 0]], 'down');
++    setBody(next, [[23, 0], [23, 1], [23, 2]], 'up');
++    show(corner); C.reset(corner); drawN(1, 1, 16);
++    you.stunUntil = corner.tick + TUNING.STUN_TICKS;
++    R.onTick([{type: 'crash', snake: you, lost: 1, killerId: first.id}]);
++    C.replay(first, 'Pathing error, Green.'); C.replay(next, 'Bad angle.');
++    drawN(1, 1, 16); C.layout(1, board.width, you);
++    return { alone, hit, both, arrow, pair: [...document.querySelectorAll('.bubble')].map(bounds) };
++  })()`);
++  // In cells, the number just behind the head, the label directly over it.
++  const clearLoss = r => r.r < 20.9 || r.l > 21.7 || r.b < 4.2 || r.t > 5;
++  const clearYou = r => r.r < 21.5 || r.l > 23.5 || r.b < 3.5 || r.t > 4.4;
++  check(!clearLoss(looks.alone) && clearLoss(looks.hit) && clearLoss(looks.both), 'the rival’s speech makes room for your −1 at once', JSON.stringify(looks));
++  check(!clearYou(looks.alone) && clearYou(looks.both) && clearYou(looks.arrow), 'speech clears YOU with and without the −1', JSON.stringify(looks));
++  const [first, next] = looks.pair;
++  check(looks.pair.length === 2 && looks.pair.every(r => r.r < 19.5 || r.l > 21.9 || r.b < 1.9 || r.t > 4.4)
++    && (next.t >= first.b || next.b <= first.t || next.l >= first.r || next.r <= first.l), 'two speakers in a corner clear you and each other', JSON.stringify(looks.pair));
++  check(Object.values(looks).flat().every(r => r.r > r.l && r.l >= 0 && r.r <= 24 && r.t >= 0 && r.b <= 24), 'whole lines stay on the board', JSON.stringify(looks));
++
++  for (const h of [320, 360, 412, 0]) {
++    if (h) await b.viewport(780, h, { scale: 2, mobile: true });
++    const view = await b.ev(`(() => {
++      const page = document.querySelector('.records-card');
++      if (!${h}) { // (a card with room for the highlighted row alone)
++        const head = page.querySelector('.records-head').getBoundingClientRect().bottom - page.getBoundingClientRect().top;
++        page.style.maxHeight = head + page.querySelector('li.spot').offsetHeight + 4 + 'px';
++      }
++      openRecords('guide', 'basic-crash');
++      const rect = sel => document.querySelector('#records ' + sel).getBoundingClientRect();
++      const crash = rect('[data-kind="basic-crash"].spot');
++      return { head: rect('.records-head').bottom, steering: rect('[data-kind="basic-steer"]').top, start: crash.top, end: crash.bottom,
++        bottom: rect('.records-card').bottom, focus: document.activeElement.id };
++    })()`);
++    check((h ? view.steering : view.start) >= view.head - 0.5 && view.end <= view.bottom && view.focus === 'records-close',
++      h ? `the Crashes link shows Steering too under the tabs at 780 × ${h}` : 'with room for only one row, Crashes takes priority', JSON.stringify(view));
++  }
++}
++
+ (async () => {
+   const site = await serve();
+   const b = await launch();
+@@ -156,6 +291,8 @@
+     await b.viewport(800, 800);
+ 
+     await runParts.inside(path.join(__dirname, 'render'), { SEED, CELL, check, STAGE, site, b, ev });
++    await crashInfo(b, site);
++    await lossBanner(b, site);
+   } finally {
+     await b.close();
+     site.close();
+--- a/tools/ui-test.js
++++ b/tools/ui-test.js
+@@ -2,6 +2,7 @@
+ // The owner's playtest, in headless Chrome with real mouse, key and touch
+ // events (the DevTools protocol), on a desktop (1280x800) and on phones
+ // (390x844 and 320x640). It checks what DESIGN's "The owner's playtest" promises:
++// - Loading: the scripts can download together, and Play waits for the first board.
+ // - A rival's note: a click, a tap or Enter on a name tag while a card is up
+ //   (napping, your death's card, the round's end) puts the rival's note in
+ //   place of the card's words, and it stays until you're done with it (it
+@@ -45,7 +46,7 @@
+ //
+ //   node tools/ui-test.js
+ // The checks are in tools/ui/, one file per area, run in name order as the body of this one
+-// (tools/parts.js): 01 on a desktop, the rivals' picker, the cards and their notes, 02 the death and
++// (tools/parts.js): 00 on startup, 01 on a desktop, the rivals' picker, the cards and their notes, 02 the death and
+ // round cards, 03 the header over the board, at its steps too, 04 the column beside it, 05 the
+ // fullest death card on a phone's board, 06 phones, 07 last words on phones, 08 the newest version by itself
+ // between rounds (update.js). A new check goes in its area's file, or a new one.
+--- /dev/null
++++ b/tools/ui/00-startup.js
+@@ -0,0 +1,74 @@
++// #763: even if the last game script is slow, Play waits for the board and early inputs do nothing.
++// The script's load event gives us the gap before the next one runs, without racing a timer.
++// Hold only the inline loading card's timer, so we can sound it in that gap on any machine.
++const timerProbe = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
++  const schedule = window.setTimeout, cancel = window.clearTimeout;
++  window.setTimeout = (fn, ms, ...args) => {
++    if (!document.currentScript || document.currentScript.src || !window.snakeBrowserOk) return schedule(fn, ms, ...args);
++    window.setTimeout = schedule;
++    window.showWait = fn;
++    window.clearTimeout = id => {
++      if (id !== -1) return cancel(id);
++      window.clearTimeout = cancel;
++      window.showWait = null;
++    };
++    return -1;
++  };
++})();` });
++{
++  const probe = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
++    document.addEventListener('load', e => {
++      if (e.target.getAttribute?.('src') !== 'game/book.js') return;
++      const scripts = document.querySelectorAll('script[defer]');
++      scripts[scripts.length - 2].addEventListener('load', () => {
++        window.showWait?.();
++        window.lastWait = document.getElementById('overlay-text').textContent;
++      });
++      const play = document.getElementById('start'), board = document.getElementById('game');
++      window.beforeBoard = play.disabled && !play.getClientRects().length && document.getElementById('overlay-text').textContent.trim() !== '';
++      window.waitingControls = !document.querySelector('.hud button:enabled, .foot button:enabled');
++      for (const key of ['Enter', 'ArrowUp', 'g']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
++      for (const [type, clientX] of [['touchstart', 20], ['touchmove', 120], ['touchend', 120]]) {
++        const touch = new Touch({ identifier: 1, target: board, clientX });
++        board.dispatchEvent(new TouchEvent(type, { bubbles: true, changedTouches: [touch] }));
++      }
++      play.click();
++      document.getElementById('guide-open').click();
++      document.getElementById('mute').click();
++      window.dispatchEvent(new Event('blur'));
++    }, true);` });
++  await load();
++  await b.send('Page.removeScriptToEvaluateOnNewDocument', probe);
++  check(await ev(`window.lastWait?.includes('99%') && window.showWait === null`),
++    'a wait for just the last script shows progress and the start card clears the timer');
++  check(await ev(`[...document.querySelectorAll('script[src]')].every(s => s.defer && !s.async && !s.type)`),
++    'the browser can fetch the game scripts together and runs them in order');
++  check(await ev(`window.waitingControls && !document.getElementById('guide-open').disabled && !document.getElementById('voices-toggle').disabled`),
++    'the header and the switches wait for the board too');
++  check(await ev(`window.beforeBoard && !vis(document.getElementById('records')) && SnakeDebug.state() === 'ready'`) && !b.errors.length,
++    'the loading card offers no Play yet, and early keys, taps and blur leave the game ready');
++  check(await ev(`(() => {
++    const play = document.getElementById('start');
++    if (!vis(play) || play.textContent !== 'Play') return false;
++    play.click();
++    return SnakeDebug.state() === 'countdown';
++  })()`), 'Play works when the start card appears');
++}
++// No working controls after a missing download, and a way back for the player.
++// A new origin keeps the previous page's service worker from answering for the missing file.
++{
++  const cold = await serve();
++  const stop = b.on('Fetch.requestPaused', ({ requestId }) => b.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }));
++  try {
++    await b.send('Fetch.enable', { patterns: [{ urlPattern: cold.url + 'game/screen.js', resourceType: 'Script' }] });
++    await b.go(cold.url + '?debug', { settle: 0 });
++    check(await ev(`document.getElementById('start').disabled && !document.querySelector('.hud button:enabled, .foot button:enabled')
++      && document.getElementById('overlay-text').textContent.includes('Reload') && window.showWait === null`),
++      'if the last download fails, the card clears the timer and says how to try again');
++  } finally {
++    stop();
++    await b.send('Page.removeScriptToEvaluateOnNewDocument', timerProbe);
++    await b.send('Fetch.disable');
++    cold.close();
++  }
++}
+--- a/tools/ui/06-phones.js
++++ b/tools/ui/06-phones.js
+@@ -1,24 +1,79 @@
+ // -------------------------------------------------------------- phones
+ for (const [w, h] of [[390, 844], [320, 640]]) {
++  // A point lookup can differ from the target Chrome delivers a touch to. Keep both (#903).
++  const points = `
++    const name = el => el && (el.id ? '#' + el.id : [el.localName, ...el.classList].join('.'));
++    const owner = el => ({ target: name(el), button: name(el?.closest('button')),
++      dialog: name(el?.closest('[role=dialog]')), seat: el?.closest('.seat')?.dataset.seat });
++    const context = () => ({ focus: name(document.activeElement), inert: document.querySelector('main').inert,
++      dialogs: [...document.querySelectorAll('[role=dialog]:not([hidden])')].map(name) });
++    const point = (x, y, selector, expected) => {
++      const el = document.elementFromPoint(x, y);
++      return { x, y, own: el?.closest(selector) === expected, ...owner(el) };
++    };`;
++
++  // Observe just the existing × tap. Read the card and where a tap on How would land together.
++  const watchGuide = () => ev(`(() => {
++    ${points}
++    const events = [], listeners = new AbortController();
++    const record = e => {
++      const p = e.changedTouches?.[0] || e;
++      events.push({ type: e.type, trusted: e.isTrusted, x: p.clientX, y: p.clientY, ...owner(e.target) });
++    };
++    for (const type of ['touchstart', 'touchend', 'touchcancel', 'click'])
++      window.addEventListener(type, record, { capture: true, passive: true, signal: listeners.signal });
++    const snapshot = () => {
++      const { state, card, how, book, tab, firstHead, closeOn, focus } = __probe();
++      const button = document.getElementById('how'), r = button.getBoundingClientRect();
++      const howHit = point(r.x + r.width / 2, r.y + r.height / 2, 'button', button);
++      return { state, card, how, book, tab, firstHead, closeOn, focus, howHit, picker: !document.getElementById('picker').hidden,
++        inert: document.querySelector('main').inert, inCard: document.querySelector('#overlay .card').contains(document.activeElement),
++        enabled: button.matches(':enabled') };
++    };
++    window.__guideReturn = () => {
++      listeners.abort();
++      delete window.__guideReturn;
++      return { events, ...snapshot() };
++    };
++    return snapshot();
++  })()`);
++  const cardReturned = p => p.state === 'ready' && p.card && p.how === 'How to play' &&
++    !p.book && !p.picker && !p.inert && p.inCard && p.enabled && p.howHit.own;
++  async function closeGuide(what) {
++    const requested = await at('#records-close');
++    await tap(requested);
++    const after = await ev('__guideReturn()');
++    const clicks = after.events.filter(e => e.type === 'click' && e.trusted);
++    const oneClose = clicks.length === 1 && clicks[0].button === '#records-close';
++    check(oneClose && cardReturned(after), what, JSON.stringify({ requested, oneClose, ...after }));
++  }
++
+   // A tap anywhere down the middle of a 44 px target must still find that rival,
+   // including at the row boundary and next to the sticky buttons (#791).
+   async function seatTargets(where) {
+     const result = await ev(`(() => {
++      ${points}
+       const card = document.querySelector('.overlay .card');
+       const seats = [...card.querySelectorAll('.seat')].filter(s => s.getClientRects().length);
++      const misses = [];
+       const heights = seats.map(s => {
+         const t = s.querySelector('strong').getBoundingClientRect();
+         const x = t.left + t.width / 2, y = t.top + t.height / 2;
+-        const hit = dy => document.elementFromPoint(x, y + dy)?.closest('.seat') === s;
++        const hit = dy => {
++          const p = point(x, y + dy, '.seat', s);
++          if (!p.own) misses.push({ name: s.textContent.trim(), ...p });
++          return p.own;
++        };
+         let above = 0, below = 0;
+         while (above < 23 && hit(-above - 0.5)) above++;
+         while (below < 23 && hit(below + 0.5)) below++;
+         return above + below;
+       });
+-      return { heights, over: card.scrollHeight - card.clientHeight };
++      return { heights, over: card.scrollHeight - card.clientHeight, misses, ...context() };
+     })()`);
+-    check(result.heights.length === 3 && Math.min(...result.heights) >= 44 && result.over <= 1,
+-      where + ': each rival has 44 px to tap and the card fits', JSON.stringify(result));
++    const { heights, over } = result;
++    const ok = heights.length === 3 && Math.min(...heights) >= 44 && over <= 1;
++    check(ok, where + ': each rival has 44 px to tap and the card fits', JSON.stringify(ok ? { heights, over } : result));
+   }
+ 
+   // The shortest boards, upright with the browser bars showing, then sideways.
+@@ -41,15 +96,33 @@
+   check(row1000.rows.join(' / ') === row.rows.join(' / ') && row1000.height === row.height, `phone ${w}: with Score and Best at 1000, the header keeps its rows`, JSON.stringify(row1000));
+   await load();
+   await tap(await at('#guide-open'));
+-  p = await P();
+-  check(p.book && p.tab === 'guide', `phone ${w}: a tap on the guide’s door opens the guide`, p.tab);
+-  await tap(await at('#records-close'));
+-  p = await P();
+-  check(p.how === 'How to play', `phone ${w}: the start card has How to play`, p.how);
++  p = await watchGuide();
++  check(p.book && p.tab === 'guide', `phone ${w}: a tap on the guide’s door opens the guide`, JSON.stringify(p));
++  check(!cardReturned(p), `phone ${w}: the open guide still covers the start card`, JSON.stringify(p));
++  await closeGuide(`phone ${w}: the start card has How to play`);
+   // A finger finds them: a seat is tapped 6 px above it where the names have the room (a card 375 px wide or more: with two rows, a seat's reach would take the name above), a tag 1 px into the gap below it (nothing moved).
+-  const reach = await ev(`(() => { const s = document.querySelector('.opponents .seat'), t = document.querySelector('.scoreboard li'), rs = s.getBoundingClientRect(), rt = t.getBoundingClientRect(); return { seat: document.elementFromPoint(rs.left + rs.width / 2, rs.top - 6)?.closest('.seat') === s, tag: document.elementFromPoint(rt.left + rt.width / 2, rt.bottom + 1)?.closest('li') === t }; })()`);
++  const reach = await ev(`(() => {
++    ${points}
++    const s = document.querySelector('.opponents .seat'), t = document.querySelector('.scoreboard li');
++    const rs = s.getBoundingClientRect(), rt = t.getBoundingClientRect();
++    const above = point(rs.left + rs.width / 2, rs.top - 6, '.seat', s);
++    const below = point(rt.left + rt.width / 2, rt.bottom + 1, 'li', t);
++    return { seat: above.own, tag: below.own, above, below, ...context() };
++  })()`);
+   check(reach.tag && reach.seat === (w === 390), `phone ${w}: a tag is tapped 1 px under it${w === 390 ? ', a seat 6 px above it' : ''}`, JSON.stringify(reach));
+-  const ownSeats = sel => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(s => s.getClientRects().length).filter(s => { const t = s.querySelector('strong').getBoundingClientRect(); return [0.2, 0.5, 0.8].some(f => document.elementFromPoint(t.left + t.width * f, t.top + t.height / 2)?.closest('.seat') !== s); }).map(s => s.textContent.trim()).join()`);
++  const ownSeats = sel => ev(`(() => {
++    ${points}
++    const seats = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(s => s.getClientRects().length);
++    const misses = [];
++    for (const s of seats) {
++      const t = s.querySelector('strong').getBoundingClientRect();
++      for (const f of [0.2, 0.5, 0.8]) {
++        const p = point(t.left + t.width * f, t.top + t.height / 2, '.seat', s);
++        if (!p.own) misses.push({ name: s.textContent.trim(), ...p });
++      }
++    }
++    return seats.length === 3 && !misses.length ? '' : JSON.stringify({ seats: seats.length, misses, ...context() });
++  })()`);
+   // Measure the pins, keeping the deal in the same seats (#899). The mixed trio used to wrap on pinning (#900).
+   const dealt = (await seated()).split(',');
+   const short = ['vulture', 'joker', 'mason'], longest = ['capricious', 'desperado', 'metagamer'];
+@@ -83,7 +156,8 @@
+     const before = await cardFit();
+     check(keys.length === 3 && await seated() === keys.join() && before.pins.length === 0, where + ': three seats, none pinned', JSON.stringify(before));
+     await seatTargets(where);
+-    check(await ownSeats('.opponents .seat') === '', where + ': a tap on each name lands on its own seat', await ownSeats('.opponents .seat'));
++    const nameMisses = await ownSeats('.opponents .seat');
++    check(nameMisses === '', where + ': a tap on each name lands on its own seat', nameMisses);
+     if (keys === longest) {
+       const fit = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, steps: ['snug', 'snugger'].filter(k => c.classList.contains(k)).join() }; })()`);
+       check(fit.over <= 1 && (w === 390 ? fit.steps === '' : fit.steps !== ''), `phone ${w}: the start card with the longest names fits its board${w === 390 ? ', nothing dropped' : ', its tip dropped'}`, JSON.stringify(fit));
+@@ -107,7 +181,8 @@
+     check(pinned.pins.length === 3 && sameFit(before, pinned) && pinned.names === before.names,
+       where + ': three seats pinned, each name on its row and the same card height', JSON.stringify({ before, pinned }));
+     await seatTargets(where + ', pinned');
+-    check(await ownSeats('.opponents .seat') === '', where + ': a tap on each pinned name lands on its own seat', await ownSeats('.opponents .seat'));
++    const pinnedMisses = await ownSeats('.opponents .seat');
++    check(pinnedMisses === '', where + ': a tap on each pinned name lands on its own seat', pinnedMisses);
+     await finishTrio(keys, forcedHeight, where);
+   }
+   async function finishTrio(keys, forcedHeight, where) {
+@@ -148,13 +223,14 @@
+     `phone ${w}: the room's status is rendered before its first announcement`);
+   const room = await ev(`(() => { const c = document.querySelector('.overlay .card'); return { over: c.scrollHeight - c.clientHeight, seats: document.querySelectorAll('#lobby-players li').length }; })()`);
+   check(room.over <= 1 && room.seats === 4, `phone ${w}: the room's card, four seats, fits its board`, JSON.stringify(room));
+-  check(await ownSeats('#lobby-players .seat') === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, await ownSeats('#lobby-players .seat'));
++  const roomMisses = await ownSeats('#lobby-players .seat');
++  check(roomMisses === '', `phone ${w}: in the room, a tap on each name lands on its own seat`, roomMisses);
+   if (w === 320) await shortBoards('host room');
+   await load();
+   await tap(await at('#how'));
+-  p = await P();
+-  check(p.book && p.tab === 'guide' && p.firstHead === 'The basics', `phone ${w}: How to play opens the guide on The basics`, p.firstHead);
+-  await tap(await at('#records-close'));
++  p = await watchGuide();
++  check(p.book && p.tab === 'guide' && p.firstHead === 'The basics', `phone ${w}: How to play opens the guide on The basics`, JSON.stringify(p));
++  await closeGuide(`phone ${w}: closing the guide from How to play returns to the start card`);
+   await fresh(['ouroboros', 'metagamer', 'gobbler']);
+   await tap(await at('#pause'));
+   await b.sleep(300);
+--- a/version.js
++++ b/version.js
+@@ -10,6 +10,9 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
++    { on: '2026-12-26', line: 'Play appears as soon as the board is ready.' },
++    { on: '2026-12-26', line: 'Crash warnings leave your lost length in view.' },
++    { on: '2026-12-26', line: 'See how much tail you lost while rivals talk.' },
+     { on: '2026-12-26', line: 'Read a rival’s note and still see why you lost.' },
+     { on: '2026-12-26', line: 'Crashed? Pick your next turn while you see stars.' },
+     { on: '2026-12-26', line: 'Phone banners keep the last word in view.' },

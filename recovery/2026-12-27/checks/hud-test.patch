@@ -1,0 +1,336 @@
+diff --git a/tools/hud-test.js b/tools/hud-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/hud-test.js
+@@ -0,0 +1,331 @@
++'use strict';
++// Run with node tools/hud-test.js. Check only the HUD and its wording helper.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function hudSource() {
++  const text = fs.readFileSync(path.join(__dirname, '../game/hud.js'), 'utf8').replace(/\r\n/g, '\n');
++  function only(pattern) {
++    const hits = [...text.matchAll(pattern)];
++    assert.equal(hits.length, 1, 'expected one match for ' + pattern);
++    return hits[0];
++  }
++  // The public declaration may own the body or precede a block of private helpers.
++  // Keep the entire block. Its closing brace is the first line back at column one.
++  const words = only(/^const goldWords = [^;\n]+;$/gm);
++  const hud = only(/^(?:function updateHud\(.*\) \{|var updateHud;\n\{)\n(?:[ \t].*\n|\n)*\}$/gm);
++  assert.equal(text.match(/^(?:function|var|const|let) (?:goldWords|updateHud)\b/gm)?.length, 2);
++  assert.equal(hud[0].match(/\bfunction updateHud\(/g)?.length, 1);
++  return [words, hud].sort((a, b) => a.index - b.index).map(hit => hit[0] + '\n').join('');
++}
++
++const title = {jump: 'Jump', flash: 'Flash', wrap: 'Wrap'};
++
++function makeTag(s) {
++  function paint(key, value) { s.log(key); s.view[key] = value; }
++  return {
++    owner: s, li: {owner: s, classList: {toggle: paint}},
++    dot: {style: {set background(v) { paint('dot', v); }}},
++    len: {owner: s, set textContent(v) { paint('length', v); }},
++    state: {set textContent(v) { paint('words', v); }},
++    bar: {style: {set transform(v) { paint('bar', v); }}},
++    pow: {
++      set innerHTML(v) {
++        paint('html', v);
++        // A replacement makes old chip references stale, even for identical markup.
++        s.nodes = {jump: v.includes('J') ? Symbol() : null, flash: v.includes('F') ? Symbol() : null};
++      },
++      set hidden(v) { paint('hidden', v); },
++      querySelector(css) {
++        assert.ok(css === '.jump' || css === '.flash');
++        const key = css.slice(1);
++        s.log('find' + title[key]);
++        return s.nodes[key];
++      }
++    },
++    last: new Proxy(s.cache, {set(obj, key, value) {
++      s.log('cache.' + key);
++      return Reflect.set(obj, key, value);
++    }})
++  };
++}
++
++function checkTag(s, local, expected) {
++  const [dot, len, bar, flags, said, pow, html] = expected;
++  const flag = key => flags.split(' ').includes(key);
++  const dead = flag('dead'), leading = flag('leader'), starving = flag('starving');
++  assert.deepEqual(s.view, {dot, length: len, bar: 'scaleX(' + bar / 100 + ')', dead, leader: leading,
++    starving, words: said, html, hidden: !pow});
++  assert.deepEqual([s.tag.jump, s.tag.flash], [s.nodes.jump, s.nodes.flash]);
++  assert.deepEqual(s.cache, {dot, len, bar, alive: !dead, leading, starving, said, pow,
++    jump: local && !dead ? s.nodes.jump : null, flash: local && !dead ? s.nodes.flash : null,
++    jumpBack: flag('jump'), flashBack: flag('flash')});
++}
++
++function label(key, log) {
++  let text = '';
++  return {
++    get textContent() { log(key + 'Read'); return text; },
++    set textContent(v) { assert.equal(typeof v, 'number'); log(key + 'Write'); text = String(v); },
++    get shown() { return text; }
++  };
++}
++
++// The doubles check recipients and arguments. Only the frame inputs determine the readings.
++function tagDoubles(active, bestEl, log) {
++  const size = Symbol(), crown = Symbol();
++  function reading(step, field = step, local = false) {
++    return function (game, s) {
++      assert.equal(this, doubles.Engine);
++      assert.equal(game, active.board);
++      assert.ok(s.alive && game.snakes.includes(s));
++      if (local) assert.equal(s, active.me);
++      s.log(step);
++      return s[field];
++    };
++  }
++  const doubles = {
++    TAG_BUMP: size, CROWNED: crown,
++    TUNE: {HUNGER_MS: 4000, JUMP_STAMINA_MS: 800, DASH_STAMINA_MS: 1200},
++    isMe(s) { s.log('self'); return s === active.me; },
++    dotColor(s) { s.log('color'); return s.dot; },
++    Engine: {
++      hungerLeft: reading('left'), hungerWarning: reading('warning'),
++      leapIn: reading('leapIn', 'jumpLeft', true), flashIn: reading('flashIn', 'flashLeft', true)
++    },
++    bump(el, effect) {
++      if (el === bestEl) { assert.equal(effect, undefined); log('bestBump'); return; }
++      const s = el.owner, length = el === s.tag.len;
++      assert.equal(el, length ? s.tag.len : s.tag.li);
++      assert.equal(effect, length ? size : crown);
++      s.log(length ? 'lengthBump' : 'crown');
++    },
++    knock(el) { assert.equal(el, el.owner.tag.li); el.owner.log('knock'); },
++    chip(kind, count, s) {
++      assert.ok(s.alive && Number.isInteger(count) && count >= 0);
++      s.log('chip' + title[kind]);
++      return title[kind][0] + count;
++    },
++    rest(tag, kind, left, duration, held) {
++      const me = active.me, jump = kind === 'jump';
++      assert.ok(me.alive && tag === me.tag);
++      assert.deepEqual([left, duration, held], jump ? [me.jumpLeft, 800, me.leaps] : [me.flashLeft, 1200, me.dashes]);
++      const node = me.nodes[kind], fresh = me.cache[kind] === null;
++      assert.ok(node && node === tag[kind]);
++      if (!fresh) assert.equal(me.cache[kind], node);
++      me.log((fresh ? 'fresh' : 'same') + title[kind]);
++      me.cache[kind] = node;
++    },
++    Render: {ready(s, kind) {
++      assert.equal(this, doubles.Render);
++      assert.equal(s, active.me);
++      s.log('ready' + title[kind]);
++    }},
++    Sound: {play(cue) {
++      assert.equal(this, doubles.Sound);
++      assert.ok(cue === 'ready' || cue === 'flashReady');
++      active.me.log(cue === 'ready' ? 'signalJump' : 'signalFlash');
++    }}
++  };
++  return doubles;
++}
++
++function checkFrame(active, events, header, expected, frame) {
++  assert.equal(active.board.snakes.length, expected.length);
++  const order = headers[header].split(' ');
++  active.board.snakes.forEach((s, i) => {
++    const [view, trace] = expected[i];
++    checkTag(s, s === active.me, views[view]);
++    for (const key of actions[trace].join(' ').split(' ')) order.push(s.id + '.' + key);
++  });
++  if (active.note) order.push(active.note.id + '.note');
++  assert.deepEqual(events, order, 'HUD frame ' + frame);
++}
++
++function fixture() {
++  const events = [], rounds = new WeakMap(), active = {};
++  const log = key => events.push(key);
++  let now, saved, went, passed, frames = 0, tags = 0, calls = 0;
++  const scoreEl = label('score', log), bestEl = label('best', log);
++  const box = {
++    Date: undefined, console: undefined, scoreEl, bestEl, best: 0, noted: null, theGame: null,
++    newGame: {rounds: {get(game) { assert.equal(game, active.board); log('round'); return rounds.get(game); }}},
++    showSeason(value) { assert.equal(value, went); log('season'); },
++    player() { log('player'); return active.me; },
++    noteNowFor(s) { assert.equal(s, active.note); s.log('note'); },
++    ...tagDoubles(active, bestEl, log)
++  };
++  const keys = Object.getOwnPropertyNames(box).concat('updateHud').sort();
++  vm.runInNewContext(hudSource(), box, {contextCodeGeneration: {strings: false, wasm: false}});
++  assert.equal(typeof box.updateHud, 'function');
++  assert.deepEqual(Object.getOwnPropertyNames(box).sort(), keys);
++
++  function snake(id, length, fields) {
++    const s = {id, log: key => log(id + '.' + key), view: {}, cache: {}, body: Array(length),
++      alive: true, isPlayer: true, persona: null, warning: 1, leaps: 0, dashes: 0,
++      wrapUntil: 0, jumpLeft: 0, flashLeft: 0, ...fields};
++    s.tag = makeTag(s);
++    return s;
++  }
++  function start(best, player, snakes) {
++    active.me = player;
++    passed = false;
++    saved = box.best = best;
++    active.board = box.theGame = Object.freeze({snakes: Object.freeze(snakes), get time() { return now; }});
++    rounds.set(active.board, {
++      get went() { log('went'); return went; },
++      get passedBest() { log('passedRead'); return passed; },
++      set passedBest(v) { assert.ok(v === true && !passed); log('passedWrite'); passed = v; }
++    });
++  }
++
++  // Compare each frame before advancing. An extra write on a quiet frame matters.
++  function step(input, [score, best, record, header], ...expected) {
++    const {time, force, note = null} = input;
++    now = time;
++    went = input.went ?? true;
++    active.note = box.noted = note;
++    events.length = 0;
++    const result = force === undefined ? box.updateHud() : box.updateHud(force);
++    assert.equal(result, undefined);
++    assert.equal(box.theGame, active.board);
++    assert.equal(box.best, saved);
++    assert.equal(box.noted, note);
++    assert.deepEqual(Object.getOwnPropertyNames(box).sort(), keys);
++    assert.deepEqual([scoreEl.shown, bestEl.shown, passed], [String(score), String(best), record]);
++    checkFrame(active, events, header, expected, ++frames);
++    tags += expected.length;
++    calls += events.length;
++  }
++  return {start, step, snake, totals: () => [frames, tags, calls]};
++}
++
++// Spell out the observable order, sharing only runs of identical events.
++const headers = {
++  forced: 'round went season player scoreWrite bestWrite',
++  steady: 'round went season player scoreRead bestRead',
++  first: 'round went season player scoreRead scoreWrite bestRead passedRead passedWrite bestBump bestWrite',
++  later: 'round went season player scoreRead scoreWrite bestRead passedRead bestWrite'
++};
++const read = 'color left warning';
++const initial = 'dot cache.dot length cache.len';
++const grow = 'length lengthBump cache.len';
++const words = 'words cache.said';
++const bar = 'bar cache.bar';
++const alive = 'dead cache.alive';
++const leader = 'leader cache.leading';
++const crowned = 'leader crown cache.leading';
++const hunger = 'starving cache.starving';
++const out = 'color length cache.len words cache.said bar cache.bar dead knock cache.alive';
++const rebuild = 'html hidden findJump findFlash cache.pow cache.flash cache.jump';
++const both = 'self chipJump chipFlash';
++const wrap = 'self chipJump chipFlash chipWrap';
++const fresh = 'leapIn freshJump flashIn freshFlash leapIn flashIn';
++const jump = 'readyJump signalJump', flash = 'readyFlash signalFlash';
++const save = 'cache.jumpBack cache.flashBack';
++const actions = {
++  forceMine: [read, initial, words, bar, alive, leader, hunger, both, rebuild, fresh, save],
++  steadyMine: [read, 'self leapIn sameJump flashIn sameFlash leapIn flashIn', save],
++  fullGold: [read, 'dot cache.dot', grow, 'self', words, bar, hunger, wrap, rebuild, fresh, save],
++  lastSecond: [read, 'self', words, bar, hunger, wrap, rebuild, fresh, save],
++  bothReady: [read, words, both, rebuild, fresh, jump, flash, save],
++  lostLead: [out, leader, 'self', rebuild, save],
++  steadyOut: ['color self', save],
++  forceRival: [read, initial, 'self', words, bar, alive, leader, hunger, 'self chipJump chipWrap', rebuild, save],
++  forceFriend: [read, initial, 'self', words, bar, alive, leader, hunger, 'self chipFlash chipWrap', rebuild, save],
++  forceOut: ['color', initial, words, bar, alive, leader, hunger, 'self', rebuild, save],
++  winsLead: [read, grow, 'self', words, crowned, 'self', save],
++  steadyOther: [read, 'self self', save],
++  tiedAgain: [read, 'self', words, leader, 'self', save],
++  growOther: [read, grow, 'self self', save],
++  lostTied: [out, 'self', rebuild, save],
++  inheritsLead: [read, 'self', words, crowned, 'self', save],
++  freshMine: [read, initial, words, bar, alive, crowned, hunger, both, rebuild, fresh, save],
++  flashReady: [read, words, both, rebuild, fresh, flash, save],
++  jumpReady: [read, words, both, rebuild, fresh, jump, save]
++};
++
++// Color, length, hunger percent, active flags, accessible words, power cache and chip output.
++const lead = ', in the lead, length ';
++const views = {
++  waiting: ['sand', '5', 50, 'leader', lead, '0|0|0', 'J0F0'],
++  held: ['sky', '6', 13, 'leader starving jump flash',
++    ', starving, in the lead, 1 golden jump, 2 golden dashes, the edges wrap for you, length ', '1|2|2', 'J1F2W2'],
++  wrap: ['sky', '6', 100, 'leader', ', in the lead, the edges wrap for you, length ', '0|0|1', 'J0F0W1'],
++  ready: ['sky', '6', 100, 'leader jump flash', lead, '0|0|0', 'J0F0'],
++  lost: ['sky', 'out', 0, 'dead', ', ', '', ''],
++  rival: ['leaf', '5', 50, '', ', 2 golden jumps, the edges wrap for it, length ', '2|-|1', 'J2W1'],
++  wins: ['leaf', '6', 50, 'leader', ', in the lead, 2 golden jumps, the edges wrap for it, length ', '2|-|1', 'J2W1'],
++  tied: ['leaf', '6', 50, '', ', 2 golden jumps, the edges wrap for it, length ', '2|-|1', 'J2W1'],
++  knocked: ['leaf', 'out', 0, 'dead', ', ', '', ''],
++  friend: ['ink', '5', 0, 'starving', ', starving, 1 golden dash, the edges wrap for them, length ', '-|1|2', 'F1W2'],
++  grew: ['ink', '6', 0, 'starving', ', starving, 1 golden dash, the edges wrap for them, length ', '-|1|2', 'F1W2'],
++  inherits: ['ink', '6', 0, 'leader starving',
++    ', starving, in the lead, 1 golden dash, the edges wrap for them, length ', '-|1|2', 'F1W2'],
++  dead: ['ash', 'out', 0, 'dead', ', ', '', ''],
++  fresh: ['lime', '7', 100, 'leader jump', lead, '0|0|0', 'J0F0'],
++  jump: ['lime', '7', 100, 'leader flash', ', in the lead, 1 golden jump, length ', '1|0|0', 'J1F0'],
++  dash: ['lime', '7', 100, 'leader jump', ', in the lead, 1 golden dash, length ', '0|1|0', 'J0F1'],
++  reset: ['lime', '7', 100, 'leader jump flash', lead, '0|0|0', 'J0F0']
++};
++
++function checkHud() {
++  const {snake, start, step, totals} = fixture();
++  // Each step expects a score, shown best, record flag and header trace,
++  // then a view and an action trace for each tag in board order.
++  const m = snake('m', 5, {dot: 'sand', eaten: 4, mealMs: 3000, left: 1499, jumpLeft: 500, flashLeft: 700});
++  start(3, m, [m]);
++  step({time: 0, force: true, went: false}, [4, 4, false, 'forced'], ['waiting', 'forceMine']);
++  m.left = 1501;
++  step({time: 100, note: m}, [4, 4, false, 'steady'], ['waiting', 'steadyMine']);
++  Object.assign(m, {body: Array(6), dot: 'sky', eaten: 5, left: 375, warning: 0.99,
++    leaps: 1, dashes: 2, wrapUntil: 2001, jumpLeft: 0, flashLeft: 0});
++  step({time: 1000, force: false, note: m}, [5, 5, true, 'first'], ['held', 'fullGold']);
++  Object.assign(m, {eaten: 6, mealMs: 1200, left: 1600, warning: 1, leaps: 0, dashes: 0, jumpLeft: 400, flashLeft: 200});
++  step({time: 1001}, [6, 6, true, 'later'], ['wrap', 'lastSecond']);
++  Object.assign(m, {left: 1200, jumpLeft: 0, flashLeft: 0});
++  step({time: 2001, note: m}, [6, 6, true, 'steady'], ['ready', 'bothReady']);
++  step({time: 2100}, [6, 6, true, 'steady'], ['ready', 'steadyMine']);
++  step({time: 2200, force: true}, [6, 6, true, 'forced'], ['ready', 'forceMine']);
++  Object.assign(m, {alive: false, left: 0, warning: 0, leaps: 1, dashes: 1, wrapUntil: 3000});
++  step({time: 2300, note: m}, [6, 6, true, 'steady'], ['lost', 'lostLead']);
++  step({time: 2400, force: false}, [6, 6, true, 'steady'], ['lost', 'steadyOut']);
++
++  // A viewer sees a tie, a crown, another tie and a new leader. The longest body is out.
++  const r = snake('r', 5, {dot: 'leaf', eaten: 2, isPlayer: false, persona: {}, left: 2000, leaps: 2, wrapUntil: 1900});
++  const p = snake('p', 5, {dot: 'ink', eaten: 4, mealMs: 2000, left: 0, warning: 0, dashes: 1, wrapUntil: 2900});
++  const d = snake('d', 9, {dot: 'ash', eaten: 5, isPlayer: false, persona: {}, alive: false,
++    left: 0, warning: 0, leaps: 2, dashes: 2, wrapUntil: 3000});
++  start(8, null, [r, p, d]);
++  step({time: 1000, force: true, note: p}, [0, 8, false, 'forced'],
++    ['rival', 'forceRival'], ['friend', 'forceFriend'], ['dead', 'forceOut']);
++  Object.assign(r, {body: Array(6), eaten: 3});
++  step({time: 1100, note: r}, [0, 8, false, 'steady'],
++    ['wins', 'winsLead'], ['friend', 'steadyOther'], ['dead', 'steadyOut']);
++  Object.assign(p, {body: Array(6), eaten: 5});
++  step({time: 1200, force: false}, [0, 8, false, 'steady'],
++    ['tied', 'tiedAgain'], ['grew', 'growOther'], ['dead', 'steadyOut']);
++  Object.assign(r, {alive: false, left: 0, warning: 0});
++  step({time: 1300, note: r}, [0, 8, false, 'steady'],
++    ['knocked', 'lostTied'], ['inherits', 'inheritsLead'], ['dead', 'steadyOut']);
++
++  // Cold, unforced start. Return one power at a time, then suppress a cue on a forced refresh.
++  const c = snake('c', 7, {dot: 'lime', eaten: 9, left: 4000, flashLeft: 400});
++  start(8, c, [c]);
++  step({time: 4000}, [9, 9, true, 'first'], ['fresh', 'freshMine']);
++  Object.assign(c, {leaps: 1, jumpLeft: 400, flashLeft: 0});
++  step({time: 4100, force: false, note: c}, [9, 9, true, 'steady'], ['jump', 'flashReady']);
++  Object.assign(c, {leaps: 0, dashes: 1, jumpLeft: 0, flashLeft: 400});
++  step({time: 4200}, [9, 9, true, 'steady'], ['dash', 'jumpReady']);
++  Object.assign(c, {eaten: 10, dashes: 0, flashLeft: 0});
++  step({time: 4300, force: true, note: c}, [10, 10, true, 'forced'], ['reset', 'forceMine']);
++  assert.deepEqual(totals(), [17, 25, 627]);
++}
++
++module.exports = checkHud;
++if (require.main === module) {
++  checkHud();
++  console.log('HUD checked 17 frames, 25 tags and 627 ordered events.');
++}

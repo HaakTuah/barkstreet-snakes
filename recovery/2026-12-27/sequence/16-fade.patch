@@ -1,0 +1,12 @@
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -135,8 +135,9 @@
+     toastAbove = home !== boardEl;
+     home.appendChild(toastEl);
+     toastEl.classList.toggle('above', toastAbove);
+     toastEl.classList.remove('low', 'under');
++    if (toastUnder) toastFaded += performance.now() - toastFadedAt; // Credit the last faded interval before moving off the board.
+     toastSlot = ''; toastUnder = false; toastFresh = true;
+   }
+   if (!above) return;
+   toastEl.style.removeProperty('width');

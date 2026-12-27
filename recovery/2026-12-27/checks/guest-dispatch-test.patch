@@ -1,0 +1,292 @@
+diff --git a/tools/guest-dispatch-test.js b/tools/guest-dispatch-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/guest-dispatch-test.js
+@@ -0,0 +1,287 @@
++'use strict';
++// Run with node tools/guest-dispatch-test.js. Each delivery gets a fresh guest and no transport.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Select just the two declarations. Local helpers stay inside their column-one closing brace.
++const file = 'game/friends.js';
++const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
++function declaration(name) {
++  const marker = new RegExp('^function ' + name + '\\(', 'm');
++  const start = source.search(marker);
++  assert.ok(start >= 0, 'missing ' + name);
++  assert.equal(source.slice(start + 1).search(marker), -1, 'duplicate ' + name);
++  const end = source.indexOf('\n}\n', start);
++  assert.ok(end > start, 'unterminated ' + name);
++  return new vm.Script(source.slice(start, end + 3), {
++    filename: file, lineOffset: source.slice(0, start).split('\n').length - 1,
++  });
++}
++const scripts = ['fromHost', 'handleHost'].map(declaration);
++
++// Route, variant, starting state, seat and ordered effects. Empty lists require silence.
++const cases = [
++  ['welcome', 'active', 'lobby', 1, ['lobby']],
++  ['welcome', 'later', 'countdown', 1, []],
++  ['reject', 'full', 'lobby', 1, ['end', 'card']],
++  ['reject', 'version', 'lobby', 1, ['end', 'card', 'request']],
++  ['lobby', 'mixed', 'lobby', 1, ['lobby']],
++  ['lobby', 'visible', 'running', 1, ['roster']],
++  ['lobby', 'hidden', 'running', 1, []],
++  ['round', 'delegate', 'lobby', 1, ['opening']],
++  ['scores', 'empty', 'lobby', 1, []],
++  ['scores', 'ordered', 'lobby', 1, ['import', 'import']],
++  ['phase', 'beat', 'countdown', 1, ['beat']],
++  ['phase', 'go', 'countdown', 1, ['go']],
++  ['phase', 'beat', 'running', 1, []],
++  ['phase', 'go', 'running', 1, []],
++  ['tick', 'seat', 'running', 1, ['tick']],
++  ['tick', 'viewer', 'running', -1, ['tick']],
++  ['plan', 'seat', 'running', 1, ['plan']],
++  ['plan', 'viewer', 'running', -1, ['plan']],
++  ['plan', 'before', 'countdown', 1, []],
++  ['say', 'ordinary', 'countdown', 1, ['speech']],
++  ['say', 'reply', 'running', 1, ['speech']],
++  ['say', 'ended-pending', 'over', 1, ['speech']],
++  ['say', 'alive-pending', 'over', 1, []],
++  ['say', 'ended-settled', 'over', 1, []],
++  ['closed', 'message', 'running', 1, ['lost']],
++  ['welcome', 'departed', 'lobby', 1, []],
++];
++
++function freeze(value) {
++  if (value && typeof value === 'object') {
++    for (const item of Object.values(value)) freeze(item);
++    Object.freeze(value);
++  }
++  return value;
++}
++function message(t, variant) {
++  const msg = { t };
++  switch (t) {
++    case 'welcome': msg.name = 'slot1'; break;
++    case 'reject': msg.why = variant; break;
++    case 'lobby': {
++      const count = variant === 'visible' ? 4 : 2;
++      msg.players = Array.from({ length: count }, (_, i) => ({
++        id: i ? 'slot' + i : 'host', name: 'slot' + i, host: !i, color: 'c' + i,
++      }));
++      msg.lineup = count === 4 ? [] : [{ key: 'r1', chosen: true }, { key: 'r2', chosen: false }];
++      break;
++    }
++    case 'scores':
++      msg.from = variant === 'empty' ? [] : [1, 2].map(i => ({ color: 'c' + i, entries: [{ id: i }] }));
++      break;
++    case 'phase':
++      msg.s = variant === 'beat' ? 'countdown' : 'go';
++      if (msg.s === 'countdown') msg.beat = 2;
++      break;
++    case 'say':
++      msg.id = 2;
++      msg.reply = variant === 'reply';
++      msg.text = msg.reply ? 'x'.repeat(200) : 'test';
++      break;
++    // Only the identity of the delegated message matters here.
++    case 'round': case 'tick': case 'plan': case 'closed': break;
++    default: assert.fail('unknown route ' + t);
++  }
++  return freeze(msg);
++}
++
++function fixture(variant, state, seat) {
++  const page = vm.createContext(Object.create(null));
++  const initial = new Set(Object.getOwnPropertyNames(page));
++  for (const script of scripts) script.runInContext(page);
++  const added = Object.getOwnPropertyNames(page).filter(key => !initial.has(key));
++  assert.deepEqual(added.sort(), ['fromHost', 'handleHost']);
++  const board = freeze({ snakes: Array.from({ length: 4 }, (_, id) => ({
++    id, alive: id !== 2 || !variant.startsWith('ended-'),
++  })) });
++  const pending = variant.endsWith('-pending') ? freeze({}) : null;
++  const code = Symbol('room'), players = freeze([]), rivals = freeze([]), dirs = freeze([]);
++  const online = { code, seat, players, rivals, hostName: 'prior' };
++  const events = [], writes = [];
++  let gates = 0;
++  // fromHost catches exceptions. Collect calls now and assert only after dispatch returns.
++  function hook(label) {
++    return function (...args) {
++      events.push({ label, args, owner: this, state: page.state, session: page.online,
++        players: online.players, rivals: online.rivals, host: online.hostName });
++    };
++  }
++  const end = hook('end'), back = hook('back');
++  const records = { importShared: hook('import') }, chatter = { replay: hook('speech') };
++  const protocol = { MAX_PEOPLE: 4, applyPlan: hook('plan') }, requests = { beforeRoom: hook('request') };
++  Object.assign(page, {
++    online, pendingCard: pending, theGame: board, DIRS: dirs, Records: records,
++    Online: protocol, Chatter: chatter, SnakeAI: { POOL: ['r1', 'r2'] },
++    window: { SnakeUpdate: requests }, lobbyPlayers: { hidden: variant === 'hidden' },
++    guesting() { gates++; return variant !== 'departed'; },
++    endOnline(...args) { end(...args); online.code = null; page.online = null; },
++    backToStart: back, showCard: hook('card'), showGuestLobby: hook('lobby'),
++    renderPlayers: hook('roster'), guestRound: hook('opening'), hostTick: hook('tick'),
++    showBeat: hook('beat'), go: hook('go'), hostLost: hook('lost'),
++  });
++  Object.defineProperty(page, 'state', {
++    configurable: true, enumerable: true, get() { return state; },
++    set(value) { writes.push([value, events.length, page.online]); state = value; },
++  });
++  return { page, board, pending, code, players, rivals, dirs, online, events, writes,
++    get gates() { return gates; }, back, records, chatter, protocol, requests };
++}
++
++function checkRoster({ online, players, rivals }, msg) {
++  if (msg.t !== 'lobby') {
++    assert.equal(online.players, players);
++    assert.equal(online.rivals, rivals);
++    assert.equal(online.hostName, 'prior');
++    return;
++  }
++  // Preserve each player object in a new list. Rival entries must be independent projections.
++  assert.notEqual(online.players, players);
++  assert.notEqual(online.players, msg.players);
++  assert.equal(online.players.length, msg.players.length);
++  msg.players.forEach((p, i) => assert.equal(online.players[i], p));
++  assert.equal(online.hostName, msg.players[0].name);
++  assert.notEqual(online.rivals, rivals);
++  assert.notEqual(online.rivals, msg.lineup);
++  assert.deepEqual(structuredClone(online.rivals), msg.lineup);
++  msg.lineup.forEach((r, i) => assert.notEqual(online.rivals[i], r));
++}
++
++const refusals = {
++  full: 'That room is full: four people already.',
++  version: 'That room runs a different version of the game. Reload both pages and try again.',
++};
++function checkEvent(event, i, test, msg, state, seat) {
++  const { label, owner, args } = event;
++  const { online, board, dirs, records, chatter, protocol, requests, code, back } = test;
++  function same(...expected) {
++    assert.equal(args.length, expected.length);
++    expected.forEach((item, j) => assert.equal(args[j], item));
++  }
++  assert.equal(event.state, state);
++  assert.equal(event.session, msg.t === 'reject' && label !== 'end' ? null : online);
++  switch (label) {
++    case 'lobby': case 'roster':
++      same();
++      assert.equal(event.players, online.players);
++      assert.equal(event.rivals, online.rivals);
++      assert.equal(event.host, online.hostName);
++      break;
++    case 'end': case 'go': same(); break;
++    case 'card': {
++      assert.equal(args.length, 1);
++      const card = args[0];
++      assert.deepEqual(Object.keys(card).sort(), ['actions', 'primary', 'text', 'title']);
++      assert.equal(card.title, 'Play with friends');
++      assert.equal(card.primary, 'Back');
++      assert.equal(card.text, refusals[msg.why]);
++      assert.equal(card.actions.primary, back);
++      break;
++    }
++    case 'request': assert.equal(owner, requests); assert.equal(online.code, null); same(code); break;
++    case 'opening': case 'tick': same(msg); break;
++    case 'beat': same(2); break;
++    case 'import': assert.equal(owner, records); same(msg.from[i].entries, msg.from[i].color); break;
++    case 'plan': assert.equal(owner, protocol); same(board, msg, dirs, seat); break;
++    case 'speech': assert.equal(owner, chatter); same(board.snakes[2], msg.text, msg.reply); break;
++    case 'lost': same('closed'); break;
++    default: assert.fail('unexpected call ' + label);
++  }
++}
++
++// A silent wrapper call can hide a skipped delegate or a caught exception.
++// Preserve the caller's receiver and arguments. Let fromHost handle any exception.
++function observeForward(page) {
++  const delegate = page.handleHost, calls = [];
++  page.handleHost = function (...args) {
++    const call = { args, returned: false };
++    calls.push(call);
++    const result = Reflect.apply(delegate, this, args);
++    call.returned = true;
++    return result;
++  };
++  return calls;
++}
++
++function checkForward(calls, msg, active) {
++  assert.equal(calls.length, Number(active), 'forwarding count');
++  if (!active) return;
++  const [call] = calls;
++  assert.equal(call.args.length, 1);
++  assert.equal(call.args[0], msg);
++  assert.equal(call.returned, true, 'delegate did not return normally');
++}
++
++// Two doubles test the observer independently of the controller and the effect log.
++function checkObserver() {
++  const msg = message('scores', 'empty');
++  const skipped = { fromHost() {}, handleHost() { assert.fail('unexpected delivery'); } };
++  const absent = observeForward(skipped);
++  skipped.fromHost(msg);
++  assert.throws(() => checkForward(absent, msg, true), {
++    code: 'ERR_ASSERTION', actual: 0, expected: 1,
++  });
++
++  const failure = new Error('test delegate failed');
++  let caught, seen;
++  const swallowed = {
++    fromHost(input) {
++      try { this.handleHost(input); } catch (error) { caught = error; }
++    },
++    handleHost(...args) { seen = { owner: this, args }; throw failure; },
++  };
++  const incomplete = observeForward(swallowed);
++  swallowed.fromHost(msg);
++  assert.equal(caught, failure);
++  assert.equal(seen.owner, swallowed);
++  assert.equal(seen.args.length, 1);
++  assert.equal(seen.args[0], msg);
++  assert.throws(() => checkForward(incomplete, msg, true), {
++    code: 'ERR_ASSERTION', actual: false, expected: true,
++  });
++}
++
++function check([route, variant, state, seat, calls], mode) {
++  const test = fixture(variant, state, seat);
++  const { page, board, pending, online, events, writes } = test;
++  const msg = message(route, variant);
++  const forwards = mode === 'entry' ? observeForward(page) : null;
++  const keys = Object.getOwnPropertyNames(page).sort();
++  const result = mode === 'direct' ? page.handleHost(msg) : page.fromHost(msg);
++  assert.equal(result, undefined);
++  if (forwards) checkForward(forwards, msg, variant !== 'departed');
++  assert.equal(test.gates, Number(mode === 'entry'));
++  assert.deepEqual(Object.getOwnPropertyNames(page).sort(), keys);
++  assert.equal(page.theGame, board);
++  assert.equal(page.pendingCard, pending);
++  assert.equal(page.state, state);
++  assert.deepEqual(writes, route === 'reject' ? [['lobby', 1, null]] : []);
++  assert.equal(page.online, route === 'reject' ? null : online);
++  assert.equal(online.seat, seat);
++  assert.deepEqual(events.map(e => e.label), calls);
++  checkRoster(test, msg);
++  events.forEach((event, i) => checkEvent(event, i, test, msg, state, seat));
++  return events.length;
++}
++
++checkObserver();
++let direct = 0, entry = 0, effects = 0;
++assert.equal(cases.length, 26);
++assert.equal(new Set(cases.map(row => row[0])).size, 10);
++for (const row of cases) {
++  const [route, variant, state] = row;
++  for (const mode of variant === 'departed' ? ['entry'] : ['direct', 'entry']) {
++    try { effects += check(row, mode); }
++    catch (error) {
++      const label = [route, variant, state, mode].join('/');
++      throw new Error('Guest dispatch failed for ' + label, { cause: error });
++    }
++    if (mode === 'direct') direct++; else entry++;
++  }
++}
++assert.deepEqual([direct, entry, effects], [25, 26, 42]);
++console.log('ok   26 guest dispatch cases, 25 direct calls, 26 wrapper calls and 42 effects');

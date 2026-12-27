@@ -1,0 +1,172 @@
+diff --git a/tools/key-release-test.js b/tools/key-release-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/key-release-test.js
+@@ -0,0 +1,167 @@
++'use strict';
++// Run with node tools/key-release-test.js or call the exported check.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Keep the shared keydown and touchstart block intact. Include both keyups,
++// focus tracking and the offline paths that release a held jump.
++function listenerScript() {
++  const file = 'game/input.js';
++  const lines = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split(/\r?\n/);
++  function range(start, end) {
++    const hits = lines.flatMap((line, i) => line.startsWith(start) ? [i] : []);
++    assert.equal(hits.length, 1, 'expected one ' + start);
++    const [a] = hits;
++    if (!end) return [a, a];
++    const b = lines.findIndex((line, i) => i > a && line.startsWith(end));
++    assert.ok(b > a, 'missing end of ' + start);
++    return [a, b];
++  }
++  const [bind, close] = range('  const onInput = ', '}');
++  const open = lines.lastIndexOf('{', bind);
++  assert.ok(open >= 0);
++  const keep = [
++    range('const KEYS = ', 'const CODES = '),
++    range('const cardComing = ', '}'),
++    range('let tabbing = ', '});'),
++    range('const swiping = '),
++    range('let touchAt = '),
++    [open, close],
++    range("document.addEventListener('visibilitychange',", '});'),
++    range("window.addEventListener('blur',", '});'),
++    range('function napNow() {', '}')
++  ];
++  for (let i = 1; i < keep.length; i++) assert.ok(keep[i - 1][1] < keep[i][0]);
++  const selected = lines.map((line, i) => keep.some(([a, b]) => a <= i && i <= b) ? line : '');
++  return new vm.Script(selected.join('\n') + '\n(() => tabbed)', { filename: file });
++}
++
++function registry() {
++  const routes = new Map(), order = [];
++  function target(name) {
++    return {
++      addEventListener(type, callback, options) {
++        const route = name + '.' + type;
++        assert.equal(typeof callback, 'function', route);
++        if (type === 'touchstart') assert.equal(options?.passive, false);
++        else assert.equal(options, undefined, route);
++        if (!routes.has(route)) routes.set(route, []);
++        routes.get(route).push(callback);
++        order.push(route);
++      }
++    };
++  }
++  return { routes, order, document: target('document'), window: target('window') };
++}
++
++function fixture() {
++  const { routes, order, document, window } = registry();
++  const log = [], button = { closest: q => q === 'button' ? button : null };
++  const field = {
++    closest(q) {
++      if (q === 'input, textarea') return field;
++      if (q !== 'input, a, #records, #picker') return null;
++      note('field');
++      return field;
++    }
++  };
++  let count = 0;
++  function note(effect) { log.push(effect); }
++  const page = {
++    document, window, theGame: null, state: 'running', online: false, pendingCard: null,
++    recordsEl: { hidden: true }, pickerEl: { hidden: true }, nameInput: {}, askingStartOver: false,
++    cardShownAt: -Infinity, TUNE: { CARD_TAP_MS: 500, CARD_MASH_MS: 350 },
++    performance: { now: () => 1000 }, Sound: { unlock: () => note('unlock') },
++    playerAlive() { note('alive'); return true; },
++    power(kind) { note(kind + '/' + page.state); },
++    pause() { note('pause'); page.state = 'paused'; },
++    resume() { note('resume'); page.state = 'running'; }
++  };
++  document.hidden = false;
++  const tabbed = listenerScript().runInNewContext(page, {
++    contextCodeGeneration: { strings: false, wasm: false }
++  });
++  assert.deepEqual(order, [
++    'document.focusin', 'document.keyup', 'document.keyup', 'document.keydown',
++    'document.touchstart', 'document.visibilitychange', 'window.blur'
++  ]);
++  function send(type, key, expected, target = document, repeat = false) {
++    const route = (type === 'blur' ? 'window.' : 'document.') + type;
++    const event = { type, key, repeat, target, preventDefault: () => note('prevent') };
++    const traces = routes.get(route).map(listener => {
++      listener(event);
++      return log.splice(0).join(' ') || '-';
++    });
++    // Keep the two keyups separate so a reversal or replacement is visible.
++    count++;
++    assert.equal(traces.join(' | '), expected, count + ' ' + route + ' ' + key);
++  }
++  return { send, page, tabbed, button, field, count: () => count };
++}
++
++function checkFocus({ send, page, tabbed, button, field }) {
++  send('keydown', ' ', '-');
++  send('touchstart', '', '-', field);
++  send('blur', '', '-');
++  page.theGame = {};
++
++  // Focus between Tab down and up gives the button its own Space press.
++  send('keydown', 'Tab', 'unlock');
++  send('focusin', '', '-', button);
++  send('keyup', 'Tab', '- | -', button);
++  assert.equal(tabbed(), button);
++  send('keydown', ' ', 'unlock', button);
++  send('keyup', ' ', 'letgo/running | -', button);
++
++  // The same button focused after Tab up no longer owns the press.
++  send('keydown', 'Tab', 'unlock', button);
++  send('keyup', 'Tab', '- | -', button);
++  send('focusin', '', '-', button);
++  assert.equal(tabbed(), null);
++  send('keydown', ' ', 'unlock prevent leap/running', button);
++}
++
++function checkRelease({ send, page, field }) {
++  send('blur', '', 'letgo/running alive pause');
++  assert.equal(page.state, 'paused');
++  page.document.hidden = true;
++  send('visibilitychange', '', 'letgo/paused');
++  page.document.hidden = false;
++  send('visibilitychange', '', '-');
++
++  // Space lifts late over a field. The second keyup clears the Shift latch.
++  send('keydown', 'Shift', 'unlock prevent');
++  send('keyup', ' ', 'letgo/paused | -', field);
++  send('keyup', 'Shift', '- | -');
++  send('keydown', 'Shift', 'unlock prevent');
++  send('keydown', 'Shift', 'unlock prevent', page.document, true);
++  send('keyup', 'Shift', '- | -');
++
++  // A blocked release consumes the latch even if a second release arrives.
++  send('keydown', 'Shift', 'unlock prevent');
++  page.recordsEl.hidden = false;
++  send('keyup', 'Shift', '- | -');
++  page.recordsEl.hidden = true;
++  send('keyup', 'Shift', '- | -');
++  assert.equal(page.state, 'paused');
++
++  send('keydown', 'Shift', 'unlock prevent');
++  send('touchstart', '', 'unlock field', field);
++  send('keyup', 'Shift', '- | resume');
++  assert.equal(page.state, 'running');
++}
++
++function checkKeyRelease() {
++  const f = fixture();
++  checkFocus(f);
++  checkRelease(f);
++  assert.equal(f.count(), 27);
++}
++
++module.exports = checkKeyRelease;
++if (require.main === module) {
++  checkKeyRelease();
++  console.log('ok   27 input events across seven keyboard, touch and focus listeners');
++}

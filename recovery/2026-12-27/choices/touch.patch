@@ -1,0 +1,92 @@
+--- a/game/input.js
++++ b/game/input.js
+@@ -306,13 +306,7 @@
+   // that began as it came up, nor one of a run of quick touches that did
+   // (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
+   // focuses the name field it offers (the phone's keyboard over the round).
+-  onInput('touchstart', e => {
+-    Sound.unlock();
+-    const now = performance.now();
+-    if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
+-    touchAt = now;
+-    if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
+-    if (e.target.closest?.('input, a, #records, #picker')) return;
++  const beginTouches = (e, now) => {
+     const button = e.target.closest?.('button:not(:disabled), [role="switch"], .chatter[aria-expanded] > :is(.chatlog, .chatter-head)'); // (the chatter's panel, held upright on a phone: a tap opens or folds it; its box's empty rest under the panel is the board's, a tap there a jump)
+     if (!button && !swiping() && !canvasEl.contains(e.target)) return;
+     const tapOnly = !!button && !swiping(); // (outside a round a button touch is a tap or a scroll, never a swipe)
+@@ -323,6 +317,16 @@
+       swipes.set(t.identifier, sw);
+     }
+     if (swiping() && !button) e.preventDefault(); // (not on a button: its tap must still be a click)
++  };
++
++  onInput('touchstart', e => {
++    Sound.unlock();
++    const now = performance.now();
++    if (now - touchAt >= TUNE.CARD_MASH_MS) runFrom = now;
++    touchAt = now;
++    if (!swiping() && runFrom < cardShownAt + TUNE.CARD_TAP_MS && e.target.closest?.('#overlay input, #overlay label, #overlay a')) { e.preventDefault(); return; } // (a card that came up by itself under a run of quick touches: its name field takes none of them either, no focus and no phone keyboard over the round)
++    if (e.target.closest?.('input, a, #records, #picker')) return;
++    beginTouches(e, now);
+   }, { passive: false });
+ }
+ // A tap: one jump (unless the finger travelled, or swiped, first).
+@@ -363,21 +367,8 @@
+   else if (hosting()) hostPress(s => unleap(theGame, s));
+   else unleap(theGame, player());
+ }
+-document.addEventListener('touchmove', e => {
+-  for (const t of e.changedTouches) {
+-    const sw = swipes.get(t.identifier);
+-    if (!sw) continue;
+-    const from0 = Math.hypot(t.clientX - sw.x0, t.clientY - sw.y0);
+-    sw.far = Math.max(sw.far, from0);
+-    if (sw.timer && from0 > TUNE.TAP_STILL_PX) { clearTimeout(sw.timer); sw.timer = 0; } // (moving: no jump before the lift)
+-    if (sw.tap && sw.far >= swipeMin()) sw.tap = false; // (travelling: not a tap)
+-    const dx = t.clientX - sw.x, dy = t.clientY - sw.y, ax = Math.abs(dx), ay = Math.abs(dy);
+-    if (sw.tapOnly) { if (ax + ay > 12) sw.moved = true; continue; } // (a card scrolling: let it)
+-    e.preventDefault();
+-    const dir = ax > ay ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+-    if (dir === sw.last) { sw.x = t.clientX; sw.y = t.clientY; continue; } // (still going the way it registered: the anchor keeps up, so a turn counts from where the finger turns)
+-    const threshold = sw.last ? TUNE.SWIPE_CHAIN_PX : swipeMin(), most = Math.max(ax, ay);
+-    if (most < threshold || (most < TUNE.SWIPE_AXIS * Math.min(ax, ay) && Math.hypot(dx, dy) < threshold * TUNE.SWIPE_SURE)) continue; // (too short, or a slant not yet far enough to be sure)
++{
++  const registerSwipe = (t, sw, dir) => {
+     sw.tap = false; // (a swipe is never a jump)
+     clearTimeout(sw.timer);
+     sw.timer = 0;
+@@ -389,8 +380,31 @@
+     sw.last = dir;
+     sw.x = t.clientX;
+     sw.y = t.clientY;
+-  }
+-}, { passive: false });
++  };
++
++  const moveTouch = (e, t, sw) => {
++    const from0 = Math.hypot(t.clientX - sw.x0, t.clientY - sw.y0);
++    sw.far = Math.max(sw.far, from0);
++    if (sw.timer && from0 > TUNE.TAP_STILL_PX) { clearTimeout(sw.timer); sw.timer = 0; } // (moving: no jump before the lift)
++    if (sw.tap && sw.far >= swipeMin()) sw.tap = false; // (travelling: not a tap)
++    const dx = t.clientX - sw.x, dy = t.clientY - sw.y, ax = Math.abs(dx), ay = Math.abs(dy);
++    if (sw.tapOnly) { if (ax + ay > 12) sw.moved = true; return; } // (a card scrolling: let it)
++    e.preventDefault();
++    const dir = ax > ay ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
++    if (dir === sw.last) { sw.x = t.clientX; sw.y = t.clientY; return; } // (still going the way it registered: the anchor keeps up, so a turn counts from where the finger turns)
++    const threshold = sw.last ? TUNE.SWIPE_CHAIN_PX : swipeMin(), most = Math.max(ax, ay);
++    if (most < threshold || (most < TUNE.SWIPE_AXIS * Math.min(ax, ay) && Math.hypot(dx, dy) < threshold * TUNE.SWIPE_SURE)) return; // (too short, or a slant not yet far enough to be sure)
++    registerSwipe(t, sw, dir);
++  };
++
++  document.addEventListener('touchmove', e => {
++    for (const t of e.changedTouches) {
++      const sw = swipes.get(t.identifier);
++      if (!sw) continue;
++      moveTouch(e, t, sw);
++    }
++  }, { passive: false });
++}
+ // A touch lifting: a tap if it hadn't travelled. One that began on a
+ // button: a swipe cancels its click; a tap presses it here (with another
+ // finger resting on the glass the browser wouldn't).

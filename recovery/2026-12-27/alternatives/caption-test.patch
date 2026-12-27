@@ -1,0 +1,91 @@
+--- /dev/null
++++ b/tools/caption-bounds-test.js
+@@ -0,0 +1,88 @@
++'use strict';
++// Explicit placement only. The supplied text rectangles stand in for layout.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function screenChecks(page) {
++  const filename = 'game/screen.js';
++  const lines = fs.readFileSync(path.join(__dirname, '..', filename), 'utf8').split(/\r?\n/);
++  function declaration(name) {
++    const first = 'const ' + name + ' = () => {';
++    const start = lines.indexOf(first), end = lines.indexOf('};', start + 1);
++    assert.ok(start >= 0 && start === lines.lastIndexOf(first) && end > start, name);
++    assert.ok(lines.slice(start + 1, end).every(s => !s || s.startsWith('  ')), name);
++    return lines.slice(start, end + 1).join('\n');
++  }
++  const source = ['placeBoard', 'fitChatter'].map(declaration).join('\n');
++  return vm.runInNewContext(source + '\n({fitChatter, placeBoard})', page,
++    {filename, contextCodeGeneration: {strings: false, wasm: false}});
++}
++
++function rect(left, top, width, height) {
++  return {left, top, width, height, right: left + width, bottom: top + height};
++}
++
++function checkCaptionBounds() {
++  const box = bounds => ({getBoundingClientRect: () => bounds});
++  const button = {...box(rect(334, 548, 44, 44)), text: rect(340, 562, 32, 16)};
++  const caption = {}, head = {}, log = {}, attributes = {};
++  const matches = name => query => query.split(',').some(part => part.trim() === name);
++  const labels = new Map([['.foot button', button], ['#chatter-label', caption]]);
++  const document = {
++    querySelectorAll(query) { return query.split(',').map(q => labels.get(q.trim())).filter(Boolean); },
++    createRange() {
++      return {
++        selectNodeContents(node) { this.node = node; },
++        getBoundingClientRect() { return this.node.text; }
++      };
++    }
++  };
++  const footEl = {...box(rect(12, 548, 366, 44)), matches: matches('.foot'), querySelectorAll: () => [button]};
++  const chatterEl = {
++    ...box(rect(12, 592, 366, 84.5)), matches: matches('.chatter'), dataset: {}, classList: {toggle() {}},
++    setAttribute(name, value) { attributes[name] = value; }
++  };
++  let published;
++  const page = {
++    document, footEl, chatterEl, chatterHead: box(head),
++    chatlogEl: {...box(log), hidden: false, children: [{classList: {remove() {}}}]},
++    chatChoice: true, chatOpen: false, chatFit: '', CHAT_SHOWN: 5,
++    chatFolds: () => true, chatScrolls: () => false, fadeChatter() {},
++    getComputedStyle: () => ({lineHeight: 17.5, paddingTop: 3, paddingBottom: 6, borderBottomWidth: 1}),
++    innerWidth: 390, innerHeight: 685, inset: name => name === '--safe-b' ? 8.5 : 0,
++    aboveSoon: 0, frameTop: () => 156, above: 156, aboveBand: null,
++    canvasEl: box(rect(4, 160, 382, 382)), frameEl: {...box({bottom: 546}), classList: {toggle() {}}},
++    ledgeEl: {offsetParent: {}}, furniture: [footEl, chatterEl], hanging: [],
++    headerEl: {...box(rect(12, 12, 366, 82)), querySelectorAll: () => [box({height: 44, top: 50})]},
++    titleEl: box({top: 14, bottom: 42}), toastEl: {hidden: true},
++    Render: {setBoardRect(x, y, width, free) {
++      published = [free.ledge, Array.from(free.words, w => [w.left, w.top, w.right, w.bottom])];
++    }}
++  };
++  const {fitChatter, placeBoard} = screenChecks(page);
++  const fixed = [340, 562, 372, 578];
++  function check(headBottom, logBottom, measured, fit, words) {
++    head.bottom = headBottom;
++    log.bottom = logBottom;
++    caption.text = measured;
++    fitChatter();
++    assert.deepEqual([attributes['aria-expanded'], chatterEl.dataset.fit, page.chatFit], ['true', fit, fit]);
++    published = null;
++    placeBoard();
++    assert.deepEqual(published, [134.5, words]);
++  }
++
++  // Two padded rows need 43 px plus 10 px of panel padding and border.
++  // The column ends at 676.5 with a half-pixel allowance. Keep it open.
++  check(624, 655.5, rect(25, 607, 81, 16), 'full', [fixed, [25, 607, 106, 623]]);
++  check(624.125, 620.5, rect(0, 0, 0, 0), 'strip', [fixed]);
++  check(624, 655.5, rect(26, 607, 81, 16), 'full', [fixed, [26, 607, 107, 623]]);
++}
++
++module.exports = checkCaptionBounds;
++if (require.main === module) {
++  checkCaptionBounds();
++  console.log('ok   caption bounds after explicit board placement');
++}

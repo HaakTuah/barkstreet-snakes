@@ -1,0 +1,71 @@
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -97,24 +97,46 @@
+   // your head could crawl there: a coil you can crawl out of is no pocket)
+-  const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j])), len = s.body.length;
+-  const reach = new Map([[h.y * G + h.x, 0]]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  for (let q = 0; q < todo.length && free < len; q++) {
+-    const k = todo[q], x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
+-    for (const [dx, dy] of SIDES4) {
+-      const nx = x + dx, ny = y + dy, n = ny * G + nx;
+-      if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
+-      if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
+-      reach.set(n, d); todo.push(n); free++;
+-    }
+-  }
+-  if (free >= s.body.length) return false;
+-  for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
+-    x += s.dir.x; y += s.dir.y;
+-    if (out(x, y)) return false;
+-    const j = s.body.findIndex(c => c.x === x && c.y === y);
+-    if (j < 0) { if (blocked(y * G + x) || taken.has(y * G + x)) return false; continue; }
+-    const bx = x + s.dir.x, by = y + s.dir.y;
+-    return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken.has(by * G + bx);
+-  }
+-  return false;
++  const hasRoomToMove = () => {
++    const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j]));
++    const len = s.body.length;
++    const reach = new Map([[h.y * G + h.x, 0]]);
++    const todo = [h.y * G + h.x];
++    let free = 0;
++    for (let q = 0; q < todo.length && free < len; q++) {
++      const k = todo[q];
++      const x = k % G, y = (k - x) / G;
++      const d = reach.get(k) + 1;
++      for (const [dx, dy] of SIDES4) {
++        const nx = x + dx, ny = y + dy;
++        const n = ny * G + nx;
++        if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
++        if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
++        reach.set(n, d);
++        todo.push(n);
++        free++;
++      }
++    }
++    return free >= s.body.length;
++  };
++  if (hasRoomToMove()) return false;
++
++  const canCutAt = (j, x, y) => {
++    const bx = x + s.dir.x, by = y + s.dir.y;
++    return j >= TUNE.MIN_LENGTH &&
++      !out(bx, by) &&
++      !theGame.holes.has(by * G + bx) &&
++      !taken.has(by * G + bx);
++  };
++
++  for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
++    x += s.dir.x;
++    y += s.dir.y;
++    if (out(x, y)) return false;
++    const j = s.body.findIndex(c => c.x === x && c.y === y);
++    if (j < 0) {
++      if (blocked(y * G + x) || taken.has(y * G + x)) return false;
++      continue;
++    }
++    return canCutAt(j, x, y);
++  }
++  return false;
+ }

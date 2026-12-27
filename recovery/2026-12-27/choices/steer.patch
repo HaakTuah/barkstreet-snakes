@@ -1,0 +1,15 @@
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -344,10 +344,10 @@
+ function placeSteerHint() {
+   const me = player();
+   if (!me?.alive || !boardPx) return hideSteerHint();
+   Render.headPx(me, drawAlpha, boardPx, hintAt);
+   const c = boardPx / GRID_SIZE, w = hintBox.w, h = hintBox.h;
+-  let sgn = me.dir.y > 0 ? 1 : -1;
+-  if (sgn < 0 ? hintAt.y < c * 2.6 : hintAt.y > boardPx - c * 2.6) sgn = -sgn;
++  const below = me.dir.y > 0 ? !(hintAt.y > boardPx - c * 2.6) : hintAt.y < c * 2.6;
++  const sgn = below ? 1 : -1;
+   const right = hintAt.x + c * 1.3, left = hintAt.x - c * 1.3 - w;
+   const sides = right + w <= boardPx - 4 ? [right, left] : [Math.max(4, left), right];
+   const spots = [];

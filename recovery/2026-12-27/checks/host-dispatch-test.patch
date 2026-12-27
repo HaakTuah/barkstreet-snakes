@@ -1,0 +1,174 @@
+diff --git a/tools/host-dispatch-test.js b/tools/host-dispatch-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/host-dispatch-test.js
+@@ -0,0 +1,169 @@
++'use strict';
++// Run with node tools/host-dispatch-test.js. Each case gets a fresh host and no transport.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Keep the same declaration boundary as rules/32-online-replay.js, including local helpers.
++function loadHost() {
++  const file = 'game/friends.js', name = 'fromFriend';
++  const text = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
++  const t = text(file), at = t.search(new RegExp(`^(function ${name}\\(|(const|let) ${name} = )`, 'm'));
++  assert.ok(at >= 0, 'missing host dispatcher');
++  assert.equal(t.slice(at + 1).search(/^(function fromFriend\(|(const|let) fromFriend = )/m), -1, 'duplicate host dispatcher');
++  const end = t.startsWith('function', at) ? t.indexOf('\n}\n', at) + 3 : t.indexOf('\n', at) + 1;
++  assert.ok(end > at + 2, 'unterminated host dispatcher');
++  const code = t.slice(at, end).replace(/^(let|const) /, 'var ');
++  assert.ok(code.startsWith('function fromFriend('), 'expected a host function declaration');
++  return new vm.Script(code, { filename: file, lineOffset: t.slice(0, at).split('\n').length - 1 });
++}
++const host = loadHost();
++const palette = ['#4ade80', '#fde047', '#c4b5fd', '#7dd3fc'];
++const version = 32;
++
++// Take snapshots at each call. The dispatcher creates objects in another context.
++function fixture(peer, count, state, flags) {
++  const events = [], emit = (...event) => { events.push(structuredClone(event)); };
++  const players = ['host', 'one', 'third', 'fourth'].slice(0, count).map((id, i) => ({
++    id, color: palette[i], name: flags.clash && i < 2 ? ['A', 'A 2'][i] : 'P' + i,
++  }));
++  if (flags.away) players[1].away = true;
++  const shared = new Map([['prior', { color: palette[0], entries: [2] }]]);
++  if (flags.owner === 'rejoin') shared.set('rejoin', { color: palette[3], entries: [4] });
++  const room = {
++    admit: id => emit('admit', id), send: (id, msg) => emit(msg.t, id, msg),
++    drop: () => assert.fail('unexpected immediate drop'),
++  };
++  const seat = { peer, alive: !flags.out, left: !!flags.left, autopilot: !!flags.auto };
++  const theGame = { snakes: flags.pending ? [] : [seat] };
++  const humans = [{ name: 'X' }];
++  const round = { humans, rivalsLine: 'line', roundId: 'R', chosen: !!flags.chosen };
++  const expected = structuredClone({ players, shared, seat });
++  // Observe the requested delay without running the callback.
++  function recordDelayedCall(fn, ms) {
++    assert.equal(typeof fn, 'function');
++    emit('wait', ms);
++  }
++  const page = {
++    state, theGame, online: { players, shared, room }, hosting: () => !flags.guest,
++    newGame: { rounds: new WeakMap([[theGame, round]]) }, planSent: !!flags.plan,
++    Online: {
++      VERSION: version, MAX_PEOPLE: 4, HUMAN_COLORS: [...palette], cleanName: s => s,
++      DIR_NAMES: ['up', 'down', 'left', 'right'], POWERS: ['leap', 'flash', 'unleap', 'letgo'],
++      round(...args) {
++        assert.equal(args.length, 5);
++        assert.equal(args[0], theGame);
++        assert.equal(args[1], humans);
++        emit('encode', ...args.slice(1));
++        return { t: 'round', chosen: args[4] };
++      },
++    },
++    Records: {
++      cleanShared(entries, owner) { emit('clean', entries, owner); return [5]; },
++      importShared: (entries, color) => emit('import', entries, color),
++    },
++    FLAVOR: { friendJoined: n => 'long ' + n, friendJoinedPhone: n => 'short ' + n },
++    setTimeout: recordDelayedCall,
++    sendLobby: () => emit('lobby', players), setStatus: s => emit('status', s),
++    toast: (...args) => emit('toast', ...args), sendPlan: () => emit('plan'),
++    handBack(s) { assert.equal(s, seat); s.autopilot = false; emit('hand'); },
++    powerOf(s, k) { assert.equal(s, seat); emit('pow:' + k); },
++    turn(d, s) { assert.equal(s, seat); emit('turn:' + d); },
++    swipeTo(d, s) { assert.equal(s, seat); emit('swipe:' + d); },
++  };
++  host.runInNewContext(page);
++  function send(msg, trace) {
++    const original = structuredClone(msg);
++    assert.equal(page.fromFriend(peer, msg), undefined);
++    assert.deepEqual(msg, original);
++    assert.deepEqual(events, trace);
++    assert.deepEqual(structuredClone(players), expected.players);
++    assert.deepEqual(structuredClone([...shared]), [...expected.shared]);
++    assert.deepEqual(seat, expected.seat);
++    return events.length;
++  }
++  return { expected, send };
++}
++
++// Label, message, expected calls in order and any non-default starting conditions.
++const controls = [
++  ['away', { t: 'away' }, []],
++  ['back', { t: 'back' }, [], { away: true }],
++  ['tap-direction', { t: 'turn', d: 'right' }, ['turn:right']],
++  ['turn-after-plan', { t: 'turn', d: 'up' }, ['turn:up', 'plan'], { plan: true }],
++  ['swipe-before-go', { t: 'swipe', d: 'left' }, ['turn:left'], { state: 'countdown', plan: true }],
++  ['swipe-started', { t: 'swipe', d: 'down' }, ['swipe:down']],
++  ['countdown-power', { t: 'pow', k: 'leap' }, [], { state: 'countdown' }],
++  ['release-with-drive', { t: 'pow', k: 'letgo' }, ['pow:letgo', 'plan'], { plan: true, auto: true }],
++  ['return-with-jump', { t: 'pow', k: 'leap' }, ['hand', 'pow:leap', 'plan'], { plan: true, auto: true }],
++  ['return-with-turn', { t: 'turn', d: 'up' }, ['hand', 'turn:up'], { state: 'countdown', auto: true }],
++  ['return-with-swipe', { t: 'swipe', d: 'right' }, ['hand', 'swipe:right'], { auto: true }],
++  ['flash', { t: 'pow', k: 'flash' }, ['pow:flash']],
++  ['finish-jump', { t: 'pow', k: 'unleap' }, ['pow:unleap']],
++  ['left', { t: 'turn', d: 'right' }, [], { left: true }],
++  ['out', { t: 'turn', d: 'right' }, [], { out: true }],
++  ['late-spectator', { t: 'turn', d: 'right' }, [], { pending: true }],
++  ['results', { t: 'turn', d: 'right' }, [], { state: 'over' }],
++  ['former-host', { t: 'turn', d: 'right' }, [], { guest: true }],
++];
++function control(msg, calls, flags = {}) {
++  const { expected, send } = fixture('one', 2, flags.state || 'running', flags);
++  if (msg.t === 'away' || msg.t === 'back') expected.players[1].away = msg.t === 'away';
++  if (calls.includes('hand')) expected.seat.autopilot = false;
++  return send(msg, calls.map(call => [call]));
++}
++
++// Label, phase, roster size, input options, expected last response and admitted name.
++const arrivals = [
++  ['welcome', 'lobby', 1, { owner: 'new' }, 'status', 'A'],
++  ['same-names', 'lobby', 3, { owner: 'new', clash: true }, 'status', 'A 3'],
++  ['temporary', 'lobby', 2, { blank: true }, 'status', 'Friend'],
++  ['watch-ready', 'countdown', 2, { owner: 'new', chosen: true }, 'round', 'A'],
++  ['watch-active', 'running', 2, { owner: 'new' }, 'phase', 'A'],
++  ['watch-return', 'running', 2, { owner: 'rejoin', chosen: true }, 'phase', 'A'],
++  ['room-at-limit', 'lobby', 4, {}, 'full'],
++  ['earlier-version', 'lobby', 1, { earlier: true }, 'version'],
++  ['already-joined', 'lobby', 2, { repeat: true }, 'ignore'],
++  ['former-room', 'lobby', 2, { guest: true }, 'ignore'],
++];
++function arrival(state, count, flags, reply, name) {
++  const peer = flags.repeat ? 'one' : 'two', owner = flags.owner || '';
++  const { expected, send } = fixture(peer, count, state, flags);
++  const msg = { t: 'hello', v: flags.earlier ? version - 1 : version, name: flags.blank ? '' : 'A', scores: [3] };
++  if (owner) msg.owner = owner;
++  if (reply === 'ignore') return send(msg, []);
++  if (!name) return send(msg, [['reject', peer, { t: 'reject', why: reply }], ['wait', 500]]);
++
++  const prior = expected.players.slice(1), color = palette[count], entries = owner ? [5] : [];
++  expected.players.push({ id: peer, name, color, owner });
++  const trace = [['admit', peer], ['welcome', peer, { t: 'welcome', name }], ['lobby', expected.players]];
++  if (owner) {
++    trace.push(['clean', [3], owner]);
++    expected.shared.set(owner, { color, entries });
++  }
++  trace.push(['import', entries, color], ['scores', peer, { t: 'scores', from: [...expected.shared.values()] }]);
++  for (const p of prior) trace.push(['scores', p.id, { t: 'scores', from: [{ color, entries }] }]);
++  if (reply === 'status') trace.push(['status', 'long ' + name]);
++  else {
++    trace.push(['toast', 'long ' + name, 1800, '', 'round', { phone: 'short ' + name }]);
++    trace.push(['encode', [{ name: 'X' }], 'line', 'R', !!flags.chosen]);
++    trace.push(['round', peer, { t: 'round', chosen: !!flags.chosen }]);
++    if (reply === 'phase') trace.push(['phase', peer, { t: 'phase', s: 'go' }]);
++  }
++  return send(msg, trace);
++}
++
++let requests = 0;
++function check(rows, run) {
++  for (const [name, ...args] of rows) {
++    try { requests += run(...args); }
++    catch (error) { throw new Error('Host dispatch failed for ' + name, { cause: error }); }
++  }
++}
++assert.deepEqual([controls.length, arrivals.length], [18, 10]);
++check(controls, control);
++check(arrivals, arrival);
++assert.equal(new Set([...controls, ...arrivals].map(row => row[0])).size, 28);
++assert.equal(requests, 75);
++console.log('ok   28 host dispatch cases and 75 requests');

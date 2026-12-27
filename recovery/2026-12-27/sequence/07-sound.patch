@@ -1,0 +1,310 @@
+diff --git a/checks/shape-baseline.json b/checks/shape-baseline.json
+index d213119a40f1a8bf6f285cb33f733ba62745e029..1bd1b6f7837e3973479124d7d72af3f468f8662f 100644
+--- a/checks/shape-baseline.json
++++ b/checks/shape-baseline.json
+@@ -422,11 +422,6 @@
+       "depth": 1,
+       "branches": 23
+     },
+-    "function: game/round.js#sounds": {
+-      "lines": 84,
+-      "depth": 3,
+-      "branches": 102
+-    },
+     "function: game/screen.js#fitChatter": {
+       "lines": 42,
+       "depth": 3,
+diff --git a/game/round.js b/game/round.js
+index 7edc18161b17e8dfd224381efffe2ff06426de84..8c502e1023db9c68c086e6e853ebe0d55a3f1a61 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -394,89 +394,155 @@ function birdSounds() {
+     if (since - home < 250 * rate) Sound.play('call', { settle: true, ...at(w.x) });
+   }
+ }
+-function sounds(dying, wasAlive) {
+-  const me = player();
+-  let knocked = false;
+-  const fed = []; // (rivals' meals: heard after yours, so theirs give way to it)
+-  for (const e of theGame.events) {
+-    if (e.type === 'eat' && isMe(e.snake)) {
+-      if (e.kind !== 'mushroom') { streak = theGame.time - streakAt < 2600 ? Math.min(streak + 1, 7) : 0; streakAt = theGame.time; }
++
++// Keep the classic script's sounds entry on window and its handlers private.
++var sounds;
++{
++  sounds = function (dying, wasAlive) {
++    const me = player();
++    const batch = { knocked: false, fed: [] };
++    for (const e of theGame.events) {
++      const type = e.type;
++      if (typeof type === 'string') byType[type]?.(e, batch);
++    }
++    // Rival chomps wait for yours so they give way to it, in meal order.
++    for (const e of batch.fed) Sound.play(EAT_CUES[e.kind] || 'eat', { rival: true, gold: !!e.gold, ...at(e.x) });
++    deathSounds(dying, wasAlive, me);
++    if (me?.alive) nearMiss(me);
++    if (me?.alive) crossing(me);
++    Sound.weather(state === 'running' ? theGame.weather?.kind : 'none');
++  };
++
++  const byType = {
++    __proto__: null,
++    eat(e, batch) {
++      if (!isMe(e.snake)) {
++        // A golden mushroom grants a wrap immediately, outside the chomp queue.
++        if (e.kind === 'goldcap') Sound.play('wrap', { rival: true, ...at(e.x) });
++        else batch.fed.push(e);
++        return;
++      }
++      if (e.kind !== 'mushroom') {
++        streak = theGame.time - streakAt < 2600 ? Math.min(streak + 1, 7) : 0;
++        streakAt = theGame.time;
++      }
+       Sound.play(EAT_CUES[e.kind] || 'eat', { streak: e.kind === 'mushroom' ? 0 : streak, gold: !!e.gold, ...at(e.x) });
+       bump(scoreEl);
+-    } else if (e.type === 'eat' && e.kind === 'goldcap') Sound.play('wrap', { rival: true, ...at(e.x) }); // (someone else's golden mushroom: softer, further off)
+-    else if (e.type === 'eat') fed.push(e);
+-    else if (e.type === 'woodpecker') { Sound.play('call'); Sound.play('riser'); }
+-    else if (e.type === 'aim') Sound.play('aim', at(e.x));
+-    else if (e.type === 'peck' && e.cells?.length) { Sound.play('crash', at(e.x)); if (e.fall?.length) Sound.play('fall', at(e.fall[0] % GRID_SIZE)); } // (its drum came first, blow by blow: see birdSounds; 2s: a piece cut loose creaks and drops)
+-    else if (e.type === 'spawn' && e.kind === 'beetle') Sound.play('beetle', at(e.x));
+-    else if (e.type === 'starving' && isMe(e.snake)) Sound.play('hungry');
+-    else if (e.type === 'charge') Sound.play('crackle', at(e.x));
+-    else if (e.type === 'strike') Sound.play('thunder', at(e.x));
+-    else if (e.type === 'gust') Sound.play('gust');
+-    else if (e.type === 'burrow' && !e.dug) Sound.play('burrow', at(e.x)); // (cracked open; one a dig left was bored, not cracked open: the bore said it)
+-    else if (e.type === 'heal') Sound.play('heal', at(e.x)); // (one closing over: a muffled crumble)
+-    else if ((e.type === 'dive' && !e.dug) || e.type === 'emerge') Sound.play('scrabble', at(e.x)); // (down a burrow, or up out of one; one that dug in was heard boring in)
+-    else if (e.type === 'dig') Sound.play('dig', { rival: !isMe(cornering(e.x, e.y)), ...at(e.x) }); // (the bore: whose head it fled, yours, or a rival's, softer and further off)
+-    else if (e.type === 'knock' && e.tx != null && !knocked) { knocked = true; Sound.play('knock', { volume: 0.5, land: (Render.knockFlight?.(e.x, e.y, e.tx, e.ty) ?? 320) / 1000, ...at(e.x) }); } // (food flying off the patch: the world's, quiet, once a strike, at the first piece that flies, landing as it's drawn landing; none for what the bird ate)
+-    else if (e.type === 'knock' && e.tx == null && e.kind === 'beetle') Sound.play('crunch', { rival: true, ...at(e.x) }); // (round six B, 2m: the bird's gulp, a beetle's crunch as softly as a rival's, where it was)
+-    else if (e.type === 'rainbow') Sound.play('rainbow', at(e.x));
+-    else if (e.type === 'weather' && e.kind === 'rain') Sound.play('rain');
+-    else if (e.type === 'weather' && e.kind === 'snow') Sound.play('snow');
+-    else if (e.type === 'ember') Sound.play('ember', at(e.x));
+-    else if (e.type === 'crash') { Sound.play(isMe(e.snake) ? (e.failed ? 'bigBonk' : 'bonk') : 'bonked', at(e.x)); if (isMe(e.snake) && youHideAt) { youHideAt = 0; markYou(false); } } // (YOU makes room for the -1 and the stars)
+-    else if (e.type === 'alight') Sound.play('alight', { rival: !isMe(e.snake), ...at(e.snake.body[0].x) });
+-    else if (e.type === 'singe' && isMe(e.snake)) Sound.play('singe');
+-    else if (e.type === 'baked') Sound.play('bake', at(e.x));
+-    else if (e.type === 'ash') Sound.play('ash', at(e.x));
+-    else if (e.type === 'cut') Sound.play('snip', at(e.x));
+-    else if (e.type === 'spit') Sound.play('choke', { rival: !isMe(e.snake), ...at(e.x) }); // (a mushroom come back up: the gag and "ptoo")
+-    else if (e.type === 'spat' && e.hit >= 0 && isMe(theGame.snakes[e.hit])) Sound.play('mushroom', at(e.x)); // (it hit you: the poison's own cue)
+-    else if (e.type === 'squash') { // (your own bead, squashed)
++    },
++    woodpecker() {
++      Sound.play('call');
++      Sound.play('riser');
++    },
++    aim(e) { Sound.play('aim', at(e.x)); },
++    peck(e) {
++      // The drum came first, blow by blow (birdSounds). A piece cut loose falls after the crash.
++      if (!e.cells?.length) return;
++      Sound.play('crash', at(e.x));
++      if (e.fall?.length) Sound.play('fall', at(e.fall[0] % GRID_SIZE));
++    },
++    spawn(e) { if (e.kind === 'beetle') Sound.play('beetle', at(e.x)); },
++    starving(e) { if (isMe(e.snake)) Sound.play('hungry'); },
++    charge(e) { Sound.play('crackle', at(e.x)); },
++    strike(e) { Sound.play('thunder', at(e.x)); },
++    gust() { Sound.play('gust'); },
++    // A dig already sounded the opening and the dive.
++    burrow(e) { if (!e.dug) Sound.play('burrow', at(e.x)); },
++    heal(e) { Sound.play('heal', at(e.x)); },
++    dive(e) { if (!e.dug) Sound.play('scrabble', at(e.x)); },
++    emerge(e) { Sound.play('scrabble', at(e.x)); },
++    dig(e) { Sound.play('dig', { rival: !isMe(cornering(e.x, e.y)), ...at(e.x) }); },
++    knock(e, batch) {
++      // A beetle the bird swallowed crunches softly. Only the first piece
++      // that flies makes a knock, timed to land as it's drawn landing.
++      if (e.tx == null) {
++        if (e.kind === 'beetle') Sound.play('crunch', { rival: true, ...at(e.x) });
++        return;
++      }
++      if (batch.knocked) return;
++      batch.knocked = true;
++      Sound.play('knock', {
++        volume: 0.5,
++        land: (Render.knockFlight?.(e.x, e.y, e.tx, e.ty) ?? 320) / 1000,
++        ...at(e.x),
++      });
++    },
++    rainbow(e) { Sound.play('rainbow', at(e.x)); },
++    weather(e) { if (e.kind === 'rain' || e.kind === 'snow') Sound.play(e.kind); },
++    ember(e) { Sound.play('ember', at(e.x)); },
++    crash(e) {
++      Sound.play(isMe(e.snake) ? (e.failed ? 'bigBonk' : 'bonk') : 'bonked', at(e.x));
++      if (isMe(e.snake) && youHideAt) {
++        youHideAt = 0;
++        markYou(false); // YOU makes room for the -1 and the stars.
++      }
++    },
++    alight(e) { Sound.play('alight', { rival: !isMe(e.snake), ...at(e.snake.body[0].x) }); },
++    singe(e) { if (isMe(e.snake)) Sound.play('singe'); },
++    baked(e) { Sound.play('bake', at(e.x)); },
++    ash(e) { Sound.play('ash', at(e.x)); },
++    cut(e) { Sound.play('snip', at(e.x)); },
++    spit(e) { Sound.play('choke', { rival: !isMe(e.snake), ...at(e.x) }); },
++    spat(e) { if (e.hit >= 0 && isMe(theGame.snakes[e.hit])) Sound.play('mushroom', at(e.x)); },
++    squash(e) {
+       Sound.play('squash', { rival: !isMe(e.snake), ...at(e.x) });
+-      if (isMe(e.snake)) streakAt = -1e9; // (no meal: the apples' scale starts again)
++      if (isMe(e.snake)) streakAt = -1e9; // No meal. The apples' scale starts again.
++    },
++    leap(e) { Sound.play('leap', { rival: !isMe(e.snake), gold: !!e.gold, ...at(e.x) }); },
++    dash(e) { Sound.play(e.plain ? 'flash' : 'dash', { rival: !isMe(e.snake), ...at(e.x) }); },
++    lastApples() { Sound.play('lastApples'); },
++    douse(e) { Sound.play('douse', at(e.x)); },
++    fizzle(e) {
++      if (!isMe(e.snake)) return;
++      Sound.play('thunk', at(e.snake.body[0].x));
++      const chip = e.flash ? e.snake.tag?.flash : e.snake.tag?.jump;
++      chip?.animate?.(reducedMQ.matches ? REFUSED : NUDGE, { duration: reducedMQ.matches ? 420 : 260, easing: 'ease-out' });
++    },
++  };
++
++  const deathSounds = (dying, wasAlive, me) => {
++    // All explosions precede the knockouts, even if the last snake blew up.
++    for (const s of dying) if (/blew up/.test(s.cause)) Sound.play('boom', at(s.body[0].x));
++    for (const s of dying) {
++      if (isMe(s)) continue;
++      // You took them out: a knockout punch. Anyone else: a far-off thud.
++      Sound.play(me && s.killerId === me.id && s.killer !== 'self' ? 'ko' : 'rivalDeath', at(s.body[0].x));
++      flashFrame('kill');
+     }
+-    else if (e.type === 'leap') Sound.play('leap', { rival: !isMe(e.snake), gold: !!e.gold, ...at(e.x) });
+-    else if (e.type === 'dash') Sound.play(e.plain ? 'flash' : 'dash', { rival: !isMe(e.snake), ...at(e.x) }); // (a plain flash, or a golden one)
+-    else if (e.type === 'lastApples') Sound.play('lastApples');
+-    else if (e.type === 'douse') Sound.play('douse', at(e.x));
+-    else if (e.type === 'fizzle' && isMe(e.snake)) { Sound.play('thunk', at(e.snake.body[0].x)); (e.flash ? e.snake.tag?.flash : e.snake.tag?.jump)?.animate?.(reducedMQ.matches ? REFUSED : NUDGE, { duration: reducedMQ.matches ? 420 : 260, easing: 'ease-out' }); } // (pressed, and it couldn't go: you hear it, and its chip shakes its head; with reduced motion it flashes)
+-  }
+-  // A rival feeding: its own chomp for what it ate, softer and further off,
+-  // from where it ate, never with the streak's climb (that's yours); one at a
+-  // time, giving way to yours (Audio's CHOMPS).
+-  for (const e of fed) Sound.play(EAT_CUES[e.kind] || 'eat', { rival: true, gold: !!e.gold, ...at(e.x) });
+-  for (const s of dying) if (/blew up/.test(s.cause)) Sound.play('boom', at(s.body[0].x));
+-  for (const s of dying) {
+-    if (isMe(s)) continue;
+-    // You took them out: a knockout punch. Anyone else: a far-off thud.
+-    Sound.play(me && s.killerId === me.id && s.killer !== 'self' ? 'ko' : 'rivalDeath', at(s.body[0].x));
+-    flashFrame('kill');
+-  }
+-  if (wasAlive && !playerAlive()) Sound.play('death');
+-  // A near miss: your head right next to a rival's.
+-  if (me?.alive) {
++    if (wasAlive && !playerAlive()) Sound.play('death');
++  };
++
++  const nearMiss = me => {
+     const h = me.body[0];
+-    for (const o of theGame.snakes) if (o !== me && o.alive && Math.abs(o.body[0].x - h.x) <= 1 && Math.abs(o.body[0].y - h.y) <= 1) { Sound.play('close', at(o.body[0].x)); break; }
+-  }
++    for (const o of theGame.snakes) {
++      if (o !== me && o.alive && Math.abs(o.body[0].x - h.x) <= 1 && Math.abs(o.body[0].y - h.y) <= 1) {
++        Sound.play('close', at(o.body[0].x));
++        break;
++      }
++    }
++  };
++
+   // A drum knock on each crossing, a word on whose land it is once a round.
+-  // (Land is one rule everywhere: within radius + LAND_REACH of the middle.)
+-  if (me?.alive) {
++  const crossing = me => {
+     const h = me.body[0];
+     const onLand = f => Math.hypot(h.x - f.x, h.y - f.y) <= f.radius + TUNE.LAND_REACH;
+     let inside = null;
+     for (const o of theGame.snakes) {
+       if (o === me || !o.alive) continue;
+       if (o.memory.home && onLand(o.memory.home)) inside = { o, home: true };
+-      for (const c of o.memory.colonies || []) if (onLand(c)) inside ||= { o, home: false };
++      for (const c of o.memory.colonies || []) {
++        if (onLand(c)) inside ||= { o, home: false };
++      }
+     }
+     if (inside && !onField) {
+       Sound.play('field', at(h.x));
+       const round = newGame.rounds.get(theGame);
+-      if (!round.toldField && state === 'running') { round.toldField = true; toast(FLAVOR.field[inside.home ? 'home' : 'colony'](inside.o.name), 2400, 'warn'); }
++      if (!round.toldField && state === 'running') {
++        round.toldField = true;
++        toast(FLAVOR.field[inside.home ? 'home' : 'colony'](inside.o.name), 2400, 'warn');
++      }
+     }
+     onField = !!inside;
+-  }
+-  Sound.weather(state === 'running' ? theGame.weather?.kind : 'none');
++  };
+ }
+ let onField = false;
+ 
+diff --git a/tools/chatter-test.js b/tools/chatter-test.js
+index 68a0838c36a1cf97e01bb58870d402eb580e459f..950d050d462dd81922c91a0116c018bb05ec48d4 100644
+--- a/tools/chatter-test.js
++++ b/tools/chatter-test.js
+@@ -45,6 +45,7 @@
+ // (tools/parts.js): 00 every line and its Chinese, 01 the chatter playing (a stand-in page) and every
+ // voice, 02 the woodpecker and choking, 03 beetles and Star, 04 the power habit, the names in the log
+ // and whole rounds, 05 the sound, 06 the babble. A new check goes in its area's file, or a new one.
++require('./round-sounds-test.js'); // The controller's calls, with the sound itself stubbed.
+ const path = require('path');
+ const read = require('./parts.js')(path.join(__dirname, 'chatter'));
+ const fails = read('fails'), oks = read('oks');
+diff --git a/tools/round-sounds-test.js b/tools/round-sounds-test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..0df3ecae5255311ab775fbc49fdc08779512493c
+--- /dev/null
++++ b/tools/round-sounds-test.js
+@@ -0,0 +1,51 @@
++// #783. The first flying piece and the order of meals belong to one tick.
++// Your streak crosses ticks. A mushroom neither advances nor refreshes it.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++const me = { alive: true, body: [{ x: 1, y: 0 }] }, rival = { alive: true, body: [{ x: 4, y: 2 }], memory: {} };
++const game = { snakes: [me, rival], time: 0, weather: { kind: 'rain' } };
++const calls = [];
++const page = {
++  window: { addEventListener() {} }, Chatter: { onBubble() {} }, state: 'running',
++  theGame: game, GRID_SIZE: 6, player: () => me, playerAlive: () => me.alive, isMe: s => s === me,
++  Render: { knockFlight: (x, y, tx, ty) => { calls.push(['flight', x, y, tx, ty]); return 0; } },
++  Sound: {
++    play: (cue, options) => calls.push([cue, { ...options }]),
++    weather: kind => calls.push(['weather', kind]),
++  },
++  scoreEl: 'score', bump: el => calls.push(['bump', el]),
++};
++const source = fs.readFileSync(path.join(__dirname, '..', 'game/round.js'), 'utf8');
++const sounds = vm.runInNewContext(source + '\nsounds', page);
++const tick = (time, ...events) => {
++  game.time = time;
++  game.events = events;
++  sounds([], true);
++  return calls.splice(0);
++};
++
++const meal = { type: 'eat', snake: me, kind: 'apple', x: 1 };
++const mushroom = { ...meal, kind: 'mushroom' };
++const fly = { type: 'knock', x: 4, y: 0, tx: 0, ty: 1 };
++const gulp = { ...fly, tx: null, kind: 'beetle' };
++const theirs = { ...meal, snake: rival };
++assert.deepEqual(tick(0, theirs, gulp, fly, { ...fly, x: 0 }, { ...theirs, kind: 'goldcap' }, meal), [
++  ['crunch', { rival: true, pan: 0.4 }],
++  ['flight', 4, 0, 0, 1], ['knock', { volume: 0.5, land: 0, pan: 0.4 }],
++  ['wrap', { rival: true, pan: -0.4 }],
++  ['eat', { streak: 0, gold: false, pan: -0.4 }], ['bump', 'score'],
++  ['eat', { rival: true, gold: false, pan: -0.4 }], ['weather', 'rain'],
++]);
++delete page.Render.knockFlight;
++assert.deepEqual(tick(2599, fly, meal, mushroom), [
++  ['knock', { volume: 0.5, land: 0.32, pan: 0.4 }],
++  ['eat', { streak: 1, gold: false, pan: -0.4 }], ['bump', 'score'],
++  ['mushroom', { streak: 0, gold: false, pan: -0.4 }], ['bump', 'score'], ['weather', 'rain'],
++]);
++assert.equal(tick(3000, meal)[0][1].streak, 2);
++tick(3100, mushroom);
++assert.equal(tick(5600, meal)[0][1].streak, 0);
++assert.deepEqual(tick(5601, { type: '__proto__' }, { type: ['gust'] }), [['weather', 'rain']]);

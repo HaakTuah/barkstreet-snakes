@@ -1,0 +1,47 @@
+--- a/game/round.js
++++ b/game/round.js
+@@ -275,24 +275,28 @@
+   const me = player(), reward = me && newGame.rounds.get(theGame);
+   if (isMe(winner)) Sound.play(reward.newBest ? 'winBest' : 'win'); // (a win that's a new best: one fanfare, not two on top of each other)
+   if (winner) { Render.celebrate(isMe(winner) ? null : winner); flashFrame('win', isMe(winner)); } // confetti: all over for you, from its head for anyone else
+-  const r = reward?.result;
+-  const how = me && !me.alive && me.cause ? howYouDied(me) : '';
+-  const yours = !r ? ''
+-    : r.won ? `Won in ${Records.clock(r.survived)} · score ${me.eaten}`
+-    : r.draw ? `${how ? `${how} · shared 1st` : 'You shared 1st'} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`
+-    : `${how ? `${how} · ${Records.ordinal(r.place)} place` : `You finished ${Records.ordinal(r.place)}`} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`;
+-  if (online) {
+-    if (hosting()) sendLobby(); // (the next round's line-up, for everyone's card)
+-    pendingCard = hosting()
+-      ? { title, flavor, text: yours, reward, primary: 'Play again', secondary: 'Close room', lobby: { players: true },
+-        actions: { primary: startOnlineRound, secondary: leaveRoom } }
+-      : { title, flavor, text: yours, reward, primary: null, secondary: 'Leave room', lobby: { players: true, status: FLAVOR.waiting(online.hostName, true) },
+-        actions: { secondary: leaveRoom } };
+-  } else pendingCard = theGame.withPlayer
+-    ? { title, flavor, reward, primary: 'Play again', secondary: 'Watch rivals', text: yours, ...(how && guideFor(me)) } // (it says how you died, so it names what got you too: when your death ended the round, it's your death's card)
+-    : { title, flavor, primary: 'Play', secondary: 'Watch again' };
++  queueResultCard();
+   cardAt = lastFrame + TUNE.ROUND_END_PAUSE;
+   updateControls();
++
++  function queueResultCard() {
++    const r = reward?.result;
++    const how = me && !me.alive && me.cause ? howYouDied(me) : '';
++    const yours = !r ? ''
++      : r.won ? `Won in ${Records.clock(r.survived)} · score ${me.eaten}`
++      : r.draw ? `${how ? `${how} · shared 1st` : 'You shared 1st'} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`
++      : `${how ? `${how} · ${Records.ordinal(r.place)} place` : `You finished ${Records.ordinal(r.place)}`} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`;
++    if (online) {
++      if (hosting()) sendLobby(); // (the next round's line-up, for everyone's card)
++      pendingCard = hosting()
++        ? { title, flavor, text: yours, reward, primary: 'Play again', secondary: 'Close room', lobby: { players: true },
++          actions: { primary: startOnlineRound, secondary: leaveRoom } }
++        : { title, flavor, text: yours, reward, primary: null, secondary: 'Leave room', lobby: { players: true, status: FLAVOR.waiting(online.hostName, true) },
++          actions: { secondary: leaveRoom } };
++    } else pendingCard = theGame.withPlayer
++      ? { title, flavor, reward, primary: 'Play again', secondary: 'Watch rivals', text: yours, ...(how && guideFor(me)) } // (it says how you died, so it names what got you too: when your death ended the round, it's your death's card)
++      : { title, flavor, primary: 'Play', secondary: 'Watch again' };
++  }
+ }
+ 
+ // A snake's result is known as soon as its placement is. Yours is saved at

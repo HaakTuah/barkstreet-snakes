@@ -1,0 +1,188 @@
+--- /dev/null
++++ b/tools/hud-controls-test.js
+@@ -0,0 +1,185 @@
++'use strict';
++// Read only controller declarations from a trusted checkout. No browser or game startup.
++const assert = require('node:assert/strict');
++const {readFileSync} = require('node:fs');
++const {join} = require('node:path');
++const {compileFunction} = require('node:vm');
++
++function declaration(lines, start, end) {
++  const at = lines.findIndex(line => line.startsWith(start));
++  assert.ok(at >= 0 && lines.findIndex((line, n) => n > at && line.startsWith(start)) < 0, start);
++  if (!end) {
++    assert.match(lines[at].slice(start.length), /^[^;{}]+;$/);
++    return lines[at];
++  }
++  assert.equal(lines[at], start);
++  const last = lines.indexOf(end, at + 1);
++  assert.ok(last > at && lines.slice(at + 1, last).every(line => !line || /^\s/.test(line)), start);
++  return lines.slice(at, last + 1).join('\n');
++}
++
++function loadControls() {
++  const lines = file => readFileSync(join(__dirname, '..', 'game', file), 'utf8').split(/\r?\n/);
++  const core = lines('core.js'), hud = lines('hud.js');
++  const body = [
++    "'use strict';",
++    'const {state, online, theGame, speed, pauseBtn, speedEl, muteBtn, musicBtn, voicesBtn, Sound,',
++    '       Engine, document, helpEl, updateHelp, fitColumn, keepAwake} = bindings;',
++    declaration(core, 'const player = () => {', '};'),
++    declaration(core, 'const playerAlive = () => '),
++    declaration(core, 'const spectating = () => '),
++    declaration(hud, 'function updateControls() {', '}'),
++    'return updateControls();'
++  ].join('\n');
++  return compileFunction(body, ['bindings']);
++}
++
++// id, phase, role, actor, speed, muted/musicOn/voicesOn, sudden, initial mute lock.
++const profiles = [
++  ["ready-muted", "ready", "local", "alive", 1, "101", false, true],
++  ["ready-open", "ready", "local", "alive", 1, "001", false, true],
++  ["lobby-host", "lobby", "host", "alive", 1, "110", false, false],
++  ["lobby-guest", "lobby", "guest", "absent", 1, "010", false, false],
++  ["count-local", "countdown", "local", "alive", 1, "111", true, false],
++  ["count-watch", "countdown", "local", "absent", 4, "101", false, false],
++  ["count-guest", "countdown", "guest", "alive", 1, "011", true, false],
++  ["run-local", "running", "local", "alive", 1, "011", true, false],
++  ["run-out", "running", "local", "out", 2, "000", false, false],
++  ["run-late", "running", "guest", "absent", 1, "001", true, false],
++  ["run-host", "running", "host", "out", 1, "100", true, false],
++  ["nap-alive", "paused", "local", "alive", 1, "010", false, false],
++  ["nap-watch", "paused", "local", "absent", 4, "110", true, false],
++  ["over-local", "over", "local", "alive", 1, "000", true, false],
++  ["over-out", "over", "local", "out", 2, "111", false, false],
++  ["cold-call", "ready", "local", "no-board", 1, "101", false, true]
++];
++
++// Expected pause mode, speed shown, playing, in round, sudden queried and seat read.
++// Values are fixed per case, independent of the controller's permission expression.
++const expected = {
++  "ready-muted": ["locked", false, false, false, false, null],
++  "ready-open": ["locked", false, false, false, false, null],
++  "lobby-host": ["locked", false, false, false, false, 0],
++  "lobby-guest": ["locked", false, false, false, false, -1],
++  "count-local": ["nap", false, true, true, false, null],
++  "count-watch": ["nap", true, false, true, false, null],
++  "count-guest": ["locked", false, true, true, false, 1],
++  "run-local": ["nap", false, true, true, true, null],
++  "run-out": ["nap", true, false, true, true, null],
++  "run-late": ["locked", false, false, true, true, -1],
++  "run-host": ["locked", false, false, true, true, 0],
++  "nap-alive": ["wake", false, false, false, true, null],
++  "nap-watch": ["wake", true, false, false, true, null],
++  "over-local": ["locked", false, false, false, false, null],
++  "over-out": ["locked", false, false, false, false, null],
++  "cold-call": ["locked", false, false, false, false, null]
++};
++
++function forecast([id, , , actor, speed, preferences, sudden, initialLock]) {
++  const [pause, show, playing, inRound, querySudden, seat] = expected[id];
++  const wake = pause === 'wake';
++  const events = [
++    ['pause.disabled', pause === 'locked'],
++    ['pause.aria-label', wake ? 'Wake up' : 'Nap (pause)'],
++    ['pause.title', wake ? 'Wake up (P)' : 'Nap (P)'],
++    ['pause.paused', String(wake)]
++  ];
++  if (actor === 'no-board') return {id, outcome: 'no-board', muteLocked: initialLock, events};
++
++  const reads = () => seat === null ? ['roster'] : ['roster', ['seat', seat]];
++  events.push(...reads(), ['speed.hidden', !show], ['speed.buttons', 'button']);
++  for (const k of ['1', '2', '4']) {
++    events.push(['speed.value', k], [k + '.aria-pressed', String(k === String(speed))]);
++  }
++  const [muted, musicOn, voicesOn] = [...preferences].map(bit => bit === '1');
++  events.push(
++    'mute?', ['mute.aria-pressed', String(muted)],
++    'music?', ['music.aria-pressed', String(!musicOn)],
++    'mute?', ['music.disabled', muted],
++    'voices?', ['voices.aria-checked', String(voicesOn)],
++    'voices?', ['voices.word', voicesOn ? 'On' : 'Off'],
++    'mute?', ['voices.disabled', muted]
++  );
++  if (inRound) events.push(...reads());
++  events.push(['playing', playing], ['in-round', inRound]);
++  if (querySudden) events.push('sudden?');
++  events.push(['frenzy', querySudden && sudden], 'help', 'column', 'awake');
++  return {id, outcome: 'returned', muteLocked: initialLock, events};
++}
++
++function observe(run, [id, state, role, actor, speed, preferences, sudden, initialLock]) {
++  const events = [], record = (name, value) => events.push([name, value]);
++  const who = Object.freeze({isPlayer: actor !== 'absent', alive: actor !== 'out'});
++  const other = Object.freeze({isPlayer: true, alive: actor === 'absent'});
++  const members = Object.freeze(role === 'guest' ? [other, who] : [who]);
++  const seat = role === 'host' ? 0 : actor === 'absent' ? -1 : 1;
++  const online = role === 'local' ? null : Object.freeze({role,
++    get seat() { record('seat', seat); return seat; }
++  });
++  const theGame = actor === 'no-board' ? undefined : Object.freeze({
++    get snakes() { events.push('roster'); return members; }
++  });
++  const button = (name, lock = false) => ({
++    set disabled(v) { record(name + '.disabled', v); lock = v; },
++    get disabled() { return lock; },
++    setAttribute(key, v) { record(name + '.' + key, v); },
++    set title(v) { record(name + '.title', v); },
++    dataset: {set paused(v) { record(name + '.paused', v); }},
++    firstElementChild: {set textContent(v) { record(name + '.word', v); }}
++  });
++  const pauseBtn = button('pause'), muteBtn = button('mute', initialLock);
++  const musicBtn = button('music', initialLock), voicesBtn = button('voices', initialLock);
++  const keys = ['1','2','4'].map(k => {
++    const item = button(k);
++    item.dataset = {get speed() { record('speed.value', k); return k; }};
++    return item;
++  });
++  const speedEl = {
++    set hidden(v) { record('speed.hidden', v); },
++    querySelectorAll(q) { record('speed.buttons', q); return keys; }
++  };
++  const Sound = {
++    isMuted() { events.push('mute?'); return preferences[0] === '1'; },
++    isMusicOn() { events.push('music?'); return preferences[1] === '1'; },
++    isVoicesOn() { events.push('voices?'); return preferences[2] === '1'; }
++  };
++  const Engine = {suddenDeath(board) {
++    assert.ok(board && board === theGame, 'unexpected board');
++    events.push('sudden?'); return sudden;
++  }};
++  const document = {documentElement: {classList: {toggle(k, v) { record(k, v); }}}};
++  const helpEl = {}, updateHelp = () => events.push('help');
++  const fitColumn = () => events.push('column'), keepAwake = () => events.push('awake');
++
++  let outcome = 'returned';
++  try {
++    const result = run({state, online, theGame, speed, pauseBtn, speedEl, muteBtn, musicBtn,
++      voicesBtn, Sound, Engine, document, helpEl, updateHelp, fitColumn, keepAwake});
++    assert.equal(result, undefined, id);
++  } catch (err) {
++    if (actor !== 'no-board' || !(err instanceof TypeError) || !err.message.includes('snakes')) throw err;
++    outcome = 'no-board';
++  }
++  return {id, outcome, muteLocked: muteBtn.disabled, events};
++}
++
++function testHudControls() {
++  assert.equal(profiles.length, 16);
++  assert.deepEqual(profiles.map(row => row[0]), Object.keys(expected));
++  const run = loadControls();
++  const rows = profiles.map(profile => {
++    const actual = observe(run, profile);
++    assert.deepEqual(actual, forecast(profile), profile[0]);
++    return actual;
++  });
++  const defensive = rows.filter(row => row.outcome === 'no-board').length;
++  assert.equal(defensive, 1);
++  return {rows, summary: {profiles: rows.length, stable: rows.length - defensive, defensive, exact: true}};
++}
++
++module.exports = testHudControls;
++if (require.main === module) {
++  const {rows, summary} = testHudControls();
++  for (const row of rows) console.log(JSON.stringify(row));
++  console.log(JSON.stringify(summary));
++}

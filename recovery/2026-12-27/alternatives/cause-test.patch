@@ -1,0 +1,123 @@
+diff --git a/tools/cause-test.js b/tools/cause-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/cause-test.js
+@@ -0,0 +1,118 @@
++'use strict';
++// Run with node tools/cause-test.js. Only the wording helpers need to load.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Select only these column-one declarations. The first unindented line after a block
++// opener must close it, so a broken boundary cannot pull in the next declaration.
++function loadFormatter() {
++  const text = fs.readFileSync(path.join(__dirname, '..', 'game', 'core.js'), 'utf8');
++  const lines = text.split(/\r?\n/), selected = new Map();
++  function take(name, opening, closing) {
++    const marker = new RegExp('^\\s*(?:async\\s+)?(?:function|class|const|let|var)\\s+' + name + '\\b');
++    const starts = lines.map((line, i) => marker.test(line) ? i : -1).filter(i => i >= 0);
++    assert.equal(starts.length, 1, 'expected one declaration of ' + name);
++    const [start] = starts;
++    assert.match(lines[start], opening, 'unexpected declaration of ' + name);
++    let end = start;
++    if (closing) {
++      end++;
++      while (end < lines.length && !/^\S/.test(lines[end])) end++;
++      assert.equal(lines[end], closing, 'unexpected end of ' + name);
++    }
++    const code = lines.slice(start, end + 1).join('\n');
++    selected.set(start, code);
++    return code;
++  }
++
++  // These two arrows contain only guards and one bare call, possibly in a template.
++  function calls(code) {
++    const plain = code.replace(/\/\/[^\n]*/g, '');
++    const names = plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g);
++    return Array.from(names, m => m[1]).filter(name => name !== 'if');
++  }
++  take('causeFor', /^function causeFor\([A-Za-z_$][\w$]*\) \{$/, '}');
++  take('WHY_OUT', /^const WHY_OUT = \{[^;{}]*\};$/);
++  const owner = take('howYouDied', /^const howYouDied = [A-Za-z_$][\w$]* => \{$/, '};');
++  const pathToCause = calls(owner);
++  if (pathToCause.includes('yourCause')) {
++    assert.deepEqual(pathToCause, ['yourCause']);
++    const helper = take('yourCause', /^const yourCause = [A-Za-z_$][\w$]* => [^;,{}]+;$/);
++    assert.deepEqual(calls(helper), ['causeFor']);
++  } else assert.deepEqual(pathToCause, ['causeFor']);
++
++  const source = [...selected].sort(([a], [b]) => a - b).map(([, code]) => code).join('\n');
++  const scope = {};
++  const format = vm.runInNewContext(source + '\nhowYouDied', scope);
++  assert.equal(typeof scope.causeFor, 'function');
++  assert.equal(typeof format, 'function');
++  return { format, scope, original: scope.causeFor };
++}
++
++const { format, scope, original } = loadFormatter();
++let checked = 0;
++function check(fatal, killer, cause, expected, order) {
++  const reads = [];
++  function observe(fields) {
++    const record = Array.isArray(fields) ? [] : {};
++    for (const [key, value] of Object.entries(fields)) {
++      Object.defineProperty(record, key, { get() { reads.push(key); return value; } });
++    }
++    return Object.freeze(record);
++  }
++
++  const other = typeof killer === 'object' ? observe(killer) : null;
++  const killerId = other ? 1 : killer === 'self' ? 0 : null;
++  const me = observe({ fatal, killer: other ? 'rival' : killer, killerId, cause });
++  scope.theGame = observe({ snakes: observe(other ? [me, other] : [me]) });
++  scope.isMe = (...args) => {
++    assert.equal(args.length, 1);
++    assert.equal(args[0], other);
++    reads.push('isMe');
++    return false;
++  };
++  scope.causeFor = (...args) => {
++    assert.equal(args.length, 1);
++    assert.equal(args[0], me);
++    reads.push('enter');
++    const result = original(...args);
++    reads.push('exit');
++    assert.equal(result, cause);
++    return result;
++  };
++  assert.equal(format(me), expected, fatal);
++  assert.equal(reads.join(' '), order, 'read order for ' + expected);
++  checked++;
++}
++
++const rival = { name: 'R1', persona: {} };
++const friend = { name: 'P1', persona: null };
++// An extra lookup can leave the words unchanged, so check the reads as well.
++const guards = 'fatal fatal fatal fatal';
++const dash = guards + ' snakes killerId 1 name';
++const obstacle = guards + ' killerId fatal fatal killer enter killerId cause exit';
++const named = guards + ' killerId snakes killerId 1 fatal';
++const lookup = ' killer enter killerId killer snakes killerId 1 isMe cause exit';
++
++check('hunger', 'hunger', 'ran out of food', 'You ran out of food at your smallest', 'fatal');
++check('pecked', 'woodpecker', 'got pecked by the woodpecker',
++  'The woodpecker struck right under your head', 'fatal fatal');
++check('fire', 'fire', 'caught fire', 'The flames got you at your smallest', 'fatal fatal fatal');
++check('cut', rival, 'got cut in two by R1', 'R1’s dash cut you right behind the head', dash);
++check('cut', friend, 'got cut in two by P1', 'P1’s dash cut you right behind the head', dash);
++check('boxed', 'self', 'bit yourself', 'You bit yourself with nowhere to turn',
++  guards + ' killerId snakes killerId 0 fatal fatal killer');
++check('tiny', 'wall', 'hit a woodpecker hole', 'You hit a woodpecker hole at your smallest', obstacle);
++check('shorter', rival, 'crashed head-on into R1',
++  'You crashed head-on into R1, and it was longer', named + ' persona fatal' + lookup);
++check('shorter', friend, 'crashed head-on into P1',
++  'You crashed head-on into P1, and they were longer', named + ' persona' + lookup);
++check('even', rival, 'crashed head-on into R1',
++  'You crashed head-on into R1, the same length: both out', named + ' fatal' + lookup);
++check('even', friend, 'crashed head-on into P1',
++  'You crashed head-on into P1, the same length: both out', named + ' fatal' + lookup);
++check('boom', 'wall', 'dashed into the edge and blew up', 'You dashed into the edge and blew up', obstacle);
++assert.equal(checked, 12);
++console.log('ok   12 cause messages and their read order');

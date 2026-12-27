@@ -1,0 +1,200 @@
+diff --git a/game/cards.js b/game/cards.js
+index fc3f545bbbe3866baf0fa66bc2bb784c3518da0e..03503e3b2ffb00509a1bd1d989eb0613a153cf38 100644
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -239,8 +239,9 @@ function pickRival(key, seat = pickerSeat) {
+     online.lineup = { keys: up.keys, fresh: [...up.kept, ...up.fill] };
+     sendLobby();
+   } else {
+-    const up = reseat(seatsNow(), theGame.dealt || [], seat, key);
+-    theGame.dealt = [...up.kept, ...up.fill]; // (newGame keeps the ones seated)
++    const round = newGame.rounds.get(theGame);
++    const up = reseat(seatsNow(), round.dealt, seat, key);
++    round.dealt = [...up.kept, ...up.fill]; // (newGame keeps the ones seated)
+     ready(up.keys, up.chosen);
+   }
+   pickerEl.hidden = true;
+diff --git a/game/friends.js b/game/friends.js
+index 93b22ce3ffbf523087ddb3e5bf3290b60746130d..5da9af2dc69a32c0f6daa4fa8cb4ecdee653012c 100644
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -131,14 +131,15 @@ async function hostRoom() {
+   try {
+     const room = await Net.host({ newCode: Online.newCode, onLeave: friendLeft, onMessage: fromFriend });
+     if (attempt !== joinAttempt) { room.close(); return; }
++    const round = newGame.rounds.get(theGame);
+     online = {
+       role: 'host', room, code: room.code, seat: 0, hostName: localName(), holesSent: 0,
+       players: [{ id: 'host', name: localName(), color: Online.HUMAN_COLORS[0], host: true, owner: Records.playerId() }],
+       shared: new Map([[Records.playerId(), { color: Online.HUMAN_COLORS[0], entries: Records.shareable(localName()) }]]), // owner -> their best rounds
+       // (the start card's rivals: the line-up takes them over, and with them what the deck dealt)
+-      lineup: theGame.spent ? null : { keys: theGame.snakes.filter(s => s.persona).map(s => s.personaKey), fresh: theGame.dealt || [] },
++      lineup: round.spent ? null : { keys: theGame.snakes.filter(s => s.persona).map(s => s.personaKey), fresh: round.dealt },
+     };
+-    theGame.dealt = [];
++    round.dealt = [];
+     keepTimeWhileHidden(true);
+     setUrlCode(null);
+     updateHelp();
+@@ -201,9 +202,9 @@ function fromFriend(id, msg) {
+     for (const p of online.players) if (p.id !== 'host' && p.id !== id) online.room.send(p.id, { t: 'scores', from: [{ color, entries }] });
+     if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));
+     else toast(FLAVOR.friendJoined(name), 1800, '', 'round', { phone: FLAVOR.friendJoinedPhone(name) });
+-    // A round under way: they watch this one and play from the next.
+-    if (state === 'countdown' || state === 'running') {
+-      online.room.send(id, Online.round(theGame, theGame.humans, theGame.rivalsLine, theGame.roundId));
++    if (state === 'countdown' || state === 'running') { // (late arrivals watch this round and play from the next)
++      const round = newGame.rounds.get(theGame);
++      online.room.send(id, Online.round(theGame, round.humans, round.rivalsLine, round.roundId));
+       if (state === 'running') online.room.send(id, { t: 'phase', s: 'go' });
+     }
+   } else if (msg.t === 'away' || msg.t === 'back') {
+@@ -278,14 +279,15 @@ function startOnlineRound() {
+   Records.undeal(SnakeAI.POOL, up.fresh.filter(k => !personas.includes(k))); // (a seat a friend took: its rival is next)
+   online.lineup = null; // (the next round's is dealt when it's next shown)
+   newGame({ humans, personas, chosen: Records.seats(SnakeAI.POOL).slice(0, want).some(Boolean) });
+-  theGame.humans = humans;
+-  theGame.roundId = Online.newCode() + Date.now().toString(36);
++  const round = newGame.rounds.get(theGame);
++  round.humans = humans;
++  round.roundId = Online.newCode() + Date.now().toString(36);
+   theGame.snakes.forEach((s, i) => { if (humans[i]) { s.peer = humans[i].peer; s.owner = humans[i].owner; } });
+-  theGame.rivalsLine = theGame.snakes.some(s => s.persona) ? pick(FLAVOR.rivals) : FLAVOR.rivals0;
++  round.rivalsLine = theGame.snakes.some(s => s.persona) ? pick(FLAVOR.rivals) : FLAVOR.rivals0;
+   online.holesSent = theGame.holes.size;
+-  online.room.broadcast(Online.round(theGame, humans, theGame.rivalsLine, theGame.roundId));
++  online.room.broadcast(Online.round(theGame, humans, round.rivalsLine, round.roundId));
+   start.countdown();
+-  theGame.spent = true;
++  round.spent = true;
+   beatsLeft = 3;
+   beatTimer = 0;
+   updateControls();
+@@ -384,15 +386,16 @@ function handleHost(msg) {
+ function guestRound(msg) {
+   online.seat = msg.humans.findIndex(h => h.peer === online.room.id);
+   newGame({ humans: msg.humans, personas: msg.personas, chosen: msg.chosen === true });
+-  theGame.roundId = typeof msg.id === 'string' ? msg.id : '';
++  const round = newGame.rounds.get(theGame);
++  round.roundId = typeof msg.id === 'string' ? msg.id : '';
+   theGame.snakes.forEach((s, i) => { if (msg.humans[i]) s.owner = msg.humans[i].owner; });
+   Online.apply(theGame, msg.first, DIRS);
+   for (const s of theGame.snakes) rememberPrev(s);
+   updateHud(true);
+-  theGame.rivalsLine = online.seat < 0 ? pick(FLAVOR.spectators) : msg.rivals;
++  round.rivalsLine = online.seat < 0 ? pick(FLAVOR.spectators) : msg.rivals;
+   start.countdown();
+   updateControls();
+-  showCard({ title: '…', text: theGame.rivalsLine, opponents: true, quiet: true, beat: true });
++  showCard({ title: '…', text: round.rivalsLine, opponents: true, quiet: true, beat: true });
+   markYou(playerAlive());
+ }
+ 
+diff --git a/game/round.js b/game/round.js
+index 869dccb274d947a04b80542fef8b91832fcf0047..cd08bcfcf8fc10e17153c9f6bfd29fd453c040ef 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -15,7 +15,8 @@ function newGame({ personas, aiOnly = false, humans = null, chosen = false } = {
+   const people = humans || (aiOnly ? [] : [{ name: localName(), color: PLAYER_COLOR }]);
+   // Rivals dealt to a round nobody played (a start card left for friends, say)
+   // go back on top of the deck: dealing again, they're the ones dealt.
+-  const unplayed = theGame && !theGame.spent ? theGame.dealt || [] : [];
++  const previous = newGame.rounds.get(theGame);
++  const unplayed = previous && !previous.spent ? previous.dealt : [];
+   if (!personas) Records.undeal(SnakeAI.POOL, unplayed);
+   const dealt = personas ? null : dealLineUp(Math.max(0, TUNE.OPPONENTS + 1 - people.length));
+   theGame = Engine.createGame({ personas: personas || dealt.keys, humans: people, acts: pinnedActs });
+@@ -26,7 +27,7 @@ function newGame({ personas, aiOnly = false, humans = null, chosen = false } = {
+   theGame.chosen = dealt ? dealt.chosen : !!chosen;
+   const keys = theGame.snakes.filter(s => s.persona).map(s => s.personaKey);
+   if (personas) Records.undeal(SnakeAI.POOL, unplayed.filter(k => !keys.includes(k)));
+-  theGame.dealt = dealt ? dealt.fresh : unplayed.filter(k => keys.includes(k));
++  newGame.rounds.get(theGame).dealt = dealt ? dealt.fresh : unplayed.filter(k => keys.includes(k));
+   markYou(false);
+   youHideAt = 0;
+   acc = 0;
+@@ -65,8 +66,9 @@ function dealLineUp(want) {
+ // of the deck again: everyone is still met once before anyone comes round.
+ let undealtOnHide = [];
+ window.addEventListener('pagehide', () => {
++  const round = newGame.rounds.get(theGame);
+   undealtOnHide = [
+-    ...(theGame && !theGame.spent ? Records.undeal(SnakeAI.POOL, theGame.dealt || [], { anywhere: true }) : []),
++    ...(round && !round.spent ? Records.undeal(SnakeAI.POOL, round.dealt, { anywhere: true }) : []),
+     ...(hosting() && online.lineup ? Records.undeal(SnakeAI.POOL, online.lineup.fresh, { anywhere: true }) : []), // (the lobby's, likewise)
+   ];
+ });
+@@ -88,10 +90,11 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
+   waking = false;
+   speed = watchSpeed = 1; // every round starts at normal speed (watching, you can speed it up again)
+   start.countdown();
+-  theGame.spent = true; // (its rivals were met: see newGame)
++  const round = newGame.rounds.get(theGame);
++  round.spent = true; // (its rivals were met: see newGame)
+   beatsLeft = 3;
+   beatTimer = 0;
+-  theGame.rivalsLine = pick(theGame.withPlayer ? FLAVOR.rivals : FLAVOR.spectators);
++  round.rivalsLine = pick(theGame.withPlayer ? FLAVOR.rivals : FLAVOR.spectators);
+   askingStartOver = false;
+   updateControls();
+   buildOpponents(); // (the start card's seats are buttons no longer)
+@@ -129,7 +132,7 @@ function showBeat(n) {
+   markYou(playerAlive());
+   Sound.play('beat');
+   if (n === 1 && !waking) Sound.play('riser', { crest: TUNE.COUNTDOWN_BEAT / 1000 }); // (rising into Go!, and topping out on it; waking is no fanfare)
+-  showCard({ title: String(n), text: waking ? '' : theGame.rivalsLine, primary: online ? null : 'Go!', opponents: !waking, quiet: true, beat: true });
++  showCard({ title: String(n), text: waking ? '' : newGame.rounds.get(theGame).rivalsLine, primary: online ? null : 'Go!', opponents: !waking, quiet: true, beat: true });
+   if (!reducedMQ.matches) cardTitle.animate?.(BEAT, { duration: 480, easing: 'ease-out' }); // each number slams down
+ }
+ 
+@@ -296,12 +299,12 @@ function finishSnake(s, { place, won = false, draw = false }) {
+   if (s.result) return;
+   s.result = { place, won, draw, eaten: s.eaten, survived: theGame.time };
+   // Online, everyone's result goes in everyone's Hall of Fame (the round id keeps it once).
+-  if (online && s.isPlayer && !isMe(s) && s.owner) Records.recordFriend({ ...s.result, chosen: theGame.chosen }, { name: s.name, color: s.color, owner: s.owner, round: theGame.roundId });
++  if (online && s.isPlayer && !isMe(s) && s.owner) Records.recordFriend({ ...s.result, chosen: theGame.chosen }, { name: s.name, color: s.color, owner: s.owner, round: newGame.rounds.get(theGame).roundId });
+   if (!isMe(s)) return;
+   const reward = newGame.rounds.get(theGame);
+   const before = best;
+   reward.result = s.result;
+-  reward.entryId = Records.recordPlayer({ ...s.result, chosen: theGame.chosen, killer: s.alive ? null : s.fatal === 'pecked' ? 'woodpecker' : s.killer, round: theGame.roundId });
++  reward.entryId = Records.recordPlayer({ ...s.result, chosen: theGame.chosen, killer: s.alive ? null : s.fatal === 'pecked' ? 'woodpecker' : s.killer, round: reward.roundId });
+   if (s.eaten > best) { best = s.eaten; Records.setBest(best); bestEl.textContent = best; }
+   reward.newBest = s.eaten > before && before > 0; // (a first round's score is a best by default: nothing to celebrate yet)
+ }
+diff --git a/tools/ui/01-desktop-picker-cards-and-notes.js b/tools/ui/01-desktop-picker-cards-and-notes.js
+index aa5ebc94efc0af886f3547669430186c7754251b..d88e05d70556bbb6129acacd554ac0a8547e15d8 100644
+--- a/tools/ui/01-desktop-picker-cards-and-notes.js
++++ b/tools/ui/01-desktop-picker-cards-and-notes.js
+@@ -15,7 +15,7 @@ await ev(`document.querySelector('.seat[data-seat="1"]').click(); document.query
+ let now = (await seated()).split(',');
+ pk = await ev(`({ chosen: document.querySelector('.seat[data-seat="1"]').classList.contains('chosen'), open: !document.getElementById('picker').hidden, kept: sessionStorage.getItem('snake-visit-lineup'), game: SnakeDebug.game().chosen })`);
+ check(now[1] === pickKey && now[0] === before[0] && now[2] === before[2] && pk.chosen && !pk.open && pk.game, 'picking a rival seats it there (the others stay), marked chosen, and the round counts as chosen', `${now} ${JSON.stringify(pk)}`);
+-await ev(`SnakeDebug.game().spent = true; SnakeDebug.setup(); 'ok'`); // (the next round's start card, as after a round)
++await ev(`newGame.rounds.get(SnakeDebug.game()).spent = true; SnakeDebug.setup(); 'ok'`); // (the next round's start card, as after a round)
+ now = (await seated()).split(',');
+ pk = await ev(`({ pins: [...document.querySelectorAll('.opponents .unpin')].map(b => b.dataset.seat).join(), local: localStorage.getItem('snake-lineup') })`);
+ check(now[1] === pickKey && pk.pins === '1' && pk.local === null, '...it lasts round after round, with a pin beside that seat only (kept for this visit, not in localStorage)', `${now} ${JSON.stringify(pk)}`);
+@@ -56,7 +56,7 @@ check(pk.back < 12 && pk.firsts.includes('deck') && pk.top, 'an undealt rival go
+ await load();
+ // ...and if the back/forward cache brings the start card back, they come out of the deck again (#376).
+ pk = await ev(`(() => {
+-  const dealt = SnakeDebug.game().dealt, deck = () => JSON.parse(localStorage.getItem('snake-deck')) || [];
++  const dealt = newGame.rounds.get(SnakeDebug.game()).dealt, deck = () => JSON.parse(localStorage.getItem('snake-deck')) || [];
+   window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+   const hidden = dealt.filter(k => deck().includes(k)).length;
+   window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+diff --git a/types/globals.d.ts b/types/globals.d.ts
+index 469fbeec964aebac41f98b0542308243580c9c22..3548fc3de841278c1a3e4424a9f3e0492a1b66be 100644
+--- a/types/globals.d.ts
++++ b/types/globals.d.ts
+@@ -135,9 +135,6 @@ declare namespace Engine {
+     events: Event[];
+     /** Whether any rival was chosen, not dealt (set by the game, not the engine). */
+     chosen?: boolean;
+-    /** The rivals dealt to it from the deck, and whether its round began (set by the game). */
+-    dealt?: string[];
+-    spent?: boolean;
+   }
+ }
+ 

@@ -1,0 +1,72 @@
+--- a/tools/ui/00-startup.js
++++ b/tools/ui/00-startup.js
+@@ -14,6 +14,12 @@
+     };
+     return -1;
+   };
++  // The loader listens on document. Catch the buttons as that event bubbles to window, before a click can refresh them.
++  window.addEventListener('DOMContentLoaded', () => {
++    const mute = document.getElementById('mute'), pressed = mute.getAttribute('aria-pressed');
++    const matches = id => document.getElementById(id).disabled === (pressed === 'true');
++    window.startSound = { pressed, matchesMute: !mute.disabled && matches('music') && matches('voices-toggle') };
++  });
+ })();` });
+ {
+   const probe = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+@@ -45,6 +51,8 @@
+     'the browser can fetch the game scripts together and runs them in order');
+   check(await ev(`window.waitingControls && !document.getElementById('guide-open').disabled && !document.getElementById('voices-toggle').disabled`),
+     'the header and the switches wait for the board too');
++  check(await ev(`window.startSound?.pressed === 'false' && window.startSound.matchesMute && !document.getElementById('music').disabled`),
++    'an unmuted start enables Music and Voices');
+   check(await ev(`window.beforeBoard && !vis(document.getElementById('records')) && SnakeDebug.state() === 'ready'`) && !b.errors.length,
+     'the loading card offers no Play yet, and early keys, taps and blur leave the game ready');
+   check(await ev(`(() => {
+@@ -58,17 +66,39 @@
+ // A new origin keeps the previous page's service worker from answering for the missing file.
+ {
+   const cold = await serve();
+-  const stop = b.on('Fetch.requestPaused', ({ requestId }) => b.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }));
+   try {
+-    await b.send('Fetch.enable', { patterns: [{ urlPattern: cold.url + 'game/screen.js', resourceType: 'Script' }] });
++    const stop = b.on('Fetch.requestPaused', ({ requestId }) => b.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }));
++    try {
++      await b.send('Fetch.enable', { patterns: [{ urlPattern: cold.url + 'game/screen.js', resourceType: 'Script' }] });
++      await b.go(cold.url + '?debug', { settle: 0 });
++      check(await ev(`document.getElementById('start').disabled && !document.querySelector('.hud button:enabled, .foot button:enabled')
++        && document.getElementById('overlay-text').textContent.includes('Reload') && window.showWait === null`),
++        'if the last download fails, the card clears the timer and says how to try again');
++    } finally {
++      stop();
++      await b.send('Fetch.disable');
++    }
++    // Retry on the separate origin so the saved switches and the new board cannot affect the other pages.
++    await ev(`localStorage.setItem('barkbite-muted', '1'); localStorage.setItem('barkbite-music', '0'); localStorage.setItem('barkbite-voices', '1'); 1`);
+     await b.go(cold.url + '?debug', { settle: 0 });
+-    check(await ev(`document.getElementById('start').disabled && !document.querySelector('.hud button:enabled, .foot button:enabled')
+-      && document.getElementById('overlay-text').textContent.includes('Reload') && window.showWait === null`),
+-      'if the last download fails, the card clears the timer and says how to try again');
++    check(await ev(`SnakeDebug.state() === 'ready' && window.startSound?.pressed === 'true' && window.startSound.matchesMute`),
++      'a saved mute keeps Music and Voices disabled after the last script loads');
++    check(await ev(`(() => {
++      const mute = document.getElementById('mute'), music = document.getElementById('music'), voices = document.getElementById('voices-toggle');
++      const musicIs = on => music.getAttribute('aria-pressed') === String(!on) && localStorage.getItem('barkbite-music') === (on ? '1' : '0');
++      const voicesAre = on => voices.getAttribute('aria-checked') === String(on) && localStorage.getItem('barkbite-voices') === (on ? '1' : '0');
++      music.click();
++      voices.click();
++      if (localStorage.getItem('barkbite-muted') !== '1' || !musicIs(false) || !voicesAre(true)) return false;
++      mute.click();
++      if (music.disabled || voices.disabled || localStorage.getItem('barkbite-muted') !== '0' || !musicIs(false) || !voicesAre(true)) return false;
++      music.click();
++      if (!musicIs(true) || !voicesAre(true)) return false;
++      voices.click();
++      return musicIs(true) && voicesAre(false);
++    })()`), 'muted clicks leave both choices alone, then unmuting lets each switch change its own setting');
+   } finally {
+-    stop();
+-    await b.send('Page.removeScriptToEvaluateOnNewDocument', timerProbe);
+-    await b.send('Fetch.disable');
+     cold.close();
++    await b.send('Page.removeScriptToEvaluateOnNewDocument', timerProbe);
+   }
+ }

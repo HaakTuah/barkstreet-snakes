@@ -1,0 +1,186 @@
+--- /dev/null
++++ b/tools/steer-hint-test.js
+@@ -0,0 +1,183 @@
++'use strict';
++// Placement on inert geometry. No game, layout engine or simulated input.
++const assert = require('node:assert/strict');
++const {readFileSync} = require('node:fs');
++const {join} = require('node:path');
++const {compileFunction} = require('node:vm');
++
++function loadPlacement() {
++  const lines = readFileSync(join(__dirname, '..', 'game', 'hud.js'), 'utf8').split(/\r?\n/);
++  function declaration(name) {
++    const head = 'function ' + name + '() {';
++    const first = lines.indexOf(head);
++    assert.ok(first >= 0 && first === lines.lastIndexOf(head), head);
++    const last = lines.indexOf('}', first + 1);
++    assert.ok(last > first && lines.slice(first + 1, last).every(s => !s || /^\s/.test(s)), name);
++    return lines.slice(first, last + 1).join('\n');
++  }
++  return compileFunction([
++    "'use strict';",
++    'const {player, hideSteerHint, boardPx, Render, hintAt, hintBox, steerHintEl, boardEl,',
++    '       bubbleSize, bubbles} = env;',
++    'const GRID_SIZE = 24, drawAlpha = 0.5;',
++    'let hintSpot = env.slot;',
++    declaration('placeSteerHint'),
++    declaration('bubbleBoxes'),
++    'const result = placeSteerHint();',
++    'return {slot: hintSpot, result};'
++  ].join('\n'), ['env']);
++}
++
++function recorder(place) {
++  let events, previous;
++  const count = {hidden: 0, placed: 0};
++  const mark = (what, value) => { events.push(what); return value; };
++  const bubbles = [], bubbleSize = new WeakMap();
++  // Preserve the array and its normal every() semantics. Observe short circuits
++  // on each parsed rectangle without modifying the array prototype.
++  bubbles.push = function (box) {
++    const label = 'b' + this.length + '.';
++    mark('rect(' + [box.x, box.y, box.w, box.h].join(',') + ')');
++    return Array.prototype.push.call(this, {
++      get x() { return mark(label + 'x', box.x); },
++      get y() { return mark(label + 'y', box.y); },
++      get w() { return mark(label + 'w', box.w); },
++      get h() { return mark(label + 'h', box.h); }
++    });
++  };
++  function element(id, transform, width, height) {
++    return {
++      style: {
++        get transform() { return mark(id + '.t', transform); },
++        set transform(newValue) { transform = newValue; }
++      },
++      get offsetWidth() { assert.ok(width > 0, id); return mark(id + '.w', width); },
++      get offsetHeight() { assert.ok(height > 0, id); return mark(id + '.h', height); }
++    };
++  }
++
++  function check(id, options, [slot, x, y], trace) {
++    const {actor = 'live', board = 240, px = 120, py = 120, dy = 0, w = 40, h = 12,
++      initial = 0, elements = []} = options;
++    const start = initial === null ? previous : initial;
++    assert.ok(Number.isInteger(start), id);
++    events = [];
++    let hidden = false, headReady = false, left = null, top = null, transform = null;
++    const dir = {get y() { return mark('dir.y', dy); }};
++    const me = {
++      get alive() { return mark('alive', actor === 'live'); },
++      get dir() { return mark('dir', dir); }
++    };
++    const player = () => mark('player', actor === 'absent' ? null : me);
++    function hideSteerHint() { hidden = true; mark('hide'); }
++    const hintAt = {
++      get x() { assert.ok(headReady, id); return mark('px', px); },
++      get y() { assert.ok(headReady, id); return mark('py', py); }
++    };
++    const Render = {headPx(who, alpha, size, target) {
++      assert.ok(who === me && alpha === 0.5 && size === board && target === hintAt, id);
++      headReady = true;
++      mark('head');
++    }};
++    const hintBox = {
++      get w() { return mark('width', w); },
++      get h() { return mark('height', h); },
++      set x(value) { left = mark('set.x', value); },
++      set y(value) { top = mark('set.y', value); },
++      get x() { return mark('get.x', left); },
++      get y() { return mark('get.y', top); }
++    };
++    const steerHintEl = {style: {set transform(value) { transform = mark('write', value); }}};
++    const boardEl = {querySelectorAll(query) { return mark('query' + query, elements); }};
++    const result = place({slot: start, player, hideSteerHint, boardPx: board, Render, hintAt,
++      hintBox, steerHintEl, boardEl, bubbleSize, bubbles});
++    assert.deepEqual(result, {slot, result: undefined}, id);
++    const hides = x === null;
++    const move = hides ? null : 'translate(' + x + 'px, ' + y + 'px)';
++    assert.deepEqual([hidden, left, top, transform], [hides, x, y, move], id);
++    const writes = hides ? '' : ' set.x set.y get.x get.y write';
++    assert.equal(events.join(' '), trace + writes, id);
++    previous = result.slot;
++    count[hides ? 'hidden' : 'placed']++;
++  }
++  return {check, element, count};
++}
++
++function testSteerHint() {
++  const {check, element, count} = recorder(loadPlacement());
++  const begin = 'player alive head width height dir dir.y py px px';
++  const four = begin + ' py py py py query.bubble';
++  const two = begin + ' py py query.bubble';
++  const none = begin + ' query.bubble py';
++  const rightGap = ' b0.x b0.w b0.x';
++  const lowerGap = rightGap + ' b0.y b0.h';
++  const lastEdge = lowerGap + ' b0.y';
++
++  check('absent', {actor: 'absent', initial: 2}, [2, null, null], 'player hide');
++  check('dead', {actor: 'dead', initial: 1}, [1, null, null], 'player alive hide');
++  check('unmeasured', {board: 0, initial: 3}, [3, null, null], 'player alive hide');
++
++  // The exact thresholds and the next representable numbers on either side.
++  // The right position is 133.5 before the final rounding.
++  const up = {board: 243.75, px: 120.296875, dy: -1};
++  const down = {...up, dy: 1};
++  check('north before', {...up, py: 26.406249999999996}, [0, 134, 46], four);
++  check('north equal', {...up, py: 26.40625}, [0, 134, 4], four);
++  check('north after', {...up, py: 26.406250000000004}, [0, 134, 4], four);
++  check('south before', {...down, py: 217.34374999999997}, [0, 134, 228], four);
++  check('south equal', {...down, py: 217.34375}, [0, 134, 228], four);
++  check('south after', {...down, py: 217.34375000000003}, [0, 134, 186], four);
++
++  // Fixed widths mimic the two labels at a 16px root. Height is synthetic.
++  // An empty list falls back to the raw y. These record existing behavior.
++  const small = {board: 178, px: 89, py: 22, w: 189, h: 16};
++  const edge = {...small, board: 197, px: 98.5};
++  check('short width', {...small, w: 96, py: 89}, [0, 4, 62], two);
++  check('long above', {...small, dy: -1, initial: 3}, [0, 4, -5], none);
++  check('long below', {...small, dy: 1, py: 156}, [0, 4, 167], none);
++  check('just too narrow', {...edge, board: 196.99999999999997}, [0, 4, -7], none);
++  check('exactly fits', edge, [0, 4, 4], two);
++
++  // A real slot can also land at x=4. With both slots blocked it keeps
++  // the first clamped y. The second obstacle is parsed but never queried.
++  const top = element('top', 'translate(40px, 4px)', 20, 16);
++  const tall = element('tall', 'translate(40px, 4px)', 20, 48);
++  const far = element('far', 'translate(-20.5px, 89px)', 8, 12);
++  check('only bottom free', {...edge, elements: [top]}, [1, 4, 35],
++    two + ' top.t top.w top.h rect(40,4,20,16)' + lastEdge.repeat(2) + lowerGap);
++  check('both blocked', {...edge, initial: null, elements: [tall, far]}, [0, 4, 4],
++    two + ' tall.t tall.w tall.h rect(40,4,20,48) far.t far.w far.h rect(-20.5,89,8,12)' + lastEdge.repeat(3));
++
++  // Ignore unmatched transforms without touching layout. Reuse an element
++  // with a changed translate. Read its position again and reuse its cached size.
++  const bad = element('bad', 'none');
++  const unit = element('unit', 'translate(1em, 2px)');
++  const gap = element('gap', 'translate(177px, 89px)', 8, 12);
++  check('four pixel gap', {elements: [bad, unit, gap]}, [0, 133, 89],
++    four + ' bad.t unit.t gap.t gap.w gap.h rect(177,89,8,12)' + rightGap);
++  gap.style.transform = 'translate(176.75px, 89px)';
++  check('under four pixels', {initial: null, elements: [gap]}, [1, 67, 89],
++    four + ' gap.t rect(176.75,89,8,12)' + lastEdge.repeat(2) + rightGap);
++  check('stay left', {initial: null, px: 121}, [1, 68, 89], four);
++  const row = element('row', 'translate(62px, 87px)', 120, 16);
++  check('row blocked', {initial: null, elements: [row]}, [2, 133, 139],
++    four + ' row.t row.w row.h rect(62,87,120,16)' + lastEdge.repeat(3) + lowerGap);
++  check('lost side', {initial: null, px: 198}, [0, 145, 89], two);
++
++  // At the other two separating edges, continue past the first rectangle
++  // after its very first comparison. The second needs all four comparisons.
++  const west = element('west', 'translate(121px, 89px)', 8, 12);
++  const south = element('south', 'translate(133px, 105px)', 8, 12);
++  check('two more clear edges', {elements: [west, south]}, [0, 133, 89],
++    four + ' west.t west.w west.h rect(121,89,8,12) south.t south.w south.h rect(133,105,8,12)' +
++    ' b0.x b0.w b1.x b1.w b1.x b1.y b1.h b1.y');
++
++  assert.deepEqual(count, {hidden: 3, placed: 19});
++  return count;
++}
++
++module.exports = testSteerHint;
++if (require.main === module) {
++  const {hidden, placed} = testSteerHint();
++  console.log('ok   ' + (hidden + placed) + ' steering hint cases, ' + hidden + ' hidden and ' + placed + ' placements');
++}

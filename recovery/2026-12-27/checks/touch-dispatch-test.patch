@@ -1,0 +1,183 @@
+diff --git a/tools/touch-dispatch-test.js b/tools/touch-dispatch-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/touch-dispatch-test.js
+@@ -0,0 +1,178 @@
++'use strict';
++// Run with node tools/touch-dispatch-test.js or call the exported check.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Keep the shared state and registration block, skipping keys and the two
++// gameplay helpers. Blank lines preserve source positions in an assertion.
++function touchScript() {
++  const file = 'game/input.js';
++  const lines = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split(/\r?\n/);
++  function start(prefix) {
++    const hits = lines.flatMap((line, i) => line.startsWith(prefix) ? [i] : []);
++    assert.equal(hits.length, 1, 'expected one ' + prefix);
++    return hits[0];
++  }
++  function end(prefix, close) {
++    const i = lines.indexOf(close, start(prefix) + 1);
++    assert.ok(i >= 0, 'missing end of ' + prefix);
++    return i;
++  }
++  const from = start('const swipes = new Map();');
++  const bind = start('  const onInput = ');
++  const keys = end("  onInput('keydown',", '  });');
++  const tap = end('function tapped(sw) {', '}');
++  const swipe = end('function swiped(by) {', '}');
++  const cancel = start("document.addEventListener('touchcancel', endSwipe);");
++  assert.ok(from < bind && bind < keys && keys < tap && tap < swipe && swipe < cancel);
++  const keep = [[from, bind], [keys + 1, tap], [swipe + 1, cancel]];
++  const selected = lines.slice(0, cancel + 1).map((line, i) =>
++    keep.some(([a, b]) => a <= i && i <= b) ? line : '');
++  return new vm.Script(selected.join('\n') + '\n({ swipes, last: () => lastSwipe })', { filename: file });
++}
++
++function touchTargets(listeners, note) {
++  const board = { closest: () => null }, child = {};
++  const button = {
++    closest: q => q.startsWith('button:') ? button : null,
++    contains: el => el === child,
++    click: () => note('click')
++  };
++  const document = {
++    addEventListener(type, callback, options) {
++      assert.equal(listeners.has(type), false, type);
++      assert.equal(typeof callback, 'function', type);
++      if (type === 'touchcancel') assert.equal(options, undefined);
++      else assert.equal(options?.passive, false, type);
++      listeners.set(type, callback);
++    },
++    elementFromPoint(x, y) { note('hit/' + x + '/' + y); return child; }
++  };
++  return { board, button, document };
++}
++
++function fixture() {
++  const listeners = new Map(), timers = new Map(), log = [];
++  const actor = { dir: 'right', queue: [] };
++  const { board, button, document } = touchTargets(listeners, note);
++  let now = 0, serial = 0, events = 0;
++  function note(effect) { log.push(effect); }
++  function rememberDelay(callback, ms) {
++    assert.equal(typeof callback, 'function');
++    assert.equal(ms, 80);
++    timers.set(++serial, callback);
++    note('arm/' + serial);
++    return serial;
++  }
++  function forgetDelay(id) { timers.delete(id); note('clear/' + id); }
++  const page = {
++    document, theGame: null, state: 'running', cardShownAt: -Infinity,
++    performance: { now: () => now }, Sound: { unlock: () => note('unlock') },
++    canvasEl: { contains: el => el === board }, overlay: { contains: el => el === button },
++    player: () => actor, playerAlive: () => true, power: note,
++    boardPx: 480, GRID_SIZE: 24, DIRS: { up: 'up', right: 'right' },
++    TUNE: {
++      SWIPE_MIN_PX: 12, SWIPE_CELLS: 0.5, SWIPE_CHAIN_PX: 8, SWIPE_AXIS: 1.5, SWIPE_SURE: 2,
++      TAP_STILL_PX: 6, TAP_JUMP_MS: 80, TAP_QUICK_MS: 250,
++      CARD_TAP_MS: 500, CARD_MASH_MS: 350, POWER_AFTER_TURN_MS: 300
++    },
++    setTimeout: rememberDelay, clearTimeout: forgetDelay,
++    held() { assert.fail('unused hold callback'); },
++    steerTo(dir, fresh) {
++      assert.equal(typeof fresh, 'boolean');
++      note('steer/' + dir + '/' + fresh);
++      actor.queue = [dir]; // the next touch sees the direction just requested
++    },
++    swiped(sw) {
++      assert.ok(Array.from(swipes.values()).includes(sw));
++      assert.equal(sw.tap, false);
++      assert.equal(sw.timer, 0);
++      note('swiped');
++    }
++  };
++  const { swipes, last } = touchScript().runInNewContext(page, {
++    contextCodeGeneration: { strings: false, wasm: false }
++  });
++  assert.deepEqual([...listeners.keys()], ['touchstart', 'touchmove', 'touchend', 'touchcancel']);
++  assert.equal(listeners.get('touchend'), listeners.get('touchcancel'));
++  function send(at, phase, target, points, expected) {
++    now = at;
++    const type = 'touch' + phase;
++    const changedTouches = points.map(([identifier, clientX, clientY]) => ({ identifier, clientX, clientY }));
++    listeners.get(type)({ type, target, changedTouches, preventDefault: () => note('prevent') });
++    assert.equal(log.splice(0).join(' '), expected, type + ' at ' + at);
++    events++;
++  }
++  return { page, board, button, send, swipes, last, timers, count: () => events };
++}
++
++function checkBoard({ page, board, send, swipes, last, timers }) {
++  send(0, 'start', board, [[1, 0, 0]], '');
++  assert.equal(swipes.size, 0);
++  page.theGame = {};
++
++  // A tap right at the still limit. Record even repeated timer clears.
++  send(1000, 'start', board, [[1, 0, 0]], 'unlock arm/1 prevent');
++  send(1020, 'move', board, [[1, 6, 0]], 'prevent');
++  assert.ok(timers.has(1));
++  send(1040, 'end', board, [[1, 6, 0]], 'clear/1 clear/1 leap letgo');
++  assert.equal(swipes.size + timers.size, 0);
++
++  // Two fingers turn together. An unknown id cannot end the loop early.
++  send(1400, 'start', board, [[2, 0, 0], [3, 20, 0]], 'unlock arm/2 arm/3 prevent');
++  const first = swipes.get(2), second = swipes.get(3);
++  send(1410, 'move', board, [[99, 0, -22], [2, 0, -12], [3, 20, -12]],
++    'clear/2 prevent clear/0 steer/up/true swiped clear/3 prevent clear/0 steer/up/false swiped');
++  assert.deepEqual([...swipes.keys()], [2, 3]);
++  assert.deepEqual([first.y, second.y, last().turn], [-12, -12, false]);
++  assert.equal(last().sw, second);
++  send(1420, 'cancel', board, [[3, 20, -12]], 'clear/0');
++  assert.equal(swipes.get(2), first);
++  assert.equal(swipes.size, 1);
++  assert.equal(last().up, 1420);
++  send(1430, 'end', board, [[2, 0, -12]], 'clear/0');
++  assert.equal(last().up, 1420);
++  assert.equal(swipes.size + timers.size, 0);
++
++  send(1800, 'start', board, [[4, 0, 0]], 'unlock arm/4 prevent');
++  send(1820, 'cancel', board, [[4, 0, 0]], 'clear/4');
++  assert.equal(swipes.size + timers.size, 0);
++}
++
++function checkButtons({ page, button, send }) {
++  send(2200, 'start', button, [[5, 0, 0]], 'unlock');
++  send(2220, 'move', button, [[5, 12, 0]], 'prevent clear/0 steer/right/true swiped');
++  send(2230, 'end', button, [[5, 12, 0]], 'clear/0 prevent');
++
++  // Off the board during a pause, 12 combined pixels still click, 13 scroll.
++  page.state = 'paused';
++  send(2600, 'start', button, [[6, 0, 0]], 'unlock');
++  send(2620, 'move', button, [[6, 5, 7]], '');
++  send(2640, 'end', button, [[6, 5, 7]], 'clear/0 prevent hit/5/7 click');
++  send(3000, 'start', button, [[7, 0, 0]], 'unlock');
++  send(3020, 'move', button, [[7, 6, 7]], '');
++  send(3040, 'end', button, [[7, 6, 7]], 'clear/0');
++
++  page.cardShownAt = 3350;
++  send(3400, 'start', button, [[8, 0, 0]], 'unlock');
++  send(3410, 'end', button, [[8, 0, 0]], 'clear/0 prevent');
++  send(3850, 'start', button, [[9, 5, 7]], 'unlock');
++  send(3860, 'end', button, [[9, 5, 7]], 'clear/0 prevent hit/5/7 click');
++}
++
++function checkTouchDispatch() {
++  const f = fixture();
++  checkBoard(f);
++  checkButtons(f);
++  assert.equal(f.swipes.size, 0);
++  assert.equal(f.timers.size, 0);
++  assert.equal(f.count(), 23);
++}
++
++module.exports = checkTouchDispatch;
++if (require.main === module) {
++  checkTouchDispatch();
++  console.log('ok   23 touch events from press through release and cancellation');
++}

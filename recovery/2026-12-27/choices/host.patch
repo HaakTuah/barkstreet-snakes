@@ -1,0 +1,56 @@
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -174,7 +174,13 @@
+ 
+ function fromFriend(id, msg) {
+   if (!hosting()) return;
+-  if (msg.t === 'hello') {
++  if (msg.t === 'hello') welcome();
++  else if (msg.t === 'away' || msg.t === 'back') {
++    const p = online.players.find(o => o.id === id);
++    if (p) p.away = msg.t === 'away';
++  } else if (msg.t === 'turn' || msg.t === 'swipe' || msg.t === 'pow') applyPress();
++
++  function welcome() {
+     const why = msg.v !== Online.VERSION ? 'version' : online.players.length >= Online.MAX_PEOPLE ? 'full' : null;
+     if (why) {
+       online.room.send(id, { t: 'reject', why });
+@@ -192,6 +198,17 @@
+     online.players.push({ id, name, color, owner });
+     online.room.send(id, { t: 'welcome', name });
+     sendLobby();
++    shareScores(owner, color);
++    if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));
++    else toast(FLAVOR.friendJoined(name), 1800, '', 'round', { phone: FLAVOR.friendJoinedPhone(name) });
++    if (state === 'countdown' || state === 'running') { // (late arrivals watch this round and play from the next)
++      const round = newGame.rounds.get(theGame);
++      online.room.send(id, Online.round(theGame, round.humans, round.rivalsLine, round.roundId, round.chosen));
++      if (state === 'running') online.room.send(id, { t: 'phase', s: 'go' });
++    }
++  }
++
++  function shareScores(owner, color) {
+     // Everyone's best rounds go into everyone's Hall of Fame: kept once per
+     // person (a rejoin replaces them), the newcomer gets everyone's, and
+     // everyone else just the newcomer's, so messages stay small.
+@@ -200,17 +217,9 @@
+     Records.importShared(entries, color);
+     online.room.send(id, { t: 'scores', from: [...online.shared.values()] });
+     for (const p of online.players) if (p.id !== 'host' && p.id !== id) online.room.send(p.id, { t: 'scores', from: [{ color, entries }] });
+-    if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));
+-    else toast(FLAVOR.friendJoined(name), 1800, '', 'round', { phone: FLAVOR.friendJoinedPhone(name) });
+-    if (state === 'countdown' || state === 'running') { // (late arrivals watch this round and play from the next)
+-      const round = newGame.rounds.get(theGame);
+-      online.room.send(id, Online.round(theGame, round.humans, round.rivalsLine, round.roundId, round.chosen));
+-      if (state === 'running') online.room.send(id, { t: 'phase', s: 'go' });
+-    }
+-  } else if (msg.t === 'away' || msg.t === 'back') {
+-    const p = online.players.find(o => o.id === id);
+-    if (p) p.away = msg.t === 'away';
+-  } else if (msg.t === 'turn' || msg.t === 'swipe' || msg.t === 'pow') {
++  }
++
++  function applyPress() {
+     // A friend's press: a turn, a fresh swipe (the way they're going, a
+     // flash), or a power (only once the round's going), by the same rules as yours.
+     const s = theGame.snakes.find(o => o.peer === id);

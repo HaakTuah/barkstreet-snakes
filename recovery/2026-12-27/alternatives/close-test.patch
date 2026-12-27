@@ -1,0 +1,28 @@
+diff --git a/tools/ui/06-phones.js b/tools/ui/06-phones.js
+index bee38aa18a311517ed083c171aeff973a269c22a..87093b51f20a7b33d442f7e72cbc6131ca53b78b 100644
+--- a/tools/ui/06-phones.js
++++ b/tools/ui/06-phones.js
+@@ -16,9 +16,11 @@
+   const watchGuide = () => ev(`(() => {
+     ${points}
+     const events = [], listeners = new AbortController();
++    const closeButton = document.getElementById('records-close');
+     const record = e => {
+       const p = e.changedTouches?.[0] || e;
+-      events.push({ type: e.type, trusted: e.isTrusted, x: p.clientX, y: p.clientY, ...owner(e.target) });
++      const onClose = e.type === 'click' && closeButton !== null && e.target.closest('button') === closeButton;
++      events.push({ type: e.type, trusted: e.isTrusted, onClose, x: p.clientX, y: p.clientY, ...owner(e.target) });
+     };
+     for (const type of ['touchstart', 'touchend', 'touchcancel', 'click'])
+       window.addEventListener(type, record, { capture: true, passive: true, signal: listeners.signal });
+@@ -43,8 +45,8 @@
+     const requested = await at('#records-close');
+     await tap(requested);
+     const after = await ev('__guideReturn()');
+-    const clicks = after.events.filter(e => e.type === 'click' && e.trusted);
+-    const oneClose = clicks.length === 1 && clicks[0].button === '#records-close';
++    const clicks = after.events.filter(e => e.type === 'click' && (e.trusted || e.onClose));
++    const oneClose = clicks.length === 1 && clicks[0].trusted && clicks[0].onClose && clicks[0].button === '#records-close';
+     check(oneClose && cardReturned(after), what, JSON.stringify({ requested, oneClose, ...after }));
+   }
+ 

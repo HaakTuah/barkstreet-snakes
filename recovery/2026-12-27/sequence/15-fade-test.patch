@@ -1,0 +1,22 @@
+diff --git a/tools/input/04-banner-places-and-squashing.js b/tools/input/04-banner-places-and-squashing.js
+index 42a7dd583c171604823e2f185f3cb57f19265f83..40d064458a98021e14a9bd2d1fc50cb0812cf218 100644
+--- a/tools/input/04-banner-places-and-squashing.js
++++ b/tools/input/04-banner-places-and-squashing.js
+@@ -44,8 +44,17 @@
+ check(slots.map(s => s.replace(/^.*: /, '')).join(', ') === 'top, top faded, foot, foot, top, top faded',
+   'a banner stays put while its place is clear, moves only when a head comes into it, and fades where it is with heads in both places', slots.join('; '));
+ check(at.every(f => f < 0.25 || f > 0.75) && !slots.some(s => s.includes('middle')), 'a banner is never in the middle of the board: at its top or its foot', at.map(f => f.toFixed(2)).join(', '));
++await ev('vadvance(350)'); // (the banner fades under both heads until the phone turns)
+ await b.viewport(390, 844, { scale: 3, mobile: true });
+ await ev('new Promise(r => __raf(() => __raf(() => __raf(r))))');
++const turnCredit = await ev(`(() => {
++  const where = slot();
++  vadvance(readMs(bannerText) - 1);
++  const held = !toastEl.hidden && !toastEl.classList.contains('leaving');
++  vadvance(2);
++  return [where, held, toastEl.classList.contains('leaving')].join(' ');
++})()`);
++check(turnCredit === 'above true true', 'a banner moving above the board gets its faded time back', turnCredit);
+ 
+ // Squashing your own bead, as the page tells it (round six B; the engine's
+ // squashes staged by hand, as it makes them): your first squash's lesson

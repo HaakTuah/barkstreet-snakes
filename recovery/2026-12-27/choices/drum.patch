@@ -1,0 +1,24 @@
+--- a/game/round.js
++++ b/game/round.js
+@@ -378,12 +378,15 @@
+   if (!w || state !== 'running') return;
+   const ms = Engine.tickMs(theGame), rate = ms / tickLen, tp = theGame.tick - 1 + drawAlpha;
+   if (w.target.length) {
+-    if (drumDue === w.strikeAt && drumGame === theGame) return;
+-    const blows = Sound.drumBlows(w.pecks || 0), long = blows[blows.length - 1];
+-    const to = (w.strikeAt - tp) * ms - long; // (board ms to its first blow)
+-    if (to > 40 * rate) return;
+-    drumDue = w.strikeAt; drumGame = theGame;
+-    if (-to < long) Sound.play('drum', { strike: w.pecks || 0, rate, delay: Math.max(0, to) / rate / 1000, from: Math.max(0, -to), ...at(w.x) });
++    const queueDrum = () => {
++      if (drumDue === w.strikeAt && drumGame === theGame) return;
++      const blows = Sound.drumBlows(w.pecks || 0), long = blows[blows.length - 1];
++      const to = (w.strikeAt - tp) * ms - long; // (board ms to its first blow)
++      if (to > 40 * rate) return;
++      drumDue = w.strikeAt; drumGame = theGame;
++      if (-to < long) Sound.play('drum', { strike: w.pecks || 0, rate, delay: Math.max(0, to) / rate / 1000, from: Math.max(0, -to), ...at(w.x) });
++    };
++    queueDrum();
+   } else if (w.gaze >= 0 && w.struckAt < 0 && w.lookAt > w.came && !(kikAt === -2 - w.lookAt && kikGame === theGame)) { // (entry 6: watching, a soft "kik!" as it lands at each new vantage)
+     kikAt = -2 - w.lookAt; kikGame = theGame;
+     if ((tp - w.lookAt) * ms < 900 * rate) Sound.play('call', { settle: true, ...at(w.x) });

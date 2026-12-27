@@ -1,0 +1,91 @@
+--- /dev/null
++++ b/tools/banner-font-listener-test.js
+@@ -0,0 +1,88 @@
++'use strict';
++// Standalone, with an optional reporter for a future input driver.
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Only this interval receives the simulated font notifications. No layout event is sent.
++function observeBannerFonts(source) {
++  const listeners = [], continuations = [], deliveries = [];
++  const fitColumn = [], placements = [], widthReads = [], heightReads = [];
++  let event = null, calls = 0, widths = 0, heights = 0;
++  const token = () => Object.freeze({then(fn) { continuations.push(fn); }});
++  const fonts = {
++    status: 'loading', ready: token(),
++    addEventListener(kind, fn) {
++      if (kind !== 'loadingdone' || typeof fn !== 'function') throw new Error('invalid registration');
++      listeners.push(fn);
++    }
++  };
++  const headerEl = Object.freeze({});
++  const toastEl = Object.freeze({
++    hidden: false, parentElement: headerEl, dataset: Object.freeze({kind: 'warn'}),
++    classList: Object.freeze({contains: () => false}),
++    get offsetWidth() { widths++; return 2; },
++    get offsetHeight() { heights++; return 1; }
++  });
++  const env = Object.assign(Object.create(null), {
++    document: Object.freeze({fonts}), headerEl, toastEl, aboveBand: Object.freeze({}),
++    toastW: 0, toastH: 0,
++    fitColumn(received) {
++      if (!event || received !== event) throw new Error('unwitnessed delivery');
++      deliveries.push(event.batch);
++    },
++    placeToast() { calls++; }
++  });
++  vm.runInNewContext(source, env, {filename: 'screen-font-interval', contextCodeGeneration: {strings: false, wasm: false}});
++  if (calls || widths || heights || deliveries.length) throw new Error('setup changed the counters');
++  function sample() {
++    fitColumn.push(deliveries.length);
++    placements.push(calls);
++    widthReads.push(widths);
++    heightReads.push(heights);
++  }
++  function finish(batch) {
++    fonts.status = 'loaded';
++    event = Object.freeze({type: 'loadingdone', batch});
++    for (const listener of [...listeners]) listener.call(fonts, event);
++    event = null;
++    sample();
++  }
++  finish('A');
++  for (const callback of continuations.splice(0)) callback(fonts);
++  sample();
++  fonts.status = 'loading';
++  fonts.ready = token();
++  finish('B');
++  const once = counts => counts.join() === '1,1,2';
++  if (deliveries.join() !== 'A,B' || !once(fitColumn)) throw new Error('fitColumn delivery control failed');
++  const cache = [env.toastW, env.toastH];
++  const met = once(placements) && once(widthReads) && once(heightReads) && cache.join() === '2,1';
++  return {deliveries, fitColumn, placements, widthReads, heightReads, cache, met};
++}
++
++function checkBannerFonts(check) {
++  const lines = fs.readFileSync(path.join(__dirname, '..', 'game', 'screen.js'), 'utf8').split(/\r?\n/);
++  const starts = [], ends = [];
++  lines.forEach((line, i) => {
++    if (line.startsWith('document.fonts?') && line.endsWith(', fitColumn);')) starts.push(i);
++    if (line.startsWith('Chatter.init(')) ends.push(i);
++  });
++  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw new Error('ambiguous font registration boundary');
++  const source = lines.slice(starts[0], ends[0]).join('\n') + '\n';
++  const row = observeBannerFonts(source);
++  check(row.met, 'a visible header warning refits once per completed font load at fixed geometry', JSON.stringify(row));
++}
++
++module.exports = checkBannerFonts;
++if (require.main === module) {
++  try {
++    checkBannerFonts((passed, label, detail) => {
++      console.log(label, detail);
++      process.exitCode = passed ? 0 : 1;
++    });
++  } catch (err) {
++    console.error(err.message);
++    process.exitCode = 2;
++  }
++}

@@ -1,0 +1,22 @@
+--- a/game/core.js
++++ b/game/core.js
+@@ -193,8 +193,6 @@
+ }
+ // A cause in fewer words, for a banner's one line on a phone.
+ const shortCause = c => c.replace(/^dashed into (the edge|a woodpecker hole) and blew up$/, 'blew up').replace(/^got pecked by the woodpecker$/, 'got pecked').replace(/^(fell into|hit) a woodpecker hole$/, '$1 a hole').replace(/^got cut in two by /, 'was cut by ').replace(/^crashed head-on into (.+)$/, 'hit $1 head-on');
+-// Your death, in the second person.
+-const yourCause = p => p.killer === 'self' ? 'bit yourself' : causeFor(p);
+ // Why a crash was the end (the engine's verdict): length is armour, so a
+ // crash at 40 needs a reason. Other deaths say it in the cause itself.
+ const WHY_OUT = { tiny: ' at your smallest', boxed: ' with nowhere to turn', shorter: ', and it was longer', even: ', the same length: both out' };
+@@ -205,7 +203,9 @@
+   if (p.fatal === 'cut') return `${theGame.snakes[p.killerId]?.name || 'A'}’s dash cut you right behind the head`;
+   const k = p.killerId != null ? theGame.snakes[p.killerId] : null;
+   const why = p.fatal === 'shorter' && k && !k.persona ? ', and they were longer' : WHY_OUT[p.fatal] || ''; // (a friend is "they")
+-  return `You ${yourCause(p)}${why}`;
++  // Your death, in the second person.
++  const cause = p.killer === 'self' ? 'bit yourself' : causeFor(p);
++  return `You ${cause}${why}`;
+ };
+ 
+ // ---------------------------------------------------------- game state

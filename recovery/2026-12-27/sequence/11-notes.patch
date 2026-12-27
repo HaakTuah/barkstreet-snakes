@@ -1,0 +1,294 @@
+diff --git a/docs/design/30-teaching-by-showing.md b/docs/design/30-teaching-by-showing.md
+index d7dc33292631150940dc82fddd7384d6330fc56d..b5a28eefb7d70fbad9f2c67e27323ae30a1de5c0 100644
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -75,8 +75,9 @@
+   (`placeBoard` measures it, `placeToast` fits it), so it's at y 10–34 at 390×844, 8–32 at 360×640, 2–25 at 320×460
+   and 49–73 under a notch. One line at 0.86rem, shrinking to fit across down to 80% of that (`BANNER_MIN_FONT`, then
+   an ellipsis no words of the game's need), and never taller than the row; under 22 px of row it would go on the
+-  board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's note, three
+-  lines long, stays on the board. Elsewhere the banner is at the board's top or foot, never its middle: it comes up in
++  board, which no screen tested needs. Taps pass through it, and bubbles don't make way for it. A rival's longer
++  note tries below the speed buttons or beside the log ("A rival's note" in `43-the-start-card-and-records.md`).
++  On the board the banner takes the top or foot, never the middle. It comes up in
+   the first of the two that's clear of heads (and the woodpecker's mark, a crackle, the steering hint), stays while
+   that place is clear, and with heads in both it fades where it is.
+ - *Motion and dress:* it settles in, a 6 px drop and a fade over 0.36 s, and fades out rising 4 px; with reduced
+diff --git a/docs/design/33-one-screen.md b/docs/design/33-one-screen.md
+index 6609c6f9563a3932ac818d745a10f1a6265a655c..6f544bae646db85cf69eb0abf44b608a78ddbeac 100644
+--- a/docs/design/33-one-screen.md
++++ b/docs/design/33-one-screen.md
+@@ -161,7 +161,8 @@
+   board with the longest reason a round gives ("You crashed head-on into Capricious, the same length: both out · 4th
+   place · score 128"): up to 403 px the death's quip waits while the carve is offered, up to 340 the badge gives way to
+   the carve (a Galaxy Fold's cover screen, 336 px), and up to 300 the card's links wait while you carve. A note stands
+-  in for the badge and the carve up to 455 px. Once your name's in ("Carved: Mossy.", or "Hall of Fame #4, as Mossy." if
++  in for the badge and the carve up to 455 px. What got you stays above it, with tighter spacing up to 403 px.
++  Once your name's in ("Carved: Mossy.", or "Hall of Fame #4, as Mossy." if
+   you had one) the field goes, the row is one line and the link is back. The rename that a field would offer there is
+   the one thing given up, on the smallest boards only.
+ - **The round's card when your death ends it** (it has the carve, the badge and the link then) says a little more
+diff --git a/docs/design/43-the-start-card-and-records.md b/docs/design/43-the-start-card-and-records.md
+index 91b3a61e29f51d3a342a6780928eacf300b54ddc..f990ccf0987508d63b7b72cc5298ea886e18231d 100644
+--- a/docs/design/43-the-start-card-and-records.md
++++ b/docs/design/43-the-start-card-and-records.md
+@@ -31,7 +31,8 @@
+ - On any card that's up (napping, your death's, the round's end, the start), a click, a tap or Enter on a rival's name
+   opens its note in place of the card's words: a slip of darker parchment edged in its colour, its dot and name, how
+   it plays, and what it holds now in smaller type, kept live (the round goes on behind your death's card; "Out of this
+-  round." once it's out). Your own tag gives your powers, or "You’re out of this round."
++  round." once it's out). Your own tag gives your powers, or "You’re out of this round." After a loss, what got you
++  stays under the title, above the slip. Reading about Wildcard after hitting the edge still says you hit the edge.
+ - It stays until you act: its tag again, another tag (which swaps it), its ×, Esc (before anything else Esc does: Esc
+   again wakes, or keeps watching, as ever), a click or tap anywhere but a button, a field or a tag, or the card going.
+   A new card brings its own words.
+@@ -41,8 +42,9 @@
+ - Watching with no card up (after you're out, or Watch AIs): a banner edged in the rival's colour, up as long as it
+   takes to find and read: 1 s and 55 ms a character (about 200 words a minute), 3.5 to 9 s. Its level, `asked`, comes
+   up at once (you asked for it): every other banner waits its turn behind it, and the one it interrupted goes back to
+-  the front of the line. It stays on the board on a phone held upright too: three lines of it over the title row would
+-  cover the tags.
++  the front of the line. It fits under the speed buttons where it can leave the chatter at least one row, even
++  before anyone speaks. Otherwise it tries the margin beside the log. With neither space it keeps the banner's
++  usual place on the log, clear of the tags and controls. A second tap on the same tag dismisses it.
+ - While you play, in the countdown and in the lobby, a tag shows nothing (your eyes belong on the log); a desktop's
+   tooltip still does.
+ - On a small board (380 px or less: a phone on its side, a laptop's short window) the note also stands in for the start
+diff --git a/game/hud.js b/game/hud.js
+index ad33ad12d578071f3e8358dfcc9d38a9ab7e0cf4..7f5ee66eb9a60135383142b561422d8fb91e9b2b 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -25,7 +25,7 @@
+ // A snake's note, asked for from its tag (a click, a tap, or Enter on its
+ // name): how a rival plays and what it holds now, or your own powers. On a
+ // card (napping, your death's, the round's end, the start) it stands in
+-// for the card's words, under the rival's dot and name, until you're done
++// for the card's words except for what got you, until you're done
+ // with it: its tag again, its ×, Esc, a click or tap anywhere but a
+ // button, or the card going; another tag swaps it. Watching a round (no card up),
+ // it's a banner, up as long as it takes to read. While you're playing, or
+@@ -62,6 +62,8 @@
+ function openNote(s) {
+   closeNote();
+   noted = s;
++  const me = player();
++  if (shownCard?.reward && me?.cause && !me.alive) $('note-cause').textContent = howYouDied(me);
+   noteEl.style.setProperty('--edge', isMe(s) ? Render.colorOf(s) : s.persona.ink || s.color);
+   noteDot.style.background = dotColor(s);
+   noteWho.textContent = isMe(s) ? 'You' : s.name;
+@@ -92,6 +94,7 @@
+   noted = null;
+   noteShutAt = performance.now();
+   noteEl.hidden = true;
++  $('note-cause').textContent = '';
+   cardEl.classList.remove('noting');
+   if (!inside) return;
+   const to = byKey && name || cardEl;
+diff --git a/game/toasts.js b/game/toasts.js
+index 32b4eba59822f8bab3a7a05a0c146e430720c961..c65ed956feba4abfa5a4cb83db9488b101b143fd 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -8,9 +8,9 @@
+ // hunger bar) or the pause button; on one line, its words as big as fit
+ // the row (the phone's own shorter words for the longest, FLAVOR.phone),
+ // and taps pass through it. Elsewhere it's on the board, at its top or
+-// its foot: never the middle, where the play is. (A rival's note, asked
+-// for from its tag while you watch, is too long for a line: it stays on
+-// the board.)
++// its foot: never the middle, where the play is. A rival's note, asked
++// for from its tag while you watch, takes several lines. It tries under
++// the speed buttons and beside the frame before it goes on the board.
+ //
+ // On the board it keeps out of the way of heads (and the woodpecker's
+ // mark, a crackle, the steering hint). It comes up in the first of its
+@@ -24,7 +24,7 @@
+ // again).
+ let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
+ let toastFaded = 0, toastFadedAt = 0, toastLonger = false; // (how long this banner has been faded, since when, and whether it's had its time back)
+-let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words; whether it's above the board; where it may go there, measured in placeBoard: null where it's on the board)
++let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words, whether it's off the board, and the space over the title measured in placeBoard)
+ const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
+ const headerEl = document.querySelector('header');
+ function toastFade() {
+@@ -80,17 +80,37 @@
+ // checks it) and never taller than the row, level with the title; or on
+ // the board.
+ function placeToast() {
+-  const above = !!aboveBand && toastEl.dataset.kind !== 'note';
+-  if (above !== toastAbove) {
+-    toastAbove = above;
+-    (above ? headerEl : boardEl).appendChild(toastEl);
+-    toastEl.classList.toggle('above', above);
+-    toastEl.classList.remove('low', 'under');
+-    toastSlot = ''; toastUnder = false; toastFresh = true;
+-  }
++  const note = toastEl.dataset.kind === 'note', above = !!aboveBand && !note;
+   const words = above && (toastOpts.phone || FLAVOR.phone[bannerText]) || bannerText;
+   if (toastEl.textContent !== words) toastEl.textContent = words;
+   toastEl.style.removeProperty('--toast-fs');
++  const noteHome = () => {
++    // Leave a line of chatter with its rim and padding, even if switched
++    // off for now. Count from the buttons so the note never measures itself.
++    const row = footEl.getBoundingClientRect(), room = mainEl.getBoundingClientRect().bottom - row.bottom;
++    const keep = parseFloat(getComputedStyle(chatlogEl).lineHeight) + 18;
++    toastEl.style.setProperty('--note-width', `${row.width}px`);
++    const height = toastEl.offsetHeight + 8;
++    if (height + keep <= room && CSS.supports('selector(:has(*))')) {
++      footEl.style.setProperty('--note-room', `${height}px`);
++      return footEl;
++    }
++    const frame = frameEl.getBoundingClientRect(), side = Math.min(420, innerWidth - inset('--safe-r') - frame.right - 20);
++    if (side >= 104) {
++      toastEl.style.setProperty('--note-width', `${side}px`);
++      if (toastEl.scrollWidth <= toastEl.clientWidth && toastEl.offsetHeight <= frame.height - 24) return frameEl;
++    }
++    toastEl.style.removeProperty('--note-width');
++    return boardEl;
++  };
++  const home = note ? noteHome() : above ? headerEl : boardEl;
++  if (home !== toastEl.parentElement) {
++    toastAbove = home !== boardEl;
++    home.appendChild(toastEl);
++    toastEl.classList.toggle('above', toastAbove);
++    toastEl.classList.remove('low', 'under');
++    toastSlot = ''; toastUnder = false; toastFresh = true;
++  }
+   if (!above) return;
+   const band = aboveBand, room = band.bottom - band.top;
+   toastEl.style.setProperty('--toast-max', `${band.width}px`);
+diff --git a/index.html b/index.html
+index 6909b960931b014f1d61530c39797e291af6a2be..ad6ca90e794f5e89ffd0e87457a63ac797940587 100644
+--- a/index.html
++++ b/index.html
+@@ -107,7 +107,8 @@
+           <div class="card" role="dialog" tabindex="-1" aria-labelledby="overlay-title">
+             <h2 id="overlay-title">Barkstreet Snakes</h2>
+             <p id="overlay-text"></p>
+-            <!-- A rival's note, asked for from its name tag: it stands in for the card's words until you're done with it. -->
++            <!-- A rival's note takes the place of the card's words, except for what got you. -->
++            <p id="note-cause"></p>
+             <div id="rival-note" class="rival-note" hidden>
+               <p class="who"><span class="dot"></span><strong></strong><button id="note-close" class="note-close" type="button" aria-label="Close the note"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg></button></p>
+               <p class="how"></p>
+diff --git a/style/panels.css b/style/panels.css
+index 8288265338694788c650a33620333c9e6a047ecc..f5d1899e87abecbc9e739db48185c9e999b19a8e 100644
+--- a/style/panels.css
++++ b/style/panels.css
+@@ -41,11 +41,11 @@
+ .card p[hidden] { display: none; }
+ .flavor { font-style: italic; color: var(--ink) !important; }
+ .hint { margin: 12px 0 0 !important; font-size: 0.8rem; }
+-/* A snake's note, asked for from its tag: it stands in for the card's words
+-   (and its flavor line) until you're done with it. A slip of darker
++/* A snake's note stands in for the card's words and flavor line. What
++   got you stays just below the title. A slip of darker
+    parchment edged in the snake's colour, its dot and name on top, as on its
+    tag; what it holds now under how it plays. */
+-.card.noting #overlay-text, .card.noting .flavor { display: none !important; }
++#note-cause:empty, .card.noting #overlay-text, .card.noting .flavor { display: none !important; }
+ .rival-note {
+   position: relative;
+   max-width: 340px;
+@@ -284,7 +284,12 @@
+ .toast[data-kind="warn"] { color: #7f1d1d; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 2px #dc2626; }
+ .toast[data-kind="beetle"] { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 2px #059669; }
+ .toast[data-kind="bird"] { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 2px #ea580c; }
+-.toast[data-kind="note"] { max-width: min(calc(100% - 32px), 420px); font-weight: 500; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 4px 0 0 var(--edge, var(--ink-soft)), inset 0 0 0 2px var(--parchment-2); } /* (a rival's note while you watch: edged in its colour, as on a card) */
++.toast[data-kind="note"] { max-width: min(var(--note-width, calc(100% - 32px)), 420px); font-weight: 500; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 4px 0 0 var(--edge, var(--ink-soft)), inset 0 0 0 2px var(--parchment-2); } /* (a rival's note while you watch: edged in its colour, as on a card) */
++/* Below the buttons, give the chatter the rest of its column. Where
++   that's too short a wide margin can hold the note beside the log. */
++.foot:has(> .toast:not([hidden])) { margin-bottom: var(--note-room); }
++.foot > .toast { top: calc(100% + 8px); z-index: 10; }
++.frame > .toast { left: calc(100% + 10px + var(--note-width) / 2); z-index: 10; }
+ .toast[data-kind="you"] { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 2px #4ade80; } /* (yours: your snake's green, not a gold that isn't a power) */
+ .toast[data-kind="gold"] { background: linear-gradient(180deg, #fffbea, #fde68a); box-shadow: 0 0 20px rgba(253, 230, 138, 0.65), inset 0 0 0 2px #d4a017; }
+ /* The weather, as it turns: gold sun, rain blue, a storm's violet night, fire. */
+@@ -308,7 +313,7 @@
+    one line whose words shrink to fit it, never over the row of buttons
+    under it (the pause button), the name tags or the board. */
+ header { position: relative; } /* (the banner's room, on a phone held upright) */
+-.toast.above { top: var(--toast-y, 0px); z-index: 6; width: var(--toast-max, 100%); max-width: none; padding: 4px 12px; font-size: var(--toast-fs, 0.86rem); white-space: nowrap; text-overflow: ellipsis; }
++.toast.above:not([data-kind="note"]) { top: var(--toast-y, 0px); z-index: 6; width: var(--toast-max, 100%); max-width: none; padding: 4px 12px; font-size: var(--toast-fs, 0.86rem); white-space: nowrap; text-overflow: ellipsis; }
+ .toast.above[data-kind="go"] { padding: 3px 18px; font-size: var(--toast-fs, 1.1rem); } /* (Go!, as big as the row lets it be) */
+ /* (Score and Best, on the title row beside it, step aside while it's up:
+    their bottoms peeked out under it. Back as it fades.) */
+@@ -401,6 +406,7 @@
+    keys, or the taps), and the chatter's switch. Its height is kept (--foot:
+    the help's two lines, or a fingertip's switch), whatever it holds. */
+ .foot {
++  position: relative;
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+diff --git a/style/small-boards.css b/style/small-boards.css
+index f1b52f4d4db1de8b2d36db221770fb667b842faf..f21121ed2db65a5a459d4c94c7b44e873c83657d 100644
+--- a/style/small-boards.css
++++ b/style/small-boards.css
+@@ -99,6 +99,21 @@
+ @container (max-height: 403px) {
+   .card:has(.name-row:not([hidden])) .flavor { display: none; }
+   .card.noting .opponents { display: none; } /* (the start card's roll-call too: with a note it scrolled 2 px at 382) */
++  /* Make room for what got you, even with a long note under it. */
++  .overlay:has(#note-cause:not(:empty)) {
++    padding: 4px;
++    & .card { --pad-x: 10px; --pad-y: 6px; }
++    & #note-cause, & .rival-note { margin-bottom: 4px; }
++    & .buttons { margin-top: 0; padding-block: 4px; }
++    & #start { --call-y: 1.2; } /* Keep the pulse inside the card's tighter padding. */
++    @container (max-height: 330px) {
++      padding: 2px;
++      & .card { --pad-x: 6px; --pad-y: 5px; }
++      & h2, & #note-cause { margin-bottom: 2px; }
++      & .rival-note { padding-inline: 8px; }
++      & .buttons { padding-block: 1px 3px; }
++    }
++  }
+ }
+ @container (max-height: 455px) {
+   .card.noting .badge, .card.noting .name-row:not(:focus-within) { display: none; }
+diff --git a/tools/ui/02-desktop-death-and-round-cards.js b/tools/ui/02-desktop-death-and-round-cards.js
+index 80aaaf314477df254b0b72c8c497df8910662fa4..e3b7b44410effc2d2be0a9d10bbbe86d6e8fdbd5 100644
+--- a/tools/ui/02-desktop-death-and-round-cards.js
++++ b/tools/ui/02-desktop-death-and-round-cards.js
+@@ -88,3 +88,29 @@
+ await mouse(await at('#records-close'));
+ p = await P();
+ check(!p.book, '...and a click on its × closes the book');
++
++// A loss still explains itself under a rival's name. While watching, the
++// note fits off the log on a laptop and a tall phone, but not a short one.
++for (const [w, h, mobile, room] of [[1280, 800, false, true], [390, 844, true, true], [320, 460, true, false]]) {
++  await b.viewport(w, h, { mobile });
++  await load();
++  const seen = await ev(`(() => {
++    SnakeDebug.setup(['wildcard', 'joker', 'mason']);
++    state = 'running';
++    Object.assign(player(), { alive: false, cause: 'hit the edge', killer: 'wall', fatal: 'tiny' });
++    newGame.rounds.get(theGame).result = { place: 4 };
++    youDied(); showPending(true);
++    const tag = tagsEl.querySelector('button.name');
++    tag.click();
++    const cause = cardEl.innerText.includes('You hit the edge at your smallest') && !noteEl.hidden;
++    watchBtn.click();
++    tag.click();
++    const r = toastEl.getBoundingClientRect();
++    const clear = el => { const f = el.getBoundingClientRect(); return f.right <= r.left || f.left >= r.right || f.bottom <= r.top || f.top >= r.bottom; };
++    const result = { cause, note: r.width > 0 && toastEl.textContent.startsWith('Wildcard'), board: clear(canvasEl), safe: [headerEl, tagsEl, footEl].every(clear) };
++    SnakeDebug.setup();
++    return result;
++  })()`);
++  check(seen.cause, `${w}×${h}: the edge, not Wildcard, got you`, JSON.stringify(seen));
++  check(seen.note && seen.board === room && seen.safe, `${w}×${h}: watching, a note ${room ? 'off' : 'on'} the log, clear of names and buttons`, JSON.stringify(seen));
++}
+diff --git a/version.js b/version.js
+index 187bda5b95bb86dbd60bc690e1299cc7d1d1cc44..c4c9c913bd816ed613e1febc8781850ca3a561b2 100644
+--- a/version.js
++++ b/version.js
+@@ -10,6 +10,7 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
++    { on: '2026-12-26', line: 'Read a rival’s note and still see why you lost.' },
+     { on: '2026-12-26', line: 'Crashed? Pick your next turn while you see stars.' },
+     { on: '2026-12-26', line: 'Phone banners keep the last word in view.' },
+     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },

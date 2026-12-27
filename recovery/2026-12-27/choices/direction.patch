@@ -1,0 +1,24 @@
+--- a/game/input.js
++++ b/game/input.js
+@@ -84,19 +84,19 @@
+ function steerTo(name, swipe = false) {
+   if (!playerAlive()) return;
+   const press = swipe && state === 'running' ? swipeTo : turn;
+   if (state === 'running' || state === 'countdown') { newGame.rounds.get(theGame).steered = true; hideSteerHint(); } // (you've found the controls)
+   if (state === 'running' && youHideAt) youHideAt = Math.min(youHideAt, performance.now() + TUNE.YOU_AFTER_STEER_MS); // (you've found yourself)
+   const heard = () => Render.pressed?.(DIRS[name]); // (your press shows at once: your head leans that way and is drawn ahead from it, online too, before the host's game takes it; stunned, the chevron by your head. pressed() takes it as the game does: never into the neck, and the way you face is nothing)
+-  if (online) {
++  function steerOnline() {
+     // Online the countdown runs its course; presses go to the host's game.
+     if (state !== 'countdown' && state !== 'running') return;
+     heard();
+     if (guesting()) online.room.send({ t: press === swipeTo ? 'swipe' : 'turn', d: name });
+     else hostPress(me => press(name, me));
+-    return;
+   }
++  if (online) return steerOnline();
+   if (state === 'ready') start({ going: true });
+   if (state === 'paused') resume(); // (any steer wakes a nap, and steers: you meant to keep going)
+   if (state === 'countdown') { heard(); turn(name); go(); youHideAt = Math.min(youHideAt, performance.now() + TUNE.YOU_AFTER_STEER_MS); }
+   else if (state === 'running') { heard(); press(name, player()); }
+ }

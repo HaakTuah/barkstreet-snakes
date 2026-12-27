@@ -1,0 +1,72 @@
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -46,28 +46,43 @@
+   const blocked = k => theGame.holes.has(k) || !!theGame.fires?.has(k);
+-  const reach = new Set([h.y * G + h.x]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  while (todo.length && free < s.body.length) {
+-    const k = todo.pop(), x = k % G, y = (k - x) / G;
+-    for (const [dx, dy] of SIDES4) {
+-      const nx = x + dx, ny = y + dy, n = ny * G + nx;
+-      if (nx < 0 || ny < 0 || nx >= G || ny >= G || reach.has(n) || blocked(n)) continue;
+-      reach.add(n); todo.push(n);
+-      if (!taken.has(n)) free++;
+-    }
+-  }
+-  if (free >= s.body.length) return false;
+-  for (const [dx, dy] of SIDES4) {
+-    if (dx === -s.dir.x && dy === -s.dir.y) continue;
+-    let x = h.x + dx, y = h.y + dy;
+-    if (x < 0 || y < 0 || x >= G || y >= G || !(blocked(y * G + x) || taken.has(y * G + x))) continue;
+-    for (let i = 0; i < TUNE.LEAP_REACH; i++) {
+-      x += dx; y += dy;
+-      if (x < 0 || y < 0 || x >= G || y >= G) break;
+-      const n = y * G + x;
+-      if (blocked(n) || taken.has(n)) continue;
+-      if (!reach.has(n)) return true;
+-      break;
+-    }
+-  }
+-  return false;
++  const reach = new Set([h.y * G + h.x]);
++
++  const markIsland = () => {
++    const todo = [h.y * G + h.x];
++    let free = 0;
++    while (todo.length && free < s.body.length) {
++      const k = todo.pop();
++      const x = k % G, y = (k - x) / G;
++      for (const [dx, dy] of SIDES4) {
++        const nx = x + dx, ny = y + dy;
++        const n = ny * G + nx;
++        if (nx < 0 || ny < 0 || nx >= G || ny >= G || reach.has(n) || blocked(n)) continue;
++        reach.add(n);
++        todo.push(n);
++        if (!taken.has(n)) free++;
++      }
++    }
++    return free;
++  };
++  if (markIsland() >= s.body.length) return false;
++
++  const landsOutside = (x, y, dx, dy) => {
++    for (let i = 0; i < TUNE.LEAP_REACH; i++) {
++      x += dx;
++      y += dy;
++      if (x < 0 || y < 0 || x >= G || y >= G) break;
++      const n = y * G + x;
++      if (blocked(n) || taken.has(n)) continue;
++      return !reach.has(n);
++    }
++    return false;
++  };
++
++  for (const [dx, dy] of SIDES4) {
++    if (dx === -s.dir.x && dy === -s.dir.y) continue;
++    const x = h.x + dx, y = h.y + dy;
++    if (x < 0 || y < 0 || x >= G || y >= G ||
++        !(blocked(y * G + x) || taken.has(y * G + x))) continue;
++    if (landsOutside(x, y, dx, dy)) return true;
++  }
++  return false;
+ }

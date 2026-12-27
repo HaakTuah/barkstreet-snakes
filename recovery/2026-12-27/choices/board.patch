@@ -1,0 +1,66 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -55,57 +55,59 @@
+ const placeBoard = () => {
+   if (!aboveSoon && Math.abs(frameTop() - above) > 0.25) aboveSoon = setTimeout(measureAbove);
+   const b = canvasEl.getBoundingClientRect();
+   const free = { left: inset('--safe-l'), top: inset('--safe-t'), right: innerWidth - inset('--safe-r'), bottom: innerHeight - inset('--safe-b'), ledge: 0, upright: !!ledgeEl?.offsetParent, hang: [], rims: [], words: [] }; // (upright: a phone held upright, the ledge laid out, 0 px tall: the row and the chatter are right under the board)
+   // (held upright, where the row under the board is closer than the moss
+   // and the leaves hang off the frame's bottom, 12 px, they're left off:
+   // style/ .snug)
+   frameEl.classList.toggle('snug', free.upright && footEl.getBoundingClientRect().top - frameEl.getBoundingClientRect().bottom < 12);
+-  for (const el of furniture) {
+-    if (free.upright && el.matches('.foot, .chatter')) continue; // (held upright, the bird stands over them)
++  function boundByFurniture(el) {
++    if (free.upright && el.matches('.foot, .chatter')) return; // (held upright, the bird stands over them)
+     const f = el.getBoundingClientRect();
+-    if (!f.width || !f.height) continue; // (hidden)
++    if (!f.width || !f.height) return; // (hidden)
+     const across = f.left < b.right && f.right > b.left, along = f.top < b.bottom && f.bottom > b.top;
+     if (across && f.bottom <= b.top + 1) free.top = Math.max(free.top, f.bottom);
+     else if (across && f.top >= b.bottom - 1) free.bottom = Math.min(free.bottom, f.top);
+     else if (along && f.right <= b.left + 1) free.left = Math.max(free.left, f.right);
+     else if (along && f.left >= b.right - 1) free.right = Math.min(free.right, f.left);
+   }
++  for (const el of furniture) boundByFurniture(el);
+   if (free.upright) free.ledge = Math.max(0, free.bottom - b.bottom); // (the ledge the bird stands on: from the board down to the screen's foot)
+-  if (free.ledge) {
++  function measureLedge() {
+     for (const el of hanging) {
+       const f = el.getBoundingClientRect();
+       if (f.width && f.bottom > b.bottom) free.hang.push([f.left - 2, f.right + 2]);
+     }
+     // (and the rims it may cling to there: the sides of the buttons in the
+     // row under the board, the speed buttons and the chatter's switch,
+     // each with the way the bird faces to grip it, toward the button)
+     for (const btn of footEl.querySelectorAll('button')) {
+       const f = btn.getBoundingClientRect();
+       if (f.width && f.height) free.rims.push({ x: f.left, top: f.top, bottom: f.bottom, face: 1 }, { x: f.right, top: f.top, bottom: f.bottom, face: -1 });
+     }
+     // (and the words there it perches clear of where it can, 2k+: the
+     // speed buttons' and the switches' labels, the speed's and the
+     // chatter's captions; the chatter's lines come and go too often for
+     // that, it moving each time)
+     for (const el of document.querySelectorAll('.foot .speed > span, .foot button, #chatter-label')) {
+       const rg = document.createRange(); rg.selectNodeContents(el);
+       const f = rg.getBoundingClientRect();
+       if (f.width && f.height) free.words.push({ left: f.left, right: f.right, top: f.top, bottom: f.bottom });
+     }
+   }
++  if (free.ledge) measureLedge();
+   // (A banner, held upright: above the board, over the header's title row,
+   // from just inside the screen's safe top down to just over the header's
+   // buttons, the pause button first among them, across the header and 4 px
+   // past it each side; level with the title. In the header's own px: see
+   // placeToast. Where that row has no room for a line, on the board.)
+   aboveBand = null;
+   if (free.upright) {
+     const hd = headerEl.getBoundingClientRect(), title = titleEl.getBoundingClientRect();
+     let row = Infinity;
+     for (const btn of headerEl.querySelectorAll('button')) { const r = btn.getBoundingClientRect(); if (r.height) row = Math.min(row, r.top); }
+     const top = Math.max(0, inset('--safe-t')) + 2 - hd.top, bottom = row - 3 - hd.top;
+     if (bottom - top >= 22) aboveBand = { top, bottom, mid: (title.top + title.bottom) / 2 - hd.top, width: hd.width + 8 };
+   }
+   if (!toastEl.hidden) { placeToast(); toastW = toastEl.offsetWidth; toastH = toastEl.offsetHeight; }
+   Render.setBoardRect(b.left, b.top, b.width, free);
+ };

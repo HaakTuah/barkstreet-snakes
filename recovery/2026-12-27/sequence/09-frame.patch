@@ -1,0 +1,249 @@
+diff --git a/checks/shape-baseline.json b/checks/shape-baseline.json
+index df63f4d13d1376091e6d970880e9916d43e590e6..0d939be62a97a619342d36d4f78040d80060a94f 100644
+--- a/checks/shape-baseline.json
++++ b/checks/shape-baseline.json
+@@ -347,11 +347,6 @@
+       "depth": 2,
+       "branches": 41
+     },
+-    "function: game/core.js#onFrame": {
+-      "lines": 70,
+-      "depth": 3,
+-      "branches": 44
+-    },
+     "function: game/friends.js#fromFriend": {
+       "lines": 51,
+       "depth": 2,
+diff --git a/game/core.js b/game/core.js
+index 34d2c92f1c79dc16021b5a4fe7614a1f24062aaa..a8a8aaf2cfcd947b82e96ad3a0db98f04de39827 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -273,38 +273,54 @@ function loop(now) {
+   onFrame(now);
+ }
+ 
+-function onFrame(now) {
+-  const dt = lastFrame ? Math.max(0, Math.min(TUNE.MAX_FRAME_MS, now - lastFrame)) : 16;
+-  lastFrame = now;
+-  boardClock += dt * (state === 'running' && spectating() && !online ? speed : 1);
+-  govern(dt);
+-  const t0 = performance.now();
+-  let tickCost = 0;
++// Keep the page's onFrame function on window, with its helpers private to the loop.
++var onFrame;
++{
++  onFrame = function onFrame(now) {
++    const dt = lastFrame ? Math.max(0, Math.min(TUNE.MAX_FRAME_MS, now - lastFrame)) : 16;
++    lastFrame = now;
++    boardClock += dt * (state === 'running' && spectating() && !online ? speed : 1);
++    govern(dt);
++    const t0 = performance.now();
++    let tickCost = 0;
+ 
+-  if (state === 'countdown' && !guesting()) {
+-    beatTimer -= dt;
+-    if (beatTimer <= 0) beat();
+-    dirty = true;
+-  }
++    if (state === 'countdown' && !guesting()) {
++      beatTimer -= dt;
++      if (beatTimer <= 0) beat();
++      dirty = true;
++    }
+ 
+-  if (state === 'running' && guesting()) {
+-    // A friend's screen doesn't simulate: it glides between the host's ticks.
+-    showPending(now >= freezeUntil);
+-    drawAlpha = Math.min(1, (performance.now() - online.lastTickAt) / tickLen);
+-    easeLead(dt);
+-    dirty = true;
+-  } else if (state === 'running') {
++    if (state === 'running' && guesting()) {
++      // A friend's screen doesn't simulate: it glides between the host's ticks.
++      showPending(now >= freezeUntil);
++      drawAlpha = Math.min(1, (performance.now() - online.lastTickAt) / tickLen);
++      easeLead(dt);
++      dirty = true;
++    } else if (state === 'running') {
++      tickCost = advanceSimulation(now, dt);
++    } else if (state === 'over') {
++      finishRoundFrame(now, dt);
++    }
++
++    Sound.music(musicStage(), mood);
++
++    if (youHideAt && (performance.now() > youHideAt || !playerAlive())) { youHideAt = 0; markYou(false); }
++    paintIfNeeded();
++    perf.record(performance.now() - t0, tickCost);
++  };
++
++  const frozen = now => !online && now < freezeUntil;
++  const advanceSimulation = (now, dt) => {
+     // Alone, your death stops the round for a moment. Online it never stops:
+     // the round is everyone's, and only your card waits.
+-    const frozen = () => !online && now < freezeUntil;
+-    let busy = false; // a frame that ticks or shows a card has done enough: thinking waits a frame
+-    if (showPending(now >= freezeUntil)) busy = true;
+-    easeLead(dt, frozen());
+-    if (!frozen()) {
++    let tickCost = 0;
++    const cardShown = showPending(now >= freezeUntil);
++    easeLead(dt, frozen(now));
++    if (!frozen(now)) {
+       acc += dt;
+       let steps = 0;
+       const most = online || spectating() ? TUNE.MAX_CATCHUP : TUNE.SOLO_CATCHUP; // (alone, a hitch is a moment's slow-down, not a jump)
+-      while (acc >= tickLen && steps < most && state === 'running' && !frozen()) {
++      while (acc >= tickLen && steps < most && state === 'running' && !frozen(now)) {
+         acc -= tickLen;
+         const ts = performance.now();
+         tick();
+@@ -312,14 +328,17 @@ function onFrame(now) {
+         steps++;
+       }
+       if (steps === most) acc = Math.min(acc, tickLen); // after a long stall, don't race to catch up
+-      if (!busy) think(dt, steps > 0);
++      if (!cardShown) think(dt, steps > 0); // showing a card leaves no time to think this frame
+       if (hosting() && !planSent && !thinkQueue.length && state === 'running') sendPlan(); // (the rivals have thought: friends draw them ahead the way they're going)
+     }
+     // Between the last two cells. While frozen, `acc` stands still, so the
+     // board holds the very moment of the crash, with nothing jumping ahead.
+     drawAlpha = Math.min(1, acc / tickLen);
+     dirty = true;
+-  } else if (state === 'over') {
++    return tickCost;
++  };
++
++  const finishRoundFrame = (now, dt) => {
+     if (showPending(now >= cardAt && (!Chatter.lastWordsUp() || !overlay.classList.contains('hidden')))) Chatter.clearBubbles(); // (a phone's last words, read on the board where they went out, before the card covers it; under your death's card, no wait)
+     // The last move glides like any other, then the board rests.
+     if (drawAlpha < 1) {
+@@ -327,21 +346,19 @@ function onFrame(now) {
+       dirty = true;
+     }
+     if (Render.particles > 0 || Render.holding() || pendingCard) dirty = true;
+-  }
++  };
+ 
+-  Sound.music(musicStage(), mood);
+-
+-  if (youHideAt && (performance.now() > youHideAt || !playerAlive())) { youHideAt = 0; markYou(false); }
+-  if (dirty && !document.hidden) {
+-    Render.setLead(leadAt);
+-    Render.frame(drawAlpha, boardClock);
+-    birdSounds();
+-    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player()); // (the round over, nothing to steer: last words never fade near your snake)
+-    if (steerHintOn) placeSteerHint();
+-    toastFade();
+-    dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
+-  }
+-  perf.record(performance.now() - t0, tickCost);
++  const paintIfNeeded = () => {
++    if (dirty && !document.hidden) {
++      Render.setLead(leadAt);
++      Render.frame(drawAlpha, boardClock);
++      birdSounds();
++      Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player()); // (the round over, nothing to steer: last words never fade near your snake)
++      if (steerHintOn) placeSteerHint();
++      toastFade();
++      dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
++    }
++  };
+ }
+ 
+ // Keep it playable everywhere: if this device keeps dropping frames during
+diff --git a/tools/frame-test.js b/tools/frame-test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..2fceb215709842e3b857889f83a37c4fec022d2d
+--- /dev/null
++++ b/tools/frame-test.js
+@@ -0,0 +1,76 @@
++// The controller must act on a beat or a death in the frame it happens, and only paint visible changes.
++// Run by scope-test.js. Give the page one scripted tick at a time and record what reaches the screen.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function checkFrames() {
++  const events = [], record = (...args) => events.push(...args);
++  const me = { isPlayer: true, alive: true };
++  const element = { querySelectorAll: () => [], classList: { contains: key => key === 'hidden' } };
++  let clock = 100, words = true;
++  const page = vm.createContext({
++    document: { getElementById: () => element, querySelector: () => element, querySelectorAll: () => [] },
++    location: {}, URLSearchParams, matchMedia: () => ({}), performance: { now: () => clock },
++    window: {
++      SnakeRecords: { getBest: () => 0 }, SnakeEngine: { actOf: () => 0 },
++      SnakeAudio: { music: stage => record(stage) },
++      SnakeRender: { setLead: lead => record('lead', lead), frame: (a, time) => record('board', a, time), holding: () => false },
++      SnakeChatter: {
++        layout: (a, width, player) => record('layout', a, width, player === me),
++        lastWordsUp: () => words, clearBubbles: () => record('clear'),
++      },
++    },
++    TUNE: { OPENING_TICK: 32, RAMP_MS: 1000, MAX_FRAME_MS: 96, SOLO_CATCHUP: 2, MAX_CATCHUP: 3, DRAW_LEAD_MS: 16, DRAW_LEAD_MAX: 0.5 },
++    me, beat: () => { record('go'); run("state = 'running'"); }, showCard: card => record(card),
++    planSent: false, sendPlan: () => record('plan'), markYou: on => record('you', on),
++    birdSounds: () => record('bird'), steerHintOn: true, placeSteerHint: () => record('hint'),
++    toastFade: () => record('fade'), perf: { record: (total, ticks) => record('cost', total, ticks) },
++  });
++  const run = source => vm.runInContext(source, page);
++  run(fs.readFileSync(path.join(__dirname, '../game/core.js'), 'utf8'));
++  page.think = (dt, ticked) => record('think', dt, ticked);
++  page.tick = () => {
++    record('tick');
++    clock += 3;
++    if (me.alive) { me.alive = false; run("freezeUntil = 196; pendingCard = 'death'"); }
++  };
++  function frame(now, ...expected) {
++    page.onFrame(now);
++    assert.deepEqual(events.splice(0), expected, `frame at ${now} ms`);
++  }
++  const paint = (lead, alpha, time, hasPlayer = true) =>
++    ['lead', lead, 'board', alpha, time, 'bird', 'layout', alpha, 320, hasPlayer, 'hint', 'fade'];
++
++  // Two ticks due on Go. Death on the first holds the other until the card, which leaves no time for thinking.
++  run("theGame = { snakes: [me], time: 0 }; state = 'countdown'; beatTimer = 64; lastFrame = 100");
++  run('boardPx = 320; youHideAt = 900; speed = 2');
++  frame(164, 'go', 'tick', 'think', 64, true, 'duel', 'you', false, ...paint(0.5, 1, 164), 'cost', 3, 3);
++  frame(180, 'duel', ...paint(0.5, 1, 196), 'cost', 0, 0);
++  frame(196, 'death', 'tick', 'duel', ...paint(0.25, 0.5, 228), 'cost', 3, 3);
++
++  // A hidden host continues through a freeze. A guest draws between received ticks without simulating.
++  run("online = { role: 'host', seat: 0 }; document.hidden = true; freezeUntil = 1000");
++  frame(212, 'tick', 'think', 16, true, 'plan', 'duel', 'cost', 3, 3);
++  run("online = { role: 'guest', seat: 0, lastTickAt: 101 }; document.hidden = false");
++  frame(228, 'duel', ...paint(0.5, 0.25, 260), 'cost', 0, 0);
++
++  // The last words stay up through the final glide. Once the card is shown, the board rests.
++  run("state = 'over'; pendingCard = 'winner'; cardAt = 244; online.lastTickAt = 93");
++  frame(244, 'title', ...paint(0.5, 0.5, 276, false), 'cost', 0, 0);
++  words = false;
++  run('online.lastTickAt = 77');
++  frame(260, 'winner', 'clear', 'title', ...paint(0.5, 1, 292, false), 'cost', 0, 0);
++  frame(276, 'title', 'cost', 0, 0);
++
++  // If a tick ends the round, no more ticks or plans. Its due card belongs to the next frame.
++  run("state = 'running'; online = { role: 'host', seat: 0 }; acc = 48");
++  page.tick = () => { record('tick'); run("state = 'over'; pendingCard = 'end'; cardAt = 292"); };
++  frame(292, 'tick', 'think', 16, true, 'title', ...paint(0.5, 1, 324, false), 'cost', 0, 0);
++  frame(308, 'end', 'clear', 'title', 'cost', 0, 0);
++  console.log('ok   frame order through Go, death, online play and the last card');
++}
++
++module.exports = checkFrames;
++if (require.main === module) checkFrames();
+diff --git a/tools/scope-test.js b/tools/scope-test.js
+index 741a32378f80de6f2068c8b32e3fc206387784b3..88853211b601de04372e970ba7c326ca17b8d254 100644
+--- a/tools/scope-test.js
++++ b/tools/scope-test.js
+@@ -20,6 +20,8 @@
+ // The markup check (SECURITY.md, rule 6) runs here too, so it shares the scope check's CI step.
+ if (spawnSync(process.execPath, [path.join(__dirname, 'markup-test.js')], { stdio: 'inherit' }).status !== 0) process.exit(1);
+ 
++require('./frame-test.js')();
++
+ // The names a script declares at its top: functions, classes, and every name
+ // in a var, let or const there (destructured ones too).
+ function topNames(src) {

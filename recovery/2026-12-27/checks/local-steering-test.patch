@@ -1,0 +1,79 @@
+--- /dev/null
++++ b/tools/local-steering-test.js
+@@ -0,0 +1,76 @@
++'use strict';
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++// Take only the three top-level declarations, leaving registration alone.
++function localSource() {
++  const lines = fs.readFileSync(path.join(__dirname, '..', 'game', 'input.js'), 'utf8').split(/\r?\n/);
++  return ['turn', 'swipeTo', 'steerTo'].map(name => {
++    const starts = lines.flatMap((line, i) => line.startsWith('function ' + name + '(') ? [i] : []);
++    assert.equal(starts.length, 1, name);
++    const start = starts[0], end = lines.indexOf('}', start + 1);
++    assert.ok(end > start && lines.slice(start + 1, end).every(s => !s || s.startsWith('  ')), name);
++    return lines.slice(start, end + 1).join('\n');
++  }).join('\n') + '\nsteerTo';
++}
++
++function checkLocalSteering() {
++  const source = localSource();
++  const right = {x:1, y:0}, left = {x:-1, y:0}, up = {x:0, y:-1};
++  const DIRS = {right, left, up};
++  function local(dir, turnedAt = null) {
++    const game = Object.freeze({tick:20}), events = [];
++    const me = {dir, queue:[], stunUntil:0, heldReverse:null, turnedAt};
++    const round = {set steered(v) { assert.equal(v, true); events.push('mark'); }};
++    let now;
++    const steer = vm.runInNewContext(source, {
++      DIRS, theGame:game, state:'running', online:null, youHideAt:0,
++      TUNE:{QUEUE:3, CHORD_MS:60, POWER_AFTER_TURN_MS:300},
++      newGame:{rounds:new WeakMap([[game, round]])},
++      performance:{now:() => now}, playerAlive:() => true, player:() => me,
++      hideSteerHint() { events.push('hide'); },
++      Render:{pressed(d) { events.push(d); }},
++      moved(p) { assert.equal(p, me); events.push('turn'); return p.dir; },
++      Engine:{flash(g, p) { assert.equal(g, game); assert.equal(p, me); events.push('flash'); }}
++    }, {contextCodeGeneration:{strings:false, wasm:false}});
++    function press(at, key, fresh, ...expected) {
++      now = at;
++      events.length = 0;
++      assert.equal(steer(key, fresh), undefined);
++      assert.deepEqual(events, ['mark', 'hide', DIRS[key], ...expected], key + ' at ' + at);
++    }
++    return {me, press};
++  }
++
++  // A held reversal becomes the queue tail. The turn stamp still names up.
++  const {me, press} = local(right);
++  press(1000, 'left', true, 'turn');
++  assert.equal(me.heldReverse.dir, left);
++  assert.equal(me.queue.length, 0);
++  press(1010, 'up', true, 'turn');
++  assert.equal(me.heldReverse, null);
++  assert.deepEqual(me.queue, [up, left]);
++  assert.equal(me.turnedAt.dir, up);
++  assert.equal(me.turnedAt.at, 1010);
++  press(1020, 'left', true, 'flash');
++  assert.deepEqual(me.queue, [up, left]);
++
++  // Independent snapshots. A duplicate swipe steers even at the cutoff.
++  function recent(at, fresh, ...expected) {
++    const row = local(up, {dir:up, at:700});
++    row.press(at, 'up', fresh, ...expected);
++    assert.equal(row.me.queue.length, 0);
++    assert.equal(row.me.turnedAt.at, 700);
++  }
++  recent(999.875, true);
++  recent(1000, false, 'turn');
++  recent(1000, true, 'flash');
++}
++
++module.exports = checkLocalSteering;
++if (require.main === module) {
++  checkLocalSteering();
++  console.log('Local steering passed the held reversal and repeat cutoff');
++}

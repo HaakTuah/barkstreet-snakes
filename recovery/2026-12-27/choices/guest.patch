@@ -1,0 +1,51 @@
+diff --git a/game/friends.js b/game/friends.js
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -360,8 +360,3 @@
+     case 'lobby':
+-      if (!Array.isArray(msg.players)) break;
+-      online.players = msg.players.slice(0, Online.MAX_PEOPLE).filter(p => p && typeof p.name === 'string');
+-      online.hostName = msg.players.find(p => p.host)?.name || 'the host';
+-      online.rivals = (Array.isArray(msg.lineup) ? msg.lineup : []).filter(r => SnakeAI.POOL.includes(r?.key)).map(r => ({ key: r.key, chosen: r.chosen === true }));
+-      if (state === 'lobby') showGuestLobby();
+-      else if (!lobbyPlayers.hidden) renderPlayers();
++      syncGuestRoster();
+       break;
+@@ -372,12 +367,33 @@
+     case 'phase':
+-      if (msg.s === 'countdown' && state === 'countdown') showBeat(msg.beat);
+-      else if (msg.s === 'go' && state === 'countdown') go();
++      advanceGuestPhase();
+       break;
+     case 'tick': hostTick(msg); break;
+-    case 'plan': if (state === 'running' && theGame) Online.applyPlan(theGame, msg, DIRS, online.seat); break; // (drawing ahead: where everyone goes next)
++    case 'plan': applyGuestPlan(); break; // (drawing ahead: where everyone goes next)
+     case 'say': // (the host's last line can arrive after the round ended here: only the last words of a snake out, while the round's card waits for them)
+-      if ((state === 'countdown' || state === 'running' || (state === 'over' && pendingCard && theGame.snakes[msg.id] && !theGame.snakes[msg.id].alive)) && theGame.snakes[msg.id] && typeof msg.text === 'string') Chatter.replay(theGame.snakes[msg.id], msg.text.slice(0, 200), msg.reply === true);
++      replayGuestSpeech();
+       break;
+     case 'closed': hostLost('closed'); break;
+   }
++
++  function syncGuestRoster() {
++    if (!Array.isArray(msg.players)) return;
++    online.players = msg.players.slice(0, Online.MAX_PEOPLE).filter(p => p && typeof p.name === 'string');
++    online.hostName = msg.players.find(p => p.host)?.name || 'the host';
++    online.rivals = (Array.isArray(msg.lineup) ? msg.lineup : []).filter(r => SnakeAI.POOL.includes(r?.key)).map(r => ({ key: r.key, chosen: r.chosen === true }));
++    if (state === 'lobby') showGuestLobby();
++    else if (!lobbyPlayers.hidden) renderPlayers();
++  }
++
++  function advanceGuestPhase() {
++    if (msg.s === 'countdown' && state === 'countdown') showBeat(msg.beat);
++    else if (msg.s === 'go' && state === 'countdown') go();
++  }
++
++  function applyGuestPlan() {
++    if (state === 'running' && theGame) Online.applyPlan(theGame, msg, DIRS, online.seat);
++  }
++
++  function replayGuestSpeech() {
++    if ((state === 'countdown' || state === 'running' || (state === 'over' && pendingCard && theGame.snakes[msg.id] && !theGame.snakes[msg.id].alive)) && theGame.snakes[msg.id] && typeof msg.text === 'string') Chatter.replay(theGame.snakes[msg.id], msg.text.slice(0, 200), msg.reply === true);
++  }
+ }

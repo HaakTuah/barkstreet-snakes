@@ -1,0 +1,58 @@
+--- a/tools/hud-test.js
++++ b/tools/hud-test.js
+@@ -12,10 +12,9 @@
+     assert.equal(hits.length, 1, 'expected one match for ' + pattern);
+     return hits[0];
+   }
+-  // The public declaration may own the body or precede a block of private helpers.
+-  // Keep the entire block. Its closing brace is the first line back at column one.
++  // The HUD declaration and its closing brace start in column one.
+   const words = only(/^const goldWords = [^;\n]+;$/gm);
+-  const hud = only(/^(?:function updateHud\(.*\) \{|var updateHud;\n\{)\n(?:[ \t].*\n|\n)*\}$/gm);
++  const hud = only(/^function updateHud\(.*\) \{\n(?:[ \t].*\n|\n)*\}$/gm);
+   assert.equal(text.match(/^(?:function|var|const|let) (?:goldWords|updateHud)\b/gm)?.length, 2);
+   assert.equal(hud[0].match(/\bfunction updateHud\(/g)?.length, 1);
+   return [words, hud].sort((a, b) => a.index - b.index).map(hit => hit[0] + '\n').join('');
+@@ -223,11 +222,13 @@
+ const both = 'self chipJump chipFlash';
+ const wrap = 'self chipJump chipFlash chipWrap';
+ const fresh = 'leapIn freshJump flashIn freshFlash leapIn flashIn';
++const reuse = 'self leapIn sameJump flashIn sameFlash leapIn flashIn';
+ const jump = 'readyJump signalJump', flash = 'readyFlash signalFlash';
+ const save = 'cache.jumpBack cache.flashBack';
+ const actions = {
+   forceMine: [read, initial, words, bar, alive, leader, hunger, both, rebuild, fresh, save],
+-  steadyMine: [read, 'self leapIn sameJump flashIn sameFlash leapIn flashIn', save],
++  steadyMine: [read, reuse, save],
++  readyAgain: [read, reuse, jump, flash, save],
+   fullGold: [read, 'dot cache.dot', grow, 'self', words, bar, hunger, wrap, rebuild, fresh, save],
+   lastSecond: [read, 'self', words, bar, hunger, wrap, rebuild, fresh, save],
+   bothReady: [read, words, both, rebuild, fresh, jump, flash, save],
+@@ -268,6 +269,7 @@
+   fresh: ['lime', '7', 100, 'leader jump', lead, '0|0|0', 'J0F0'],
+   jump: ['lime', '7', 100, 'leader flash', ', in the lead, 1 golden jump, length ', '1|0|0', 'J1F0'],
+   dash: ['lime', '7', 100, 'leader jump', ', in the lead, 1 golden dash, length ', '0|1|0', 'J0F1'],
++  cooling: ['lime', '7', 100, 'leader', lead, '0|0|0', 'J0F0'],
+   reset: ['lime', '7', 100, 'leader jump flash', lead, '0|0|0', 'J0F0']
+ };
+ 
+@@ -321,11 +323,17 @@
+   step({time: 4200}, [9, 9, true, 'steady'], ['dash', 'jumpReady']);
+   Object.assign(c, {eaten: 10, dashes: 0, flashLeft: 0});
+   step({time: 4300, force: true, note: c}, [10, 10, true, 'forced'], ['reset', 'forceMine']);
+-  assert.deepEqual(totals(), [17, 25, 627]);
++
++  // The chips stay in place while both powers cool down and become ready again.
++  Object.assign(c, {jumpLeft: 400, flashLeft: 200});
++  step({time: 5300}, [10, 10, true, 'steady'], ['cooling', 'steadyMine']);
++  Object.assign(c, {jumpLeft: 0, flashLeft: 0});
++  step({time: 5700, note: c}, [10, 10, true, 'steady'], ['reset', 'readyAgain']);
++  assert.deepEqual(totals(), [19, 27, 668]);
+ }
+ 
+ module.exports = checkHud;
+ if (require.main === module) {
+   checkHud();
+-  console.log('HUD checked 17 frames, 25 tags and 627 ordered events.');
++  console.log('HUD checked 19 frames, 27 tags and 668 ordered events.');
+ }

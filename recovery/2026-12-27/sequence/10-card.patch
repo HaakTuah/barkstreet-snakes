@@ -1,0 +1,340 @@
+diff --git a/checks/shape-baseline.json b/checks/shape-baseline.json
+index 0d939be62a97a619342d36d4f78040d80060a94f..224ed6a5637a8a2856f5b152b359444ab39b47bd 100644
+--- a/checks/shape-baseline.json
++++ b/checks/shape-baseline.json
+@@ -342,11 +342,6 @@
+       "depth": 2,
+       "branches": 26
+     },
+-    "function: game/cards.js#showCard": {
+-      "lines": 68,
+-      "depth": 2,
+-      "branches": 41
+-    },
+     "function: game/friends.js#fromFriend": {
+       "lines": 51,
+       "depth": 2,
+diff --git a/game/cards.js b/game/cards.js
+index 03503e3b2ffb00509a1bd1d989eb0613a153cf38..347e7fd7c400f227941a293536d851dd1552ef6b 100644
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -5,37 +5,68 @@
+ //   friends (show "Play with friends"), lobby (which lobby parts, see renderLobby),
+ //   actions: { primary, secondary } (what the buttons do, instead of the usual) }
+ let cardActions = null, howRow = null;
+-function showCard(card) {
+-  hideToast();
+-  shownCard = card;
+-  cardTitle.textContent = card.title;
+-  setText(cardText, card.text || '');
+-  cardText.hidden = !card.text;
+-  flavorEl.textContent = (card.flavor || '').replace(/^\*(.+)\*$/, '$1');
+-  flavorEl.hidden = !card.flavor;
+-  opponentsEl.hidden = !card.opponents;
+-  hintEl.hidden = state !== 'ready';
+-  closeNote(); // (a new card: its own words)
+-  helpEl.hidden = state === 'ready'; // the start card already shows the controls
+-  startBtn.hidden = !card.primary;
+-  if (card.primary) startBtn.textContent = card.primary;
+-  watchBtn.hidden = !card.secondary;
+-  if (card.secondary) watchBtn.textContent = card.secondary;
+-  friendsBtn.hidden = !card.friends;
+-  howBtn.hidden = !card.how; // (the Field guide, from the start card, the nap and your death's card)
+-  if (card.how) howBtn.textContent = card.how;
+-  howRow = card.howRow || null; // (your death's card: the guide opens at what got you)
+-  cardLinks.hidden = friendsBtn.hidden && howBtn.hidden;
+-  // In the lobby the tags would show the solo round behind the card, not who's playing.
+-  tagsEl.style.visibility = state === 'lobby' ? 'hidden' : '';
+-  cardActions = card.actions || null;
+-  renderLobby(card.lobby);
++
++// Keep showCard on window and its helpers private to the card.
++var showCard;
++{
++  showCard = function showCard(card) {
++    hideToast();
++    shownCard = card;
++    setWords(card);
++    setControls(card);
++    showReward(card);
++
++    const cardEl = overlay.querySelector('.card');
++    cardEl.classList.toggle('beat', !!card.beat); // the countdown: a big number
++    // When your death ends the round, more gives way to fit its longer words. A win keeps its badge.
++    cardEl.classList.toggle('ended', state === 'over' && !!player() && !player().alive);
++    overlay.classList.remove('hidden');
++    cardEl.scrollTop = 0;
++    if (!card.quiet) say(announcement(card));
++    if (document.activeElement !== nameInput) {
++      // A focused Go! would take keys meant for the round. From the card, Tab reaches the name field.
++      const focusCard = firstCard || card.beat || card.focusCard || !nameRow.hidden;
++      const target = focusCard ? cardEl : card.primary ? startBtn : card.secondary ? watchBtn : cardEl;
++      target.focus({ preventScroll: true });
++      firstCard = false;
++    }
++    updateControls();
++  };
++
++  const setWords = card => {
++    cardTitle.textContent = card.title;
++    setText(cardText, card.text || '');
++    cardText.hidden = !card.text;
++    flavorEl.textContent = (card.flavor || '').replace(/^\*(.+)\*$/, '$1');
++    flavorEl.hidden = !card.flavor;
++    opponentsEl.hidden = !card.opponents;
++    hintEl.hidden = state !== 'ready';
++    closeNote(); // (a new card: its own words)
++    helpEl.hidden = state === 'ready'; // the start card already shows the controls
++  };
++
++  const setControls = card => {
++    startBtn.hidden = !card.primary;
++    if (card.primary) startBtn.textContent = card.primary;
++    watchBtn.hidden = !card.secondary;
++    if (card.secondary) watchBtn.textContent = card.secondary;
++    friendsBtn.hidden = !card.friends;
++    howBtn.hidden = !card.how; // (the Field guide, from the start card, the nap and your death's card)
++    if (card.how) howBtn.textContent = card.how;
++    howRow = card.howRow || null; // (your death's card: the guide opens at what got you)
++    cardLinks.hidden = friendsBtn.hidden && howBtn.hidden;
++    // In the lobby the tags would show the solo round behind the card, not who's playing.
++    tagsEl.style.visibility = state === 'lobby' ? 'hidden' : '';
++    cardActions = card.actions || null;
++    renderLobby(card.lobby);
++  };
+ 
+   // Your death card and the round's card share one celebration and name offer.
+-  const { reward } = card;
+-  badgeEl.hidden = true;
+-  nameRow.hidden = true;
+-  if (reward && reward.entryId) {
++  const showReward = card => {
++    const { reward } = card;
++    badgeEl.hidden = true;
++    nameRow.hidden = true;
++    if (!reward?.entryId) return;
+     if (reward.newBest && !reward.celebrated) {
+       reward.celebrated = true;
+       Sound.play('best');
+@@ -43,6 +74,19 @@ function showCard(card) {
+       flashFrame('win', true);
+     }
+     if (reward.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
++
++    showRank(reward);
++    // The round's card keeps a name you're typing but doesn't ask a second time.
++    const offeredElsewhere = !nameRow.hidden && reward.carveOffered && reward.carveOffered !== card.title;
++    if (offeredElsewhere && document.activeElement !== nameInput) nameRow.hidden = true;
++    if (!nameRow.hidden) reward.carveOffered = card.title;
++    if (!nameRow.hidden && document.activeElement !== nameInput) nameInput.value = Records.hasName() ? Records.getName() : '';
++    // A saved name gives the links their room back on the smallest boards.
++    if (document.activeElement !== nameInput) nameRow.classList.toggle('carved', Records.hasName());
++    if (!nameRow.hidden) namingEntry = reward.entryId;
++  };
++
++  const showRank = reward => {
+     const rank = yourRank(reward.entryId);
+     if (rank.overall && (rank.overall <= 3 || reward.newBest)) {
+       nameRank.textContent = Records.hasName() ? `Hall of Fame #${rank.overall}, as ${Records.getName()}.` : `Hall of Fame #${rank.overall}. ${CARVE}`;
+@@ -51,27 +95,7 @@ function showCard(card) {
+       nameRank.textContent = Records.hasName() ? `Top of your own list, as ${Records.getName()}.` : `Top of your own list. ${CARVE}`;
+       nameRow.hidden = false;
+     }
+-    if (!nameRow.hidden && reward.carveOffered && reward.carveOffered !== card.title && document.activeElement !== nameInput) nameRow.hidden = true; // (offered once: the round-over card after your death card doesn't ask again)
+-    if (!nameRow.hidden) reward.carveOffered = card.title;
+-    if (!nameRow.hidden && document.activeElement !== nameInput) nameInput.value = Records.hasName() ? Records.getName() : '';
+-    if (document.activeElement !== nameInput) nameRow.classList.toggle('carved', Records.hasName()); // (a name's in: on the smallest boards the field gives the card's links their room back)
+-    if (!nameRow.hidden) namingEntry = reward.entryId;
+-  }
+-
+-  overlay.querySelector('.card').classList.toggle('beat', !!card.beat); // the countdown: a big number
+-  overlay.querySelector('.card').classList.toggle('ended', state === 'over' && !!player() && !player().alive); // the round's card when your death ended it: its words say more than your death's (style/: how long you lasted), so more gives way to fit (a win keeps its badge)
+-  overlay.classList.remove('hidden');
+-  overlay.querySelector('.card').scrollTop = 0;
+-  if (!card.quiet) say(announcement(card));
+-  // Focus: the card itself on the first card, on a countdown (a focused Go!
+-  // mustn't take a key meant for the round) and when the carve is offered
+-  // (Tab goes to the name field); otherwise its main button.
+-  if (document.activeElement !== nameInput) {
+-    const cardEl = overlay.querySelector('.card');
+-    (firstCard || card.beat || card.focusCard || !nameRow.hidden ? cardEl : card.primary ? startBtn : card.secondary ? watchBtn : cardEl).focus({ preventScroll: true });
+-    firstCard = false;
+-  }
+-  updateControls();
++  };
+ }
+ 
+ // The carve is offered, never pressed on you: on a keyboard the card keeps
+diff --git a/tools/cards-test.js b/tools/cards-test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..b2c7878eee586e23a8e8ce10ec1b1dc19e09407c
+--- /dev/null
++++ b/tools/cards-test.js
+@@ -0,0 +1,155 @@
++// Cards share one reward and name offer, keep a field being edited and never carry over an action.
++// Run by scope-test.js. Use the page's buttons and pending-card clock without starting a round.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function cardPage(touch = false) {
++  const events = [], record = (...args) => events.push(...args), elements = new Map();
++  function element(id) {
++    if (!elements.has(id)) elements.set(id, {
++      style: {}, querySelector: element, querySelectorAll: () => [],
++      classList: {
++        toggle(key, on) { this[key] = on; }, add(key) { this[key] = true; }, remove(key) { this[key] = false; },
++      },
++      addEventListener(type, fn) { this[type] = fn; },
++      focus({ preventScroll }) { record(id, preventScroll); document.activeElement = this; },
++    });
++    return elements.get(id);
++  }
++  const document = { getElementById: element, querySelector: element, querySelectorAll: () => [], addEventListener() {} };
++  const records = {
++    getBest: () => 128, hasName: () => !!records.name, getName: () => records.name,
++    ranks: {}, rankOf: id => records.ranks[id], MAX_SCORES: 10,
++    rename(id, value) { record('rename', id, value); records.name = value; },
++  };
++  const page = vm.createContext({
++    document, location: {}, URLSearchParams, matchMedia: () => ({ matches: touch }),
++    performance: { now: () => { record('clock'); return 100; } }, TUNE: { CARD_TAP_MS: 10 },
++    window: {
++      addEventListener() {}, SnakeEngine: {}, SnakeRecords: records,
++      SnakeAudio: { unlock() {}, play: record }, SnakeRender: { celebrate: () => record('celebrate') },
++    },
++    hideToast: () => record('hide'), closeNote: () => record('close'), renderLobby: parts => record(parts),
++    setText: (el, text) => { el.textContent = text; }, say: record, flashFrame: record,
++    updateControls: () => record('controls'), start: options => record('play', options.aiOnly),
++  });
++  const run = source => vm.runInContext(source, page);
++  for (const file of ['core', 'cards', 'input', 'book']) run(fs.readFileSync(path.join(__dirname, '../game', file + '.js'), 'utf8'));
++  page.openRecords = record;
++  run('theGame = { snakes: [{ isPlayer: true, alive: false }, { alive: true }] }');
++  events.length = 0;
++  return { page, element, run, records, expect: (...expected) => assert.deepEqual(events.splice(0), expected) };
++}
++
++function checkCards() {
++  const { page, element, run, records, expect } = cardPage();
++  const card = element('.card'), input = element('name-input'), row = element('name-row');
++  card.scrollTop = 72;
++  const ready = { title: 'Ready?', text: 'Go', opponents: true, primary: 'Play', secondary: 'Watch', friends: true, how: 'Guide' };
++  page.showCard(ready);
++  expect('hide', 'close', undefined, 'Ready? Go.', '.card', true, 'controls');
++  assert.equal(run('shownCard'), ready);
++  assert.equal(card.scrollTop, 0);
++  assert.equal(element('overlay').classList.hidden, false);
++  function visibility(shown, hidden) {
++    for (const id of shown) assert.equal(element(id).hidden, false, id);
++    for (const id of hidden) assert.equal(element(id).hidden, true, id);
++  }
++  visibility(['hint', 'opponents', 'friends', 'how', 'card-links'], ['help']);
++
++  run("state = 'lobby'");
++  const lobby = { join: true }, actions = { primary: () => page.say('host'), secondary: () => page.say('back') };
++  page.showCard({ title: 'Room', primary: 'Host', secondary: 'Back', lobby, actions });
++  const click = (id, detail = 0) => element(id).click({ target: element(id), detail });
++  click('start'); click('watch');
++  expect('hide', 'close', lobby, 'Room.', 'start', true, 'controls', 'ui', 'host', 'ui', 'back');
++  assert.equal(element('scoreboard').style.visibility, 'hidden');
++  assert.equal(element('overlay-text').textContent, '');
++  visibility(['help', 'start', 'watch'], ['hint', 'opponents', 'friends', 'how', 'card-links', 'overlay-text']);
++
++  run("state = 'countdown'");
++  page.showCard({ title: '1', primary: 'Go!', quiet: true, beat: true });
++  expect('hide', 'close', undefined, '.card', true, 'controls');
++  assert.equal(card.classList.beat, true);
++  assert.equal(element('scoreboard').style.visibility, '');
++
++  // A survivor still counts ahead. The guide goes to the cause. The clock starts after focus and controls.
++  records.ranks.loss = { overall: 3, personal: 1 };
++  const reward = { entryId: 'loss', newBest: true };
++  page.loss = { title: 'Out!', text: 'Crash · 4th · 128', flavor: '*nods*', primary: 'Again', secondary: 'Watch',
++    how: 'Field guide', howRow: 'basic-crash', reward };
++  run("state = 'running'; pendingCard = loss");
++  assert.equal(page.showPending(false), false);
++  expect();
++  assert.equal(page.showPending(true), true);
++  expect('hide', 'close', undefined, 'best', 'celebrate', 'win', true,
++    'Out! Crash, 4th, 128. Mimed: nods. New best: 128! Hall of Fame #4. Tab to carve your name:', '.card', true, 'controls', 'clock');
++  assert.equal(run('cardShownAt'), 100);
++  assert.equal(page.showPending(true), false);
++  visibility(['overlay-text', 'overlay-flavor', 'overlay-badge', 'name-row', 'how', 'card-links'], ['friends']);
++  assert.deepEqual(['overlay-title', 'overlay-text', 'overlay-flavor', 'start', 'watch', 'how'].map(id => element(id).textContent),
++    ['Out!', 'Crash · 4th · 128', 'nods', 'Again', 'Watch', 'Field guide']);
++  click('start', 1); click('how');
++  expect('clock', 'ui', 'guide', 'basic-crash');
++
++  run("state = 'over'");
++  page.showCard({ title: 'Draw', primary: 'Again', reward });
++  click('start');
++  expect('hide', 'close', undefined, 'Draw. New best: 128!', 'start', true, 'controls', 'ui', 'play', false);
++  assert.equal(card.classList.ended, true);
++  assert.equal(card.classList.beat, false);
++  assert.equal(run('howRow'), null);
++  visibility(['overlay-badge'], ['name-row', 'watch', 'overlay-flavor', 'how', 'card-links']);
++
++  // While typing, the field and the unsaved name survive the next card.
++  records.ranks.third = { overall: 3, personal: 1 };
++  const typing = { entryId: 'third' };
++  page.showCard({ title: 'Bonk', reward: typing });
++  input.value = 'Sprout';
++  page.document.activeElement = input;
++  page.showCard({ title: 'Over', reward: typing });
++  input.change();
++  expect('hide', 'close', undefined, 'Bonk. Hall of Fame #3. Tab to carve your name:', '.card', true, 'controls',
++    'hide', 'close', undefined, 'Over. Hall of Fame #3. Tab to carve your name:', 'controls', 'rename', 'third', 'Sprout');
++  assert.equal(row.classList.carved, true);
++  assert.equal(element('name-rank').textContent, 'Carved: Sprout.');
++  assert.equal(typing.carveOffered, 'Over');
++  checkRanks();
++  console.log('ok   cards, actions, pending rewards and the name field');
++}
++
++function checkRanks() {
++  const { page, records, run, element, expect } = cardPage(true);
++  run("state = 'over'");
++  records.ranks.fourth = { overall: 4, personal: 1 };
++  page.showCard({ title: 'Draw', reward: { entryId: 'fourth' } });
++  expect('hide', 'close', undefined, 'Draw.', '.card', true, 'controls');
++  assert.equal(element('name-row').hidden, true);
++  records.ranks.own = { overall: 0, personal: 1 };
++  const reward = { entryId: 'own', newBest: true };
++  page.showCard({ title: 'Draw', reward });
++  expect('hide', 'close', undefined, 'best', 'celebrate', 'win', true,
++    'Draw. New best: 128! Top of your own list. Carve your name:', '.card', true, 'controls');
++  records.name = 'Moss';
++  page.showCard({ title: 'Draw', reward });
++  expect('hide', 'close', undefined, 'Draw. New best: 128! Top of your own list, as Moss.', '.card', true, 'controls');
++  assert.equal(element('name-input').value, 'Moss');
++  assert.equal(element('name-row').classList.carved, true);
++
++  run("state = 'paused'");
++  page.showCard({ title: 'Nap', primary: 'Wake', focusCard: true });
++  expect('hide', 'close', undefined, 'Nap.', '.card', true, 'controls');
++  assert.equal(element('.card').classList.ended, false);
++  run("state = 'lobby'");
++  page.showCard({ title: 'Room', secondary: 'Back' });
++  expect('hide', 'close', undefined, 'Room.', 'watch', true, 'controls');
++  assert.equal(element('start').hidden, true);
++  assert.equal(element('watch').hidden, false);
++  assert.equal(element('overlay-badge').hidden, true);
++  assert.equal(element('name-row').hidden, true);
++}
++
++module.exports = checkCards;
++if (require.main === module) checkCards();
+diff --git a/tools/scope-test.js b/tools/scope-test.js
+index 88853211b601de04372e970ba7c326ca17b8d254..665a82119b4f46d51f51c54edf00de4f69081c3b 100644
+--- a/tools/scope-test.js
++++ b/tools/scope-test.js
+@@ -42,6 +42,7 @@
+ }
+ 
+ (async () => {
++  require('./cards-test.js')();
+   const report = require('./lessons-test.js')(acorn, scripts);
+   // The audit runs lessons-test.js directly. Loading an export alone can exit 0 without checking a lesson.
+   const { argsOf } = await import('../core/scripts/stryker.mjs');

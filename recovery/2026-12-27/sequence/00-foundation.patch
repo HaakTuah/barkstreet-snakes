@@ -1,0 +1,335 @@
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -47,10 +47,12 @@
+   woodpecker eating a beetle, a neck cut), or one looked for on the board (a bridge near you, a tail to drop, a ring in
+   reach, a flier to leap at, an island to hop, the dash's key), shows only when the banner is free (`newsFree`: no
+   card up, nothing showing, fading, breathing or waiting), and isn't spent otherwise: the next such moment teaches it.
+-- **Waiting:** a lesson waits at most 6 s of the round (`LESSON_WAIT_MS`): one banner ahead of it takes 5.24 s at most
+-  (4.5 s, the fade and the breather), so it can wait out one but not two. Up to three lessons wait. One that no longer
++- **Waiting:** a lesson waits at most 6 s of the round (`LESSON_WAIT_MS`). One banner ahead of it can take 5.24 s
++  (4.5 s, the fade and the breather), longer if it faded under a head. Up to three lessons wait. One that no longer
+   holds (`opts.still`, as yours once you're out) is let go while it waits, and fades early while it shows. The
+-  woodpecker's rule waits from when its news comes up (`opts.follows`), since its moment is the news's.
++  first crash lesson can still come up after you've grown. The separate warning about being at 3, offered after
++  the first second of play, lasts only while you're alive and still at 3. The woodpecker's rule waits from when
++  its news comes up (`opts.follows`), since its moment is the news's.
+ - **Rules that had only part of the three** (audit of 13 November 2026, "No rule untaught"): the weather and the rainbow,
+   a friend going quiet (an AI steering) and the Jump row's press made too early have their Field guide rows and clause
+   now (#739).
+@@ -65,7 +67,7 @@
+   heads gets that time back once. On a phone the hold is the full words', a little more than the phone's shorter ones
+   need.
+ - *Queue:* in the order they came, each a breather (`BANNER_BREATHE_MS`, 0.5 s) after the last one's 0.24 s fade
+-  (`BANNER_FADE_MS`). Only a card cuts one short (and clears those waiting; a nap brings them back on waking). Go!, the
++  (`BANNER_FADE_MS`). A card cuts one short and clears those waiting (a nap brings them back on waking). Go!, the
+   countdown's last beat, and a note you ask for come up at once; what a note interrupts goes back to the front of the
+   line. A debug log (`SnakeDebug.banners()`) says what became of each.
+ - *Placement:* on a phone held upright (the ledge laid out) the banner moves into the header: across it and 4 px past
+@@ -87,8 +89,10 @@
+   golden mushroom news, the watcher's and the away lines, the friends' lines, and a first out's cause in fewer words
+   (`shortCause`: "First out: Capricious was cut by Metagamer."). Where long names (16 characters, the cap) still don't
+   fit its line, the first out drops the cause altogether (`opts.short`: "Gran is first out."; several out at once have
+-  no cause to drop, and keep their names). A screen reader hears the full words. The smallest a banner gets is 94% of
+-  its size at 360 px and 82% at 320.
++  no cause to drop, and keep their names). A screen reader hears the full words.
++- *Type in the input test:* the design floor is 80% at either width. The test checks that floor at 320 px and
++  asks at least 90% at 360 px for the game's own lines. It checks the 80% floor at both widths for the first
++  out with long names.
+ - *Tests:* input-test (the banners in turn, held for their reading time with a breather, round news waiting behind a
+   waiting lesson, a lesson let go after 6 s with the round news behind it still shown; the slots, top and foot, never
+   the middle; above the board on a phone; every banner one line over the title row at 360 and 320 px), layout-test
+@@ -155,8 +159,8 @@
+ - **Go!** is the countdown's last beat ("Slither!", or "And they're off." when you're watching). On a touch screen
+   whose help under the board isn't wholly shown, the first Go of a visit is the powers' lesson instead: "Tap jumps.
+   Swipe ahead dashes." (how to steer is beside YOU).
+-- **Everyone starts at 4** (`START_LENGTH`), one more than the least. A crash never takes you below 3, so your first
+-  crash costs one segment, not the round; the second, at 3, is the end. (6 was considered; 4 gives the same one-knock
++- **Everyone starts at 4** (`START_LENGTH`), one more than the least. An ordinary bump at 4 with room to crawl
++  costs one segment. A crash at 3 ends the round for you. (6 was considered; 4 gives the same one-knock
+   grace with a smaller change to the opening: shorter snakes, a less crowded start.)
+ - **The first round keeps its full field of rivals.** A first round with one rival fewer was rejected, because it
+   would be an easier game for people only, and its wins count in the Hall of Fame.
+--- a/docs/design/41-crashes.md
++++ b/docs/design/41-crashes.md
+@@ -29,16 +29,22 @@
+   tail that'll have moved on makes room, a rival that crashed this tick too loses its tail at once, and a snake that's
+   out this tick is all food. A cell another head is arriving in is that head's now, and counts the same way.
+ - So a short snake plays the classic game; a long one can take a few knocks, and every bite counts.
+-- *The cue:* the head lunges into what it hit and bounces back, chips of bark (or the other snake's colour) fly, a
+-  "Bonk!" pops up, and for you a "-3" and a shake; its head wobbles and stars go round it while it's stunned.
++- *The cue:* the head lunges into what it hit and bounces back, chips of bark (or the other snake's colour) fly and
++  "Bonk!" pops up. You see how many segments you lost ("-1" from length 4, no number if a shield took the bump).
++  Stars mark the stun. With motion on, the board shakes, your head wobbles and the stars circle.
+ - *The sound:* for you, a hollow wooden bonk with a spring's boing and a twinkle (a failed flash's is bigger); someone
+   else's crash is a dull thud.
+-- *The lessons:* your first crash, "Crashes cost tail. At length 3, or boxed in, one ends you." (or "That crash cost
+-  tail. At length 3, or boxed in, you’re out."); down to 3, "Crashes cost tail. You’re at 3: the next one ends you." The death
+-  card says why a crash was the end (the engine records it): "…at your smallest", "…with nowhere to turn", "…, and it
+-  was longer", "…, the same length: both out".
+-- *The Field guide's Crashes row:* "An edge, a snake or your own tail costs you tail. At 3, or boxed in, a crash ends
+-  you."
++- *The lessons:* if your first crash leaves you longer than 3, you get "Pick a turn while you see stars. That’s
++  your next move." or "Steer while you see stars to set your first move back." If it leaves you at 3, you get
++  "Pick a turn while you see stars. At length 3, a crash kills." That counts as the round's warning about being
++  at 3. On its own the warning says "Crash at length 3 and you’re out. Eat an apple to grow." or "Just 3 segments
++  long? A crash knocks you out."
++- *The death card* says why a crash was the end (the engine records it): "…at your smallest", "…with nowhere to
++  turn", "…, and it was longer", "…, the same length: both out".
++- *The Field guide's Steering row* names the controls, then says "Pick a turn while you see stars. That’s your first
++  move back." The Crashes row says "Hitting the edge, a hole or any snake (even yourself) normally costs up to 3 tail
++  segments, leaving at least 3. Stars mean you’re stunned. While they last, pick a turn into open space. You’re out
++  if you’re already at length 3 when you crash or won’t have room to crawl when the stars clear."
+ - *The rivals* play by exactly the same rules: they steer clear of crashes, a stunned rival doesn't think until it can
+   move again, and every rival has lines for crashing and losing its tail (some gloat when you bounce off them).
+ 
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -166,12 +166,12 @@
+     // (How to play opens here: the round in four lines, before the things on the log.)
+     ['The basics', [
+       ['basic-win', 'Winning', 'Last snake wriggling wins. Score counts what you eat.'],
+-      ['basic-steer', 'Steering', `${touchFirst ? 'Swipe the way to go' : 'The arrow keys (or WASD)'}. You never stop, so look ahead.`],
+-      ['basic-crash', 'Crashes', `An edge, a snake or your own tail costs you tail. At ${TUNE.MIN_LENGTH}, or boxed in, a crash ends you.`, {
+-        // (A no-break space keeps "At 3" together: split, it reads as two statements.)
+-        youCrash: ['Crashes cost tail. At length\u00a03, or boxed in, one ends you.', 'That crash cost tail. At length\u00a03, or boxed in, you’re out.'],
+-        youCrashToThree: 'Crashes cost tail. You’re at\u00a03: the next one ends you.',
+-        youAtThree: ['Down to\u00a03. One more crash and you’re out.', 'At\u00a03 now. The next crash is the last.'],
++      ['basic-steer', 'Steering', `${touchFirst ? 'Swipe to steer' : 'Steer with the arrow keys or WASD'}. Pick a turn while you see stars. That’s your first move back.`],
++      ['basic-crash', 'Crashes', `Hitting the edge, a hole or any snake (even yourself) normally costs up to ${TUNE.CRASH_LOSS} tail segments, leaving at least ${TUNE.MIN_LENGTH}. Stars mean you’re stunned. While they last, pick a turn into open space. You’re out if you’re already at length\u00a0${TUNE.MIN_LENGTH} when you crash or won’t have room to crawl when the stars clear.`, {
++        // (Keep "length 3" together. A lesson can wait in the queue while you grow again.)
++        youCrash: ['Pick a turn while you see stars. That’s your next move.', 'Steer while you see stars to set your first move back.'],
++        youCrashToThree: `Pick a turn while you see stars. At length\u00a0${TUNE.MIN_LENGTH}, a crash kills.`,
++        youAtThree: [`Crash at length\u00a0${TUNE.MIN_LENGTH} and you’re out. Eat an apple to grow.`, `Just\u00a0${TUNE.MIN_LENGTH} segments long? A crash knocks you out.`],
+       }],
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+         youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -95,22 +95,30 @@
+   const band = aboveBand, room = band.bottom - band.top;
+   toastEl.style.setProperty('--toast-max', `${band.width}px`);
+   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
+-  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
++  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
++  const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
++  const roundDown = n => Math.floor(n * 10) / 10;
+   const fit = () => {
+-    let fs = size;
++    // A fraction of a pixel can cost the last word while scrollWidth and
++    // clientWidth round to the same number. Measure the current words and
++    // the space inside the padding at the same scale, even as they settle.
++    const range = document.createRange();
++    range.selectNodeContents(toastEl);
++    const scale = toastEl.getBoundingClientRect().width / band.width;
++    const across = (band.width - padX) * scale;
++    let fs = size, wide = range.getBoundingClientRect().width;
+     for (let i = 0; i < 3; i++) { // (a size, measured: once or twice)
+-      const wide = toastEl.scrollWidth, tall = toastEl.offsetHeight;
+-      let next = fs;
+-      if (wide > toastEl.clientWidth + 0.5 && fs > floor) next = Math.max(floor, fs * (toastEl.clientWidth - padX) / (wide - padX)); // (its words on one line, down to the floor; past it, an ellipsis)
+-      if (tall > room + 0.5) next = Math.min(next, fs * (room - padY) / (tall - padY)); // (and never taller than the row, whatever it takes: any taller, and it's over the pause button)
+-      next = Math.floor(next * 10) / 10;
++      const tall = toastEl.offsetHeight;
++      let next = Math.max(floor, roundDown(wide > across ? fs * across / wide : fs));
++      if (tall > room + 0.5) next = Math.min(next, roundDown(fs * (room - padY) / (tall - padY))); // (never taller than the row: any taller, and it's over the pause button)
+       if (next >= fs) break;
+       fs = next;
+       toastEl.style.setProperty('--toast-fs', `${fs}px`);
++      wide = range.getBoundingClientRect().width;
+     }
++    return wide <= across;
+   };
+-  fit();
+-  if (toastOpts.short && toastEl.scrollWidth > toastEl.clientWidth + 0.5) { // (still cut at the floor: long names. Its shortest words, the cause dropped ("Gran is first out."); a screen reader and the chatter keep the full line)
++  if (!fit() && toastOpts.short) { // (still cut at the floor: long names. Its shortest words, the cause dropped ("Gran is first out."); a screen reader and the chatter keep the full line)
+     toastEl.textContent = toastOpts.short;
+     toastEl.style.removeProperty('--toast-fs');
+     fit();
+--- a/tools/input-test.js
++++ b/tools/input-test.js
+@@ -77,6 +77,19 @@
+   window.__raf = raw;
+   window.__autoRaf = true;
+   window.requestAnimationFrame = cb => raw(ts => { if (window.__autoRaf) cb(ts); });
++  // An ellipsis can hide the last word even when the rounded widths agree.
++  // Check the actual text against both inside edges of the banner.
++  window.__bannerLine = (t, kind) => {
++    const cs = getComputedStyle(t), box = t.getBoundingClientRect(), fs = parseFloat(cs.fontSize);
++    const range = document.createRange();
++    range.selectNodeContents(t);
++    const run = range.getBoundingClientRect();
++    const left = box.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth);
++    const right = box.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
++    return { shown: t.textContent, above: t.classList.contains('above'), size: fs / ((kind === 'go' ? 1.1 : 0.86) * 16),
++      lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > fs * 1.4 ? 2 : 1,
++      whole: t.scrollWidth <= t.clientWidth + 1 && run.width > 0 && run.left >= left && run.right <= right };
++  };
+   document.addEventListener('DOMContentLoaded', () => {
+     const still = document.createElement('style');
+     still.textContent = 'h1 .amp, .leaves, .frame-sheen > i, #start::after, .toast::after, .chatlog li, .bubble > span, .scoreboard li.leader .len::before { animation: none !important; }';
+@@ -221,6 +234,21 @@
+     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: PRE });
+ 
+     await runParts.inside(path.join(__dirname, 'input'), { launch, serve, P, results, check, stats, PRE, INSTRUMENT, VCLOCK, KEYS, site, b, ev, down, up, key, powers, state, startRound, freshRound, toTick });
++
++    // On the last ready page, keep one warning up across a resize. A fraction
++    // of a pixel can cost it the last word at 320 while both neighbours fit. See #910.
++    const printed = results.length;
++    await ev(VCLOCK);
++    const warning = await ev("SnakeDebug.banner(SnakeDebug.flavor().cutLoose, 'bird'); SnakeDebug.flavor().cutLoose");
++    for (const w of [321, 320, 319, 321]) {
++      await b.viewport(w, 640, { mobile: true, scale: 2 });
++      await ev('new Promise(r => __raf(() => __raf(r)))');
++      const line = await ev("__bannerLine(document.getElementById('toast'))");
++      check(line.above && line.whole && line.lines === 1 && line.shown === warning,
++        `the same warning stays whole at ${w} px as the phone changes width`, JSON.stringify(line));
++    }
++
++    console.log(results.slice(printed).join('\n'));
+   } finally {
+     await b.close();
+     site.close();
+--- a/tools/input/07-cards-setup-and-lessons.js
++++ b/tools/input/07-cards-setup-and-lessons.js
+@@ -163,8 +163,7 @@
+   const t = document.getElementById('toast'), rows = [];
+   for (const [text, opts, kind] of out) {
+     SnakeDebug.banner(text, kind, 'round', opts);
+-    const cs = getComputedStyle(t), fs = parseFloat(cs.fontSize), line = fs * 1.4, base = (kind === 'go' ? 1.1 : 0.86) * 16;
+-    rows.push({ text, shown: t.textContent, above: t.classList.contains('above'), size: fs / base, lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > line ? 2 : 1, whole: t.scrollWidth <= t.clientWidth + 1 });
++    rows.push({ text, expected: opts.phone || F.phone[text] || text, ...__bannerLine(t, kind) });
+   }
+   return rows;
+ })()`;
+@@ -175,11 +174,11 @@
+   await ev('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
+   fits[w] = await ev(BANNERS_FIT);
+ }
+-const unfit = w => fits[w].filter(r => !r.above || r.lines !== 1 || !r.whole || (w === 360 && r.size < 0.9 - 1e-6));
+-const say = r => `“${r.shown}” ${r.above ? '' : 'on the board, '}${r.lines} line${r.lines > 1 ? 's' : ''}, ${r.whole ? 'whole' : 'cut'}, at ${(r.size * 100).toFixed(0)}%`;
++const unfit = w => fits[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.shown !== r.expected || r.size < (w === 360 ? 0.9 : 0.8) - 1e-6);
++const say = r => `“${r.shown}” ${r.above ? '' : 'on the board, '}${r.lines} line${r.lines > 1 ? 's' : ''}, ${r.whole ? 'whole' : 'cut'}, at ${(r.size * 100).toFixed(2)}%`;
+ check(fits[360].length > 80 && !unfit(360).length, 'on a 360 px phone held upright, every banner is one line over the title row, its words whole, at 90% of its size or more (the phone’s shorter words for the longest)',
+   unfit(360).map(say).join('; ') || `${fits[360].length} banners, the smallest at ${(Math.min(...fits[360].map(r => r.size)) * 100).toFixed(0)}%, ${fits[360].filter(r => r.shown !== r.text).length} in the phone’s words`);
+-check(fits[320].length === fits[360].length && !unfit(320).length, 'on a 320 px phone, every banner is one line, its words whole', unfit(320).map(say).join('; ') || `the smallest at ${(Math.min(...fits[320].map(r => r.size)) * 100).toFixed(0)}%`);
++check(fits[320].length === fits[360].length && !unfit(320).length, 'on a 320 px phone, every banner is one line, its words whole, at 80% of its size or more', unfit(320).map(say).join('; ') || `the smallest at ${(Math.min(...fits[320].map(r => r.size)) * 100).toFixed(0)}%`);
+ 
+ // Long names (16 characters, the cap): the first out's banner, held
+ // upright, is one line, its words whole, at 360 and 320 px. Where its
+@@ -211,8 +210,7 @@
+     for (const k of keep) Object.assign(k.s, { alive: true, cause: null, killer: null, killerId: null });
+     const [text, opts] = SnakeDebug.firstOut(make());
+     SnakeDebug.banner(text, 'kill', 'round', opts);
+-    const cs = getComputedStyle(t);
+-    rows.push({ text, short: opts.short, shown: t.textContent, said: document.getElementById('announcer').textContent, above: t.classList.contains('above'), lines: t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > parseFloat(cs.fontSize) * 1.4 ? 2 : 1, whole: t.scrollWidth <= t.clientWidth + 1 });
++    rows.push({ text, short: opts.short, said: document.getElementById('announcer').textContent, ...__bannerLine(t) });
+   }
+   for (const { s, ...was } of keep) Object.assign(s, was);
+   return rows;
+@@ -225,7 +223,7 @@
+   outs[w] = await ev(FIRST_OUT);
+ }
+ for (const w of [360, 320]) {
+-  const bad = outs[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.said !== r.text);
++  const bad = outs[w].filter(r => !r.above || r.lines !== 1 || !r.whole || r.said !== r.text || r.size < 0.8 - 1e-6);
+   check(outs[w].length === 12 && !bad.length, `on a ${w} px phone, with 16-character names, the first out's banner is one line, its words whole, and a screen reader hears the full line`,
+     bad.map(r => `“${r.shown}” (for “${r.text}”)${r.lines > 1 ? ', two lines' : ''}${r.whole ? '' : ', cut'}${r.said !== r.text ? `, said “${r.said}”` : ''}`).join('; ') || outs[w].map(r => `“${r.shown}”`).join(', '));
+ }
+--- a/tools/lessons-test.js
++++ b/tools/lessons-test.js
+@@ -1,12 +1,13 @@
+ // #783, core-manifest.md, "where rules are taught": every lesson has its Field guide row.
+ // Read the actual toast calls, including the alternatives in a choice. A check that only
+-// walks the rows would miss a lesson whose row had been deleted. Run by scope-test.js.
++// walks the rows would miss a lesson whose row had been deleted.
++// Run by scope-test.js or directly with node tools/lessons-test.js.
+ const fs = require('fs');
+ const path = require('path');
+-const walk = require('internal/deps/acorn/acorn-walk/dist/walk');
+ const ok = require('./ok.js');
+ 
+ module.exports = (acorn, scripts) => {
++  const walk = require('internal/deps/acorn/acorn-walk/dist/walk');
+   const rows = new Map(), lessons = new Set(), errors = [];
+   for (const file of scripts.filter(f => f.startsWith('game/'))) {
+     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+@@ -41,5 +42,12 @@
+     });
+   }
+   for (const key of lessons) if (!rows.has(key)) errors.push(`put ${key} on its Field guide row in game/lessons.js`);
+-  ok(lessons.size && !errors.length, `every lesson has a Field guide row (${lessons.size} lesson keys)`, errors.join('; '));
++  const report = `every lesson has a Field guide row (${lessons.size} lesson keys)`;
++  ok(lessons.size && !errors.length, report, errors.join('; '));
++  return report;
+ };
++
++if (require.main === module) {
++  const { acorn, scripts } = require('./page-scripts.js')(__filename);
++  module.exports(acorn, scripts);
++}
+--- /dev/null
++++ b/tools/page-scripts.js
+@@ -0,0 +1,19 @@
++// The scope and lesson checks read the same page with Node's own parser.
++const fs = require('fs');
++const path = require('path');
++const { spawnSync } = require('child_process');
++
++module.exports = function pageScripts(test) {
++  // The parser is internal. Restart once, keeping the audit's VM preload.
++  const args = process.execArgv;
++  if (!args.includes('--expose-internals')) {
++    const imports = args.filter((arg, i) => arg === '--import' || args[i - 1] === '--import' || arg.startsWith('--import='));
++    const child = spawnSync(process.execPath, ['--expose-internals', ...imports, test, ...process.argv.slice(2)], { stdio: 'inherit' });
++    if (child.error) throw child.error;
++    process.exit(child.status ?? 1);
++  }
++  const acorn = require('internal/deps/acorn/acorn/dist/acorn');
++  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
++  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
++  return { acorn, scripts };
++};
+--- a/tools/scope-test.js
++++ b/tools/scope-test.js
+@@ -13,9 +13,7 @@
+ const fs = require('fs');
+ const path = require('path');
+ const { spawnSync } = require('child_process');
+-if (!process.execArgv.includes('--expose-internals')) // (Node's own parser is internal: run again with it shown)
+-  process.exit(spawnSync(process.execPath, ['--expose-internals', __filename, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);
+-const acorn = require('internal/deps/acorn/acorn/dist/acorn');
++const { acorn, scripts } = require('./page-scripts.js')(__filename);
+ const { launch } = require('./browser');
+ const root = path.join(__dirname, '..');
+ const ok = require('./ok.js');
+@@ -42,9 +40,16 @@
+ }
+ 
+ (async () => {
+-  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+-  const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+-  require('./lessons-test.js')(acorn, scripts);
++  const report = require('./lessons-test.js')(acorn, scripts);
++  // The audit runs lessons-test.js directly. Loading an export alone can exit 0 without checking a lesson.
++  const { argsOf } = await import('../core/scripts/stryker.mjs');
++  const direct = spawnSync(process.execPath, argsOf([], require.resolve('./lessons-test.js')), {
++    encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
++  });
++  if (direct.error) throw direct.error;
++  ok(direct.status === 0 && report && direct.stdout.trimEnd().endsWith(report),
++    'the standalone lesson test reports the same check under the audit preload', direct.stdout);
++
+   const by = new Map(); // name -> the scripts declaring it
+   for (const f of scripts) for (const n of topNames(fs.readFileSync(path.join(root, f), 'utf8'))) by.set(n, [...(by.get(n) || []), f]);
+   ok(by.size > 1000, `the page's scripts declare ${by.size} names in the shared scope (${scripts.length} scripts)`);
+--- a/version.js
++++ b/version.js
+@@ -10,6 +10,8 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
++    { on: '2026-12-26', line: 'Crashed? Pick your next turn while you see stars.' },
++    { on: '2026-12-26', line: 'Phone banners keep the last word in view.' },
+     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },
+     { on: '2026-12-26', line: 'On phones, names stay put when you pin rivals.' },
+     { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },

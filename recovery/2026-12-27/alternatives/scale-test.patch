@@ -1,0 +1,81 @@
+--- /dev/null
++++ b/tools/board-bounds-test.js
+@@ -0,0 +1,78 @@
++'use strict';
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++const {isDeepStrictEqual} = require('node:util');
++
++// Only the resize function, its settings, and the label and loss queries.
++function parts(file) {
++  const lines = fs.readFileSync(path.join(__dirname, '..', 'render', file), 'utf8').split(/\r?\n/);
++  return (head, close) => {
++    const starts = lines.flatMap((line, i) => line.startsWith(head) ? [i] : []);
++    assert.equal(starts.length, 1, head);
++    const i = starts[0], j = close ? lines.indexOf(close, i + 1) : i;
++    assert.ok(j >= i, head);
++    return lines.slice(i, j + 1).join('\n');
++  };
++}
++
++function checkBoardBounds(feature = 'both', check = assert.ok) {
++  assert.ok(['both', 'labels', 'loss'].includes(feature));
++  const labels = feature !== 'loss', loss = feature !== 'labels';
++  const setup = parts('setup.js'), world = parts('world.js');
++  const code = [
++    "'use strict';", setup('const MAX_BACKING ='), setup('let quality ='), setup('function resize(', '}'),
++    labels ? world('frame.labels = {', '};') : '', '({resize,',
++    labels ? world('  playerLabels(', '  },') : '', loss ? world('  lossIn(', '  },') : '', '})'
++  ].join('\n');
++
++  // One still loss on a 768-unit board. The box adds 4 CSS px on each side.
++  const expected = {
++    800: [[533.5, 33.5, 33, 33], [false, true]],
++    704: [[469, 29, 30, 30], [true, false]]
++  };
++  // A separate cold start at 704 catches growth even if the round trip ends correctly.
++  for (const widths of [[800, 704, 800], [704, 800]]) {
++    const frame = {}, w = [], h = [];
++    const canvas = {
++      get width() { return w.at(-1) ?? 300; },
++      set width(n) { w.push(n); }, set height(n) { h.push(n); }
++    };
++    const drawFloaters = () => frame.labels.keep(516, 36, 540, 60);
++    drawFloaters.rise = () => 0;
++    const api = vm.runInNewContext(code, {
++      window:{devicePixelRatio:3}, canvas, GRID:24, SIZE:768, k:1, devPerCss:1, sized:false,
++      next:null, barkLayer:null, rainTile:null, snowTile:null, drifts:null,
++      sprites:new Map(), veinSprites:new Map(), warmUp() {}, resetStatic() {}, syncHoles() {},
++      frame, drawYou() {}, drawFloaters, reduced:true, shakeX:0, shakeY:0,
++      MAX_F:1, flife:[1], ftext:['-1'], fx:[528], fy:[48],
++      floatHalf:new Map([['-1', {half:12, up:12, down:12}]])
++    }, {contextCodeGeneration:{strings:false, wasm:false}});
++
++    for (const [step, css] of widths.entries()) {
++      api.resize(css, 3 * css);
++      const got = {}, want = {};
++      if (labels) {
++        frame.labels.draw();
++        const boxes = [];
++        api.playerLabels(boxes);
++        assert.equal(boxes.length, 1);
++        got.box = ['x','y','w','h'].map(key => Number(boxes[0][key].toFixed(6)));
++        want.box = expected[css][0];
++      }
++      if (loss) {
++        got.loss = [api.lossIn(480, 42, 490, 46), api.lossIn(540, 42, 550, 46)];
++        want.loss = expected[css][1];
++      }
++      const met = isDeepStrictEqual([got, w, h], [want, [2048], [2048]]);
++      check(met, 'Board bounds (' + feature + ') ' + widths.slice(0, step + 1).join(' -> '), JSON.stringify({...got, w, h}));
++    }
++  }
++}
++
++module.exports = checkBoardBounds;
++if (require.main === module) checkBoardBounds('both', (met, label, data) => {
++  console.log(met ? 'ok' : 'FAIL', label, data);
++  if (!met) process.exitCode = 1;
++});

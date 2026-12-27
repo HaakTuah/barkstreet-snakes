@@ -1,0 +1,14 @@
+--- a/render/setup.js
++++ b/render/setup.js
+@@ -24,9 +24,10 @@
+   const estimate = Math.round(cssPx * dpr);
+   const exact = devicePx && quality === 2 && Math.abs(devicePx - estimate) <= 2 ? devicePx : estimate;
+   const target = Math.max(GRID, Math.min(MAX_BACKING, exact));
++  // A capped or rounded backing size can cover a different CSS width.
++  devPerCss = target / cssPx;
+   if (target === canvas.width && sized && !force) return false;
+   sized = true;
+-  devPerCss = target / cssPx;
+   canvas.width = canvas.height = target;
+   k = target / SIZE;
+   barkLayer = null;

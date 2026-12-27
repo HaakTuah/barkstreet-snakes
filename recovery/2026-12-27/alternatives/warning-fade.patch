@@ -1,0 +1,13 @@
+diff --git a/game/toasts.js b/game/toasts.js
+index f657f1a262005bd8ca96b96c1c12d443a11e5fe4..3289d5329c2b99fa6b104d2a183339b38c8421b4 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -113,7 +113,8 @@
+     (above ? headerEl : boardEl).appendChild(toastEl);
+     toastEl.classList.toggle('above', above);
+     toastEl.classList.remove('low', 'under');
++    if (toastUnder) toastFaded += performance.now() - toastFadedAt; // (the same banner is clear again in the header)
+     toastSlot = ''; toastUnder = false; toastFresh = true;
+   }
+   const words = above && (toastOpts.phone || FLAVOR.phone[bannerText]) || bannerText;
+   if (toastEl.textContent !== words) toastEl.textContent = words;

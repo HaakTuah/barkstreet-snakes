@@ -1,0 +1,17 @@
+--- a/game/round.js
++++ b/game/round.js
+@@ -556,10 +556,13 @@
+   for (const o of theGame.snakes) if (o !== me && o.alive) near = Math.min(near, Math.abs(o.body[0].x - h.x) + Math.abs(o.body[0].y - h.y));
+   let danger = near <= 1 ? 1 : near <= 4 ? (5 - near) / 4 : 0;
+   // Room ahead: how many of the next three cells straight on are open.
++  const offBoardOrHole = (x, y) => {
++    return x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE || theGame.holes.has(y * GRID_SIZE + x);
++  };
+   let open = 0;
+   for (let i = 1; i <= 3; i++) {
+     const x = h.x + me.dir.x * i, y = h.y + me.dir.y * i;
+-    if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE || theGame.holes.has(y * GRID_SIZE + x)) break;
++    if (offBoardOrHole(x, y)) break;
+     if (theGame.snakes.some(o => o.alive && o.body.some(c => c.x === x && c.y === y))) break;
+     open++;
+   }

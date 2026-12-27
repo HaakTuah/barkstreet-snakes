@@ -1,0 +1,13 @@
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -281,9 +281,9 @@
+ function updateControls() {
+   const canPause = !online && (state === 'running' || state === 'paused' || state === 'countdown');
+   pauseBtn.disabled = !canPause;
+   pauseBtn.setAttribute('aria-label', state === 'paused' ? 'Wake up' : 'Nap (pause)');
+   pauseBtn.title = state === 'paused' ? 'Wake up (P)' : 'Nap (P)';
+   pauseBtn.dataset.paused = String(state === 'paused');
+   // (Watching, the speed can be set during the countdown too.)
+-  speedEl.hidden = !(spectating() && !online && (canPause || state === 'countdown'));
++  speedEl.hidden = !(spectating() && canPause);
+   for (const b of speedEl.querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === speed));

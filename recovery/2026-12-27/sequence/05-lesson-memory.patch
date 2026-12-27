@@ -1,0 +1,642 @@
+diff --git a/docs/design/30-teaching-by-showing.md b/docs/design/30-teaching-by-showing.md
+index 203e9ded1dff366a9cbfcde0db020a4b64217cee..d7dc33292631150940dc82fddd7384d6330fc56d 100644
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -35,7 +35,7 @@ print lives in the Field guide, or comes when it happens (*Snip!*).
+ 
+ ### Lessons
+ 
+-- **Once a round,** the first time its moment comes in that round (`theGame.told`), never once ever: a line missed in a
++- **Once a round,** the first time its moment comes in that round (`round.told`), never once ever: a line missed in a
+   busy moment comes back the next round. A few say what has changed and come each time: hunger's warning (each time
+   hunger comes back), a golden pickup's count, the edges coming back, and being cut ("Snip. Name dashed right through
+   you."). The dash's key is taught once a round, from 6 s in, until you've dashed (once a visit); the powers' lesson
+diff --git a/game/lessons.js b/game/lessons.js
+index ab1259cf6ca0dde1512e0db83117bde5ad2e4075..10f8dd2ebefe6290c2fdddf98300df93f5c48b32 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -25,10 +25,10 @@ const Lessons = {
+       if (!pending.includes(key)) pending.push(key);
+     }
+     if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+-      if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
++      if (!round.firstBlood) { round.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+-    Lessons.news(dying, round.lostLand);
++    Lessons.news(dying, round);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+@@ -36,23 +36,23 @@ const Lessons = {
+ };
+ 
+ {
+-  const once = key => {
+-    if (theGame.told?.[key]) return false;
+-    (theGame.told ||= {})[key] = true;
++  const once = (round, key) => {
++    if (round.told?.[key]) return false;
++    (round.told ||= {})[key] = true;
+     return true;
+   };
+ 
+   // Don't spend a fleeting lesson or a spawn on a busy banner. The next one can teach it.
+-  const newsOnce = key => {
+-    return newsFree() && once(key);
++  const newsOnce = (round, key) => {
++    return newsFree() && once(round, key);
+   };
+ 
+   // A handler returns true when it asks for a banner, even if toast queues it
+   // or lets it go. A flash alone leaves the next event its chance.
+-  Lessons.news = (dying, lostLand) => {
++  Lessons.news = (dying, round) => {
+     const alive = theGame.snakes.filter(s => s.alive);
+-    if (dying.length && !theGame.firstBlood) {
+-      theGame.firstBlood = true;
++    if (dying.length && !round.firstBlood) {
++      round.firstBlood = true;
+       Sound.play('stinger');
+       if (alive.length !== 2) { // Down to two is bigger news, after the bird.
+         const [text, opts] = firstOut(dying);
+@@ -60,38 +60,38 @@ const Lessons = {
+       }
+     }
+     const me = player();
+-    if (birdNews(me)) return;
++    if (birdNews(round, me)) return;
+     if (dying.length && alive.length === 2) {
+       const [a, b] = isMe(alive[0]) ? [alive[1], alive[0]] : alive;
+       Sound.play('riser');
+       return toast(`It’s down to ${who(a)} and ${who(b, true)}.`, 2800, 'kill', 'round');
+     }
+-    if (me?.alive && warning(me)) return;
++    if (me?.alive && warning(round, me)) return;
+     // The woodpecker took a flag or capital. Watchers hear it too, even with chatter off.
+-    while (lostLand?.length) {
+-      const key = lostLand.shift();
+-      if (once(key)) return toast(FLAVOR[key], 2800, 'bird', 'round');
++    while (round.lostLand?.length) {
++      const key = round.lostLand.shift();
++      if (once(round, key)) return toast(FLAVOR[key], 2800, 'bird', 'round');
+     }
+-    if (eventNews(me)) return;
+-    quietNews(me);
++    if (eventNews(round, me)) return;
++    quietNews(round, me);
+   };
+ 
+   // The bird's arrival and first mark take precedence wherever they fall in the tick.
+   // Each rule waits for its own news before its time starts to run.
+-  const birdNews = me => {
++  const birdNews = (round, me) => {
+     if (theGame.events.some(e => e.type === 'woodpecker')) {
+       flashFrame('bird', true);
+       toast(lineFor('woodpecker'), 2800, 'bird', 'round');
+-      if (me?.alive && once('watched')) toast(FLAVOR.youWatched, 3000, 'bird', 'lesson', { still: () => me.alive, follows: true });
++      if (me?.alive && once(round, 'watched')) toast(FLAVOR.youWatched, 3000, 'bird', 'lesson', { still: () => me.alive, follows: true });
+       return true;
+     }
+-    if (theGame.events.some(e => e.type === 'aim') && once('firstPecks')) {
++    if (theGame.events.some(e => e.type === 'aim') && once(round, 'firstPecks')) {
+       flashFrame('bird', true);
+       toast(pick(FLAVOR.woodpeckerPecks), 2800, 'bird', 'round');
+-      if (me?.alive && once('fairPecks')) toast(FLAVOR.youWoodpecker, 3000, 'bird', 'lesson', { still: () => me.alive, follows: true });
++      if (me?.alive && once(round, 'fairPecks')) toast(FLAVOR.youWoodpecker, 3000, 'bird', 'lesson', { still: () => me.alive, follows: true });
+       return true;
+     }
+-    if (Engine.suddenDeath(theGame) && once('frenzy')) {
++    if (Engine.suddenDeath(theGame) && once(round, 'frenzy')) {
+       flashFrame('bird', true);
+       updateControls(); // Dim the sky.
+       Sound.play('stinger');
+@@ -100,44 +100,44 @@ const Lessons = {
+     }
+   };
+ 
+-  const warning = me => {
++  const warning = (round, me) => {
+     const small = me.body.length <= TUNE.MIN_LENGTH;
+-    if (theGame.events.some(e => e.type === 'crash' && e.snake === me) && once('crash')) {
+-      if (small) once('atThree'); // One lesson covers both.
++    if (theGame.events.some(e => e.type === 'crash' && e.snake === me) && once(round, 'crash')) {
++      if (small) once(round, 'atThree'); // One lesson covers both.
+       toast(small ? FLAVOR.youCrashToThree : pick(FLAVOR.youCrash), 3000, 'warn', 'lesson', { still: () => me.alive });
+       return true;
+     }
+-    if (wrapWarning(me)) return true;
++    if (wrapWarning(round, me)) return true;
+     const warned = Engine.hungerWarning(theGame, me) < 1;
+-    if (warned && !theGame.warnedHunger) {
+-      theGame.warnedHunger = true;
++    if (warned && !round.warnedHunger) {
++      round.warnedHunger = true;
+       Sound.play('hungerWarn');
+       toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive });
+       return true;
+     }
+-    if (!warned) theGame.warnedHunger = false;
+-    if (small && theGame.time > 1000 && once('atThree')) {
++    if (!warned) round.warnedHunger = false;
++    if (small && theGame.time > 1000 && once(round, 'atThree')) {
+       toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
+       return true;
+     }
+   };
+ 
+-  const wrapWarning = me => {
++  const wrapWarning = (round, me) => {
+     const left = me.wrapUntil - theGame.time;
+-    if (left > 0 && left <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) {
+-      theGame.toldWrapEnd = true;
++    if (left > 0 && left <= TUNE.WRAP_WARN_MS && !round.toldWrapEnd) {
++      round.toldWrapEnd = true;
+       toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time });
+       return true;
+     }
+-    if (left > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
++    if (left > TUNE.WRAP_WARN_MS) round.toldWrapEnd = false;
+   };
+ 
+   // One handler per type, in event order. A dig or a spit can affect you
+   // even when a rival acted. The personal lessons need your snake or your cut.
+-  const eventNews = me => {
++  const eventNews = (round, me) => {
+     for (const e of theGame.events) {
+       const handle = onLog[e.type] ?? (yours(e, me) ? personal[e.type] : null);
+-      if (handle?.(e, me)) return true;
++      if (handle?.(round, e, me)) return true;
+     }
+   };
+ 
+@@ -147,121 +147,121 @@ const Lessons = {
+ 
+   const onLog = {
+     __proto__: null,
+-    strike() {
++    strike(round) {
+       flashFrame('storm', true);
+       // A storm's last bolt may land after the rain has started.
+-      if (theGame.struck || theGame.weather?.kind !== 'storm') return;
+-      theGame.struck = true;
++      if (round.struck || theGame.weather?.kind !== 'storm') return;
++      round.struck = true;
+       toast(pick(FLAVOR.strike), 2200, 'fire');
+       return true;
+     },
+-    weather(e) {
+-      if (e.kind === 'storm') theGame.struck = false;
++    weather(round, e) {
++      if (e.kind === 'storm') round.struck = false;
+       if (!FLAVOR.weather[e.kind]) return;
+       flashFrame(e.kind);
+       toast(pick((!playerAlive() && FLAVOR.weatherWatch[e.kind]) || FLAVOR.weather[e.kind]), 2800, e.kind);
+       return true;
+     },
+-    rainbow() {
++    rainbow(round) {
+       flashFrame('gold', true);
+-      if (!newsOnce('rainbow')) return;
++      if (!newsOnce(round, 'rainbow')) return;
+       toast(lineFor('rainbow'), 2800, 'gold');
+       return true;
+     },
+-    shut(e) {
++    shut(round, e) {
+       // A nearby dig replaces this burrow in the same tick. At the cap, the shut
+       // comes first, so let the first new burrow teach its own lesson.
+-      if (!theGame.told?.digBurrow || !newsFree()) return;
++      if (!round.told?.digBurrow || !newsFree()) return;
+       const took = theGame.events.some(o => o.type === 'burrow' && o.dug && Math.abs(o.x - e.x) + Math.abs(o.y - e.y) < TUNE.BURROW_SPACING);
+-      if (!once(took ? 'burrowTaken' : 'burrowHeal')) return;
++      if (!once(round, took ? 'burrowTaken' : 'burrowHeal')) return;
+       toast(took ? FLAVOR.burrowTaken : FLAVOR.burrowHeal, 2600, 'beetle', 'lesson');
+       return true;
+     },
+-    burrow(e) {
+-      if (!e.dug || !newsOnce('digBurrow')) return;
++    burrow(round, e) {
++      if (!e.dug || !newsOnce(round, 'digBurrow')) return;
+       // A distant dig or a busy banner may have left both rules to teach.
+-      toast(once('dig') ? FLAVOR.digAndBurrow : FLAVOR.digBurrow, 2600, 'beetle', 'lesson');
++      toast(once(round, 'dig') ? FLAVOR.digAndBurrow : FLAVOR.digBurrow, 2600, 'beetle', 'lesson');
+       return true;
+     },
+-    spawn(e) {
++    spawn(round, e) {
+       if (e.kind === 'beetle') {
+         // If the golden notice doesn't run, this spawn can still teach beetles.
+         if (e.gold) {
+           flashFrame('gold');
+-          if (newsOnce('goldBeetle')) {
++          if (newsOnce(round, 'goldBeetle')) {
+             toast(lineFor('goldBeetle'), 2600, 'gold');
+             return true;
+           }
+         }
+         flashFrame('beetle');
+-        if (!newsOnce('beetle')) return;
++        if (!newsOnce(round, 'beetle')) return;
+         toast(pick(FLAVOR.beetle), 2200, 'beetle');
+         return true;
+       }
+       if (e.kind !== 'golden' && e.kind !== 'leaf' && e.kind !== 'goldcap') return;
+       flashFrame('gold');
+-      if (!newsOnce(e.kind)) return;
++      if (!newsOnce(round, e.kind)) return;
+       if (e.kind === 'golden') toast(pick(FLAVOR.golden), 2800, 'gold');
+       else toast(lineFor(e.kind), 2400, 'gold');
+       return true;
+     },
+-    knock(e) {
+-      if (e.kind !== 'beetle' || e.tx != null || !newsOnce('birdBeetle')) return;
++    knock(round, e) {
++      if (e.kind !== 'beetle' || e.tx != null || !newsOnce(round, 'birdBeetle')) return;
+       toast(FLAVOR.birdBeetle, 2400, 'bird', 'lesson');
+       return true;
+     },
+-    aim() {
++    aim(round) {
+       const bird = theGame.woodpecker;
+-      if (bird?.zone && newsOnce('fight')) {
++      if (bird?.zone && newsOnce(round, 'fight')) {
+         toast(FLAVOR.fight, 2600, 'bird', 'lesson');
+         return true;
+       }
+-      if (bird?.target?.length && !bird.zone && newsFree() && !theGame.told?.isleStays && Engine.newIsles(theGame, bird.target).size && once('isleStays')) {
++      if (bird?.target?.length && !bird.zone && newsFree() && !round.told?.isleStays && Engine.newIsles(theGame, bird.target).size && once(round, 'isleStays')) {
+         toast(FLAVOR.isleStays, 2600, 'bird', 'lesson');
+         return true;
+       }
+-      return fallingPiece(bird?.fall);
++      return fallingPiece(round, bird?.fall);
+     },
+-    peck(e, me) {
+-      if (theGame.woodpecker?.plan && newsOnce('outline')) {
++    peck(round, e, me) {
++      if (theGame.woodpecker?.plan && newsOnce(round, 'outline')) {
+         toast(FLAVOR.outline, 2600, 'bird', 'lesson');
+         return true;
+       }
+-      if (fallingPiece(e.fall)) return true;
+-      if (me?.alive && e.under?.includes(me.id) && once('peckedUnder')) {
++      if (fallingPiece(round, e.fall)) return true;
++      if (me?.alive && e.under?.includes(me.id) && once(round, 'peckedUnder')) {
+         toast(FLAVOR.youPeckedUnder, 2800, 'bird', 'lesson');
+         return true;
+       }
+     },
+-    spill() {
+-      if (!newsOnce('spillFirst')) return;
++    spill(round) {
++      if (!newsOnce(round, 'spillFirst')) return;
+       flashFrame('gold');
+       toast(FLAVOR.spillFirst, 2800, 'gold', 'lesson');
+       return true;
+     },
+-    through() {
+-      if (!newsOnce('portalFollow')) return;
++    through(round) {
++      if (!newsOnce(round, 'portalFollow')) return;
+       toast(FLAVOR.portalFollow, 2600, 'gold', 'lesson');
+       return true;
+     },
+-    death(e) {
+-      if (e.snake.fatal !== 'cut' || !newsOnce('neckCut')) return;
++    death(round, e) {
++      if (e.snake.fatal !== 'cut' || !newsOnce(round, 'neckCut')) return;
+       toast(FLAVOR.neckCut, 2400, 'warn', 'lesson');
+       return true;
+     },
+-    dig(e, me) {
+-      if (me?.alive && Math.abs(me.body[0].x - e.x) + Math.abs(me.body[0].y - e.y) <= DIG_NEAR && newsOnce('dig')) {
++    dig(round, e, me) {
++      if (me?.alive && Math.abs(me.body[0].x - e.x) + Math.abs(me.body[0].y - e.y) <= DIG_NEAR && newsOnce(round, 'dig')) {
+         toast(FLAVOR.youDig, 2600, 'beetle', 'lesson');
+         return true;
+       }
+     },
+-    spat(e, me) {
+-      if (me?.alive && e.hit === me.id && once('spatOn')) {
+-        once('mushroom'); // A hit teaches the aim too.
++    spat(round, e, me) {
++      if (me?.alive && e.hit === me.id && once(round, 'spatOn')) {
++        once(round, 'mushroom'); // A hit teaches the aim too.
+         toast(FLAVOR.youSpatOn(who(e.snake, true)), 2800, 'warn', 'lesson');
+         return true;
+       }
+-      if (yours(e, me) && e.lx != null && once('spitWet')) {
++      if (yours(e, me) && e.lx != null && once(round, 'spitWet')) {
+         toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson');
+         return true;
+       }
+@@ -269,20 +269,20 @@ const Lessons = {
+   };
+ 
+   // The mark can teach this first. If the banner was busy, the fall gets another chance.
+-  const fallingPiece = fall => {
+-    if (!fall?.length || !newsOnce('cutLoose')) return;
++  const fallingPiece = (round, fall) => {
++    if (!fall?.length || !newsOnce(round, 'cutLoose')) return;
+     toast(FLAVOR.cutLoose, 2600, 'bird', 'lesson');
+     return true;
+   };
+ 
+   const personal = {
+     __proto__: null,
+-    squash() {
+-      if (!once('squash')) return;
++    squash(round) {
++      if (!once(round, 'squash')) return;
+       toast(FLAVOR.youSquash, 2600, 'you', 'lesson');
+       return true;
+     },
+-    eat(e, me) {
++    eat(round, e, me) {
+       if (e.gold) {
+         flashFrame('gold', true);
+         toast(FLAVOR.youGoldBeetle(e.snake.leaps), 3000, 'gold', 'lesson');
+@@ -307,47 +307,47 @@ const Lessons = {
+       if (e.kind === 'beetle') flashFrame('beetle');
+       if (e.kind === 'golden') {
+         flashFrame('gold', true);
+-        if (TUNE.GOLDEN_SHIELD_MS && once('shield')) {
++        if (TUNE.GOLDEN_SHIELD_MS && once(round, 'shield')) {
+           toast(FLAVOR.youShield, 3000, 'gold', 'lesson');
+           return true;
+         }
+       }
+-      if (e.kind === 'mushroom' && once('mushroom')) {
++      if (e.kind === 'mushroom' && once(round, 'mushroom')) {
+         toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson');
+         return true;
+       }
+-      if (e.snake.bank > 0 && once('charged')) {
++      if (e.snake.bank > 0 && once(round, 'charged')) {
+         toast(FLAVOR.youCharged, 3000, 'you', 'lesson');
+         return true;
+       }
+     },
+-    leap(e) {
+-      if (!e.gold) return spentStamina(e.snake);
+-      if (isMe(e.snake) && once('youGoldFly')) {
++    leap(round, e) {
++      if (!e.gold) return spentStamina(round, e.snake);
++      if (isMe(e.snake) && once(round, 'youGoldFly')) {
+         toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+         return true;
+       }
+     },
+-    dash(e, me) {
+-      if (e.plain && spentStamina(e.snake)) return true;
++    dash(round, e, me) {
++      if (e.plain && spentStamina(round, e.snake)) return true;
+       if (e.snake === me) flashedEver = true; // You know the key.
+-      if (!e.plain && once('dash')) {
++      if (!e.plain && once(round, 'dash')) {
+         toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+         return true;
+       }
+     },
+-    fizzle(e) {
++    fizzle(round, e) {
+       const refused = (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+-      if (!refused || !once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return;
++      if (!refused || !once(round, (e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return;
+       toast(refused, 1800, 'warn', 'lesson');
+       return true;
+     },
+-    cut(e, me) {
++    cut(round, e, me) {
+       if (e.by === me.id) {
+         if (isMe(e.snake)) {
+-          if (!once('youDropTail')) return; // Never call dropping your own tail a snip.
++          if (!once(round, 'youDropTail')) return; // Never call dropping your own tail a snip.
+           toast(FLAVOR.youDropTail, 2400, 'you', 'lesson');
+-        } else if (once('youCutFirst')) toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
++        } else if (once(round, 'youCutFirst')) toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+         else toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+         return true;
+       }
+@@ -355,89 +355,89 @@ const Lessons = {
+       toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       return true;
+     },
+-    crash(e) {
+-      if (e.air && isMe(e.snake) && once('youBumped')) {
++    crash(round, e) {
++      if (e.air && isMe(e.snake) && once(round, 'youBumped')) {
+         toast(FLAVOR.youBumped, 2400, 'warn', 'lesson');
+         return true;
+       }
+-      if (e.failed && once('youFlashFailed')) {
++      if (e.failed && once(round, 'youFlashFailed')) {
+         toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+         return true;
+       }
+     },
+-    alight() {
++    alight(round) {
+       flashFrame('kill');
+-      if (!once('alight')) return;
++      if (!once(round, 'alight')) return;
+       toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson');
+       return true;
+     },
+   };
+ 
+-  const spentStamina = snake => {
+-    if (Engine.staminaStep(theGame, snake) !== 0 || !once('stamina')) return;
++  const spentStamina = (round, snake) => {
++    if (Engine.staminaStep(theGame, snake) !== 0 || !once(round, 'stamina')) return;
+     toast(FLAVOR.youStamina, 3000, 'you', 'lesson');
+     return true;
+   };
+ 
+   // Only look for things to teach on the board after the tick's own news.
+-  const quietNews = me => {
+-    if (me?.alive && (powerHint(me) || boardHint(me))) return;
+-    for (const e of theGame.events) if (e.type === 'baked' && newsOnce('baked')) return toast(lineFor('baked'), 2600, 'fire');
++  const quietNews = (round, me) => {
++    if (me?.alive && (powerHint(round, me) || boardHint(round, me))) return;
++    for (const e of theGame.events) if (e.type === 'baked' && newsOnce(round, 'baked')) return toast(lineFor('baked'), 2600, 'fire');
+   };
+ 
+-  const powerHint = me => {
+-    if (!flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsOnce('flashKey')) {
++  const powerHint = (round, me) => {
++    if (!flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsOnce(round, 'flashKey')) {
+       toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+       return true;
+     }
+     // An armed jump just expired without taking a power or being refused.
+     if (me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle'))) {
+       const early = hurdleAhead(me, 8);
+-      if (once(early ? 'leapEarly' : 'leapNothing')) {
++      if (once(round, early ? 'leapEarly' : 'leapNothing')) {
+         toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+         return true;
+       }
+     }
+   };
+ 
+-  const boardHint = me => {
++  const boardHint = (round, me) => {
+     // Spread the searches across ticks. A bridge can take precedence even in flight.
+     const phase = theGame.tick % 4;
+-    if (phase === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) {
++    if (phase === 2 && newsFree() && !round.told?.bridge && bridgeNear(me) && once(round, 'bridge')) {
+       toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+       return true;
+     }
+-    if (me.flight) return contestedRing(me);
+-    if (phase === 1) return tailOrRing(me);
+-    return jumpHint(me, phase);
++    if (me.flight) return contestedRing(round, me);
++    if (phase === 1) return tailOrRing(round, me);
++    return jumpHint(round, me, phase);
+   };
+ 
+-  const tailOrRing = me => {
+-    if (newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) {
++  const tailOrRing = (round, me) => {
++    if (newsFree() && !round.told?.dropTail && !round.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once(round, 'dropTail')) {
+       toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
+       return true;
+     }
+-    if (newsFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) {
++    if (newsFree() && !round.told?.ringRace && ringsInReach(me).length && once(round, 'ringRace')) {
+       toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+       return true;
+     }
+   };
+ 
+-  const contestedRing = me => {
+-    if (!me.flight.ring || theGame.tick % 2 !== 0 || !newsFree() || theGame.told?.youRingRaced) return;
++  const contestedRing = (round, me) => {
++    if (!me.flight.ring || theGame.tick % 2 !== 0 || !newsFree() || round.told?.youRingRaced) return;
+     const rival = theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me));
+-    if (rival && once('youRingRaced')) {
++    if (rival && once(round, 'youRingRaced')) {
+       toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+       return true;
+     }
+   };
+ 
+-  const jumpHint = (me, phase) => {
+-    if (phase === 3 && newsFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) {
++  const jumpHint = (round, me, phase) => {
++    if (phase === 3 && newsFree() && !round.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once(round, 'leapNow')) {
+       toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
+       return true;
+     }
+-    if (phase === 0 && newsFree() && !theGame.told?.islandHop && Engine.leapIn(theGame, me) === 0 && islandNear(me) && once('islandHop')) {
++    if (phase === 0 && newsFree() && !round.told?.islandHop && Engine.leapIn(theGame, me) === 0 && islandNear(me) && once(round, 'islandHop')) {
+       toast(FLAVOR.islandHop, 3000, 'you', 'lesson');
+       return true;
+     }
+diff --git a/tools/input/04-banner-places-and-squashing.js b/tools/input/04-banner-places-and-squashing.js
+index f3717fe6ad384af572dd82f3fce31d6cd14b5426..606b0cfee63038e776b818a74965c0ff9ff4e1fd 100644
+--- a/tools/input/04-banner-places-and-squashing.js
++++ b/tools/input/04-banner-places-and-squashing.js
+@@ -16,7 +16,7 @@ await ev(`(() => {
+   const step = E.step; E.step = g => { const out = step(g); if (window.__news) { g.events.push(window.__news); window.__news = null; } return out; }; // (news, on the next tick)
+   return 'ok';
+ })()`);
+-const golden = async () => { await ev('vadvance(6000)'); await ev(`(() => { delete SnakeDebug.game().told?.golden; window.__news = { type: 'spawn', kind: 'golden' }; return 'ok'; })()`); await toTick(); }; // (the banner free: news)
++const golden = async () => { await ev('vadvance(6000)'); await ev(`(() => { delete newGame.rounds.get(SnakeDebug.game()).told?.golden; window.__news = { type: 'spawn', kind: 'golden' }; return 'ok'; })()`); await toTick(); }; // (the banner free: news)
+ await ev(`put(1, 12, 22, 'down')`); // (a rival's head at the foot)
+ await ev('put(0, 12, 2)'); // (yours at the top)
+ await golden();
+@@ -56,8 +56,9 @@ await ev(`(() => {
+   const E = SnakeEngine, A = SnakeAudio, play = A.play, g = SnakeDebug.game();
+   window.__heard = [];
+   A.play = (name, opts) => { if (name === 'squash') __heard.push({ name, rival: !!opts?.rival, tick: SnakeDebug.game().tick }); return play(name, opts); };
+-  Object.assign(g.told ||= {}, { beetle: true, goldBeetle: true, leaf: true, goldcap: true, burrow: true, rainbow: true, baked: true }); // (no news on the tick to speak first)
+-  newGame.rounds.get(g).toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
++  const round = newGame.rounds.get(g);
++  Object.assign(round.told ||= {}, { beetle: true, goldBeetle: true, leaf: true, goldcap: true, burrow: true, rainbow: true, baked: true }); // (no news on the tick to speak first)
++  round.toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
+   const step = E.step; E.step = g => { const out = step(g); const f = window.__staged; window.__staged = null; if (f) f(g); return out; };
+   // A squash on the next tick.
+   window.stageSquash = id => { window.__staged = g => { const s = g.snakes[id], h = s.body[0]; g.events.push({ type: 'squash', snake: s, x: h.x, y: h.y }); }; return 'ok'; };
+diff --git a/tools/input/05-beetles-and-woodpecker.js b/tools/input/05-beetles-and-woodpecker.js
+index 4aacf467ae3269c5f2870c3b74025f628ee17261..c8564159af871267ef6e6ca04713a0ba7c7678ea 100644
+--- a/tools/input/05-beetles-and-woodpecker.js
++++ b/tools/input/05-beetles-and-woodpecker.js
+@@ -107,7 +107,7 @@ await toTick();
+ const ate = await cues();
+ await ev(`SnakeDebug.game().woodpecker = null; 'ok'`);
+ // (The dig and its burrow untold again.)
+-await ev(`(() => { const t = SnakeDebug.game().told; for (const k of ['dig', 'digBurrow', 'burrowHeal']) delete t[k]; return 'ok'; })()`);
++await ev(`(() => { const t = newGame.rounds.get(SnakeDebug.game()).told; for (const k of ['dig', 'digBurrow', 'burrowHeal']) delete t[k]; return 'ok'; })()`);
+ await ev('centre()');
+ await ev('vadvance(6000)');
+ await rivalDig();
+diff --git a/tools/input/06-flags-and-banners-in-turn.js b/tools/input/06-flags-and-banners-in-turn.js
+index 02ee25d3c1064bb6611c3b8b19ea5c44119c21cc..de72526b77dade51f35119116d2c7708d152f7d5 100644
+--- a/tools/input/06-flags-and-banners-in-turn.js
++++ b/tools/input/06-flags-and-banners-in-turn.js
+@@ -63,7 +63,7 @@ await ev('centre()');
+ const inOrder = await inTurn(async () => {
+   await ev(`stageEvents(() => [{ type: 'weather', kind: 'snow' }])`);
+   await toTick();
+-  await ev(`(() => { delete SnakeDebug.game().told.squash; return 'ok'; })()`);
++  await ev(`(() => { delete newGame.rounds.get(SnakeDebug.game()).told.squash; return 'ok'; })()`);
+   await ev('stageSquash(0)'); // (a lesson, a tick into the weather)
+   await toTick();
+   await ev(`stageEvents(g => { g.woodpecker = { x: 12, y: 0, at: g.time, target: [], strikeAt: -1, last: [], struckAt: -1, restUntil: g.tick + 12 }; return [{ type: 'woodpecker' }]; })`);
+@@ -84,7 +84,7 @@ check(!lost.length && inOrder.log.filter(l => l.text === CHOKE).map(l => l.fate)
+ const stale = await inTurn(async () => {
+   await ev(`stageEvents(() => [{ type: 'weather', kind: 'snow' }])`);
+   await toTick();
+-  await ev(`(() => { const g = SnakeDebug.game(); delete g.told.squash; delete g.told.lostColony; g.snakes[2].memory.colonies = [{ x: 20, y: 5, radius: 3, n: 1 }]; return 'ok'; })()`);
++  await ev(`(() => { const g = SnakeDebug.game(), t = newGame.rounds.get(g).told; delete t.squash; delete t.lostColony; g.snakes[2].memory.colonies = [{ x: 20, y: 5, radius: 3, n: 1 }]; return 'ok'; })()`);
+   await ev('stageSquash(0)');
+   await toTick(); // (the lesson, waiting; and the flag, seen standing)
+   await ev(`(() => { const g = SnakeDebug.game(); g.holes.add(5 * 24 + 20); g.snakes[2].memory.colonies = []; return 'ok'; })()`);
+@@ -132,7 +132,7 @@ check(pocket === JSON.stringify({ coil: false, trap: true }), 'the tail-drop les
+ { // 2s: the lesson, "The shaded piece is cut loose…", goes up the first time a mark cuts a piece of log loose (on the aim; with
+   // the banner busy, on the strike). (Not its first mark: that one's news is its first pecks', entry 6.)
+   const r = await inTurn(async () => {
+-    await ev(`(() => { const g = SnakeDebug.game(), t = (g.told ||= {}); delete t.cutLoose; t.firstPecks = t.fairPecks = true; /* (its first pecks' news told already: entry 6) */ return 'ok'; })()`);
++    await ev(`(() => { const t = (newGame.rounds.get(SnakeDebug.game()).told ||= {}); delete t.cutLoose; t.firstPecks = t.fairPecks = true; /* (its first pecks' news told already: entry 6) */ return 'ok'; })()`);
+     await ev(`stageEvents(g => { const k = 2 * 24 + 20; g.woodpecker = { x: 20, y: 2, at: g.time, target: [k, k + 1], fall: [k + 1], strikeAt: g.tick + 17, last: [], struckAt: -1, restUntil: g.tick + 40 }; return [{ type: 'aim', x: 20, y: 2 }]; })`);
+     await toTick();
+   }, 1500);
+diff --git a/tools/lesson-news-test.js b/tools/lesson-news-test.js
+index f52e35535199c60b0788dd18d5234a04cefbd83d..6fb2b4512c76d6b61cf38d8d6d30a32d96d1a232 100644
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -9,12 +9,12 @@ const window = {};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'tuning.js'), 'utf8'), { window });
+ const me = { id: 0, alive: true, body: Array(window.TUNING.MIN_LENGTH + 1) };
+ const rival = { id: 1, alive: true, name: 'Red' };
+-const game = { snakes: [me, rival], time: 0, tick: 2 };
++const game = { snakes: [me, rival], time: 0, tick: 2 }, round = {};
+ const words = { beetle: ['beetle'], goldBeetle: ['gold beetle'] };
+ const losses = ['lostColony'];
+ let player = null, free = false, seen;
+ const page = {
+-  newGame: { rounds: new WeakMap([[game, {}]]) },
++  newGame: { rounds: new WeakMap([[game, round]]) },
+   theGame: game, FLAVOR: words, TUNE: window.TUNING, touchFirst: false, flashedEver: false, inWords: String,
+   Engine: { seasonApples: () => 1, suddenDeath: () => false, hungerWarning: () => 1, staminaStep: () => 0 },
+   player: () => player, isMe: s => s === player, who: s => s.name, newsFree: () => free, landLost: () => losses.splice(0),
+@@ -33,7 +33,7 @@ const tick = (...events) => {
+ const gold = { type: 'spawn', kind: 'beetle', gold: true };
+ const squash = { type: 'squash', snake: me }, cut = { type: 'cut', snake: me, by: me.id };
+ ok(tick(gold) === words.lostColony, 'a watcher hears a lost flag before the beetle can flash');
+-ok(tick(squash, gold) === 'flash gold|flash beetle' && !game.told?.goldBeetle && !game.told?.beetle,
++ok(tick(squash, gold) === 'flash gold|flash beetle' && !round.told?.goldBeetle && !round.told?.beetle,
+   'busy watchers see both flashes without spending the beetle news');
+ free = true;
+ ok(tick(squash, gold) === 'flash gold|gold beetle', 'a watcher hears the spawn and skips personal lessons');
+@@ -49,5 +49,5 @@ ok(tick(dash, { type: 'cut', snake: rival, by: me.id }) === words.youCutFirst &&
+ 
+ const landed = { type: 'spat', snake: rival, hit: -1, lx: 0 };
+ const hit = { type: 'spat', snake: rival, hit: me.id, lx: null };
+-ok(tick(landed, hit) === words.youSpatOn(rival.name) && game.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
++ok(tick(landed, hit) === words.youSpatOn(rival.name) && round.told.mushroom, 'a rival’s spit teaches the aim only when it hits you');
+ ok(tick({ ...landed, snake: me }) === words.youSpitWet, 'your own spit can still teach what happens where it lands');

@@ -1,0 +1,122 @@
+diff --git a/tools/banner-cells-test.js b/tools/banner-cells-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/banner-cells-test.js
+@@ -0,0 +1,117 @@
++'use strict';
++// Run with node tools/banner-cells-test.js or call either check separately.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function load(pattern) {
++  const file = path.join(__dirname, '..', 'game', 'banners.js');
++  const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
++  function one(re) {
++    const hits = [...text.matchAll(re)];
++    assert.equal(hits.length, 1, 'Expected one match for ' + re);
++    return hits[0];
++  }
++  const parts = [one(pattern), one(/^const SIDES4 = [^;\n]+;$/gm)];
++  const source = parts.sort((a, b) => a.index - b.index).map(hit => hit[0] + '\n').join('');
++  const ctx = vm.createContext({GRID_SIZE: 8}, {codeGeneration: {strings: false, wasm: false}});
++  vm.runInContext(source, ctx);
++  return ctx;
++}
++
++// Cell keys are 8 * y + x. Each body starts at its head.
++// Only supplied cells have ground. A fire that has cleared leaves its ground.
++function check(ctx, decide, label, expected, cells) {
++  const {body, open, other = [], alive = true, fires = [], first} = cells;
++  const point = k => ({x: k % 8, y: Math.floor(k / 8)});
++  const me = {alive: true, body: body.map(point)};
++  const [head, neck] = me.body;
++  me.dir = {x: head.x - neck.x, y: head.y - neck.y};
++  const snakes = [me];
++  if (other.length) snakes.push({alive, body: other.map(point)});
++  const ground = new Set([...body, ...other, ...open, ...(fires || [])]);
++  if (first) {
++    snakes.unshift({alive: true, body: first.body.map(point), dir: {...first.dir}});
++    for (const k of [...first.body, ...first.open]) ground.add(k);
++  }
++  const holes = new Set(Array.from({length: 64}, (_, k) => k).filter(k => !ground.has(k)));
++  const board = {snakes, holes};
++  if (fires) board.fires = new Set(fires);
++  const actors = snakes.slice();
++  const before = structuredClone(board);
++  ctx.theGame = board;
++  assert.equal(decide(me), expected, label);
++  if (first) assert.equal(decide(snakes[0]), first.expected, label + ' for first actor');
++  assert.equal(ctx.theGame, board, label);
++  actors.forEach((actor, i) => assert.equal(board.snakes[i], actor, label));
++  assert.deepEqual(board, before, label + ' changed the board');
++}
++
++// This actor can reach three free cells and has no need for either hint.
++const roomy = {body: [54, 53, 52], open: [46, 47, 55], dir: {x: 1, y: 0}, expected: false};
++
++function checkIsland() {
++  const ctx = load(/^function islandNear\(s\) \{\n(?:[ \t].*\n|\n)*\}$/gm);
++  const straight = [27, 26, 25];
++  const cases = [
++    ['no fire map', true, [29], {fires: null}],
++    ['last landing in range', true, [30]],
++    ['one step short', false, [30], {reach: 1}],
++    ['three spaces reached through the body', false, [18, 24, 29, 34]],
++    ['two spaces leave the island too small', true, [18, 29, 34]],
++    ['ignore a reverse-only landing', false, [24], {body: [27, 26, 34]}],
++    ['first landing already reachable', false, [29, 31], {other: [28, 20, 12], reach: 3}],
++    ['fire separates the landing', true, [29], {fires: [28]}],
++    ['no wrap at the right edge', false, [33], {body: [31, 30, 29]}],
++    ['live body occupies three spaces', true, [29], {other: [24, 16, 8]}],
++    ['those spaces are free after elimination', false, [29], {other: [24, 16, 8], alive: false}],
++    ['open neighbor prevents a jump', false, [28, 30]],
++    ['second actor can only jump sideways', true, [43], {first: roomy}]
++  ];
++  for (const [label, expected, open, options = {}] of cases) {
++    ctx.TUNE = {LEAP_REACH: options.reach ?? 2};
++    check(ctx, ctx.islandNear, label, expected, {body: straight, open, ...options});
++  }
++  return cases.length;
++}
++
++function checkTail() {
++  const ctx = load(/^function tailToDrop\(s\) \{\n(?:[ \t].*\n|\n)*\}$/gm);
++  // The body crosses the path one step ahead at index 5, or two steps ahead at index 6.
++  const near = [27, 26, 34, 35, 36, 28, 20];
++  const far = [27, 26, 34, 35, 36, 37, 29, 21, 13];
++  const down = [28, 20, 19, 27, 35, 43, 44, 45, 46]; // far turned clockwise
++  const cases = [
++    ['at the cut minimum', true, near, [29]],
++    ['below the minimum', false, near, [29], {minimum: 6}],
++    ['hole beyond the cut', false, near, []],
++    ['fire beyond the cut', true, near, [], {fires: [29]}],
++    ['live body beyond the cut', false, near, [], {other: [29, 30, 31]}],
++    ['eliminated body beyond the cut', true, near, [], {other: [29, 30, 31], alive: false}],
++    ['active fire blocks the approach', false, far, [30], {fires: [28]}],
++    ['cleared approach reaches the last step', true, far, [28, 30]],
++    ['one step cannot reach the cut', false, far, [28, 30], {steps: 1}],
++    ['live body blocks the approach', false, far, [30], {other: [28, 20, 12]}],
++    ['follow the head downward', true, down, [36, 52]],
++    ['no space beyond the edge', false, [30, 29, 37, 38, 39, 31, 23], [32]],
++    ['tail vacates just in time', false, [27, 26, 34, 35, 36, 28], [29]],
++    ['first segment decides', false, [27, 26, 34, 35, 36, 28, 29, 21], [30], {minimum: 6}],
++    ['second actor can cut without a fire map', true, far, [28, 30], {first: roomy, fires: null}]
++  ];
++  for (const [label, expected, body, open, options = {}] of cases) {
++    ctx.TUNE = {FLASH_LENGTH: options.steps ?? 2, MIN_LENGTH: options.minimum ?? 5};
++    check(ctx, ctx.tailToDrop, label, expected, {body, open, ...options});
++  }
++  return cases.length;
++}
++
++function checkBannerCells() {
++  return [checkIsland(), checkTail()];
++}
++
++module.exports = Object.assign(checkBannerCells, {checkIsland, checkTail});
++if (require.main === module) {
++  const [island, tail] = checkBannerCells();
++  console.log('Banner cells checked ' + island + ' island cases and ' + tail + ' tail cases.');
++}

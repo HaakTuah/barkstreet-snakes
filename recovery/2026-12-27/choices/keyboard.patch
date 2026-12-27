@@ -1,0 +1,134 @@
+--- a/game/input.js
++++ b/game/input.js
+@@ -185,6 +185,75 @@
+   const onInput = (type, handle, options) => document.addEventListener(type, e => { if (theGame) handle(e); }, options);
+   let shiftAlone = false;
+   document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
++
++  const powerKey = (e, pow) => {
++    if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
++    e.preventDefault();
++    if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
++    if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
++  };
++
++  const startKey = e => {
++    e.preventDefault();
++    const key = e.key === 'Enter' ? 'Enter' : 'R';
++    if (cardComing()) return; // (the result's card first)
++    if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
++    else if (state === 'paused' && askingStartOver) start();
++    else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
++    else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
++    else start({ aiOnly: false });
++  };
++
++  const shortcutKey = e => {
++    if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
++    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
++    else if (e.key === 'm' || e.key === 'M') toggleMute();
++    else if (e.key === 'n' || e.key === 'N') toggleMusic();
++    else if (e.key === 'v' || e.key === 'V') toggleVoices();
++    else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
++    else if (e.key === '`' && DEV) perf.toggle();
++  };
++
++  const freshKey = e => {
++    // Enter on a focused button belongs to the button.
++    if (e.key === 'Enter' && e.target.closest?.('button')) {
++      // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
++      // the speed buttons, a tag), in a round, they're the game's keys again.
++      if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
++      e.target.blur();
++    }
++    if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
++    if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
++    else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') startKey(e);
++    else shortcutKey(e);
++  };
++
++  const gameKey = e => {
++    if (!pickerEl.hidden) {
++      if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
++      return;
++    }
++    if (!recordsEl.hidden) {
++      if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
++      else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
++      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
++      return;
++    }
++    const dir = KEYS[e.key] || CODES[e.code];
++    if (dir) {
++      e.preventDefault();
++      if (!e.repeat) {
++        if (!playerAlive()) wakes(); // (out and napping, it only wakes)
++        steerTo(dir, true); // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
++      }
++      return;
++    }
++    // A held key repeats nothing, not even a focused button (holding Enter on
++    // Play would otherwise start the round and then skip its countdown).
++    if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
++    freshKey(e);
++  };
++
+   onInput('keydown', e => {
+     if (e.key !== 'Shift') shiftAlone = false;
+     Sound.unlock();
+@@ -201,53 +270,10 @@
+     // and they never start, wake or dismiss anything.
+     const pow = e.key === ' ' ? 'leap' : e.code === 'KeyE' || e.key === 'Shift' ? 'flash' : null;
+     if (pow) {
+-      if (e.key === ' ' && e.target === tabbed && e.target.closest?.('button')) return; // (Tabbed to: the button's own key)
+-      e.preventDefault();
+-      if (e.key === 'Shift' && state === 'paused') { shiftAlone = !e.repeat; return; } // (napping, Shift wakes on its lift, if no key came with it: Shift+G is G, Shift+Tab is Tab)
+-      if (!e.repeat && recordsEl.hidden && pickerEl.hidden && !wakes()) power(pow); // (napping: it wakes, and fires nothing)
+-      return;
+-    }
+-    if (!pickerEl.hidden) {
+-      if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+-      return;
+-    }
+-    if (!recordsEl.hidden) {
+-      if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
+-      else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
+-      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
++      powerKey(e, pow);
+       return;
+     }
+-    const dir = KEYS[e.key] || CODES[e.code];
+-    if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
+-    // A held key repeats nothing, not even a focused button (holding Enter on
+-    // Play would otherwise start the round and then skip its countdown).
+-    if (e.repeat) { if (e.key === 'Enter') e.preventDefault(); return; }
+-    // Enter on a focused button belongs to the button.
+-    if (e.key === 'Enter' && e.target.closest?.('button')) {
+-      // A card's or a dialog's button keeps its keys. Elsewhere (the header's,
+-      // the speed buttons, a tag), in a round, they're the game's keys again.
+-      if (e.target.closest('#overlay, #records, #picker') || !(state === 'running' || state === 'countdown' || state === 'paused') || e.target === tabbed) return; // (Tabbed to: the button's own keys)
+-      e.target.blur();
+-    }
+-    if (e.key === 'Escape' && noted) { e.preventDefault(); closeNote(true); return; } // (a note you asked for goes first; Esc again wakes, or keeps watching, as ever)
+-    if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); napKey(); } // (Escape on your death card keeps watching)
+-    else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+-      e.preventDefault();
+-      const key = e.key === 'Enter' ? 'Enter' : 'R';
+-      if (cardComing()) return; // (the result's card first)
+-      if (state === 'countdown') { if (!online) go(); } // (online the countdown runs its course: everyone starts together)
+-      else if (state === 'paused' && askingStartOver) start();
+-      else if (state === 'paused' && key === 'Enter') resume(); // (Enter wakes; R still asks to start over)
+-      else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
+-      else start({ aiOnly: false });
+-    }
+-    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
+-    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
+-    else if (e.key === 'm' || e.key === 'M') toggleMute();
+-    else if (e.key === 'n' || e.key === 'N') toggleMusic();
+-    else if (e.key === 'v' || e.key === 'V') toggleVoices();
+-    else if (SPEED_KEYS[e.key] && !speedEl.hidden) setSpeed(SPEED_KEYS[e.key]);
+-    else if (e.key === '`' && DEV) perf.toggle();
++    gameKey(e);
+   });
+ 
+   // Swipes and taps, on the board always, and during a round anywhere on the

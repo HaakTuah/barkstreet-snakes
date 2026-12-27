@@ -1,0 +1,71 @@
+diff --git a/checks/shape-baseline.json b/checks/shape-baseline.json
+index d1cd30dd80bce54f42993a66ae6223520e0ee0b1..0e3087faed23304519bc1d0967e23d6c7bdfc15e 100644
+--- a/checks/shape-baseline.json
++++ b/checks/shape-baseline.json
+@@ -335,7 +335,7 @@
+     "function: game/banners.js#landLost": {
+       "lines": 12,
+       "depth": 1,
+-      "branches": 18
++      "branches": 17
+     },
+     "function: game/banners.js#tailToDrop": {
+       "lines": 30,
+diff --git a/game/banners.js b/game/banners.js
+index 9aebff012ac8c6e8346c147169b9afacdd0a2602..10cd8c9519a3e5681ebe9a5d99fc4cb506b152bd 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -7,8 +7,8 @@
+ // a hole. A snake's land changes as it thinks, a moment after the strike,
+ // so each tick's is kept to compare (on a friend's screen too: the memory
+ // comes with the host's ticks).
+-function landLost() {
+-  const was = (theGame.landWas ||= new Map()), hole = c => theGame.holes.has(c.y * GRID_SIZE + c.x), lost = [];
++function landLost(was) {
++  const hole = c => theGame.holes.has(c.y * GRID_SIZE + c.x), lost = [];
+   for (const s of theGame.snakes) {
+     const m = s.memory, before = was.get(s.id);
+     if (!m?.home && !m?.colonies && !before) continue;
+diff --git a/game/lessons.js b/game/lessons.js
+index 2e9d43543997e499defa3f213d902981785e9e24..0b8d1df2ce6f405d3b0e8d45366bb8d1fd30f297 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -17,18 +17,24 @@ const Lessons = {
+   // first). Spawns are news once a round; what happens to you is a lesson
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
+-    for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
++    const round = newGame.rounds.get(theGame);
++    const was = (round.landWas ||= new Map());
++    // A loss waits its turn even when your death silences the news this tick.
++    for (const key of landLost(was)) {
++      const pending = (round.lostLand ||= []);
++      if (!pending.includes(key)) pending.push(key);
++    }
+     if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+-    Lessons.news(dying);
++    Lessons.news(dying, round.lostLand);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+ 
+-  news(dying) {
++  news(dying, lostLand) {
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -83,8 +89,8 @@ const Lessons = {
+     // the first time each goes in a round, for everyone watching too (the
+     // chatter may be off, and the rival's line with it): round news, that
+     // waits its turn; the flag's fall and the land shrinking stay on the board.
+-    while (theGame.lostLand?.length) {
+-      const key = theGame.lostLand.shift();
++    while (lostLand?.length) {
++      const key = lostLand.shift();
+       if (once(key)) return toast(FLAVOR[key], 2800, 'bird', 'round');
+     }
+     for (const e of theGame.events) {

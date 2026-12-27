@@ -1,0 +1,31 @@
+diff --git a/tools/news-starts-test.js b/tools/news-starts-test.js
+index 22314540e8d11970f2cc554a24d8f744134f14e6..8ef846b2b3117fd32d5c24e82bc123e553fc70a6 100644
+--- a/tools/news-starts-test.js
++++ b/tools/news-starts-test.js
+@@ -39,6 +39,8 @@
+   for (const script of scripts) script.runInContext(page);
+-  page.newGame = ({ aiOnly = false, humans, personas } = {}) => {
++  page.newGame = ({ aiOnly = false, humans, personas, chosen = false } = {}) => {
+     page.theGame = humans ? Engine.createGame({ humans, personas, seed: page.guesting() ? 3 : 2 })
+       : { withPlayer: !aiOnly, snakes: [], holes: new Set() };
++    page.newGame.rounds.set(page.theGame, { chosen, went: false, steered: false });
+   };
++  page.newGame.rounds = new WeakMap();
+   page.newGame();
+diff --git a/tools/online-tick-test.js b/tools/online-tick-test.js
+index e50d872af5596f713544161650068f1e5c4d296c..932a40028790c847dccd529e0d20d94d5cc6d80a 100644
+--- a/tools/online-tick-test.js
++++ b/tools/online-tick-test.js
+@@ -93,3 +93,7 @@
+   guesting: () => true, playerAlive: () => true, player: () => ctx.theGame.snakes[0], performance: { now: () => 10 },
+-  newGame: opts => { calls.push('new'); ctx.theGame = E.createGame({ ...opts, seed: 3 }); },
++  newGame: opts => {
++    calls.push('new');
++    ctx.theGame = E.createGame({ ...opts, seed: 3 });
++    ctx.newGame.rounds.set(ctx.theGame, { chosen: !!opts.chosen, went: false });
++  },
+   start: { countdown() { ctx.state = 'countdown'; } },
+@@ -99,2 +103,3 @@
+ });
++ctx.newGame.rounds = new WeakMap([[g, { chosen: false, went: false }]]);
+ // A guest on an older browser has the same seats, including the host's rivals.

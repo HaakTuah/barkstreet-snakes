@@ -1,0 +1,143 @@
+diff --git a/game/hud.js b/game/hud.js
+index b4f75d382907949eb37fc6c2eb0d54c21bcb17d4..ad33ad12d578071f3e8358dfcc9d38a9ab7e0cf4 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -134,8 +134,8 @@ const powerWords = s => { const held = goldWords(s); return (held.length ? ` Hol
+ // The round's food season (2i), kept in sight after its banner: a lean or plentiful round has its mark under the
+ // board, the picture of its Field guide row, and a normal one has none (nor does any round before its Go).
+ let seasonShown = '';
+-function showSeason() {
+-  const kind = theGame.went && FLAVOR.seasonMark[theGame.season] ? theGame.season : '';
++function showSeason(went) {
++  const kind = went && FLAVOR.seasonMark[theGame.season] ? theGame.season : '';
+   if (kind === seasonShown) return;
+   seasonShown = kind;
+   seasonEl.hidden = !kind;
+@@ -146,13 +146,13 @@ function showSeason() {
+ }
+ 
+ function updateHud(force = false) {
+-  showSeason();
++  const round = newGame.rounds.get(theGame);
++  showSeason(round.went);
+   const score = player()?.eaten ?? 0;
+   if (force || scoreEl.textContent !== String(score)) scoreEl.textContent = score;
+-  // Best follows your score live once you pass it (it's saved when your round ends).
+-  const shownBest = Math.max(best, score);
++  const shownBest = Math.max(best, score); // (Best follows your score live, saved when your round ends)
+   if (force || bestEl.textContent !== String(shownBest)) {
+-    if (!force && score > best && !theGame.passedBest) { theGame.passedBest = true; bump(bestEl); }
++    if (!force && score > best && !round.passedBest) { round.passedBest = true; bump(bestEl); }
+     bestEl.textContent = shownBest;
+   }
+   // The leader (the longest snake, if one is longest) wears a crown.
+@@ -313,7 +313,7 @@ function setSpeed(n) {
+ // after you steer), and beside its arrow how to steer, until you do.
+ function markYou(on) {
+   Render.showYou(on);
+-  if (on && !theGame.steered && player()) showSteerHint(); else hideSteerHint();
++  if (on && !newGame.rounds.get(theGame).steered && player()) showSteerHint(); else hideSteerHint();
+ }
+ const steerHintEl = $('steer-hint'), hintAt = { x: 0, y: 0 }, hintBox = { x: 0, y: 0, w: 0, h: 0 };
+ let steerHintOn = false;
+diff --git a/game/input.js b/game/input.js
+index 8ebc231dc36bc66715899f86d1072b9a22142c65..b7d43703f374e706f41620804faf6bcc3a6b04f2 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -84,7 +84,7 @@ function moved(p) {
+ function steerTo(name, swipe = false) {
+   if (!playerAlive()) return;
+   const press = swipe && state === 'running' ? swipeTo : turn;
+-  if (state === 'running' || state === 'countdown') { theGame.steered = true; hideSteerHint(); } // (you've found the controls)
++  if (state === 'running' || state === 'countdown') { newGame.rounds.get(theGame).steered = true; hideSteerHint(); } // (you've found the controls)
+   if (state === 'running' && youHideAt) youHideAt = Math.min(youHideAt, performance.now() + TUNE.YOU_AFTER_STEER_MS); // (you've found yourself)
+   const heard = () => Render.pressed?.(DIRS[name]); // (your press shows at once: your head leans that way and is drawn ahead from it, online too, before the host's game takes it; stunned, the chevron by your head. pressed() takes it as the game does: never into the neck, and the way you face is nothing)
+   if (online) {
+diff --git a/game/round.js b/game/round.js
+index 5ded07d0279dc02067ff47a8a09c75993188db2e..869dccb274d947a04b80542fef8b91832fcf0047 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -3,8 +3,8 @@
+ 
+ // ---------------------------------------------------------- the round
+ 
+-// The cards and book share one result per board. A replaced board can go
+-// away with its round, even when a name edit still holds its score id.
++// Each screen keeps its round flags and result with the board. A replaced
++// board can go away even when a name edit still holds its score id.
+ newGame.rounds = new WeakMap();
+ 
+ // humans: the people in this round, [{ name, color }] (online); alone it's you,
+@@ -19,7 +19,10 @@ function newGame({ personas, aiOnly = false, humans = null, chosen = false } = {
+   if (!personas) Records.undeal(SnakeAI.POOL, unplayed);
+   const dealt = personas ? null : dealLineUp(Math.max(0, TUNE.OPPONENTS + 1 - people.length));
+   theGame = Engine.createGame({ personas: personas || dealt.keys, humans: people, acts: pinnedActs });
+-  newGame.rounds.set(theGame, { result: null, entryId: null, newBest: false, celebrated: false, carveOffered: null });
++  newGame.rounds.set(theGame, {
++    went: false, steered: false, passedBest: false, toldField: false,
++    result: null, entryId: null, newBest: false, celebrated: false, carveOffered: null,
++  });
+   theGame.chosen = dealt ? dealt.chosen : !!chosen;
+   const keys = theGame.snakes.filter(s => s.persona).map(s => s.personaKey);
+   if (personas) Records.undeal(SnakeAI.POOL, unplayed.filter(k => !keys.includes(k)));
+@@ -143,7 +146,7 @@ function go() {
+   }
+   if (hosting()) online.room.broadcast({ t: 'phase', s: 'go' });
+   if (guesting()) online.lastTickAt = performance.now();
+-  theGame.went = true; // (the round has had its Go: a nap from here on wakes through one quiet beat)
++  newGame.rounds.get(theGame).went = true; // (a nap from here on wakes through one quiet beat)
+   if (document.activeElement?.closest?.('button') && !document.activeElement.closest('#overlay, #records, #picker')) document.activeElement.blur(); // (Space jumps again: a header button Tabbed to last round lets go)
+   state = 'running';
+   hideCard();
+@@ -203,7 +206,8 @@ function resume() {
+     updateControls();
+     return;
+   }
+-  if (quick && theGame.went) {
++  const { went } = newGame.rounds.get(theGame);
++  if (quick && went) {
+     state = 'running';
+     hideCard();
+     lastFrame = 0;
+@@ -213,7 +217,7 @@ function resume() {
+   state = 'countdown';
+   beatsLeft = 1;
+   beatTimer = 0;
+-  waking = !!theGame.went; // (napped before its Go: the countdown's last beat, then the real Go, chime, banner and all)
++  waking = went; // (napped before its Go: the countdown's last beat, then the real Go, chime, banner and all)
+   lastFrame = 0;
+   updateControls();
+   beat();
+@@ -447,8 +451,7 @@ function sounds(dying, wasAlive) {
+     const h = me.body[0];
+     for (const o of theGame.snakes) if (o !== me && o.alive && Math.abs(o.body[0].x - h.x) <= 1 && Math.abs(o.body[0].y - h.y) <= 1) { Sound.play('close', at(o.body[0].x)); break; }
+   }
+-  // Crossing a rival's border (into Sovereign's realm, a colony): a drum
+-  // knock, and the first time in a round, a word on whose land it is.
++  // A drum knock on each crossing, a word on whose land it is once a round.
+   // (Land is one rule everywhere: within radius + LAND_REACH of the middle.)
+   if (me?.alive) {
+     const h = me.body[0];
+@@ -461,7 +464,8 @@ function sounds(dying, wasAlive) {
+     }
+     if (inside && !onField) {
+       Sound.play('field', at(h.x));
+-      if (!theGame.toldField && state === 'running') { theGame.toldField = true; toast(FLAVOR.field[inside.home ? 'home' : 'colony'](inside.o.name), 2400, 'warn'); }
++      const round = newGame.rounds.get(theGame);
++      if (!round.toldField && state === 'running') { round.toldField = true; toast(FLAVOR.field[inside.home ? 'home' : 'colony'](inside.o.name), 2400, 'warn'); }
+     }
+     onField = !!inside;
+   }
+diff --git a/tools/input/04-banner-places-and-squashing.js b/tools/input/04-banner-places-and-squashing.js
+index 42a7dd583c171604823e2f185f3cb57f19265f83..f3717fe6ad384af572dd82f3fce31d6cd14b5426 100644
+--- a/tools/input/04-banner-places-and-squashing.js
++++ b/tools/input/04-banner-places-and-squashing.js
+@@ -57,7 +57,7 @@ await ev(`(() => {
+   window.__heard = [];
+   A.play = (name, opts) => { if (name === 'squash') __heard.push({ name, rival: !!opts?.rival, tick: SnakeDebug.game().tick }); return play(name, opts); };
+   Object.assign(g.told ||= {}, { beetle: true, goldBeetle: true, leaf: true, goldcap: true, burrow: true, rainbow: true, baked: true }); // (no news on the tick to speak first)
+-  g.toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
++  newGame.rounds.get(g).toldField = true; g.weather.until = Infinity; // (nor a rival's land or a change of weather taking the banner: the round's rivals and sky are random, and either held the lessons below out of their turn on CI)
+   const step = E.step; E.step = g => { const out = step(g); const f = window.__staged; window.__staged = null; if (f) f(g); return out; };
+   // A squash on the next tick.
+   window.stageSquash = id => { window.__staged = g => { const s = g.snakes[id], h = s.body[0]; g.events.push({ type: 'squash', snake: s, x: h.x, y: h.y }); }; return 'ok'; };

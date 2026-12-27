@@ -1,0 +1,15 @@
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -211,7 +211,11 @@
+   const now = performance.now();
+   if (level !== 'round' && !overlay.classList.contains('hidden')) return logBanner(text, level, 'card'); // (a card's up)
+   if (kind === 'go' || level === 'asked') { // (at once)
+-    if (level === 'asked' && !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked')
++    const canPutBack = () => {
++      return !toastEl.hidden && !toastEl.classList.contains('leaving') &&
++        toastKind !== 'go' && toastLevel !== 'asked';
++    };
++    if (level === 'asked' && canPutBack())
+       waiting.unshift({ text: bannerText, ms: 0, kind: toastKind, level: toastLevel, opts: toastOpts, at: theGame?.time ?? 0 }); // (what the note interrupts goes back to the front of the line)
+     return showToast(text, ms, kind, level, opts);
+   }

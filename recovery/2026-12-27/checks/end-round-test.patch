@@ -1,0 +1,282 @@
+diff --git a/tools/end-round-test.js b/tools/end-round-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/end-round-test.js
+@@ -0,0 +1,277 @@
++'use strict';
++// Run with node tools/end-round-test.js or call the exported check.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++const freeze = Object.freeze;
++
++// Keep local helpers. Stop at the first unindented line so we never lift the next declaration.
++function loadEndRound() {
++  const file = 'game/round.js';
++  const lines = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split(/\r?\n/);
++  const marker = /^\s*(?:async\s+)?(?:function|class|const|let|var)\s+endRound\b/;
++  const starts = lines.map((line, i) => marker.test(line) ? i : -1).filter(i => i >= 0);
++  assert.equal(starts.length, 1, 'expected one declaration of endRound');
++  const [start] = starts;
++  assert.equal(lines[start], 'function endRound() {');
++  let end = start + 1;
++  while (end < lines.length && !/^\S/.test(lines[end])) end++;
++  assert.equal(lines[end], '}', 'unexpected end of endRound');
++  return new vm.Script(lines.slice(start, end + 1).join('\n') + '\n', { filename: file, lineOffset: start });
++}
++
++// Fixed terminal inputs, ordered calls and complete cards. The final two inputs lack a cause.
++const cases = [
++  [
++    { id: 'solo-zero', role: 'solo', winner: 'self', result: 'win', score: 0 },
++    'clear flush pick.win read cue.win all flash.self time.184 due controls',
++    { flavor: 'win', primary: 'Play again', reward: 'round', secondary: 'Watch rivals',
++      text: 'Won in T184 · score 0', title: 'You win!' },
++  ],
++  [
++    { id: 'host-best', role: 'host', winner: 'self', result: 'win', best: true, chosen: true },
++    'clear flush pick.win read cue.winBest all flash.self time.184 lobby due controls',
++    { actions: { primary: 'start', secondary: 'leave' }, flavor: 'win', lobby: { players: true },
++      primary: 'Play again', reward: 'round', secondary: 'Close room', text: 'Won in T184 · score 6',
++      title: 'You win!' },
++  ],
++  [
++    { id: 'guest-seat-one', role: 'guest', winner: 'self', result: 'win' },
++    'clear flush pick.win read cue.win all flash.self time.184 waiting due controls',
++    { actions: { secondary: 'leave' }, flavor: 'win', lobby: { players: true, status: 'wait' },
++      primary: null, reward: 'round', secondary: 'Leave room', text: 'Won in T184 · score 6',
++      title: 'You win!' },
++  ],
++  [
++    { id: 'solo-share', role: 'solo', winner: 'none', result: 'tie', why: true, chosen: true },
++    'clear flush pick.draw read reason time.184 guide due controls',
++    { flavor: 'draw', how: 'Guide', howRow: 'row', primary: 'Play again', reward: 'round',
++      secondary: 'Watch rivals', text: 'Reason · shared 1st · lasted T184 · score 6', title: 'Draw' },
++  ],
++  [
++    { id: 'solo-loss-best', role: 'solo', winner: 'rival', result: 'second', why: true, best: true },
++    'clear flush pick.rival read at.R flash.other reason rank.2 time.184 guide due controls',
++    { flavor: 'rival', how: 'Guide', howRow: 'row', primary: 'Play again', reward: 'round',
++      secondary: 'Watch rivals', text: 'Reason · O2 place · lasted T184 · score 6', title: 'R wins' },
++  ],
++  [
++    { id: 'host-third-draw', role: 'host', winner: 'none', result: 'third', why: true, chosen: true,
++      previous: true },
++    'clear flush pick.draw read reason rank.3 time.93 lobby due controls',
++    { actions: { primary: 'start', secondary: 'leave' }, flavor: 'draw', lobby: { players: true },
++      primary: 'Play again', reward: 'round', secondary: 'Close room',
++      text: 'Reason · O3 place · lasted T93 · score 6', title: 'Draw' },
++  ],
++  [
++    { id: 'host-friend', role: 'host', winner: 'friend', result: 'second', why: true },
++    'clear flush pick.friend read at.F flash.other reason rank.2 time.184 lobby due controls',
++    { actions: { primary: 'start', secondary: 'leave' }, flavor: 'friend', lobby: { players: true },
++      primary: 'Play again', reward: 'round', secondary: 'Close room',
++      text: 'Reason · O2 place · lasted T184 · score 6', title: 'F wins' },
++  ],
++  [
++    { id: 'guest-earlier-loss', role: 'guest', winner: 'rival', result: 'third', why: true, chosen: true,
++      previous: true },
++    'clear flush pick.rival read at.R flash.other reason rank.3 time.93 waiting due controls',
++    { actions: { secondary: 'leave' }, flavor: 'rival', lobby: { players: true, status: 'wait' },
++      primary: null, reward: 'round', secondary: 'Leave room',
++      text: 'Reason · O3 place · lasted T93 · score 6', title: 'R wins' },
++  ],
++  [
++    { id: 'guest-watching', role: 'late', winner: 'friend' },
++    'clear flush pick.friend at.F flash.other waiting due controls',
++    { actions: { secondary: 'leave' }, flavor: 'friend', lobby: { players: true, status: 'wait' },
++      primary: null, reward: null, secondary: 'Leave room', text: '', title: 'F wins' },
++  ],
++  [
++    { id: 'solo-watching', role: 'watch', winner: 'rival' },
++    'clear flush pick.rival at.R flash.other due controls',
++    { flavor: 'rival', primary: 'Play', secondary: 'Watch again', title: 'R wins' },
++  ],
++  [
++    { id: 'fallback-share', role: 'guest', winner: 'none', result: 'tie' },
++    'clear flush pick.draw read time.184 waiting due controls',
++    { actions: { secondary: 'leave' }, flavor: 'draw', lobby: { players: true, status: 'wait' },
++      primary: null, reward: 'round', secondary: 'Leave room',
++      text: 'You shared 1st · lasted T184 · score 6', title: 'Draw' },
++  ],
++  [
++    { id: 'fallback-place', role: 'guest', winner: 'friend', result: 'second' },
++    'clear flush pick.friend read at.F flash.other rank.2 time.184 waiting due controls',
++    { actions: { secondary: 'leave' }, flavor: 'friend', lobby: { players: true, status: 'wait' },
++      primary: null, reward: 'round', secondary: 'Leave room',
++      text: 'You finished O2 · lasted T184 · score 6', title: 'F wins' },
++  ],
++];
++
++// Build a finished round. An earlier placing can stand even when the survivors draw.
++function terminal(input) {
++  const { role, winner, result, chosen = false, best = false, score = 6 } = input;
++  const host = role === 'host', guest = role === 'guest' || role === 'late';
++  const seat = role === 'late' ? -1 : role === 'guest' ? 1 : 0;
++  const online = host || guest ? freeze({ role: host ? 'host' : 'guest', seat, hostName: 'F' }) : null;
++  const rivalWin = freeze({ id: 'rival' });
++  const local = freeze({
++    name: 'M', isPlayer: true, alive: winner === 'self', eaten: score, cause: input.why ? 'token' : '',
++  });
++  const other = freeze({ name: 'F', isPlayer: true, alive: winner === 'friend' });
++  const rival = freeze({ name: 'R', alive: winner === 'rival', persona: freeze({ win: rivalWin }) });
++  const out = freeze({ name: 'X', alive: false });
++  const seats = {
++    solo: [local, rival, out], watch: [out, rival, freeze({ name: 'Y', alive: false })],
++    host: [local, other, rival], guest: [other, local, rival], late: [other, rival, out],
++  };
++  const snakes = freeze(seats[role]), live = snakes.filter(s => s.alive);
++  const player = () => snakes[seat]?.isPlayer ? snakes[seat] : null;
++  const isMe = item => !!item && item === player();
++  const me = player();
++  const won = result === 'win', draw = result === 'tie', third = result === 'third';
++  const place = third ? 3 : result === 'second' ? 2 : 1;
++  assert.equal(live.length, winner === 'none' ? 0 : 1);
++  assert.equal(!!me, !!result);
++  if (me) assert.ok(me.alive === won && (third || draw === !live.length), 'terminal result');
++  const theGame = freeze({ snakes, withPlayer: role !== 'watch', time: 184 });
++  const saved = me && freeze({ won, draw, place, survived: third ? 93 : 184, eaten: score });
++  const reward = freeze({ result: saved, chosen, newBest: best, celebrated: false, entryId: 'token' });
++  return { online, host, guest, rivalWin, live, player, isMe, me, won, theGame, saved, reward };
++}
++
++function recorders(round, effect) {
++  const { online, host, guest, rivalWin, live, me, won, theGame, saved, reward } = round;
++  const draw = freeze({ id: 'draw' }), win = freeze({ id: 'win' }), friendWin = freeze({ id: 'friend' });
++  return {
++    Chatter: { clearBubbles(...args) { effect('clear', args.length === 1 && args[0] === true); } },
++    flushAiResults(...args) { effect('flush', args.length === 0); },
++    FLAVOR: { draw, win, friendWin, waiting(...args) {
++      effect('waiting', guest && args.length === 2 && args[0] === 'F' && args[1] === true);
++      return 'wait';
++    } },
++    pick(...args) {
++      const pool = args[0];
++      effect('pick.' + pool?.id, args.length === 1 && [draw, win, friendWin, rivalWin].includes(pool));
++      return pool.id;
++    },
++    newGame: { rounds: { get(...args) {
++      effect('read', me && args.length === 1 && args[0] === theGame);
++      return reward;
++    } } },
++    Sound: { play(...args) { effect('cue.' + args[0], args.length === 1); } },
++    Render: { celebrate(...args) {
++      effect(args[0] === null ? 'all' : 'at.' + args[0]?.name,
++        args.length === 1 && live.length === 1 && args[0] === (won ? null : live[0]));
++    } },
++    flashFrame(...args) {
++      effect(won ? 'flash.self' : 'flash.other', args.length === 2 && args[0] === 'win' && args[1] === won);
++    },
++    howYouDied(...args) {
++      effect('reason', args.length === 1 && args[0] === me && me && !me.alive && me.cause);
++      return 'Reason';
++    },
++    Records: {
++      clock(...args) {
++        effect('time.' + args[0], args.length === 1 && args[0] === saved?.survived);
++        return 'T' + args[0];
++      },
++      ordinal(...args) {
++        effect('rank.' + args[0], args.length === 1 && args[0] === saved?.place);
++        return 'O' + args[0];
++      },
++    },
++    guideFor(...args) {
++      effect('guide', !online && args.length === 1 && args[0] === me && me && me.cause);
++      return { how: 'Guide', howRow: 'row' };
++    },
++    sendLobby(...args) { effect('lobby', host && args.length === 0); },
++  };
++}
++
++// Preserve identity checks before converting values from the test context to plain objects.
++function cardView(card, round, start, leave) {
++  const { host, guest, online, me, reward } = round;
++  if (!round.theGame.withPlayer) assert.ok(!Object.hasOwn(card, 'reward'));
++  else assert.equal(card.reward, me ? reward : null);
++  if (host) assert.equal(card.actions?.primary, start);
++  if (online) assert.equal(card.actions?.secondary, leave);
++  if (guest) {
++    assert.equal(card.primary, null);
++    assert.ok(!Object.hasOwn(card.actions, 'primary'));
++  }
++  function project(value) {
++    if (value === reward) return 'round';
++    if (value === start) return 'start';
++    if (value === leave) return 'leave';
++    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
++    assert.ok(typeof value === 'object' && !Array.isArray(value), 'unexpected card value');
++    return Object.fromEntries(Object.keys(value).map(key => [key, project(value[key])]));
++  }
++  return project(card);
++}
++
++function exercise(script, [input, order, expected]) {
++  const round = terminal(input);
++  const { online, theGame, host, player, isMe } = round;
++  const events = [], page = Object.create(null);
++  const prior = input.previous ? freeze({ old: true }) : null;
++  const originalDue = input.previous ? 7010 : 0;
++  const start = () => assert.fail('start invoked');
++  const leave = () => assert.fail('leave invoked');
++  let assigned = null;
++
++  function effect(label, valid) {
++    assert.ok(valid, 'arguments for ' + label);
++    assert.equal(page.state, 'over');
++    assert.equal(page.pendingCard, prior);
++    assert.equal(page.cardAt, originalDue);
++    events.push(label);
++  }
++  function checkCard() {
++    assert.equal(page.state, 'over');
++    assert.ok(page.pendingCard && page.pendingCard !== prior, 'card replacement');
++    assert.deepEqual(cardView(page.pendingCard, round, start, leave), expected);
++  }
++  Object.assign(page, recorders(round, effect), {
++    state: 'running', theGame, online, lastFrame: 7001, boardClock: 913, pendingCard: prior, cardAt: originalDue,
++    player, isMe, hosting: () => host, startOnlineRound: start, leaveRoom: leave,
++    TUNE: { get ROUND_END_PAUSE() {
++      assert.equal(assigned, null);
++      assert.equal(page.cardAt, originalDue);
++      assigned = page.pendingCard;
++      checkCard();
++      events.push('due');
++      return 41;
++    } },
++    updateControls(...args) {
++      assert.equal(args.length, 0);
++      assert.ok(assigned && assigned === page.pendingCard);
++      assert.equal(page.cardAt, 7042);
++      events.push('controls');
++    },
++  });
++  script.runInNewContext(page, { contextCodeGeneration: { strings: false, wasm: false } });
++  assert.equal(events.length, 0);
++  assert.equal(page.pendingCard, prior);
++  assert.equal(page.state, 'running');
++  assert.equal(page.endRound(), undefined);
++  checkCard();
++  assert.equal(assigned, page.pendingCard);
++  assert.equal(page.cardAt, 7042);
++  assert.equal(events.join(' '), order);
++  return events.length;
++}
++
++function checkEndRound() {
++  const script = loadEndRound();
++  assert.equal(cases.length, 12);
++  assert.equal(new Set(cases.map(([input]) => input.id)).size, cases.length);
++  let effects = 0;
++  for (const row of cases) {
++    try { effects += exercise(script, row); }
++    catch (error) { throw new Error('endRound failed for ' + row[0].id, { cause: error }); }
++  }
++  assert.equal(effects, 121);
++  console.log('ok   12 endRound cases and 121 ordered effects');
++}
++
++module.exports = checkEndRound;
++if (require.main === module) checkEndRound();

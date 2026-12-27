@@ -1,0 +1,181 @@
+diff --git a/tools/round-cues-test.js b/tools/round-cues-test.js
+new file mode 100644
+--- /dev/null
++++ b/tools/round-cues-test.js
+@@ -0,0 +1,176 @@
++'use strict';
++// Run directly with node tools/round-cues-test.js, or call either check separately.
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++function source(file) {
++  return fs.readFileSync(path.join(__dirname, '..', 'game', file), 'utf8').replace(/\r\n/g, '\n');
++}
++
++function one(text, pattern) {
++  const matches = text.match(pattern) || [];
++  assert.equal(matches.length, 1, 'Expected one match for ' + pattern);
++  return matches[0] + '\n';
++}
++
++function checkDanger() {
++  const player = one(source('core.js'), /^const player = \(\) => \{\n(?:[ \t].*\n|\n)*\};$/gm);
++  const danger = one(source('round.js'), /^function dangerOf\(\) \{\n(?:[ \t].*\n|\n)*\}$/gm);
++  const ctx = vm.createContext({GRID_SIZE: 16});
++  vm.runInContext(player + danger, ctx);
++  const local = x => ({alive: true, isPlayer: true, dir: {x: 1, y: 0},
++    body: [x, x - 1, x - 2].map(x => ({x, y: 8}))});
++  const rival = (x, y) => ({alive: true, body: [y, y + 1, y + 2].map(y => ({x, y}))});
++  const me = local(6), oneAhead = rival(7, 8);
++  let cases = 0;
++  function check(snakes, score, reads, {seat, hole} = {}) {
++    const seen = [];
++    ctx.online = seat === undefined ? null : {seat};
++    ctx.theGame = {
++      get snakes() { seen.push('snakes'); return snakes; },
++      holes: {has(key) { seen.push(key); return key === hole; }}
++    };
++    assert.deepEqual([ctx.dangerOf(), seen], [score, reads], 'Danger case ' + ++cases);
++  }
++
++  // The first two roster reads select the player and inspect heads. Further reads scan bodies.
++  const heads = ['snakes', 'snakes'];
++  const first = [...heads, 135, 'snakes'], second = [...first, 136, 'snakes'], clear = [...second, 137, 'snakes'];
++  check([oneAhead], 0, ['snakes'], {seat: -1});
++  check([{...me, alive: false}], 0, ['snakes']);
++  check([me, {...oneAhead, alive: false}], 0, clear);
++  check([oneAhead, me, rival(6, 11)], 1, first, {seat: 1});
++  check([me, rival(6, 9)], 1, clear); // even at the maximum, scan the lane
++  check([me, rival(8, 8)], 0.75, second);
++  check([me, rival(6, 11)], 0.5, clear);
++  check([me, rival(6, 12)], 0.25, clear);
++  check([me, rival(6, 13)], 0, clear);
++  check([me, rival(6, 12), rival(7, 9)], 0.75, clear); // nearest diagonal, two steps away
++
++  // An edge stops before testing holes. A hole stops before scanning bodies, even on step three.
++  check([{...local(15), wrapUntil: 500}, rival(14, 9)], 0.85, heads);
++  check([local(14)], 0.5, [...heads, 143, 'snakes']);
++  check([me], 0.85, [...heads, 135], {hole: 135});
++  check([me], 0, [...second, 137], {hole: 137});
++  check([me], 0, clear, {seat: 0, hole: 120}); // the first cell's transposed key
++  const tail = [[6,8],[5,8],[5,9],[6,9],[7,9],[8,9],[8,8]].map(([x, y]) => ({x, y}));
++  check([{...me, body: tail}], 0.5, second);
++  assert.equal(cases, 16);
++  return cases;
++}
++
++function birdObserver() {
++  const text = source('round.js');
++  // Keep the complete private block when the public callback is assigned inside it.
++  const memory = one(text, /^let drumDue = [^;\n]+;(?:\n\/\/[^\n]*)*$/gm);
++  const unit = one(text, /^(?:function birdSounds\(\) \{|var birdSounds;\n\{)\n(?:[ \t].*\n|\n)*\}$/gm);
++  assert.equal(text.match(/^(?:let|var|const|function) birdSounds\b/gm)?.length, 1);
++  assert.equal(unit.match(/\bfunction birdSounds\(/g)?.length, 1);
++
++  let events, ms, wanted = [-1, null, -1, null];
++  const ctx = vm.createContext({
++    Engine: {tickMs(game) { assert.equal(game, ctx.theGame); events.push('tick'); return ms; }},
++    Render: {birdHome() { events.push('home'); return 150; }},
++    Sound: {
++      drumBlows(n) { events.push(['span', n]); return [0, 120]; },
++      play(kind, args) { events.push([kind, {...args}]); }
++    },
++    at(point) { checkMarks(); events.push('at'); return {point}; }
++  });
++  vm.runInContext(memory + unit, ctx);
++  assert.equal(typeof ctx.birdSounds, 'function');
++  const inspect = vm.runInContext('() => [drumDue, drumGame, kikAt, kikGame]', ctx);
++  function checkMarks() {
++    const marks = inspect();
++    wanted.forEach((value, i) => assert.equal(marks[i], value)); // board identity matters
++  }
++  checkMarks();
++  return (board, time, bird, markers, expected, duration, rate, state) => {
++    events = [];
++    wanted = markers;
++    ms = duration;
++    if (board) Object.assign(board, {tick: Math.floor(time) + 1, woodpecker: bird});
++    Object.assign(ctx, {theGame: board, state, tickLen: ms / rate, drawAlpha: time % 1});
++    assert.equal(ctx.birdSounds(), undefined);
++    checkMarks();
++    assert.deepEqual(events, expected, 'Bird tick ' + time);
++  };
++}
++
++function checkBird() {
++  const observe = birdObserver();
++  let count = 0;
++  function frame(board, time, bird, marks, events, ms = 100, rate = 1, state = 'running') {
++    observe(board, time, bird, marks, events, ms, rate, state);
++    count++;
++  }
++  const look = (x, lookAt, came = 8) => ({x, lookAt, came, gaze: 0, struckAt: -1, target: []});
++  const target = (x, strikeAt, pecks) => ({...look(x, 5, 3), target: [{}], strikeAt, pecks});
++  const returning = (x, struckAt) => ({x, struckAt, gaze: -1, target: []});
++  const span = n => ['tick', ['span', n]];
++  const hit = (point, strike, rate, delay, from) =>
++    [...span(strike), 'at', ['drum', {point, strike, rate, delay, from}]];
++  const call = point => ['at', ['call', {point, settle: true}]];
++  const landing = point => ['tick', 'home', ...call(point)];
++
++  // Last strike and board, then last call and board. The same tick on another board is eligible.
++  const A = {}, B = {}, C = {}, D = {}, E = {}, F = {}, G = {};
++  const empty = [-1, null, -1, null], first = [10, A, -1, null], third = [10, C, -1, null];
++  const pending = target(3, 10);
++  frame(null, 0, null, empty, [], 100, 1, 'menu');
++  frame(A, 2, null, empty, [], 80);
++  frame(A, 7, pending, empty, [], 80, 1, 'paused');
++  frame(A, 7.75, pending, empty, span(0), 80);
++  frame(A, 8, pending, first, hit(3, 0, 1, 0.04, 0), 80); // inclusive lead boundary
++  frame(A, 8.25, pending, first, ['tick'], 80);
++  frame(B, 8.5, target(4, 10, 1), [10, B, -1, null], hit(4, 1, 1, 0, 0), 80);
++  frame(A, 9.75, pending, first, hit(3, 0, 1, 0, 100), 80);
++  frame(C, 10, target(5, 10, 2), third, span(2), 80); // fully elapsed, still marked
++  frame(C, 10.25, target(5, 10, 2), third, ['tick'], 80);
++  frame(D, 8, target(6, 10, 1), third, span(1), 80, 0.5);
++  frame(D, 8.25, target(6, 10, 1), [10, D, -1, null], hit(6, 1, 0.5, 0.04, 0), 80, 0.5);
++  frame(E, 18.5, target(8, 20, 2), [20, E, -1, null], hit(8, 2, 2, 0.015, 0), 100, 2);
++  frame(F, 19, target(9, 20, 2), [20, F, -1, null], hit(9, 2, 0.5, 0, 40), 80, 0.5);
++  frame(G, 21.25, target(6, 20, 0), [20, G, -1, null], span(0));
++
++  // A new look consumes its own key even if the request is already stale.
++  const H = {}, I = {}, J = {}, L = {}, M = {};
++  frame(H, 11, look(3, 8), [20, G, -1, null], ['tick']);
++  frame(H, 20.75, look(4, 12), [20, G, -14, H], ['tick', ...call(4)]);
++  frame(H, 21, look(4, 12), [20, G, -14, H], ['tick']);
++  frame(I, 21, look(5, 12), [20, G, -14, I], ['tick']);
++  frame(H, 22, {...look(6, 22), gaze: 1}, [20, G, -24, H], ['tick', ...call(6)]);
++  frame(J, 27.75, look(8, 10, 6), [20, G, -12, J], ['tick', ...call(8)], 100, 2);
++  frame(L, 12.5, look(9, 8, 6), [20, G, -10, L], ['tick'], 100, 0.5);
++  frame(M, 12.25, look(5, 8, 6), [20, G, -10, M], ['tick', ...call(5)], 100, 0.5);
++
++  // A return waits for landing. The lower bound is inclusive and the upper bound is exclusive.
++  const N = {}, O = {}, Q = {}, S = {}, T = {};
++  frame(M, 14.5, target(6, 16, 2), [16, M, -10, M], hit(6, 2, 1, 0.03, 0));
++  frame(M, 17.25, returning(6, 16), [16, M, -10, M], ['tick', 'home']);
++  frame(M, 17.5, returning(6, 16), [16, M, 16, M], landing(6));
++  frame(M, 17.75, returning(6, 16), [16, M, 16, M], ['tick']);
++  frame(N, 19.75, returning(7, 16), [16, M, 16, N], landing(7));
++  frame(O, 20, returning(8, 16), [16, M, 16, O], ['tick', 'home']);
++  frame(Q, 26.25, returning(7, 20), [16, M, 20, Q], landing(7), 100, 2);
++  frame(S, 26.75, returning(8, 24), [16, M, 24, S], ['tick', 'home'], 100, 0.5);
++  frame(T, 26.5, returning(8, 24), [16, M, 24, T], landing(8), 100, 0.5);
++  const U = {}, last = [16, M, 30, U];
++  frame(U, 31.5, {...look(9, 26, 22), struckAt: 30}, last, landing(9));
++  frame(U, 32, null, last, []);
++  frame(U, 34, target(8, 36, 1), last, [], 100, 1, 'paused');
++  assert.equal(count, 35);
++  return count;
++}
++
++function checkRoundCues() {
++  return [checkDanger(), checkBird()];
++}
++
++module.exports = Object.assign(checkRoundCues, {checkDanger, checkBird});
++if (require.main === module) {
++  const [danger, bird] = checkRoundCues();
++  console.log('Round cues checked ' + danger + ' danger cases and ' + bird + ' bird frames.');
++}

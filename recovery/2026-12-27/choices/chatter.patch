@@ -1,0 +1,52 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -176,42 +176,44 @@
+ const fitChatter = () => {
+   const lines = [...chatlogEl.children];
+   for (const li of lines) li.classList.remove('gone', 'cut');
+   let fit = 'off';
+   const folds = chatFolds() && !chatlogEl.hidden;
+   if (folds && chatChoice === null) { // (by the room: open, its caption shown, if three lines of a row each fit under it, with their padding)
+     const box = chatterEl.getBoundingClientRect(), ls = getComputedStyle(chatlogEl), row = parseFloat(ls.lineHeight) || 17;
+     chatterEl.classList.remove('folded'); chatterEl.dataset.fit = 'full';
+     const pad = parseFloat(ls.paddingTop) + parseFloat(ls.paddingBottom) + parseFloat(ls.borderBottomWidth);
+     chatOpen = box.height > 0 && chatterHead.getBoundingClientRect().bottom + pad + CHAT_OPEN_ROWS * (row + 4) <= Math.min(box.bottom, innerHeight) + 0.5;
+   } else if (folds) chatOpen = chatChoice;
+   const folded = folds && !chatOpen;
+   if (folds) { chatterEl.setAttribute('aria-expanded', String(!folded)); chatterEl.setAttribute('role', 'button'); chatterEl.tabIndex = 0; }
+   else { chatterEl.removeAttribute('aria-expanded'); chatterEl.removeAttribute('role'); chatterEl.removeAttribute('tabindex'); }
+   chatterEl.classList.toggle('folded', folded);
+-  if (!chatlogEl.hidden) {
++  function fitVisibleLog() {
+     const box = chatterEl.getBoundingClientRect();
+     let end = Math.min(box.bottom, innerHeight) + 0.5;
+     chatterEl.dataset.fit = 'full';
+     const ls = getComputedStyle(chatlogEl), row = parseFloat(ls.lineHeight) || 17, li = 4; // (a row of words, and a line's own padding)
+     const pad = parseFloat(ls.paddingTop) + parseFloat(ls.paddingBottom) + parseFloat(ls.borderBottomWidth);
+-    fit = box.height && !folded && chatterHead.getBoundingClientRect().bottom + pad + 2 * (row + li) <= end ? 'full' : 'strip';
+-    chatterEl.dataset.fit = fit;
++    let mode = box.height && !folded && chatterHead.getBoundingClientRect().bottom + pad + 2 * (row + li) <= end ? 'full' : 'strip';
++    chatterEl.dataset.fit = mode;
+     if (folded) end = Math.min(end, chatlogEl.getBoundingClientRect().top + pad + parseFloat(ls.borderTopWidth) + row + 0.5); // (one row)
+     const fits = () => chatlogEl.getBoundingClientRect().bottom <= end;
+     let n = lines.length;
+     if (chatScrolls()) { // (beside the board on a desktop: every line, the log scrolling, or none where not a row of it shows)
+-      if (chatlogEl.clientHeight + 0.5 < Math.min(chatlogEl.scrollHeight, parseFloat(ls.paddingTop) + parseFloat(ls.paddingBottom) + row)) fit = 'none';
++      if (chatlogEl.clientHeight + 0.5 < Math.min(chatlogEl.scrollHeight, parseFloat(ls.paddingTop) + parseFloat(ls.paddingBottom) + row)) mode = 'none';
+       n = 0;
+     } else for (; n > CHAT_SHOWN; ) lines[--n].classList.add('gone'); // (elsewhere the newest 5 at most, as ever: the log keeps more for the scroll)
+     while (n > 1 && !fits()) lines[--n].classList.add('gone');
+     if (n && !fits()) { // (the newest, as many of its rows as fit: from its words' top, less its own padding under them and the log's)
+       const ns = getComputedStyle(lines[0]), top = lines[0].getBoundingClientRect().top + parseFloat(ns.paddingTop);
+       const rows = Math.floor((end - 0.5 - top - parseFloat(ns.paddingBottom) - parseFloat(ls.paddingBottom) - parseFloat(ls.borderBottomWidth)) / row);
+       if (rows >= 1) { lines[0].style.setProperty('--rows', rows); lines[0].classList.add('cut'); }
+     }
+-    if (!box.height || !fits()) fit = 'none';
++    if (!box.height || !fits()) mode = 'none';
++    return mode;
+   }
++  if (!chatlogEl.hidden) fit = fitVisibleLog();
+   if (fit === 'none' || fit === 'off') for (const li of lines) li.classList.remove('gone', 'cut');
+   chatterEl.dataset.fit = chatFit = fit;
+   fadeChatter();
+ };
