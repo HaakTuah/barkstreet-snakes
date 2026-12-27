@@ -1,0 +1,39 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -98,3 +98,36 @@
+   history.landWas && history.landWas !== memory.landWas && history.lostLand !== memory.lostLand &&
+   history.told !== memory.told && !memory.firstBlood && memory.told.lostColony,
+   'each board keeps its own first death and loss history');
++
++// Every bolt requests a flash. Only the first in each storm requests a notice.
++const sky = { snakes: [{ alive: true }, { alive: true }], weather: { kind: 'storm' } }, weatherRound = {};
++page.newGame.rounds.set(sky, weatherRound);
++page.theGame = sky;
++player = null;
++page.playerAlive = () => false;
++page.landLost = () => [];
++words.strike = ['bolt'];
++words.weather = { rain: ['rain'], storm: ['storm'] };
++words.weatherWatch = {};
++const report = event => {
++  if (event.type === 'weather') sky.weather = { kind: event.kind };
++  sky.events = [event];
++  seen = [];
++  lessons.announce([]);
++  const child = weatherRound.lessons;
++  return { calls: seen, child, struck: child?.struck, onParent: 'struck' in weatherRound };
++};
++const bolt = { type: 'strike' };
++const first = report(bolt), repeat = report(bolt);
++const rain = report({ type: 'weather', kind: 'rain' });
++const storm = report({ type: 'weather', kind: 'storm' });
++const again = report(bolt);
++ok(first.calls.join('|') === 'flash storm|bolt', 'the first strike flashes and requests a notice');
++ok(repeat.calls.length === 1 && repeat.calls[0] === 'flash storm', 'another strike only flashes');
++ok(rain.calls.join('|') === 'flash rain|rain' && storm.calls.join('|') === 'flash storm|storm',
++  'rain and the next storm each announce their arrival');
++ok(again.calls.join('|') === 'flash storm|bolt', 'the next storm gets its own strike notice');
++ok([first, repeat, rain, again].every(row => row.struck === true) && storm.struck === false,
++  'the next storm clears the strike flag, rain leaves it set');
++ok([first, repeat, rain, storm, again].every(row => row.child === first.child && !row.onParent),
++  'the same lesson record owns the strike flag throughout');

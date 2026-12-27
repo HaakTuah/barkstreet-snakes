@@ -1,0 +1,11 @@
+consumer	lexical_owner	name	binding_site	declaration_kind	read_site	read_columns	read_form	exposed_path	relation	exposure_or_capture_site	mayUse_line	route_status
+game	ai	DIRS	ai/core.js:54:7	const	game/input.js:23	16	indexed base	window.SnakeAI.DIRS	shorthand	ai/decide.js:91:20	6	listed
+game	ai	TUNE	ai/core.js:62:7	const	game/core.js:225	24	receiver	window.TUNING	captured namespace	ai/core.js:62:14	4	listed
+game	engine	PLAYER_COLOR	engine/core.js:36:7	const	game/round.js:15	72	value	window.SnakeEngine.PLAYER_COLOR	shorthand	engine/step.js:395:9	5	listed
+game	render	inRingReach	render/jumps.js:137:7	const	game/banners.js:89	77	call	-	no matching direct member	render/world.js:111-145	7	no member
+render	ai	PERSONAS	ai/rivals.js:87:7	const	render/looks.js:63	64	indexed base	window.SnakeAI.PERSONAS	shorthand	ai/decide.js:91:26	6	not listed
+render	engine	GRID	engine/core.js:34:7	const	render/core.js:77	14	value	window.SnakeEngine.GRID	shorthand	engine/step.js:395:3	5	listed
+render	engine	T	engine/core.js:33:7	const	render/looks.js:13	24,55,69	receiver	window.TUNING	captured namespace	engine/core.js:33:11	4	listed
+render	engine	actOf	engine/core.js:181:7	const	render/cut.js:71	15	call	window.SnakeEngine.actOf	shorthand	engine/step.js:396:129	5	listed
+render	engine	newIsles	engine/woodpecker.js:249:10	function	render/cut.js:62	17	call	window.SnakeEngine.newIsles	shorthand	engine/step.js:396:174	5	listed
+render	engine	pieceStanding	engine/woodpecker.js:263:10	function	render/cut.js:72	158	call	window.SnakeEngine.pieceStanding	shorthand	engine/step.js:396:184	5	listed

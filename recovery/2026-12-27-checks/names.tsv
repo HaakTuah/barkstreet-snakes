@@ -1,0 +1,7 @@
+name	path	target	sha256
+editor.patch	2026-12-27-boundaries/changes/editor.patch	game/cards.js	b05bce03f5e0159e2b20a151c7d5c7169ec3e94bf2fa21992bcc95e007d74945
+editor.patch	2026-12-27-followup/changes/editor.patch	game/input.js	bbad0350dfe32be833dcef5f635fb8ec6083da07d05a31e4ad4a656de89421f8
+guest.patch	2026-12-27-followup/changes/guest.patch	game/round.js	a5fc4452710dc33953f89a9c7aa065abf557dd8197a308a3237dea8f9eda42e1
+guest.patch	2026-12-27/choices/guest.patch	game/friends.js	7526681582a1209771e0cc29256236a43e6e289dafae9680b7fdbac5a470f1d9
+end.patch	2026-12-27-isolation/award/end.patch	game/round.js	271d331dbb4ee7e5166dca06055487ebb5a5a5d60a2f1baaa0274224b35fabf3
+end.patch	2026-12-27/choices/end.patch	game/round.js	c4bb78e6bfbb5ee41243cbeb23e62101b1c9261bea065922d0ff3224ca1db0db

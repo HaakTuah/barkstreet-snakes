@@ -1,0 +1,39 @@
+--- a/tools/lesson-news-test.js
++++ b/tools/lesson-news-test.js
+@@ -65,3 +65,36 @@
+   fresh.lessons !== memory && fresh.lessons.told !== memory.told && !fresh.lessons.told.mushroom &&
+   lessons.memory(game) === memory && memory.told.mushroom,
+   'a second board teaches the same lesson without changing the first board');
++
++// A lost flag waits through your death and the announcement of the last two.
++const local = { id: 0, alive: false }, nextOut = { id: 1, alive: true };
++const left = { id: 2, alive: true, name: 'Left' }, right = { id: 3, alive: true, name: 'Right' };
++const board = { snakes: [local, nextOut, left, right] }, owner = {};
++page.newGame.rounds.set(board, owner);
++page.theGame = board;
++page.Sound = { play: sound => { seen.push(sound); } };
++player = local;
++free = true;
++const announce = (dying, ...events) => {
++  board.events = events;
++  seen = [];
++  lessons.announce(dying);
++};
++const beetle = { type: 'spawn', kind: 'beetle' };
++losses.push('lostColony');
++announce([local], beetle);
++ok(!losses.length && seen.length === 1 && seen[0] === 'stinger', 'only the stinger on your death tick');
++nextOut.alive = false;
++announce([nextOut]);
++ok(seen.length === 2 && seen[0] === 'riser' && seen[1].includes(left.name) && seen[1].includes(right.name),
++  'down to two speaks next without another stinger');
++announce([], beetle);
++ok(seen.length === 1 && seen[0] === words.lostColony, 'the queued loss precedes the next spawn');
++announce([], beetle);
++ok(seen.join('|') === 'flash beetle|beetle', 'the loss is gone when the beetle returns');
++const history = owner.lessons;
++ok(history.firstBlood && history.told.lostColony && history.lostLand.length === 0 &&
++  !('firstBlood' in owner) && !('lostLand' in owner) && !('landWas' in owner) &&
++  history.landWas && history.landWas !== memory.landWas && history.lostLand !== memory.lostLand &&
++  history.told !== memory.told && !memory.firstBlood && memory.told.lostColony,
++  'each board keeps its own first death and loss history');
