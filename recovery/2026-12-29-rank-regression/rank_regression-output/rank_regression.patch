@@ -1,0 +1,39 @@
+diff --git a/tools/records-test.js b/tools/records-test.js
+index 86dab7c8..172f66fb 100644
+--- a/tools/records-test.js
++++ b/tools/records-test.js
+@@ -203,4 +203,34 @@ page = document.createElement('div');
+ M.renderScores(page, null, 'me', '#4ade80');
+ ok(M.scores()[0].chosen && text(page).includes('chosen') && M.shareable('Green')[0].chosen === true, 'a round with chosen rivals is marked "chosen", and shared that way');
+
++// Offline, the death card predicts the Hall before the rivals' rows are saved.
++// Two snakes are still alive. Only a shared place lets the rival's food break a tie.
++const cards = new vm.Script(fs.readFileSync(require('path').join(__dirname, '..', 'game/cards.js'), 'utf8'));
++const button = { addEventListener() {} };
++const sharedThird = { place: 3, survived: 62000 };
++for (const [place, rival, expected] of [
++  [3, { ...sharedThird, eaten: 4 }, 3],
++  [3, { ...sharedThird, eaten: 5 }, 3],
++  [3, { ...sharedThird, eaten: 6 }, 4],
++  [4, { place: 3, survived: 63000, eaten: 4 }, 4], // while we watched
++  [3, { place: 4, survived: 61000, eaten: 6 }, 3],
++]) {
++  const Records = player();
++  const me = { isPlayer: true, alive: false, result: { place, eaten: 5, survived: 62000 } };
++  const id = Records.recordPlayer({ ...me.result, id: 'me', date: 1 });
++  const card = {
++    Records, state: 'running', online: false, player: () => me,
++    theGame: { snakes: [me, { alive: false, result: rival }, { alive: true }, { alive: true }] },
++    touchFirst: false, $: () => button, opponentsEl: button, lobbyPlayers: button,
++  };
++  cards.runInNewContext(card);
++  const early = card.yourRank(id);
++  Records.addScore({ ...rival, ai: true, id: 'rival', date: 2 });
++  Records.addScore({ place: 2, survived: 80000, ai: true, id: 'second', date: 2 });
++  Records.addScore({ place: 1, won: true, survived: 80000, ai: true, id: 'first', date: 2 });
++  const final = Records.rankOf(id);
++  ok(final.overall === expected && early.overall === final.overall && early.personal === 1 && final.personal === 1,
++    `offline card agrees with the Hall for place ${place}, rival place ${rival.place} with ${rival.eaten} food`, { early, final, expected });
++}
++
+ console.log('all good');
