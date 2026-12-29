@@ -1,0 +1,125 @@
+// From the pinned checkout, pipe the generated snippets to node --input-type=module.
+// Read the candidate controller on stdin. No game module is imported.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+assert.equal(process.versions.node,'24.22.3');
+const file = 'game/input.js', raw = readFileSync(file,'utf8');
+const candidate = readFileSync(0, 'utf8');
+const hash = str => createHash('sha256').update(str).digest('hex');
+assert.equal(hash(raw),'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14');
+const rev = ['07b28c38b6b55ee6cda44051fabcf4ec27126f99d9b2dd66b15969bffb1ad03f','ffb85237e8d164d3c84dfd3de062f39acdd75ec9561c20fa530eb26be1b953c2'].indexOf(hash(candidate)); assert(rev>=0);
+console.log("import assert from 'node:assert/strict';");
+for(const src of [raw,candidate]) {
+  const section = (from,to) => {
+    const i = src.indexOf(from), j = to ? src.indexOf(to,i) : src.length;
+    assert(i>=0 && j>i);
+    console.log(src.slice(i,j));
+  };
+  console.log(`{
+const patched = ${src===candidate};
+const guarded = patched && ${rev===1};
+const listeners = {}, noop = () => {}, document={addEventListener(k,f){(listeners[k]??=[]).push(f)}},window=document;
+let state, theGame, waking, releases, attempts, flashes, online=null, flashedEver, askingStartOver=false;
+const canvasEl={contains:()=>true}, pickerEl={hidden:true},recordsEl=pickerEl, nameInput={}, Sound={unlock:noop};
+const performance={now:()=>1}, setTimeout=()=>1, clearTimeout=noop, TUNE={TAP_STILL_PX:6,LEAP_WINDOW:3}, tickLen=1;
+const pendingCard=null, cardShownAt=-Infinity, guesting=()=>false, hosting=guesting, hurdleAhead=()=>true;
+const player=()=>theGame.snakes[0], playerAlive=()=>!!player()?.alive;
+const pause=()=>{state='paused'; waking=false},resume=()=>{state='countdown'; waking=true};
+const Engine={
+  leap(g,s){attempts++; if (!s.flight) {s.jumpHeld=1; s.leapArmed=7}},
+  flash(){flashes++},
+  letGo(g,s){releases++; s.jumpHeld=0}
+};`);
+  section('function power(', '// A friend sees');
+  section('const cardComing =','// P and Esc nap');
+  section('let tabbing =','// Copying the title');
+  section('let shiftAlone =','  if (!pickerEl.hidden) {');
+  console.log('});');
+  section('const swipes =', "document.addEventListener('touchmove'");
+  section('const endSwipe =','boardEl.addEventListener');
+  section("document.addEventListener('visibilitychange'",'// Online the round goes on while');
+  section("window.addEventListener('blur'");
+  console.log(`
+function fresh() {
+  theGame={snakes:[{alive:true, leaps:2, jumpHeld:0, leapArmed:-1}],tick:1};
+  attempts=flashes=releases=0; waking=document.hidden=false; state='running';
+}
+function fire(type,e={}) { for(const fn of listeners[type]||[]) fn({type,preventDefault:noop,target:canvasEl,...e}); }
+const space=()=>fire('keydown',{key:' '}), keyUp=()=>fire('keyup',{key:' '});
+const mouse=(type,button,buttons,e={})=>fire('pointer'+type,{pointerType:'mouse',button,buttons,...e});
+const left=()=>mouse('down',0,1), lift=()=>mouse('up',0,0,{target:{}});
+const finger=(type,identifier=1)=>fire('touch'+type,{changedTouches:[{identifier,clientX:1,clientY:1}]});
+const hold=(id=1)=>{finger('start',id);held(swipes.get(id))};
+const wake=()=>{pause();resume()};
+const observed = {};
+function probe(label,setup,expected,armed=7) {
+  swipes.clear(); fresh(); setup();
+  assert.deepEqual([releases,player().jumpHeld,player().leapArmed,player().leaps],[expected,expected?0:1,armed,2],label);
+  observed[label]=releases;
+}
+const added=Number(patched);
+probe('mouse wake',()=>{left();wake();lift()},added);
+probe('mouse pause',()=>{left();pause();lift()},added);
+probe('space wake',()=>{space();wake();keyUp()},added);
+probe('touch wake',()=>{hold();wake();finger('end')},added);
+probe('touch cancel wake',()=>{hold();wake();finger('cancel')},added);
+probe('right first down',()=>{mouse('down',2,2);mouse('move',0,3);mouse('move',0,2);mouse('up',2,0);assert.equal(flashes,1)},added);
+probe('right first up',()=>{left();mouse('move',2,3);mouse('move',2,1);lift();assert.equal(flashes,1)},1);
+probe('left first up wake',()=>{left();mouse('move',2,3);wake();mouse('move',0,2);mouse('up',2,0)},added);
+probe('focus',()=>{left();wake();fire('blur');assert.equal(state,'paused')},added);
+probe('hidden',()=>{hold();wake();document.hidden=true;fire('visibilitychange');assert.equal(state,'paused')},added);
+probe('wake key',()=>{left();pause();space();keyUp();assert.equal(attempts,1)},0);
+probe('held repeat',()=>{space();pause();fire('keydown',{key:' ',repeat:true});assert.equal(state,'paused');assert.equal(attempts,1)},0);
+probe('swipe',()=>{hold();swiped(swipes.get(1));finger('end')},1,-1);
+const refuse=()=>{player().flight=true;player().leapArmed=-1};
+const controls=[
+  ['key',space,keyUp],['left',left,lift],
+  ['touch1',()=>hold(1),()=>finger('end',1)],['touch2',()=>hold(2),()=>finger('cancel',2)]
+];
+for (const [name,down,up] of controls) for(const [other,press,release] of controls) {
+  if(name===other) continue;
+  for(const mode of ['pending','equal','expired','refused']) for (const first of [true,false]) {
+    const waiting=mode==='pending'||mode==='equal';
+    const refused=mode==='refused';
+    const should=first ? refused || (guarded&&waiting) : !refused;
+    probe([name,other,mode,first].join('/'),()=>{
+      down();
+      if(mode==='equal') player().leapArmed=theGame.tick;
+      if(mode==='expired') player().leapArmed=theGame.tick-1;
+      if(refused) refuse();
+      press();assert.equal(attempts,2);wake();(first?up:release)();
+    },Number(patched&&should),refused?-1:7);
+  }
+}
+const chord=()=>{left();mouse('move',2,3)}, firstUp=()=>mouse('move',0,2);
+for (const phase of [()=>{},pause,wake]) {
+  const label=['running','paused','wake'][phase===pause?1:phase===wake?2:0];
+  probe(label+' refused chord',()=>{chord();refuse();space();phase();firstUp()},added,-1);
+  probe(label+' older chord',()=>{chord();space();phase();firstUp()},Number(guarded));
+  probe(label+' refused key',()=>{left();refuse();space();phase();keyUp()},Number(phase!==wake),-1);
+  probe(label+' stale finger',()=>{hold();fresh();left();phase();finger('cancel')},Number(phase!==wake));
+  probe(label+' old mouse',()=>{left();fresh();space();phase();lift()},Number(label==='running'));
+  probe(label+' off board',()=>{space();phase();mouse('down',0,1,{target:{}});lift()},Number(label==='running'));
+}
+const cancel=()=>mouse('cancel',-1,0), card=()=>{mouse('down',0,1,{target:{}});lift()};
+probe('mouse cancel',()=>{left();cancel()},0);
+probe('mouse cancel card pause',()=>{left();cancel();pause();card()},added);
+probe('mouse cancel card wake',()=>{left();cancel();wake();card()},added);
+probe('mouse cancel key card wake',()=>{left();cancel();space();wake();card()},Number(guarded));
+probe('mouse cancel key card pause',()=>{left();cancel();space();pause();card()},Number(guarded));
+probe('cancel + expired + key card',()=>{left();cancel();player().leapArmed=-1;space();wake();card()},0);
+probe('off-board chord',()=>{space();mouse('down',0,1,{target:{}});mouse('move',2,3);firstUp()},0);
+probe('old swipe after fresh',()=>{hold();fresh();space();swiped(swipes.get(1))},0,-1);
+probe('old unprocessed touch hold',()=>{finger('start');fresh();space();held(swipes.get(1));assert.equal(attempts,2);wake();finger('end')},added);
+probe('old unprocessed touch lift',()=>{finger('start');fresh();space();finger('end');assert.equal(attempts,2)},1);
+probe('withdrawn then key',()=>{hold();swiped(swipes.get(1));space();wake();finger('cancel')},0);
+probe('lost focus then key',()=>{hold();fire('blur');fresh();space();wake();finger('cancel')},0);
+probe('old key new mouse',()=>{space();fresh();left();wake();keyUp()},0);
+probe('old key new mouse paused',()=>{space();fresh();left();pause();keyUp()},1);
+probe('release both during wake',()=>{left();space();wake();lift();keyUp()},added);
+probe('release older and newer split',()=>{left();space();wake();lift();state='running';keyUp()},1+Number(guarded));
+console.log(patched?guarded?'guarded':'minimal':'base',Object.keys(observed).length,'cases');
+for(const [label,count] of Object.entries(observed)) if(label.includes('card')||label.includes('unprocessed')||label.includes('split')) console.log(label,count);
+}`);
+}

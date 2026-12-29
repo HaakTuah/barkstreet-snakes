@@ -1,0 +1,93 @@
+// From the pinned checkout, pipe the generated snippets to node --input-type=module.
+// Read the candidate controller on stdin. No game module is imported.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+assert.equal(process.versions.node,'24.22.3');
+const file = 'game/input.js', raw = readFileSync(file,'utf8');
+const candidate = readFileSync(0, 'utf8');
+const hash = str => createHash('sha256').update(str).digest('hex');
+assert.equal(hash(raw),'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14');
+assert.equal(hash(candidate),'275d315ef97bb34a454c2891d4ad95c27ec0dbff635fe16085c775f870a8b27d');
+console.log("import assert from 'node:assert/strict';");
+for(const src of [raw,candidate]) {
+  const section = (from,to) => {
+    const i = src.indexOf(from), j = to ? src.indexOf(to,i) : src.length;
+    assert(i>=0 && j>i);
+    console.log(src.slice(i,j));
+  };
+  console.log(`{
+const patched = ${src===candidate};
+const listeners = {}, noop = () => {}, document={addEventListener(k,f){(listeners[k]??=[]).push(f)}},window=document;
+let state, theGame, waking, refused, releases, attempts, flashes, online=null, flashedEver, askingStartOver=false;
+const canvasEl={contains:()=>true}, pickerEl={hidden:true},recordsEl=pickerEl, nameInput={}, Sound={unlock:noop};
+const performance={now:()=>1}, setTimeout=()=>1, clearTimeout=noop, TUNE={TAP_STILL_PX:6,LEAP_WINDOW:3}, tickLen=1;
+const pendingCard=null, cardShownAt=-Infinity, guesting=()=>false, hosting=guesting, hurdleAhead=()=>true;
+const player=()=>theGame.snakes[0], playerAlive=()=>!!player()?.alive;
+const pause=()=>{state='paused'; waking=false},resume=()=>{state='countdown'; waking=true};
+const Engine={
+  leap(g,s){attempts++; if (!refused) {s.jumpHeld=1; s.leapArmed=7}},
+  flash(){flashes++},
+  letGo(g,s){releases++; s.jumpHeld=0}
+};`);
+  section('function power(', '// A friend sees');
+  section('const cardComing =','// P and Esc nap');
+  section('let tabbing =','// Copying the title');
+  section('let shiftAlone =','  if (!pickerEl.hidden) {');
+  console.log('});');
+  section('const swipes =', "document.addEventListener('touchmove'");
+  section('const endSwipe =','boardEl.addEventListener');
+  section("document.addEventListener('visibilitychange'",'// Online the round goes on while');
+  section("window.addEventListener('blur'");
+  console.log(`
+function fresh() {
+  theGame={snakes:[{alive:true, leaps:2, jumpHeld:0, leapArmed:-1}],tick:1};
+  attempts=flashes=releases=0; refused=waking=document.hidden=false; state='running';
+}
+function fire(type,e={}) { for(const fn of listeners[type]||[]) fn({type,preventDefault:noop,target:canvasEl,...e}); }
+const space=()=>fire('keydown',{key:' '}), keyUp=()=>fire('keyup',{key:' '});
+const mouse=(type,button,buttons,e={})=>fire('pointer'+type,{pointerType:'mouse',button,buttons,...e});
+const left=()=>mouse('down',0,1), lift=()=>mouse('up',0,0,{target:{}});
+const finger=(type,identifier=1)=>fire('touch'+type,{changedTouches:[{identifier,clientX:1,clientY:1}]});
+const hold=(id=1)=>{finger('start',id);held(swipes.get(id))};
+const wake=()=>{pause();resume()};
+const observed = {};
+function probe(label,setup,expected,armed=7) {
+  swipes.clear(); fresh(); setup();
+  assert.deepEqual([releases,player().jumpHeld,player().leapArmed,player().leaps],[expected,expected?0:1,armed,2],label);
+  observed[label]=releases;
+}
+const added=Number(patched);
+probe('mouse wake',()=>{left();wake();lift()},added);
+probe('mouse pause',()=>{left();pause();lift()},added);
+probe('space wake',()=>{space();wake();keyUp()},added);
+probe('touch wake',()=>{hold();wake();finger('end')},added);
+probe('touch cancel wake',()=>{hold();wake();finger('cancel')},added);
+probe('right first down',()=>{mouse('down',2,2);mouse('move',0,3);mouse('move',0,2);mouse('up',2,0);assert.equal(flashes,1)},added);
+probe('right first up',()=>{left();mouse('move',2,3);mouse('move',2,1);lift();assert.equal(flashes,1)},1);
+probe('left first up wake',()=>{left();mouse('move',2,3);wake();mouse('move',0,2);mouse('up',2,0)},added);
+probe('focus',()=>{left();wake();fire('blur');assert.equal(state,'paused')},added);
+probe('hidden',()=>{hold();wake();document.hidden=true;fire('visibilitychange');assert.equal(state,'paused')},added);
+probe('wake key',()=>{left();pause();space();keyUp();assert.equal(attempts,1)},0);
+probe('held repeat',()=>{space();pause();fire('keydown',{key:' ',repeat:true});assert.equal(state,'paused');assert.equal(attempts,1)},0);
+probe('swipe',()=>{hold();swiped(swipes.get(1));finger('end')},1,-1);
+probe('rejected key then mouse up',()=>{left();refused=true;space();wake();lift()},0);
+probe('rejected key then key up',()=>{left();refused=true;space();wake();keyUp()},added);
+probe('rejected key then chord up',()=>{left();mouse('move',2,3);refused=true;space();mouse('move',0,2)},0);
+probe('rejected key then key up running',()=>{left();refused=true;space();keyUp()},1);
+probe('older key running',()=>{space();left();keyUp()},1);
+probe('older key paused',()=>{space();left();pause();keyUp()},1);
+probe('older key wake',()=>{space();left();wake();keyUp()},0);
+probe('older finger paused',()=>{hold(1);hold(2);pause();finger('cancel',1)},1);
+probe('older finger wake',()=>{hold(1);hold(2);wake();finger('cancel',1)},0);
+probe('latest finger wake',()=>{hold(1);hold(2);wake();finger('cancel',2)},added);
+probe('old round touch running',()=>{hold();fresh();left();finger('cancel')},1);
+probe('old round touch wake',()=>{hold();fresh();left();wake();finger('cancel')},0);
+probe('off board up running',()=>{space();mouse('down',0,1,{target:{}});lift()},1);
+probe('off board up wake',()=>{space();wake();mouse('down',0,1,{target:{}});lift()},0);
+probe('mouse cancel',()=>{left();mouse('cancel',-1,0)},0);
+probe('swipe after space',()=>{hold();space();swiped(swipes.get(1))},0,-1);
+probe('swipe then wake lift',()=>{hold();swiped(swipes.get(1));wake();finger('end')},added,-1);
+console.log(patched?'proposal':'base',observed);
+}`);
+}

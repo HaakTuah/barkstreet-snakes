@@ -1,0 +1,92 @@
+// From a checkout, pipe this script's output to node --input-type=module.
+// No engine, timers or browser are loaded.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const part = (file, a, b) => {
+  const src = readFileSync('game/' + file + '.js', 'utf8');
+  const start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const input = (a,b) => part('input', a, b);
+console.log(`
+import assert from 'node:assert/strict';
+const calls = [], listeners = {}, noop = () => {}, canvasEl = {contains: () => true};
+const performance = {now: () => 1}, setTimeout = () => 1, clearTimeout = noop;
+const player = () => theGame?.person, playerAlive = () => !!player()?.alive;
+const document = { addEventListener(type, f){ (listeners[type] ??= []).push(f) } }, window = document;
+const Engine = { leap: () => calls.push('jump'), flash: () => calls.push('dash'), letGo: () => calls.push('release') };
+const guesting = () => false, hosting = guesting, beat = noop, Sound = {unlock:noop};
+const FLAVOR = {}, pick = noop, say = noop, Chatter = {clearBubbles:noop}, waiting = [];
+const updateControls = noop, showCard = noop, hideCard = noop, touchFirst = false;
+const toastEl = {hidden:true}, toastKind = '', toastLevel = '', toastOpts = {}, overlay = {classList:{contains:()=>true}};
+const nameInput = {}, pickerEl = toastEl, recordsEl = toastEl, TUNE = {LEAP_WINDOW:5, TAP_STILL_PX:6}, cardShownAt = -Infinity;
+const hurdleAhead = () => true, pendingCard = null, tickLen = 1;
+let state, online = null, theGame, waking, lastFrame, napOver, beatsLeft, beatTimer, flashedEver;
+`);
+console.log(part('round','function pause()', 'function youDied()'));
+console.log(input('// A power:', '// A friend sees'));
+console.log(input('const cardComing =', '// Copying the title'));
+console.log(input('let shiftAlone =', '// Swipes and taps'));
+console.log(input('const swipes =', "document.addEventListener('touchmove'"));
+console.log(input('const endSwipe =', 'boardEl.addEventListener'));
+console.log(input("document.addEventListener('visibilitychange'", '// Online the round goes on while'));
+console.log(readFileSync("game/input.js","utf8").split("\n").slice(-12).join("\n"));
+console.log(`
+const expected = process.argv[2] === 'fixed';
+function reset(phase='running', went=true) {
+  state = phase; theGame = {person:{alive:true,leapArmed:1},tick:1,went}; waking = false;
+  calls.length = 0; swipes.clear(); document.hidden = false;
+}
+function fire(type, attrs={}) {
+  for (const f of listeners[type]) f({type,target:canvasEl, preventDefault:noop, ...attrs});
+}
+function mouse(type, button, buttons, attrs={}) { fire('pointer'+type,{pointerType:'mouse',button,buttons,...attrs}); }
+const touch = {identifier:3, clientX:1, clientY:1}, finger = type => fire(type,{changedTouches:[touch]});
+const down = () => fire('keydown',{key:' '}), up = () => fire('keyup',{key:' '});
+const left = () => mouse('down',0,1), lift = () => mouse('up',0,0,{target:{}});
+const hold = () => { finger('touchstart'); held(swipes.get(3)); };
+const chord = () => { left(); mouse('move',2,3); };
+const paths = [
+  ['Space',down,up,true], ['left',left,lift,false],
+  ['chord',chord,() => { mouse('move',0,2); mouse('up',2,0); },false],
+  ['finger',hold,()=>finger('touchend'),true], ['cancel',hold,()=>finger('touchcancel'),true],
+  ['blur',down,()=>fire('blur'),true], ['hide',down,()=>{document.hidden=true;fire('visibilitychange')},true]
+];
+for (const [label,press,release,pausedWorks] of paths) {
+  const result = [];
+  for (const phase of ['running','paused','countdown']) {
+    reset(); press();
+    if(phase !== 'running') pause();
+    if(phase === 'countdown') { resume(); assert.equal(waking,true); }
+    assert.equal(state,phase);
+    assert.deepEqual(calls,label==='chord'?['jump','dash']:['jump']);
+    calls.length=0;
+    release();
+    const should = expected || phase==='running' && label!=='chord' || phase==='paused' && pausedWorks;
+    assert.deepEqual(calls, should?['release']:[], label+'/'+phase);
+    assert.equal(player().leapArmed,1);
+    result.push(calls.length);
+  }
+  console.log(label,result.join('/'));
+}
+reset(); hold(); swiped(swipes.get(3)); assert.equal(player().leapArmed,-1);
+reset(); pause(); down(); assert.equal(state,'countdown'); assert.equal(waking,true);
+up(); down(); up(); fire('keydown',{key:'e',code:'KeyE'}); left(); lift(); finger('touchstart'); finger('touchend');
+assert.deepEqual(calls,[]);
+reset(); down(); pause(); fire('keydown',{key:' ',repeat:true}); assert.equal(state,'paused'); resume();
+power('leap'); power('flash'); power('unleap'); assert.deepEqual(calls,['jump']); assert.equal(player().leapArmed,1);
+reset('countdown',false); napNow(); resume(); assert.equal(waking,false); up(); lift(); down(); left(); assert.deepEqual(calls,[]);
+for (const phase of ['ready','over','countdown','lobby']) {
+  reset(phase); if(phase==='lobby') theGame=null;
+  left(); lift(); up(); down(); assert.deepEqual(calls,[]);
+}
+reset(); down(); pause(); resume(); player().alive=false; up(); assert.deepEqual(calls,['jump']);
+reset(); down(); pause(); resume(); left(); lift(); assert.deepEqual(calls,['jump']);
+reset(); left(); pause(); resume(); down(); up(); assert.deepEqual(calls,['jump']);
+reset(); mouse('down',0,1,{target:{}}); pause(); lift(); assert.deepEqual(calls,[]);
+reset(); mouse('down',0,1,{ctrlKey:true}); pause(); lift(); assert.deepEqual(calls,[]);
+reset(); mouse('down',1,4); mouse('up',1,0); mouse('down',0,1,{pointerType:'pen'}); assert.deepEqual(calls,[]);
+console.log('control checks passed');
+`);

@@ -1,0 +1,119 @@
+// From a clean checkout, supply one patched input controller on stdin.
+// Pipe the output to node --input-type=module. Only the selected handlers run.
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const original = readFileSync('game/input.js','utf8'), round = readFileSync('game/round.js','utf8');
+const candidate = readFileSync(0,'utf8'), kind = process.argv[2];
+assert(['first','guarded','minimal'].includes(kind));
+assert(candidate.includes('power.held = new WeakMap()'));
+assert.equal(candidate.includes('!me.flight'), kind==='guarded');
+const shared = original.replace(/  if \(!\(state === 'running' \|\| \(kind === 'letgo'.*/, `
+  const beatRelease = state === 'countdown' && waking && !online;
+  if (state !== 'running' && !(kind === 'letgo' && (state === 'paused' || beatRelease))) return;
+  if (!playerAlive() || (beatRelease && !player().jumpHeld)) return;`)
+.replace("if (e.type === 'pointermove' && !(e.buttons & MOUSE_BIT[e.button])) return;", `if (e.type === 'pointermove' && !(e.buttons & MOUSE_BIT[e.button])) {
+    if (e.button === 0 && !online && (state === 'running' || state === 'paused' || state === 'countdown') && playerAlive() && player().jumpHeld) power('letgo');
+    return;
+  }`)
+.replace("e.button === 0 && state === 'running') power('letgo');",`e.button === 0 && (state === 'running' || (!online && (state === 'paused' || state === 'countdown') && playerAlive() && player().jumpHeld))) power('letgo');`);
+const section = (src,a,b) => {
+  const start = src.indexOf(a), end = b ? src.indexOf(b,start) : src.length;
+  assert(start!==-1 && end>start);
+  console.log(src.slice(start,end));
+};
+console.log("import assert from 'node:assert/strict';");
+for (const [mode,src] of Object.entries({base:original, shared, [kind]:candidate})) {
+  console.log(`{
+const mode='${mode}', noop=()=>{}, events={}, canvasEl={contains:()=>true};
+const document={addEventListener(type,fn){ (events[type]??=[]).push(fn) }}, window=document;
+const performance={now:()=>1}, setTimeout=()=>1, clearTimeout=noop, cardShownAt=-Infinity;
+const nameInput={}, pickerEl={hidden:true}, recordsEl=pickerEl, Sound={unlock:noop};
+const TUNE={TAP_STILL_PX:6,LEAP_WINDOW:5}, tickLen=1, hurdleAhead=()=>true;
+const guesting=()=>false, hosting=guesting, pendingCard=null, beat=noop, toastEl=pickerEl;
+const FLAVOR={}, say=noop, pick=noop, Chatter={clearBubbles:noop}, showCard=noop, hideCard=noop;
+const toastKind='', toastLevel='', toastOpts={}, waiting=[], touchFirst=false, updateControls=noop;
+const overlay={classList:{contains:()=>true}};
+let state, theGame, waking, napOver, lastFrame, beatsLeft, beatTimer, online=null, flashedEver;
+const player=()=>theGame?.person, playerAlive=()=>!!player()?.alive;
+let releases, attempts, accepted, flashes;
+const Engine={
+  leap(g,s){attempts++; if(!s.flight){accepted++;s.jumpHeld=1;s.leapArmed=7}},
+  letGo(g,s){releases++;s.jumpHeld=0},
+  flash(){flashes++}
+};`);
+  section(round,'function pause()', 'function youDied()');
+  section(src,'// A power:', '// A friend sees');
+  section(src,'const cardComing =', '// Copying the title');
+  section(src,'let shiftAlone =','// Swipes and taps');
+  section(src,'const swipes =',"document.addEventListener('touchmove'");
+  section(src,'const endSwipe =','boardEl.addEventListener');
+  section(src,"document.addEventListener('visibilitychange'",'// Online the round goes on while');
+  section(src,"window.addEventListener('blur'");
+  console.log(`
+function fresh(phase='running',went=true){
+  state=phase;theGame={went,tick:1,person:{alive:true,leaps:2,leapArmed:-1,jumpHeld:0}};
+  waking=document.hidden=false; releases=attempts=accepted=flashes=0;
+}
+const fire=(type,attrs={})=>{for(const fn of events[type]??[]) fn({type,target:canvasEl,preventDefault:noop,...attrs})};
+const mouse=(type,button,buttons,attrs)=>fire('pointer'+type,{pointerType:'mouse',button,buttons,...attrs});
+const left=()=>mouse('down',0,1), lift=()=>mouse('up',0,0,{target:{}});
+const chord=()=>{left();mouse('move',2,3)}, chordUp=()=>{mouse('move',0,2);mouse('up',2,0)};
+const key=()=>fire('keydown',{key:' '}), up=()=>fire('keyup',{key:' '});
+const finger=(type,identifier=1)=>fire('touch'+type,{changedTouches:[{identifier,clientX:1,clientY:1}]});
+const hold=(id=1)=>{finger('start',id);held(swipes.get(id))};
+const wake=()=>{pause();resume();assert(waking && state==='countdown')};
+const air=()=>{player().flight=Object.freeze({held:1,over:Object.freeze([])});player().leapArmed=-1};
+const reject=fn=>{air();fn();assert.equal(attempts,2);assert.equal(accepted,1)};
+const g=mode==='guarded', m=mode==='minimal', s=mode==='shared', f=mode==='first', changed=mode!=='base';
+const counts={};
+function probe(name,fn,expect,armed=7){
+  fresh();swipes.clear();fn();
+  assert.deepEqual([releases,player().jumpHeld,player().leapArmed,player().leaps],[+expect,expect?0:1,armed,2],mode+'/'+name);
+  counts[name]=releases;
+}
+for (const [label,press,release] of [
+  ['key',key,up],['left',left,lift],['chord',chord,chordUp],['touch',hold,()=>finger('end')],
+  ['cancel',hold,()=>finger('cancel')],['blur',left,()=>fire('blur')],
+  ['hide',left,()=>{document.hidden=true;fire('visibilitychange')}]
+]) {
+  for(const phase of ['running','paused','wake']){
+    probe(label+' '+phase,()=>{press();if(phase==='paused')pause();if(phase==='wake')wake();assert.equal(releases,0);release()},
+      changed || (phase!=='wake' && label!=='chord' && !(phase==='paused' && label==='left')));
+  }
+}
+probe('refused Space, real mouse',()=>{left();reject(key);wake();lift()},g||m||s,-1);
+probe('refused Space, false lift',()=>{left();reject(key);wake();up()},f||s,-1);
+probe('refused Space, real chord',()=>{chord();reject(key);wake();chordUp()},g||m||s,-1);
+probe('refused Space, running chord',()=>{chord();reject(key);chordUp()},g||m||s,-1);
+probe('refused Space, paused mouse',()=>{left();reject(key);pause();lift()},g||m||s,-1);
+probe('refused mouse, real key',()=>{key();reject(left);wake();up()},g||m||s,-1);
+probe('refused touch, real key',()=>{key();reject(hold);wake();up()},g||m||s,-1);
+probe('refused touch, false lift',()=>{key();reject(hold);wake();finger('cancel')},f||s,-1);
+probe('wake key',()=>{left();pause();key();up();assert.equal(attempts,1)},s);
+probe('card click',()=>{key();wake();mouse('down',0,1,{target:{}});lift()},s);
+probe('old touch',()=>{hold();fresh();left();wake();finger('cancel')},s);
+probe('prior key',()=>{key();left();wake();up()},g||s);
+probe('latest key',()=>{left();key();wake();up()},changed);
+probe('prior touch',()=>{hold();hold(2);wake();finger('end',1)},g||s);
+probe('prior hold expired',()=>{key();player().leapArmed=-1;left();wake();up()},s);
+probe('withdrawn then new',()=>{hold();swiped(swipes.get(1));assert.equal(player().leapArmed,-1);left();wake();finger('cancel')},s);
+probe('withdrawn alone',()=>{hold();swiped(swipes.get(1));wake();finger('end')},changed,-1);
+probe('single real release',()=>{left();reject(key);wake();up();lift()},changed,-1);
+probe('legacy declined lift running',()=>{left();reject(key);up()},true,-1);
+probe('legacy declined lift paused',()=>{left();reject(key);pause();up()},true,-1);
+probe('right up first',()=>{chord();mouse('move',2,1);assert.equal(releases,0);lift();assert.equal(flashes,1)},true);
+probe('right down first',()=>{mouse('down',2,2);mouse('move',0,3);chordUp();assert.equal(flashes,1)},changed);
+probe('held repeat',()=>{key();pause();fire('keydown',{key:' ',repeat:true});assert.equal(state,'paused');assert.equal(attempts,1)},false);
+probe('no power on wake',()=>{left();wake();key();fire('keydown',{code:'KeyE'});left();power('unleap');assert.equal(attempts,1);assert.equal(flashes,0)},false);
+probe('dead',()=>{left();wake();player().alive=false;lift()},false);
+probe('online exclusion',()=>{chord();wake();online={};chordUp();up();lift();online=null},false);
+for(const phase of ['countdown','ready','over','lobby']){
+  fresh(phase,false);if(phase==='lobby')theGame=null;
+  left();lift();key();up();assert.deepEqual([attempts,releases,flashes],[0,0,0]);
+}
+fresh('countdown',false);napNow();resume();assert(!waking);left();lift();key();up();assert.deepEqual([attempts,releases],[0,0]);
+fresh();pause();key();up();left();lift();assert.deepEqual([attempts,releases],[0,0]);
+console.log(mode,Object.keys(counts).length,'hold cases and 6 controls checked',Object.keys(counts).filter(label=>counts[label] && ['refused Space, real mouse','refused Space, false lift','refused Space, real chord','wake key','prior key'].includes(label)));
+}`);
+}
