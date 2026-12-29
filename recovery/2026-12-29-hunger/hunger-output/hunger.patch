@@ -1,0 +1,37 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index ba0d2ccc..6af53061 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -28,6 +28,21 @@ const Lessons = {
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
++  warnHunger(me, small) {
++    const warned = Engine.hungerWarning(theGame, me) < 1;
++    if (!warned) {
++      theGame.warnedHunger = false;
++      return false;
++    }
++    if (theGame.warnedHunger) return false;
++    theGame.warnedHunger = true;
++    Sound.play('hungerWarn');
++    // Hunger can return before the banner is free, when you're longer than three.
++    const still = () => me.alive && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
++    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    return true;
++  },
++
+   news(dying) {
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+@@ -74,9 +89,7 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      const warned = Engine.hungerWarning(theGame, me) < 1; // (at your smallest, or a shrink from it, starving is the end: a little earlier, and at your smallest sharper)
+-      if (warned && !theGame.warnedHunger) { theGame.warnedHunger = true; Sound.play('hungerWarn'); return toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive }); }
+-      if (!warned) theGame.warnedHunger = false;
++      if (Lessons.warnHunger(me, small)) return;
+       if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,

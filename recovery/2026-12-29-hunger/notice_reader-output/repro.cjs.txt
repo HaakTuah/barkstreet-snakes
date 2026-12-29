@@ -1,0 +1,38 @@
+// At a game root supply the candidate game/lessons.js on standard input.
+// Node 24.22.3. Synthetic DOM, manual game state and timers, no full engine run.
+process.on("uncaughtException", error => { console.error(error.message); process.exitCode = 1 })
+const fs = require('node:fs'), vm = require('node:vm'), assert=require('node:assert/strict')
+const code = file => fs.readFileSync(file,'utf8')
+const lessons = code(0)
+const cases=(n=5,season='lean',candidate=true)=>{
+ const writes=[], sounds=[], tasks=new Map(), classes=new Set(), picks=[1,0]
+ let clock=0, serial=0, last=''
+ const to={classList:{contains:k=>classes.has(k),remove:(...keys)=>keys.forEach(k=>classes.delete(k)),add:k=>classes.add(k),toggle(){}},style:{removeProperty(){}},dataset:{},hidden:true,addEventListener(){}}
+ const player={body:Array(n).fill({x:1,y:1}),alive:true,lastAte:0,nextStarve:12000,wrapUntil:0,grow:0,eaten:0}
+ const start=n===3?4100:6100
+ const g={time:start,snakes:[player],weather:{kind:'clear'},season,tick:8,events:[],acts:{frenzy:90000},told:{charged:true}}
+ const ctx=vm.createContext({window:{SnakeAI:{}},DIRS:{},theGame:g,document:{querySelector(){}},boardPx:0,toastEl:to,params:{has:()=>true},overlay:{classList:{contains:()=>true}},performance:{now:()=>clock},setTimeout:(f,t)=>{tasks.set(++serial,[clock+t,f]);return serial},clearTimeout:i=>tasks.delete(i),announcer:{set textContent(v){last=v;writes.push([clock,v])}},player:()=>player,landLost:()=>[],inWords:String,FLAVOR:{weather:{},phone:{}},touchFirst:false,flashedEver:true,newsFree:()=>false,Sound:{play:s=>sounds.push([clock,s])},pick:a=>a[picks.shift()??0],refill:()=>{},isMe:x=>x===player})
+ const run=s=>vm.runInContext(s,ctx)
+ for (const f of ['tuning.js','engine/core.js','engine/food.js','game/toasts.js']) run(code(f))
+ run('const TUNE=T, Engine={hungerWarning,suddenDeath,seasonApples}')
+ run(candidate ? lessons : code('game/lessons.js'))
+ const at=t=>{clock=t;g.time=start+t}
+ function advance(t){assert(t>=clock); for(let i=0;i<15;i++){const pair=[...tasks.entries()].sort((a,b)=>a[1][0]-b[1][0])[0]; if(!pair||pair[1][0]>t)break; const [k,[time,f]]=pair;tasks.delete(k);at(time);f()} at(t)}
+ const tick=(t,extra='')=>{advance(t);g.events=[];run(extra+'; Lessons.announce([]);toastFade()')}
+ const meal=()=>{tick(200,"consume(theGame,player(),{kind:'food'},1,1)");tick(400,'player().body.push({x:2,y:1});player().grow--')}
+ const block=()=>run("toast('One two three four five',0,'','round')")
+ const log=()=>run("bannerLog.map(b=>[b.t,b.text,b.fate])")
+ return {run,block,tick,meal,advance,log,sounds,writes,to,classes,player,g,tasks}
+}
+
+const attempt = cases()
+attempt.block()
+attempt.tick(0)
+attempt.meal()
+attempt.tick(2600)
+assert.equal(attempt.run('hungerWarning(theGame,player())'),1)
+attempt.tick(2700)
+attempt.advance(7500)
+console.log(attempt.log(), attempt.sounds, attempt.writes)
+assert.deepEqual(attempt.sounds, [[0,'hungerWarn'],[2700,'hungerWarn']])
+assert.deepEqual(attempt.writes.slice(1), [[3740, attempt.run('FLAVOR.youHungry[0]')]], 'Only the new warning should be announced')

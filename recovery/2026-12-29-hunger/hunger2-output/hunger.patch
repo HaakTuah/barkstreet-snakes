@@ -1,0 +1,46 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index ba0d2ccc..bf8c4ad4 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -17,8 +17,12 @@ const Lessons = {
+   // first). Spawns are news once a round; what happens to you is a lesson
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
++    const me = player();
++    // End the warning even when higher-priority news takes this tick.
++    const warning = theGame.warnedHunger;
++    if (warning && (!me?.alive || me.id !== warning.seat || Engine.hungerWarning(theGame, me) >= 1)) theGame.warnedHunger = false;
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+-    if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++    if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+@@ -28,6 +32,16 @@ const Lessons = {
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
++  warnHunger(me, small) {
++    // Hunger can return before the banner is free. Only the new warning may speak then.
++    const warning = { seat: me.id };
++    theGame.warnedHunger = warning;
++    Sound.play('hungerWarn');
++    const still = () => theGame.warnedHunger === warning && isMe(me) && me.alive
++      && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
++    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++  },
++
+   news(dying) {
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+@@ -74,9 +88,7 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      const warned = Engine.hungerWarning(theGame, me) < 1; // (at your smallest, or a shrink from it, starving is the end: a little earlier, and at your smallest sharper)
+-      if (warned && !theGame.warnedHunger) { theGame.warnedHunger = true; Sound.play('hungerWarn'); return toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive }); }
+-      if (!warned) theGame.warnedHunger = false;
++      if (!theGame.warnedHunger && Engine.hungerWarning(theGame, me) < 1) return Lessons.warnHunger(me, small);
+       if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,

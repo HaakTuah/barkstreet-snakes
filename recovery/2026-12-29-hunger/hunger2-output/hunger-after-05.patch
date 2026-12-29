@@ -1,0 +1,55 @@
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -18,13 +18,17 @@
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
+     const round = newGame.rounds.get(theGame);
++    const me = player();
++    // End the warning even when higher-priority news takes this tick.
++    const active = round.warnedHunger;
++    if (active && (!me?.alive || me.id !== active.seat || Engine.hungerWarning(theGame, me) >= 1)) round.warnedHunger = false;
+     const was = (round.landWas ||= new Map());
+     // A loss waits its turn even when your death silences the news this tick.
+     for (const key of landLost(was)) {
+       const pending = (round.lostLand ||= []);
+       if (!pending.includes(key)) pending.push(key);
+     }
+-    if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++    if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       if (!round.firstBlood) { round.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+@@ -100,6 +104,17 @@
+     }
+   };
+
++  const warnHunger = (round, me, small) => {
++    // Hunger can return before the banner is free. Only the new warning may speak then.
++    const active = { seat: me.id };
++    round.warnedHunger = active;
++    Sound.play('hungerWarn');
++    const still = () => newGame.rounds.get(theGame) === round && round.warnedHunger === active
++      && isMe(me) && me.alive && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
++    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    return true;
++  };
++
+   const warning = (round, me) => {
+     const small = me.body.length <= TUNE.MIN_LENGTH;
+     if (theGame.events.some(e => e.type === 'crash' && e.snake === me) && once(round, 'crash')) {
+@@ -108,14 +123,7 @@
+       return true;
+     }
+     if (wrapWarning(round, me)) return true;
+-    const warned = Engine.hungerWarning(theGame, me) < 1;
+-    if (warned && !round.warnedHunger) {
+-      round.warnedHunger = true;
+-      Sound.play('hungerWarn');
+-      toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive });
+-      return true;
+-    }
+-    if (!warned) round.warnedHunger = false;
++    if (!round.warnedHunger && Engine.hungerWarning(theGame, me) < 1) return warnHunger(round, me, small);
+     if (small && theGame.time > 1000 && once(round, 'atThree')) {
+       toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
+       return true;

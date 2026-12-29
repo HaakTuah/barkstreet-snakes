@@ -1,0 +1,161 @@
+// Design 30, Waiting. A hunger lesson must no longer be offered after the warning clears.
+import {readFileSync} from 'node:fs';
+import {createContext, runInContext} from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const files = Array.from(read('index.html').matchAll(/<script src="((?:tuning|ai\/[\w/-]+|engine\/\w+|game\/(?:core|banners|lessons|toasts))\.js)"/g), m => m[1]);
+
+function board() {
+  let now = 0, id = 0;
+  const timers = new Map(), writes = [], sounds = [];
+  function advance(delta) {
+    const end = now + delta;
+    for (;;) {
+      const next = [...timers.values()].sort((a,b) => a.time-b.time)[0];
+      if (!next || next.time > end) break;
+      timers.delete(next.id);
+      now = next.time;
+      next.callback();
+    }
+    now = end;
+  }
+  const classes = new Set();
+  const toast = {hidden:true, classList:{contains:c=>classes.has(c), add:c=>classes.add(c),
+    remove:(...cs)=>cs.forEach(c=>classes.delete(c))}, addEventListener(){}, style:{removeProperty(){}}, dataset:{}};
+  const nodes = {toast, overlay:{classList:{contains:c=>c==='hidden'}},
+    announcer:{set textContent(text) { writes.push({time: now, text}); }}};
+  const context = createContext({
+    document:{getElementById:id=>nodes[id] ?? {querySelectorAll:()=>[]}, querySelectorAll:()=>[], querySelector:()=>null},
+    window:{SnakeRecords:{getBest:()=>0}, SnakeAudio:{play:key=>sounds.push({time:now,key})}},
+    matchMedia:()=>({matches:false}), location:{search:'?debug'}, URLSearchParams,
+    performance:{now:()=>now},
+    setTimeout(callback,delay) { timers.set(++id,{time:now+delay,callback,id}); return id; },
+    clearTimeout(key) { timers.delete(key); }
+  });
+  const run = (code,filename) => runInContext(code,context,{filename});
+  for (const file of files) run(read(file), file);
+  // Fix only the line picker's independent randomness. The game owns its seeded draws.
+  const api = run(`
+    let variation = 0;
+    Math.random = () => (variation = (variation + 0.39) % 1);
+    theGame = Engine.createGame({seed:1,season:'normal',personas:[]});
+    Lessons.atGo();
+    ({game:theGame, Engine, Lessons, DIRS, FLAVOR, toastFade, bannerLog, TUNE, readMs,
+      hold:()=>toastHold})
+  `, 'fixture.js');
+  return {...api, advance, writes, sounds, toast, now:()=>now, leaving:()=>classes.has('leaving')};
+}
+// Turn indexes are zero based. At the bottom edge, left avoids the apple at (5,23).
+const edge = {3:'down',5:'left',9:'down'};
+const detour = {...edge,28:'left',34:'up',53:'right'};
+const routes = {
+  queued:{...edge,28:'left',34:'up',36:'right',39:'down',41:'right',56:'up',74:'left',90:'down',107:'right',124:'up'},
+  showing:{...detour,68:'down',84:'left',97:'up'},
+  renewed:{...edge,28:'right',48:'up',68:'left'},
+  ordinary:{11:'down',28:'right',34:'up',40:'left'},
+  unfed:{...detour,69:'down',84:'left',97:'up'}
+};
+function step(b, turns) {
+  const {Engine,game,DIRS,advance,Lessons,toastFade} = b;
+  const turn = turns[game.tick];
+  if (turn) game.snakes[0].queue.push(DIRS[turn]);
+  advance(Engine.tickMs(game));
+  const dying = Engine.step(game);
+  Lessons.announce(dying);
+  toastFade();
+}
+function play(path, until) {
+  const b = board(), {game, Engine, FLAVOR:F, bannerLog, sounds, writes} = b, me = game.snakes[0];
+  const minimum = F.youStarvingSmall, general = text => F.youHungry.includes(text);
+  const fates = text => Array.from(bannerLog).filter(row=>row.text === text).map(r=>r.fate);
+  const records = [], meals = [], prompts = [];
+  for (let n=1; n<=until; n++) {
+    step(b, routes[path]);
+    const warning = Engine.hungerWarning(game, me);
+    const snapshot = {alive:me.alive, warning, length:me.body.length, leaving:b.leaving(),
+      text:b.toast.textContent, hidden:b.toast.hidden, hold:b.hold(), time:b.now()};
+    records[n] = snapshot;
+    if (game.events.some(e=>e.type==='eat' && e.kind==='food')) meals.push(n);
+    if (sounds.some(e=>e.time===snapshot.time && e.key==='hungerWarn')) prompts.push(n);
+  }
+  const shown = text => writes.filter(w=>w.text===text).length;
+  const generalWrites = writes.filter(w=>general(w.text));
+  console.log(path, 'steps', game.tick, 'rng', game.rng, 'meals', meals.join(',')||'none',
+    'cues', prompts.join(','), 'minimum', fates(minimum).join('/'), 'meal fade', meals.map(n=>records[n].leaving).join(',')||'-',
+    'announcer ms', writes.map(w=>Math.round(w.time)).join(','));
+  for (const n of prompts) assert.ok(records[n].warning < 1 && records[n].alive);
+  for (const n of meals) assert.ok(records[n].warning >= 1 && records[n].alive);
+  return {b, F, records, meals, prompts, minimum, general, fates, shown, generalWrites};
+}
+
+const cases = {
+  queued() {
+    const {b,F,records:r,meals,prompts,minimum,fates,shown,generalWrites} = play('queued',143);
+    assert.deepEqual(meals,[41]);
+    assert.deepEqual(prompts,[29,79]);
+    assert.equal(r[41].length,3);
+    assert.equal(r[72].length,4);
+    assert.ok(r[72].warning >= 1);
+    assert.deepEqual(fates(minimum),['queued','skipped']);
+    assert.equal(shown(minimum),0);
+    assert.equal(r[73].text,F.youCharged);
+    assert.equal(shown(F.youCharged),1);
+    assert.equal(generalWrites.length,1);
+    assert.equal(r[117].text,generalWrites[0].text);
+    assert.ok(r[117].warning < 1 && r[117].alive && !r[117].leaving);
+    const hold = generalWrites[0].time+b.readMs(r[117].text);
+    assert.equal(r[117].hold,hold);
+    assert.ok(r[142].time < hold && !r[142].leaving);
+    assert.ok(r[143].time >= hold && r[143].leaving && r[143].alive && r[143].warning < 1);
+  },
+  showing() {
+    const {b,F,records:r,meals,prompts,minimum,shown} = play('showing',100);
+    assert.deepEqual(meals,[78]);
+    assert.deepEqual(prompts,[29]);
+    assert.equal(shown(minimum),1);
+    assert.equal(r[77].text,minimum);
+    assert.ok(!r[77].hidden && !r[77].leaving && r[77].warning < 1 && r[77].hold > r[78].time);
+    assert.equal(r[78].length,3);
+    assert.ok(r[78].leaving && !r[78].hidden,'start fading on meal tick before growth');
+    assert.equal(r[78].hold,0);
+    const end = r[78].time + b.TUNE.BANNER_FADE_MS;
+    for (const row of r.slice(79,85)) assert.equal(row.hidden,row.time>=end);
+    assert.equal(r[85].text,F.youCharged);
+    assert.equal(b.writes.at(-1).time,end+b.TUNE.BANNER_BREATHE_MS);
+  },
+  ordinary() {
+    const {records:r,meals,prompts,general,generalWrites} = play('ordinary',45);
+    assert.deepEqual(meals,[45]);
+    assert.deepEqual(prompts,[37]);
+    assert.equal(generalWrites.length,1);
+    assert.ok(general(r[44].text) && !r[44].leaving && !r[44].hidden);
+    assert.equal(r[45].length,4);
+    assert.ok(r[45].leaving,'start fading the general warning after eating');
+  },
+  unfed() {
+    const {records:r,meals,prompts,minimum,shown,fates} = play('unfed',102);
+    assert.deepEqual(meals,[]);
+    assert.deepEqual(prompts,[29]);
+    assert.deepEqual(fates(minimum),['queued','shown']);
+    assert.equal(shown(minimum),1);
+    for (const row of r.slice(73,102)) {
+      assert.ok(row.alive && row.warning < 1 && row.length === 3);
+      assert.ok(!row.hidden && !row.leaving && row.text === minimum);
+    }
+    assert.ok(!r[102].alive && r[102].warning < 1 && r[102].leaving);
+  },
+  renewed() {
+    const {records:r,meals,prompts,minimum,shown,fates,F} = play('renewed',73);
+    assert.deepEqual(meals,[33]);
+    assert.deepEqual(prompts,[29,70]);
+    assert.ok(r[72].alive && r[72].warning < 1 && r[72].length === 4);
+    assert.deepEqual(fates(minimum),['queued','skipped']);
+    assert.equal(shown(minimum),0);
+    assert.equal(r[73].text,F.youCharged);
+  }
+};
+for (const [name, check] of Object.entries(cases)) {
+  try { check(); console.log('PASS',name); }
+  catch (e) { console.error('FAIL',name,e.message); process.exitCode=1; }
+}

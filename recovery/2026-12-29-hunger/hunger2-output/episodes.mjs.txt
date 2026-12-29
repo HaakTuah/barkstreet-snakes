@@ -1,0 +1,191 @@
+// Design 30, Waiting. A hunger lesson must no longer be offered after the warning clears.
+import {readFileSync} from 'node:fs';
+import {createContext, runInContext} from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const files = Array.from(read('index.html').matchAll(/<script src="((?:tuning|online|ai\/[\w/-]+|engine\/\w+|game\/(?:core|banners|lessons|toasts))\.js)"/g), m => m[1]);
+
+const lesson = read(process.argv[2] || 'game/lessons.js');
+function board() {
+  let now = 0, id = 0;
+  const timers = new Map(), writes = [], sounds = [];
+  function advance(delta) {
+    const end = now + delta;
+    for (;;) {
+      const next = [...timers.values()].sort((a,b) => a.time-b.time)[0];
+      if (!next || next.time > end) break;
+      timers.delete(next.id);
+      now = next.time;
+      next.callback();
+    }
+    now = end;
+  }
+  const classes = new Set();
+  const toast = {hidden:true, classList:{contains:c=>classes.has(c), add:c=>classes.add(c),
+    remove:(...cs)=>cs.forEach(c=>classes.delete(c))}, addEventListener(){}, style:{removeProperty(){}}, dataset:{}};
+  const nodes = {toast, overlay:{classList:{contains:c=>c==='hidden'}},
+    announcer:{set textContent(text) { writes.push({time: now, text}); }}};
+  const context = createContext({
+    document:{getElementById:id=>nodes[id] ?? {querySelectorAll:()=>[]}, querySelectorAll:()=>[], querySelector:()=>null},
+    window:{SnakeRecords:{getBest:()=>0}, SnakeAudio:{play:key=>sounds.push({time:now,key})}},
+    matchMedia:()=>({matches:false}), location:{search:'?debug'}, URLSearchParams,
+    performance:{now:()=>now},
+    setTimeout(callback,delay) { timers.set(++id,{time:now+delay,callback,id}); return id; },
+    clearTimeout(key) { timers.delete(key); }
+  });
+  const run = (code,filename) => runInContext(code,context,{filename});
+  for (const file of files) run(file === 'game/lessons.js' ? lesson : read(file), file);
+  // Fix only the line picker's independent randomness. The game owns its seeded draws.
+  const api = run(`
+    let variation = 0.2;
+    Math.random = () => (variation = (variation + 0.39) % 1);
+    theGame = Engine.createGame({seed:1,season:'lean',personas:[]});
+    const newGame = {rounds:new WeakMap()};
+    newGame.rounds.set(theGame,{});
+    flashedEver = true;
+    theGame.time = 6100;
+    const hero = player();
+    hero.body.push({x:1,y:3});
+    hero.restedAt = 10000;
+    toast('One two three four five',0,'','round');
+    ({game:theGame, Engine, Lessons, DIRS, FLAVOR, toastFade, bannerLog, TUNE, readMs,
+      consume, waiting, Online, hideToast, hero})
+  `, 'fixture.js');
+  return {...api, run, advance, writes, sounds, toast, now:()=>now, leaving:()=>classes.has('leaving')};
+}
+
+function setup() {
+  const b=board(), {game:g,hero:s,Engine:E,Lessons:L} = b;
+  const message = () => JSON.stringify(b.Online.tick(g,{holesFrom:0,tickLen:E.tickMs(g)}));
+  const ratio = () => E.hungerWarning(g,s);
+  const step = (ms,change=()=>{},dying=[]) => {
+    b.advance(ms-b.now());
+    g.time=6100+ms;
+    g.events=[];
+    change();
+    L.announce(dying);
+    b.toastFade();
+  };
+  const eat = (kind='food') => b.consume(g,s,{kind},5,3);
+  const grow = () => { assert.equal(s.grow,1); s.grow--; s.body.push({x:0,y:3}); };
+  const cues = () => b.sounds.filter(v=>v.key==='hungerWarn').map(v=>v.time);
+  const before = message(), rng = g.rng;
+  step(0);
+  assert.equal(message(),before);
+  assert.equal(g.rng,rng);
+  assert.doesNotThrow(()=>structuredClone(g));
+  const first=b.waiting[0];
+  assert.equal(first.text,b.FLAVOR.youHungry[1]);
+  return {...b,g,s,first,step,eat,grow,cues,ratio};
+}
+
+const cases = {
+  lean() {
+    const b=setup();
+    b.step(200,()=>b.eat());
+    assert.equal(b.Engine.hungerLeft(b.g,b.s),8400);
+    b.step(400,b.grow);
+    b.step(2600);
+    assert.equal(b.ratio(),1);
+    assert.deepEqual(b.cues(),[0]);
+    b.step(2700);
+    assert.ok(b.ratio()<1);
+    assert.deepEqual(b.cues(),[0,2700]);
+    b.step(3700);
+    b.advance(100);
+    b.step(7400);
+    b.advance(100);
+    console.log('Lean banner results',Array.from(b.bannerLog,e=>[e.t,e.fate,e.text]));
+    assert.deepEqual(b.writes.slice(1),[{time:3740,text:b.FLAVOR.youHungry[0]}]);
+    assert.equal(b.bannerLog.find(e=>e.fate==='skipped')?.text,b.first.text);
+  },
+  boundary() {
+    const b=setup();
+    // The sole sampled recovery is exactly at the limit. Food and growth were between observations.
+    b.advance(200);
+    b.g.time=6300;
+    b.eat();
+    b.advance(200);
+    b.grow();
+    b.step(2600);
+    assert.equal(b.ratio(),1);
+    assert.deepEqual(b.cues(),[0]);
+    b.step(2700);
+    assert.deepEqual(b.cues(),[0,2700]);
+    assert.equal(b.first.opts.still(),false);
+  },
+  seat() {
+    const b=setup();
+    b.run(`theGame.snakes.push({...hero,id:1});
+      online = {seat:1};`);
+    b.step(200);
+    assert.equal(b.first.opts.still(),false);
+    assert.deepEqual(b.cues(),[0,200]);
+    b.advance(3540);
+    assert.deepEqual(b.writes.slice(1),[{time:3740,text:b.FLAVOR.youHungry[0]}]);
+  },
+  priority() {
+    const b=setup();
+    // A wrap warning takes precedence on the only sampled recovery tick.
+    b.step(200,()=>{ b.eat(); b.s.wrapUntil=b.g.time+100; });
+    b.step(2700,b.grow);
+    assert.deepEqual(b.cues(),[0,2700]);
+    assert.equal(b.first.opts.still(),false);
+    b.advance(1040);
+    assert.equal(b.writes.at(-1).text,b.FLAVOR.youHungry[0]);
+  },
+  hidden() {
+    const b=setup();
+    b.step(200,()=>{ b.eat(); b.s.isPlayer=false; });
+    b.step(2700,()=>{ b.grow(); b.s.isPlayer=true; });
+    assert.deepEqual(b.cues(),[0,2700]);
+    assert.equal(b.first.opts.still(),false);
+    b.advance(1040);
+    assert.deepEqual(b.writes.slice(1),[{time:3740,text:b.FLAVOR.youHungry[0]}]);
+  },
+  death() {
+    const b=setup();
+    b.step(200,()=>{ b.s.alive=false; },[b.s]);
+    assert.equal(b.first.opts.still(),false);
+    // Synthetic same-seat revival must not reuse the dead snake's queue entry.
+    b.step(400,()=>{ b.s.alive=true; });
+    assert.equal(b.first.opts.still(),false);
+    assert.deepEqual(b.cues(),[0,400]);
+  },
+  round() {
+    const b=setup();
+    b.hideToast();
+    b.run(`theGame = Engine.createGame({seed:1,season:'lean',personas:[]});
+      newGame.rounds.set(theGame,{});
+      theGame.time=6100;
+      Lessons.announce([]);`);
+    assert.equal(b.first.opts.still(),false);
+    assert.deepEqual(b.cues(),[0,0]);
+    b.advance(4000);
+    assert.equal(b.writes.length,2);
+  },
+  snow() {
+    const b=setup();
+    b.step(200,()=>{ b.g.weather.kind='snow'; b.eat(); });
+    b.step(400,b.grow);
+    assert.ok(b.ratio()<1);
+    assert.equal(b.first.opts.still(),true);
+    b.advance(3340);
+    assert.equal(b.writes.at(-1).text,b.first.text);
+    assert.deepEqual(b.cues(),[0]);
+  },
+  mushroom() {
+    const b=setup();
+    b.step(200,()=>b.eat('mushroom'));
+    assert.ok(b.ratio()<1);
+    assert.equal(b.first.opts.still(),true);
+    b.advance(3540);
+    assert.equal(b.writes.at(-1).text,b.first.text);
+    assert.deepEqual(b.cues(),[0]);
+  }
+};
+for (const [name, check] of Object.entries(cases)) {
+  try { check(); console.log('PASS',name); }
+  catch (e) { console.error('FAIL',name,e.message); process.exitCode=1; }
+}

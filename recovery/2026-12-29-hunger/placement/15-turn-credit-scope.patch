@@ -1,0 +1,20 @@
+diff --git a/tools/input/04-banner-places-and-squashing.js b/tools/input/04-banner-places-and-squashing.js
+--- a/tools/input/04-banner-places-and-squashing.js
++++ b/tools/input/04-banner-places-and-squashing.js
+@@ -47,14 +47,16 @@
+ await ev('vadvance(350)'); // (the banner fades under both heads until the phone turns)
+ await b.viewport(390, 844, { scale: 3, mobile: true });
+ await ev('new Promise(r => __raf(() => __raf(() => __raf(r))))');
++{
+ const turnCredit = await ev(`(() => {
+   const where = slot();
+   vadvance(readMs(bannerText) - 1);
+   const held = !toastEl.hidden && !toastEl.classList.contains('leaving');
+   vadvance(2);
+   return [where, held, toastEl.classList.contains('leaving')].join(' ');
+ })()`);
+ check(turnCredit === 'above true true', 'a banner moving above the board gets its faded time back', turnCredit);
++}
+
+ // Squashing your own bead, as the page tells it (round six B; the engine's
+ // squashes staged by hand, as it makes them): your first squash's lesson
