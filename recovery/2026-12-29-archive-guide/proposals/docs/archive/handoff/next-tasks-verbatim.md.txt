@@ -1,0 +1,87 @@
+**First task (2026-10-21)**
+
+The owner wanted to reduce development usage and make changes playable before merge. Work was to begin after the
+weekly reset on 26 October, in one session without subagents or workflows. The owner asked for the four items
+to be developed on a branch and submitted in one PR reporting sizes before and after the changes.
+
+1. Add working practices to `CLAUDE.md` under “How to work”. With limited usage, choose the least expensive approach
+   that does the job well.
+   - Answer questions and wait for an explicit request before acting on them.
+   - Match effort to the task. Handle docs, READMEs, small fixes and configuration in one pass without subagents.
+     For other work, use at most two agents unless the owner requests more. Choose the cheaper option without
+     pausing to ask and report the choice in the PR.
+   - Search large files first and read only the relevant sections. Run long simulations in the background and
+     wait for completion notices. Avoid polling or keeping agents running just to wait.
+   - At each milestone, open a playable PR with suggestions for what to try. Continue work while review and
+     merge are pending.
+2. Move the design text unchanged into one file per topic under `docs/design/`. Keep a short index in `DESIGN.md`
+   describing each topic and update links into the old file.
+3. Split `render.js` by responsibility, for example map, snakes, UI and effects. Preserve behaviour. Require
+   `rules-test`, `render-test`, `ui-test` and `layout-test` to pass and `simulate.js` fingerprints to match the
+   originals. The initial fallback was to skip a risky split, explain it in the PR and proceed.
+4. Use a GitHub Action to publish each PR at a separate GitHub Pages address such as `/pr-<number>/`, link it
+   in the PR and remove the preview on close. Keep the current game address serving `main` as before. Prevent
+   `sw.js` from serving cached files across previews and `main` in either direction. If the owner needs to change a
+   Pages setting, give the exact change in the PR and proceed.
+
+**Two additions on 2026-10-21**
+
+- Every push to `main` must automatically update the site root on the publishing branch so the live game stays current.
+- The correction to item 3 superseded the fallback. Complete the split wherever it can be done cleanly with identical
+  simulation results. Only defer parts that resist a clean split, and identify them in the PR.
+
+**Implementation notes at the time**
+
+- A script could split item 2 at `## ` headings. Code comments referred to DESIGN sections by name, so those
+  references did not need link changes.
+- Item 3 carried the most cost and risk. More than 9,000 lines shared state in a single closure.
+- For item 4, Pages supported one deployment per site. A `gh-pages` branch could hold `main` at the root with
+  `pr-<n>/` folders alongside it. The owner would likely need to select “Deploy from a branch”, `gh-pages` and
+  `/ (root)` as the Pages source. The root service worker's scope includes subpaths, so `sw.js` would need to
+  bypass `/pr-*/` requests. Previews could use distinct cache names or omit the service worker.
+
+---
+
+**Second task (2026-10-21)**
+
+After the same weekly reset and the docs and previews PR, the owner wanted a small, separate typing PR before
+resuming the rounds.
+
+The game already ran directly in browsers without a build or dependencies. Rewriting it in TypeScript risked a
+working game for no visible player benefit. Checking multiplayer messages before playtesting would catch field
+mismatches between peers that are hard to reproduce in play.
+
+- Add `// @ts-check` to `net.js` and `online.js`. Describe the PeerJS messages with JSDoc types. Leave the rest of
+  the code unannotated.
+- Run `tsc --noEmit` only as a CI check. Continue shipping plain JavaScript without a build or new dependencies.
+
+**Implementation notes at the time**
+
+- Many messages were positional arrays such as `['burrow', x, y, dug]`. A union of tuples could narrow the type by
+  the first element.
+- Small hand-written declarations in a nearby `.d.ts` file could cover the snake and event fields `online.js` reads
+  without annotating `engine.js`. For example, `types/globals.d.ts` could describe `window.SnakeEngine` and other globals.
+- Install TypeScript only in the CI job. Run `npx -p typescript tsc --noEmit -p jsconfig.json` with `jsconfig.json`
+  limited to `net.js`, `online.js` and the declarations.
+- For every message kind, a low-cost check in `online-test` could verify that encoding and then decoding a
+  message leaves its entire contents unchanged.
+
+**Agreed scope of the typing PR (2026-10-21)**
+
+Include the small hand-written description of engine fields read by `online.js` and the round-trip test for every
+message type. Record a fingerprint of message shapes alongside the protocol version in that test. Fail the test
+if the shapes change without a version increase.
+
+**Fingerprint notes at the time**
+
+- Use one real encoder output per kind from the round-trip test. Record the kind name, length and each field's
+  type (number, string, boolean, array or object with sorted keys). Sort by kind and hash the result. Exclude
+  timestamps to make the fingerprint reproducible.
+- Commit the expected `{ version, fingerprint, kinds }` in a file such as `tools/protocol-shapes.json` for
+  `online-test` to check.
+- If shapes change without a version increase, fail, list the changed kinds and direct the developer to increase
+  `VERSION` in `online.js`.
+- If the version increases and the file is stale, fail with the command to refresh it, for example
+  `node tools/online-test.js --pin`. The recorded pair must stay current even when only the meaning changes.
+  A version increase with unchanged shapes is valid once the file records the new version.
+- The test could also compare the recorded kinds with the JSDoc message union to catch missing types for new kinds.
