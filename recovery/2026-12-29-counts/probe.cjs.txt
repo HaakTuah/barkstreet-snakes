@@ -1,0 +1,61 @@
+'use strict';
+// Run with node probe.cjs ./path/to/conditional-report.js
+const assert = require('node:assert/strict');
+const render = require(require('node:path').resolve(process.argv[2]));
+const arms = ['fits', 'always', 'never'];
+const fixture = () => ['WDW', 'LWW', 'WWL', 'DLW'].flatMap((out, i) => arms.map((arm, j) => {
+  const [chances, uses, worked] = [
+    [[8, 4, 2], [0, 0, 0], [2, 2, 1], [1, 0, 0]][i],
+    [1, 1, i % 2],
+    [0, 0, 0]
+  ][j];
+  return { match: String(i), game: i + '-' + j, seat: i, arm, name: 'Q', feature: 'X',
+    chances, uses, worked, round: { per: { Q: { rounds: 1, wins: +(out[j] === 'W') },
+    Z: { rounds: 1, wins: +(out[j] === 'L') }, R: { rounds: 1, wins: 0 }, S: { rounds: 1, wins: 0 } }, total: { rounds: 1, stalled: 0, draws: +(out[j] === 'D') } } };
+}));
+const read = rows => render('Q', 'X', rows);
+const expected = [
+  'Q · X · 4 matched triplets',
+  'fits · uses/chances 6/11 · worked/uses 3/6 · uses/rounds 6/4 · wins/rounds 2/4 · draws 1',
+  'always · uses/chances 4/4 · worked/uses 2/4 · uses/rounds 4/4 · wins/rounds 2/4 · draws 1',
+  'never · uses/chances n/a · worked/uses n/a · uses/rounds 0/4 · wins/rounds 3/4 · draws 0',
+  'paired wins · fits only 1 · always only 1 · both 1 · neither 1',
+  'paired wins · fits only 1 · never only 2 · both 1 · neither 0'
+];
+assert.deepEqual(read(fixture().sort((a, b) => a.arm.localeCompare(b.arm))), expected);
+assert.deepEqual(read(fixture().reverse()), expected);
+for (const key of Object.keys(fixture()[0])) {
+  const rows = fixture();
+  delete rows[0][key];
+  assert.throws(() => read(rows), key);
+}
+for (const edit of [
+  x => x.pop(), x => { x[3].game = x[0].game; }, x => { x[0].arm = 'never'; },
+  x => { x[1].seat = 1; }, x => { x[0].round.total.draws = 1; },
+  x => { x[0].round.total.stalled = 1; }, x => { x[0].round.per.Q.rounds = 2; },
+  x => { x[0].worked = 5; }, x => { x[0].chances = Number.MAX_SAFE_INTEGER; },
+  x => { x[0].uses = 9; }, x => { x[0].worked = -1; }, x => { x[0].chances = 8.1; }
+]) {
+  const rows = fixture();
+  edit(rows);
+  assert.throws(() => read(rows));
+}
+console.log('Supplied-field counts, joins and rejection examples passed.');
+for (const [label, edit] of [
+  ['never used once', x => { x[2].uses = x[2].chances = 1; }],
+  ['always skipped one chance', x => { x[1].chances = 2; }],
+  ['seat beyond game', x => { for (const row of x.slice(0, 3)) row.seat = 10; }],
+  ['draw with another winner', x => { x[1].round.per.Z.wins = 1; }],
+  ['two winners', x => { x[0].round.per.Z.wins = 1; }],
+  ['no winner and no draw', x => { x[0].round.per.Q.wins = 0; }],
+  ['same result object in two arms', x => { x[1].round = x[0].round; }]
+]) {
+  const rows = fixture();
+  edit(rows);
+  try { read(rows); console.log('Accepted', label); } catch { console.log('Rejected', label); }
+}
+for (const path of ['per', 'per.Q', 'per.Q.rounds', 'per.Q.wins', 'total', 'total.rounds', 'total.draws', 'total.stalled']) {
+  const rows = fixture(), keys = path.split('.'), last = keys.pop();
+  delete keys.reduce((obj, k) => obj[k], rows[0].round)[last];
+  assert.throws(() => read(rows), path);
+}

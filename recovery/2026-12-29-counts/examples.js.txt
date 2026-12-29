@@ -1,0 +1,39 @@
+// #829. Pool actual uses across matched rounds, keeping ties and zero denominators visible.
+'use strict';
+const assert = require('node:assert/strict');
+const lines = require('./conditional-report.js');
+
+// Invented counts only. The two reports for each arm arrive in different orders.
+function row(match, arm, chances, uses, worked, wins, draws = 0) {
+  const round = { per: { A: { rounds: 1, wins } }, total: { rounds: 1, stalled: 0, draws } };
+  return { match, game: match + arm, arm, seat: 0, round, name: 'A', feature: 'F', chances, uses, worked };
+}
+const rows = [
+  row('x', 'fits', 5, 3, 1, 1), row('y', 'always', 2, 2, 0, 0),
+  row('y', 'never', 4, 0, 0, 1), row('x', 'always', 0, 0, 0, 1),
+  row('y', 'fits', 1, 1, 1, 0, 1), row('x', 'never', 1, 0, 0, 0),
+];
+const read = input => lines('A', 'F', input.values());
+assert.deepEqual(read(rows), [
+  'A · F · 2 matched triplets',
+  'fits · uses/chances 4/6 · worked/uses 2/4 · uses/rounds 4/2 · wins/rounds 1/2 · draws 1',
+  'always · uses/chances 2/2 · worked/uses 0/2 · uses/rounds 2/2 · wins/rounds 1/2 · draws 0',
+  'never · uses/chances 0/5 · worked/uses n/a · uses/rounds 0/2 · wins/rounds 1/2 · draws 0',
+  'paired wins · fits only 0 · always only 0 · both 1 · neither 1',
+  'paired wins · fits only 1 · never only 1 · both 0 · neither 0',
+]);
+assert.match(read(rows.filter(r => r.match === 'x'))[2], /uses\/chances n\/a/);
+assert.deepEqual(read(rows.toReversed()), read(rows));
+assert.match(read([{ ...rows[0], uses: 1 }, ...rows.slice(1)])[1], /uses\/chances 2\/6 · worked\/uses 2\/2/);
+assert.throws(() => read([]), /empty/);
+assert.throws(() => read(rows.slice(1)), /missing arm/);
+assert.throws(() => read([...rows, { ...rows[0], game: 'extra' }]), /duplicate arm/);
+for (const change of [
+  { game: rows[2].game }, { chances: 2 }, { worked: 4 }, { uses: 1.5 }, { worked: -1 },
+  { seat: 1 }, { arm: 'sometimes' }, { feature: 'G' }, { name: 'B' }, { game: '' },
+  { chances: Number.MAX_SAFE_INTEGER }, { chances: undefined }, { uses: '3' },
+  { round: { ...rows[0].round, per: { A: { rounds: 2, wins: 1 } } } },
+  { round: { ...rows[0].round, total: { rounds: 1, stalled: 1, draws: 0 } } },
+  { round: { ...rows[0].round, total: { rounds: 1, stalled: 0, draws: 1 } } },
+]) assert.throws(() => read([{ ...rows[0], ...change }, ...rows.slice(1)]), /invalid|repeated|seat/);
+console.log('Synthetic triplets passed');

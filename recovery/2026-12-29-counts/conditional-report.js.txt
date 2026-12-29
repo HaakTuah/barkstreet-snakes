@@ -1,0 +1,48 @@
+// One named rival and feature. Keep pairing metadata beside the {per, total} round.
+'use strict';
+const arms = ['fits', 'always', 'never'];
+const count = n => Number.isSafeInteger(n) && n >= 0;
+const label = s => typeof s === 'string' && s.trim() === s && s.length > 0;
+
+function observation(name, feature, row) {
+  const { match, game, seat, arm, round, chances, uses, worked } = row;
+  if (!label(match) || !label(game) || !count(seat) || !arms.includes(arm)) throw Error('invalid match metadata');
+  if (row.name !== name || row.feature !== feature) throw Error('invalid rival or feature');
+  const p = round?.per?.[name], t = round?.total;
+  if (p?.rounds !== 1 || t?.rounds !== 1 || t.stalled !== 0) throw Error('invalid or unfinished round');
+  if (![p.wins, t.draws].every(count) || p.wins + t.draws > 1) throw Error('invalid win or draw');
+  if (![worked, uses, chances].every(count) || worked > uses || uses > chances) throw Error('invalid use counts');
+  return { chances, uses, worked, wins: p.wins, draws: t.draws };
+}
+
+module.exports = function conditionalLines(name, feature, rows) {
+  if (!label(name) || !label(feature)) throw Error('invalid rival or feature');
+  const games = new Set(), matches = new Map();
+  for (const row of rows) {
+    const data = observation(name, feature, row);
+    if (games.has(row.game)) throw Error('repeated game');
+    games.add(row.game);
+    const group = matches.get(row.match) ?? { seat: row.seat };
+    if (group.seat !== row.seat) throw Error('different seat in matched rounds');
+    if (group[row.arm]) throw Error('duplicate arm');
+    group[row.arm] = data;
+    matches.set(row.match, group);
+  }
+  const groups = [...matches.values()], n = groups.length;
+  if (!n) throw Error('empty comparison');
+  if (games.size !== n * arms.length) throw Error('missing arm');
+  const lines = [`${name} · ${feature} · ${n} matched triplets`];
+  const ratio = (a, b) => b ? `${a}/${b}` : 'n/a';
+  for (const arm of arms) {
+    const sum = key => groups.reduce((v, group) => v + group[arm][key], 0);
+    const uses = sum('uses'), chances = sum('chances');
+    if (!count(chances)) throw Error('invalid total chances');
+    lines.push(`${arm} · uses/chances ${ratio(uses, chances)} · worked/uses ${ratio(sum('worked'), uses)}`
+      + ` · uses/rounds ${uses}/${n} · wins/rounds ${sum('wins')}/${n} · draws ${sum('draws')}`);
+  }
+  for (const other of arms.slice(1)) {
+    const pairs = (a, b) => groups.filter(g => g.fits.wins === a && g[other].wins === b).length;
+    lines.push(`paired wins · fits only ${pairs(1, 0)} · ${other} only ${pairs(0, 1)} · both ${pairs(1, 1)} · neither ${pairs(0, 0)}`);
+  }
+  return lines;
+};
