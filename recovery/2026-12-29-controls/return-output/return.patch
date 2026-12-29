@@ -1,0 +1,16 @@
+diff --git a/game/friends.js b/game/friends.js
+index 93b22ce3ffbf523087ddb3e5bf3290b60746130d..2963f52ca7f11572fadd930fe6408464fa9c9aa7 100644
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -233,10 +233,10 @@ function checkAway() {
+     if (!s.peer || s.peer === 'host' || !s.alive || s.left) continue;
+     const away = online.players.find(p => p.id === s.peer)?.away;
+     const quiet = away ? Infinity : online.room.quietFor(s.peer);
++    if (away) s.awayPilot = true; // (even if silence already put the AI at the wheel)
+     if (quiet > TUNE.AWAY_MS && !s.autopilot) {
+       s.autopilot = CAST.drab;
+       s.queue.length = 0;
+-      s.awayPilot = !!away;
+     } else if (quiet <= TUNE.AWAY_MS && s.autopilot && !s.awayPilot) handBack(s);
+     if (s.autopilot && quiet > TUNE.AWAY_TOAST_MS && !s.awayToast) {
+       s.awayToast = true;

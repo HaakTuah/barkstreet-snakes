@@ -1,0 +1,64 @@
+// Run in the isolated checkout with the proposal applied
+// cat ../watch-output/watch.mjs ../button-reader-output/probes.mjs | node --input-type=module
+// Passing means observed behaviour, including board replacement. No native targeting is inferred.
+function probe() {
+  const c = setup(), b = c.read('watchBtn'), o = c.read('overlay'), d = c.read('document');
+  b.closest = s => s === 'button' || s.startsWith('button:not') ? b :
+    s === '#overlay' || s === '#overlay, #records, #picker' ? o : null;
+  b.contains = o.contains = target => target === b;
+  d.elementFromPoint = () => b;
+  c.read('globalThis.clearTimeout = () => {}');
+  const send = (type, extras) => {
+    const ev = { target: b, ...extras };
+    b.fire(type, ev);
+    d.fire(type, ev);
+  };
+  b.click = () => send('click', { detail: 0 });
+  const mouse = { pointerType: 'mouse', pointerId: 1, button: 0 };
+  const finger = { pointerType: 'touch', pointerId: 8, button: 0 };
+  const contact = { changedTouches: [{ identifier: 11, clientX: 5, clientY: 5 }] };
+  return {
+    c,
+    press() { send('pointerdown', mouse); },
+    release() { send('pointerup', mouse); send('click', { ...mouse, detail: 1 }); },
+    touch() { send('pointerdown', finger); send('touchstart', contact); },
+    lift(cancel) {
+      send(cancel ? 'pointercancel' : 'pointerup', finger);
+      let prevented = false;
+      send(cancel ? 'touchcancel' : 'touchend', { ...contact, preventDefault() { prevented = true; } });
+      assert.equal(prevented, !cancel);
+    },
+  };
+}
+for (const mode of ['none', 'cancel', 'early tap']) {
+  test('mouse held across result with second input = ' + mode, () => {
+    const p = probe(), c = p.c;
+    c.end();
+    p.press();
+    deliver(c);
+    if (mode !== 'none') {
+      c.frame(3900);
+      p.touch();
+      c.frame(3950);
+      p.lift(mode === 'cancel');
+      c.check(delivered);
+    }
+    c.frame(4200);
+    p.release();
+    c.check(mode === 'none' ? delivered : started);
+  });
+}
+test('old touch suppressed by run time, fresh touch clicks through detail 0', () => {
+  const p = probe(), c = p.c;
+  c.end();
+  p.touch();
+  deliver(c);
+  c.frame(4200);
+  p.lift(false);
+  c.check(delivered);
+  c.frame(4600);
+  p.touch();
+  c.frame(4650);
+  p.lift(false);
+  c.check(started);
+});

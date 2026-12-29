@@ -1,0 +1,21 @@
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..84f493a2 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -432,11 +432,14 @@ click(startBtn, () => {
+   else if (state === 'countdown') go();
+   else start({ aiOnly: false });
+ }, cardSettled);
+-click(watchBtn, () => {
++// Keep watching can turn into Watch rivals under a held pointer, even past the new card's settling time.
++let watchPressedOn = null;
++watchBtn.addEventListener('pointerdown', () => { watchPressedOn = shownCard; });
++click(watchBtn, e => {
+   if (cardActions?.secondary) cardActions.secondary();
+   else if (state === 'running') hideCard();        // keep watching after you died
+   else if (state === 'paused') { if (playerAlive()) askStartOver(null); else start(); } // "Start over" on touch: it asks first, too (out already, there's nothing to lose)
+-  else start({ aiOnly: true });
++  else if (!cardComing() && (!e.detail || watchPressedOn === shownCard)) start({ aiOnly: true });
+ }, cardSettled);
+ // A tap on the board or the napping card's words wakes, as the Wake up
+ // button does (its buttons and links keep their own jobs).

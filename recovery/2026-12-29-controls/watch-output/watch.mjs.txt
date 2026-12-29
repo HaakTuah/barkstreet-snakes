@@ -1,0 +1,199 @@
+// #783 / #843. Keep watching must not start a different round or discard its final card.
+// Run with Node from the checkout root. Supply ticks' outcomes, never play a round.
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { Script, createContext } from 'node:vm';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+const require = createRequire(process.cwd() + '/index.html');
+const files = [...require('./tools/game-files.js')('.'), 'game/core.js', 'game/round.js', 'game/cards.js', 'game/input.js'];
+const scripts = files.map(filename => new Script(readFileSync(filename, 'utf8'), { filename }));
+const noop = () => {};
+
+function element() {
+  const classes = new Set(), listeners = {};
+  return {
+    addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+    fire(type, event) {
+      for (const fn of listeners[type] ?? []) fn({ type, ...event });
+    },
+    classList: { contains: c => classes.has(c), add: c => classes.add(c), remove: c => classes.delete(c), toggle: noop },
+    append: noop, focus: noop, style: {}, querySelector: element, querySelectorAll: () => [],
+  };
+}
+
+function setup() {
+  let page = 0, board, clears = 0, lastWords = false, callbacks = 0;
+  const document = { ...element(), getElementById: element, createElement: element };
+  const ctx = createContext({
+    document, addEventListener: noop, URLSearchParams, location: { search: '' }, matchMedia: () => ({ matches: false }),
+    performance: { now: () => page }, Math: Object.assign(Object.create(Math), { random: require('./tools/seeded.js')(3) }),
+    SnakeRender: { setGame: g => board = g, setViewer: noop, hold: noop, shake: noop, celebrate: noop,
+      setLead: noop, frame: noop, onTick: noop, holding: () => false },
+    SnakeAudio: { unlock: noop, play: noop, weather: noop, music: noop },
+    SnakeRecords: { getBest: () => 0, hasName: () => false, ordinal: n => n + 'rd', clock: String,
+      undeal: noop, seats: () => [], deal: (pool, n) => pool.slice(0, n), recordPlayer: noop, addScore: noop },
+    SnakeChatter: { reset: noop, onBubble: noop, layout: noop, lastWordsUp: () => lastWords,
+      clearBubbles(keep) { if (!keep) { clears++; lastWords = false; } } },
+    setText: (el, text) => el.textContent = text, dotColor: s => s.color, keepAwake: noop,
+    toastKind: '', toastLevel: '', toastOpts: {}, waiting: [], bannerText: '',
+    markYou: noop, hideToast: noop, closeNote: noop, say: noop, flashFrame: noop, renderLobby: noop,
+    buildTags: noop, updateHud: noop, updateControls: noop, Lessons: { announce: noop },
+    toastFade: noop, steerHintOn: false, perf: { record: noop }, callback: () => callbacks++,
+  });
+  ctx.window = ctx;
+  for (const script of scripts) script.runInContext(ctx);
+  const read = code => new Script(code).runInContext(ctx);
+  const frame = (time, stamp = time) => { page = stamp; ctx.onFrame(time); };
+  read(`
+    state = 'running';
+    newGame({ personas: SnakeAI.POOL.slice(0, 2) });
+    theGame.spent = theGame.went = true;
+    firstCard = false;
+    lastFrame = 1000;
+    Object.assign(player(), { alive: false, killer: 'hunger', fatal: 'hunger', cause: 'starved' });
+    afterTick([player()], true);
+  `);
+  frame(1349);
+  frame(1350);
+  const original = board, btn = read('watchBtn'), overlay = read('overlay');
+  read("pickerEl.hidden = recordsEl.hidden = true");
+  btn.closest = selector => selector === 'button' ? btn : selector.startsWith('#overlay') ? overlay : null;
+  const visible = () => !overlay.classList.contains('hidden') && !btn.hidden;
+  assert.ok(visible());
+  assert.equal(btn.textContent, 'Keep watching');
+  assert.equal(read('cardShownAt'), 1350);
+  let final;
+  function end() {
+    lastWords = true;
+    final = read(`
+      lastFrame = 3000;
+      theGame.snakes[1].alive = false;
+      afterTick([theGame.snakes[1]], false);
+      pendingCard
+    `);
+    assert.equal(final.secondary, 'Watch rivals');
+    assert.equal(final.reward.result.place, 3);
+    assert.equal(read('cardAt'), 3600);
+    frame(3300);
+  }
+  function down(time) {
+    page = time;
+    const press = { pointerType: 'mouse', button: 0, target: btn };
+    btn.fire('pointerdown', press);
+    document.fire('pointerdown', press);
+  }
+  function click(time, detail = 1, pointerType = detail ? 'mouse' : '') {
+    page = time;
+    assert.ok(visible());
+    if (!detail) {
+      let prevented = false;
+      document.fire('keydown', { key: 'Enter', target: btn, preventDefault: () => prevented = true });
+      assert.equal(prevented, false);
+    }
+    btn.fire('click', { target: btn, detail, pointerType });
+  }
+  function check(phase) {
+    const g = read('theGame');
+    assert.ok(board === g);
+    if (phase === started) assert.ok(g.snakes.length === 4 && g.snakes.every(s => !s.isPlayer));
+    if (!phase.pending) assert.equal(read('pendingCard'), null);
+    assert.equal(g.tick, 0);
+    const result = {
+      phase: read('state'), board: g === original ? 'original' : g.withPlayer ? 'new human' : 'new rivals',
+      pending: !!final && read('pendingCard') === final, label: visible() ? btn.textContent : read('shownCard?.title ?? null'),
+      stamp: read('cardShownAt'), clears, callbacks,
+    };
+    assert.deepEqual(result, phase);
+    if (phase.label === 'Watch rivals') assert.ok(read('shownCard') === final);
+  }
+  return { down, click, end, frame, check, read, expire: () => lastWords = false };
+}
+
+const waiting = { phase: 'over', board: 'original', pending: true, label: 'Keep watching', stamp: 1350, clears: 0, callbacks: 0 };
+const delivered = { ...waiting, pending: false, label: 'Watch rivals', stamp: 3600, clears: 1 };
+const started = { ...delivered, phase: 'countdown', board: 'new rivals', label: '3' };
+function deliver(c) {
+  c.frame(3599);
+  c.check(waiting);
+  c.frame(3600);
+  c.check(delivered);
+  c.frame(3616);
+  c.check(delivered);
+  assert.ok(c.read('shownCard.reward === newGame.rounds.get(theGame)'));
+}
+
+test('running Keep watching hides the card, active last words defer the hidden final', () => {
+  const c = setup();
+  c.down(2500);
+  c.click(2500);
+  c.check({ ...waiting, phase: 'running', pending: false, label: null });
+  c.end();
+  c.frame(3600);
+  c.check({ ...waiting, label: null });
+  c.expire();
+  c.frame(5001, 5002);
+  c.check({ ...delivered, stamp: 5002 });
+});
+
+for (const mode of ['untouched', 'mouse', 'keyboard click', 'mash', 'last ms']) {
+  test(mode + ' before final keeps this board and shows its result once', () => {
+    const c = setup();
+    if (mode === 'mash') for (const time of [1800, 2100, 2400, 2700, 3000]) c.down(time);
+    c.end();
+    c.check(waiting);
+    const at = mode === 'last ms' ? 3599 : 3300;
+    if (mode !== 'untouched') {
+      if (mode !== 'keyboard click') c.down(at);
+      c.click(at, mode === 'keyboard click' ? 0 : 1);
+    }
+    deliver(c);
+  });
+}
+
+for (const [name, down, click, expected] of [
+  ['blocked', 3900, 3900, delivered], ['last blocked ms', 4099, 4099, delivered],
+  ['just settled', 4100, 4100, started], ['settled', 4200, 4200, started],
+  ['keyboard on final', null, 3617, started], ['release after replacement', 3300, 3900, delivered],
+  ['hold across replacement and settling', 3300, 4200, delivered],
+]) {
+  test(name, () => {
+    const c = setup();
+    c.end();
+    if (down === 3300) c.down(down);
+    deliver(c);
+    if (down && down !== 3300) c.down(down);
+    c.click(click, down ? 1 : 0);
+    c.check(expected);
+  });
+}
+
+test('explicit secondary action still wins while the final waits', () => {
+  const c = setup();
+  c.end();
+  c.read("showCard({ ...shownCard, actions: { secondary: callback } })");
+  c.down(3300);
+  c.click(3300);
+  c.check({ ...waiting, callbacks: 1 });
+});
+
+test('a nap over the death card returns to that card', () => {
+  const c = setup();
+  c.read('pause()');
+  assert.equal(c.read('shownCard.title'), 'Napping');
+  c.read('resume()');
+  c.check({ ...waiting, phase: 'running', pending: false, clears: 1 });
+});
+
+test('held press with no pointer type on click, then a fresh activation', () => {
+  const c = setup();
+  c.end();
+  c.down(3300);
+  deliver(c);
+  c.click(4200, 1, '');
+  c.check(delivered);
+  c.down(4600);
+  c.click(4600, 1, '');
+  c.check(started);
+});

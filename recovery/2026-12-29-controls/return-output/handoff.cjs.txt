@@ -1,0 +1,164 @@
+// Design 22, Away and back. A sampled tab switch must outlast quiet recovery.
+// Run from the game root. Only the host callbacks and local ticks run.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const root = process.cwd();
+const files = require(root + '/tools/game-files.js')(root);
+const seeded = require(root + '/tools/seeded.js');
+const read = file => fs.readFileSync(file, 'utf8');
+assert.equal(process.version, 'v24.22.3');
+
+// Like tools/rules/32-online-replay.js, use declarations from trusted local sources.
+function declaration(file, name) {
+  const text = read(file);
+  const start = text.match(new RegExp('^( *)(?:(?:async )?function ' + name + '\\(|(?:let|const) ' + name + ' = )', 'm'));
+  assert(start, file + ' ' + name);
+  const end = start[0].includes('function ') ? '\n' + start[1] + '}\n' : '\n';
+  const at = text.indexOf(end, start.index);
+  assert(at > start.index);
+  return text.slice(start.index, at + end.length);
+}
+const selections = {
+  'net.js': ['PING_MS', 'host'],
+  'game/input.js': ['turn', 'moved', 'powerOf'],
+  'game/friends.js': ['planSent', 'sendPlan', 'fromFriend', 'checkAway', 'handBack'],
+  'game/core.js': ['hosting', 'tick']
+};
+const sources = [...files, 'records.js', 'online.js'].map(f => new vm.Script(read(f), { filename: f }));
+for (const [file, names] of Object.entries(selections))
+  sources.push(new vm.Script(names.map(name => declaration(file, name)).join('\n'), { filename: file }));
+
+async function setup() {
+  const events = {}, out = [], notices = [];
+  let now = 0;
+  const noop = () => {};
+  const c = vm.createContext({
+    window: {}, Math: Object.assign(Object.create(Math), { random: seeded(42) }),
+    state: 'running', tickLen: 0, performance: { now: () => now },
+    playerAlive: () => true, spectating: () => false, rememberPrev: noop,
+    afterTick: noop, Chatter: { update: noop }, setInterval: noop,
+    toast: msg => notices.push(msg),
+    FLAVOR: { friendAway: () => 'away', friendAwayPhone: noop, friendBack: () => 'back' },
+    // The actual net.js host receives only these local events. No timers or transport.
+    openRoom(_, accept) {
+      accept({ peer: 'p', open: true, on: (k, f) => events[k] = f, send: m => out.push(m) });
+      events.open();
+      return {};
+    }
+  });
+  for (const source of sources) source.runInContext(c);
+  const { SnakeEngine: E, SnakeOnline: O } = c.window;
+  const humans = ['host', 'p'].map((name, i) => ({ name, color: O.HUMAN_COLORS[i] }));
+  const g = E.createGame({ humans, personas: [], season: 'normal' });
+  const [owner, s] = g.snakes;
+  owner.peer = 'host';
+  s.peer = 'p';
+  const room = await c.host({ onMessage: c.fromFriend });
+  room.admit('p');
+  const online = { role: 'host', room, holesSent: g.holes.size, players: [{ id: 'host' }, { id: 'p' }] };
+  Object.assign(c, { Engine: E, Online: O, CAST: E.PERSONAS, theGame: g, online });
+  const send = (t, props) => events.data({ t, ...props });
+  function tick(elapsed = 100) {
+    now += elapsed;
+    c.tick();
+    assert(s.alive && !owner.autopilot);
+    const msg = out.pop();
+    assert.equal(msg.t, 'tick');
+    assert.equal(msg.s[1][7], Number(!!s.autopilot));
+    return !!s.autopilot;
+  }
+  function steer() {
+    const d = s.dir.x ? 'up' : 'right';
+    send('turn', { d });
+    assert(!s.autopilot && !s.awayPilot && !s.awayToast);
+    assert.equal(s.queue[0], E.DIRS[d]);
+    assert.equal(s.plannedTick, -1);
+    assert(!tick());
+    assert.equal(s.dir, E.DIRS[d]);
+  }
+  return { tick, send, steer, s, room, notices, g, E };
+}
+
+async function run(name, check) {
+  const h = await setup();
+  try {
+    await check(h);
+    console.log('PASS', name);
+  } catch (e) {
+    process.exitCode = 1;
+    console.error('FAIL', name, e.message);
+  }
+}
+
+async function main() {
+  await run('quiet only, 750 then 751, heartbeat', ({ tick, send, steer, notices }) => {
+    assert(!tick(750));
+    assert(tick(1));
+    send('k');
+    assert(!tick());
+    assert.deepEqual(notices, []);
+    steer();
+  });
+  await run('quiet only, immediate turn', ({ tick, steer }) => {
+    assert(tick(751));
+    steer();
+  });
+  for (const quiet of [false, true]) {
+    await run((quiet ? 'quiet then ' : '') + 'away and back between ticks', ({ tick, send, notices }) => {
+      if (quiet) assert(tick(751));
+      send('away');
+      send('back');
+      assert(!tick());
+      assert.deepEqual(notices, []);
+    });
+  }
+  const starts = [
+    ['tab only', {}],
+    ['healthy tick before away', { quiet: true, heartbeat: true, healthy: true }],
+    ['quiet then away', { quiet: true, direct: true }],
+    ['quiet then release and away', { quiet: true }],
+    ['heartbeat without tick', { quiet: true, heartbeat: true }]
+  ];
+  for (const [name, start] of starts) {
+    await run(name, ({ tick, send, s, notices, steer, E, g, room }) => {
+      if (start.quiet) {
+        send('turn', { d: s.dir.x ? 'up' : 'right' });
+        assert.equal(s.queue.length, 1);
+        assert(tick(751));
+        assert.equal(s.queue.length, 0);
+      }
+      if (start.heartbeat) send('k');
+      if (start.healthy) assert(!tick());
+      if (!start.direct) send('pow', { k: 'letgo' }); // visibilitychange releases a held jump first
+      send('away');
+      assert(tick());
+      assert.deepEqual(notices, ['away']);
+      // Give Drab a reason to turn. The host can think between ticks before back.
+      g.food = [{ x: s.body[0].x, y: s.body[0].y - 1, kind: 'food' }];
+      assert(E.canThinkAhead(g, s));
+      E.thinkAhead(g, s);
+      const plan = s.planned;
+      assert.notEqual(plan, s.dir, 'fixture needs a bend');
+      send('back');
+      assert(s.autopilot);
+      assert.equal(room.quietFor('p'), 0);
+      const kept = tick();
+      const position = s.body[0];
+      assert(kept && s.dir === plan, 'healthy tick before a press, pilot=' + kept + ', head=(' + position.x + ',' + position.y + ')');
+      send('k');
+      send('pong', { at: 0 });
+      send('pow', { k: 'letgo' });
+      send('turn', { d: 'invalid' });
+      assert(s.autopilot && tick());
+      assert.deepEqual(notices, ['away']);
+      assert(E.canThinkAhead(g, s));
+      E.thinkAhead(g, s);
+      assert.equal(s.plannedTick, g.tick);
+      steer();
+      assert.deepEqual(notices, ['away', 'back']);
+    });
+  }
+}
+main().catch(e => { console.error(e.message); process.exitCode = 1; });

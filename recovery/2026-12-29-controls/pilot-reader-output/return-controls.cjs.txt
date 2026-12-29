@@ -1,0 +1,73 @@
+// Supplemental candidate-only controller cases. Run via Node 24.22.3 from the game root.
+// Seed 42. The first silence advances at engine tick lengths, the second is a clock jump.
+// Display, network, and the post-step loop are stubbed. Brief hides between ticks, sampled crosses one.
+'use strict';
+const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
+assert.equal(process.version,'v24.22.3');
+const root=process.cwd(), read=f=>fs.readFileSync(f,'utf8'), seed=require(root+'/tools/seeded.js');
+const pieces=[...require(root+'/tools/game-files.js')(root),'records.js','online.js'].map(f=>new vm.Script(read(f),{filename:f}));
+for(const [f, names] of Object.entries({
+  'game/friends.js':['fromFriend','checkAway','handBack','planSent','sendPlan','friendLeft'],
+  'game/input.js':['turn','swipeTo','powerOf','unleap','moved'],
+  'game/core.js':['hosting','tick'], 'net.js':['host','PING_MS']
+})){
+  const src=read(f);
+  for(const name of names){
+    const found=src.match(new RegExp('^( *)(?:(?:async )?function '+name+'\\(|(?:let|const) '+name+' = )','m'));
+    const end=found[0].includes('function ')?'\n'+found[1]+'}\n':'\n';
+    const last=src.indexOf(end,found.index);
+    assert(last>found.index);
+    pieces.push(new vm.Script(src.slice(found.index,last+end.length),{filename:f}));
+  }
+}
+async function test(tag){
+  let now=0; const noop=()=>{}, events={}, received=[], notes=[];
+  const c=vm.createContext({window:{},Math:Object.assign(Object.create(Math),{random:seed(42)}),performance:{now:()=>now},
+    playerAlive:()=>true,spectating:()=>false,state:'running',tickLen:0,Chatter:{update:noop},afterTick:noop,rememberPrev:noop,
+    setInterval:noop,thinkQueue:[],sendLobby:noop,toast:msg=>notes.push(msg),FLAVOR:{friendAway:()=>'away',friendBack:()=>'back',friendLeft:()=>'left',friendLeftPhone:noop,friendAwayPhone:noop},
+    openRoom(_,accept){accept({peer:'p',open:true,on:(k,f)=>events[k]=f,send:m=>received.push(m)});events.open();return {};}});
+  for(const script of pieces)script.runInContext(c);
+  const E=c.window.SnakeEngine,O=c.window.SnakeOnline;
+  const g=E.createGame({humans:['host','p'].map((name,i)=>({name,color:O.HUMAN_COLORS[i]})),personas:[],season:'normal'});
+  const [a,s]=g.snakes;a.peer='host';s.peer='p';
+  const room=await c.host({onMessage:c.fromFriend,onLeave:c.friendLeft});
+  room.admit('p');
+  Object.assign(c,{Engine:E,Online:O,CAST:E.PERSONAS,theGame:g,online:{role:'host',room,players:[{id:'host'},{id:'p'}],holesSent:g.holes.size}});
+  const send=(t,props)=>events.data({t,...props});
+  function step(elapsed=E.tickMs(g)){
+    now+=elapsed;c.tick();assert(s.alive&&a.alive&&!a.autopilot);
+    if(!s.left)assert.equal(received.pop().s[1][7],Number(!!s.autopilot));
+    return !!s.autopilot;
+  }
+  while(now<=750&&g.tick<10)assert.equal(step(),now>750);
+  assert(s.autopilot);const first=now;
+  if(tag==='brief')assert(step());
+  send('pow',{k:'letgo'});send('away');
+  if(tag!=='brief')assert(step());
+  const head=s.body[0];
+  g.food=[{kind:'food',x:head.x,y:head.y-1,expires:g.tick+110}];
+  E.thinkAhead(g,s);const plan=s.planned;
+  send('back');
+  if(tag==='swipe-now'||tag==='reverse'||tag==='flash'||tag==='leap'){
+    const d=(s.dir.x?'up':'right');
+    if(tag==='flash'||tag==='leap')send('pow',{k:tag});
+    else send('swipe',{d:tag==='reverse'?Object.keys(E.DIRS).find(n=>E.DIRS[n].x===-s.dir.x&&E.DIRS[n].y===-s.dir.y):d});
+    assert(!s.autopilot&&!s.awayPilot&&!s.awayToast&&s.plannedTick===-1);
+    if(tag==='reverse')assert(s.heldReverse&&s.queue.length===0);
+    assert(!step()); if(tag==='swipe-now')assert.equal(s.dir,E.DIRS[d]);
+  }else{
+    assert.equal(head.x,19);assert.equal(head.y,11);assert.equal(plan,E.DIRS.up);
+    const kept=step();
+    console.log(tag,first,'ms',head.x,head.y,'plan',plan?.x,plan?.y,'landed',s.body[0].x,s.body[0].y,'pilot',kept,notes.join('/'));
+    if(tag==='brief'){assert(!kept && s.dir!==plan);return;}
+    assert(kept);
+    assert.equal(s.dir,plan);
+    if(tag==='left'){events.close();assert(step()&&s.left);return;}
+    if(tag==='repeat'){send('away');assert(step());send('back');assert(step());assert.deepEqual(notes,['away']);}
+    const d=s.dir.x?'up':'right'; send('swipe',{d});assert(!step());assert.equal(s.dir,E.DIRS[d]);
+  }
+  assert.deepEqual(notes,['away','back']);
+  assert(step(751));assert(!s.awayPilot);send('k');assert(!step());assert.deepEqual(notes,['away','back']);
+  console.log(tag,'fresh silence recovered');
+}
+(async()=>{for(const tag of ['brief','sampled','repeat','swipe-now','reverse','flash','leap','left'])await test(tag)})().catch(e=>{console.error(e);process.exitCode=1});
