@@ -1,0 +1,15 @@
+diff --git a/game/hud.js b/game/hud.js
+index b4f75d38..995743dc 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -291,8 +291,8 @@ function updateControls() {
+   voicesBtn.setAttribute('aria-checked', String(Sound.isVoicesOn()));
+   voicesBtn.firstElementChild.textContent = Sound.isVoicesOn() ? 'On' : 'Off'; // (the state is aria-checked: the word is for eyes)
+   voicesBtn.disabled = Sound.isMuted();
+-  // During a round the page holds still under your fingers (see the swipes).
+-  document.documentElement.classList.toggle('playing', (state === 'running' || state === 'countdown') && playerAlive());
++  // Keep the page still while swipe steering extends beyond the board.
++  document.documentElement.classList.toggle('playing', swiping());
+   document.documentElement.classList.toggle('in-round', state === 'running' || state === 'countdown');
+   document.documentElement.classList.toggle('frenzy', (state === 'running' || state === 'paused') && !!theGame && Engine.suddenDeath(theGame)); // (entry 6: the sky dims through the frenzy; set as it starts by the news)
+   if (helpEl) updateHelp(); // (watching or playing: the help says what you can do)

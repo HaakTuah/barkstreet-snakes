@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+function check(source) {
+  const tracker = source.match(/^function trackBugs\(now\) \{[^]*?^\}/m)?.[0];
+  assert.ok(tracker);
+  const events = [], bugs = [], bugFor = new Map(), game = {}, bugPops = [];
+  const context = {
+    bugs, bugFor, game, bugPops, bugFrame: 0,
+    Math: { get random() { assert.fail('unexpected random read'); } },
+    scurryOf(f) { events.push(['scurry', f.id]); return f.scurry; },
+    bugAt(x, y) {
+      events.push(['lookup', x, y]);
+      return bugs.find(b => b.frame !== context.bugFrame && b.x === x && b.y === y) ?? null;
+    }
+  };
+  const track = runInNewContext('"use strict"; (' + tracker + ')', context);
+  const fresh = [];
+  bugs.push = b => {
+    fresh.push(b);
+    events.push(['add', {...b}]);
+    return Array.prototype.push.call(bugs, b);
+  };
+  bugs.splice = (i, n) => {
+    events.push(['drop', i, n]);
+    return Array.prototype.splice.call(bugs, i, n);
+  };
+  bugFor.set = (f, b) => {
+    events.push(['bind', f.id, fresh.indexOf(b), {...b}]);
+    return Map.prototype.set.call(bugFor, f, b);
+  };
+  function observe(values) {
+    return new Proxy(values, {get(o, key) { events.push([o.id, key]); return o[key]; }});
+  }
+  const food = (id, x, y, extra) => observe({id, kind: 'beetle', x, y, ...extra});
+  let frame = 0;
+  function step(tick, items, bindings, survivors, total) {
+    game.tick = tick;
+    game.food = items;
+    track(10000 + ++frame);
+    assert.equal(context.bugFrame, frame);
+    assert.equal(context.bugFor, bugFor);
+    assert.equal(context.bugs, bugs);
+    assert.equal(fresh.length, total);
+    assert.equal(bugFor.size, bindings.length);
+    assert.equal(bugs.length, survivors.length);
+    survivors.forEach((id, i) => assert.equal(bugs[i], fresh[id]));
+    const keys = [...bugFor.keys()];
+    bindings.forEach(([f, id], i) => {
+      assert.equal(keys[i], f);
+      const b = bugFor.get(f);
+      assert.equal(b, fresh[id]);
+      assert.deepEqual([b.x, b.y, b.frame, b.gold], [f.x, f.y, frame, !!f.gold]);
+    });
+  }
+
+  bugPops.push(...[[1,0,3,10],[1,0,3,20],[0,0,3,30],[1,0,4,40],[1,1,3,50]]
+    .map(([tick,x,y,at]) => observe({id: 'pop',tick,x,y,at})));
+  const a = food('a',0,3), b = food('b',2,4,{gold: true});
+  step(1, [a,b], [[a,0],[b,1]], [0,1], 2);
+  assert.deepEqual({...bugs[0]}, {x:0,y:3,ang:null,at:20,t0:10001,gold:false,dig:0,spray:0,frame:1});
+  assert.deepEqual({...bugs[1]}, {x:2,y:4,ang:null,at:0,t0:8301,gold:true,dig:0,spray:0,frame:1});
+  Object.assign(bugs[0], {ang: 1.2, dig: 0.4, spray: 13});
+
+  const c = food('c',0,3,{movedAt:1,px:2,py:4}), d = food('d',2,4,{movedAt:1,px:0,py:3,gold:1});
+  step(2, [c,d], [[c,1],[d,0]], [0,1], 2);
+  assert.deepEqual({...bugs[0]}, {x:2,y:4,ang:1.2,at:20,t0:10001,gold:true,dig:0.4,spray:13,frame:2});
+
+  const e = food('e',5,6,{scurry:{x:0,y:3},movedAt:2,px:2,py:4});
+  const f = food('f',5,6,{movedAt:2,px:2,py:4});
+  step(3, [e,f], [[e,1],[f,0]], [0,1], 2);
+  const g = food('g',5,6), h = food('h',5,6);
+  step(3, [g,g,{kind:'berry'},h], [[g,0],[h,1]], [0,1], 2);
+
+  const i = food('i',5,6,{movedAt:3,px:null,py:6});
+  const j = food('j',7,8,{movedAt:3,px:5,py:6});
+  step(4, [i,j], [[j,0],[i,1]], [0,1], 2);
+  const k = food('k',7,8,{scurry:{x:9,y:9},movedAt:4,px:5,py:6});
+  const l = food('l',0,3,{movedAt:3,px:5,py:6});
+  step(5, [k,l], [[k,0],[l,2]], [0,2], 3);
+  assert.equal(bugs[1].t0, 10006 - 3400);
+  assert.equal(bugs[1].at, 0);
+  step(6, [], [], [], 3);
+  assert.deepEqual(events.filter(([op]) => op === 'drop'), [['drop',1,1],['drop',1,1],['drop',0,1]]);
+  return events;
+}
+
+try {
+  assert.equal(process.version, 'v24.22.3');
+  const source = readFileSync(0, 'utf8');
+  const original = check(source);
+  const candidate = check(readFileSync('render/sprites.js', 'utf8'));
+  assert.deepEqual(candidate, original);
+  console.log('Passed 7 calls and ' + original.length + ' trace events per version');
+  if (process.argv.includes('--controls')) {
+    const controls = [
+      ['pass order', 'if (!pass)', 'if (pass)'],
+      ['scurry priority', 'if (k) b', 'if (false) b'],
+      ['zero coordinate', 'f.px != null', 'f.px'],
+      ['repeated reference', ' || bugFor.has(f)', ''],
+      ['frame reuse', 'b.frame = bugFrame', 'b.frame = 0'],
+      ['map replacement', 'bugFor.clear()', 'bugFor = new Map()'],
+      ['pop order', 'b.at = p.at;', '{ b.at = p.at; break; }'],
+      ['fresh timing', '1700 * bugs.length', '1700 * bugFor.size'],
+      ['cleanup', 'bugs.splice(i, 1)', 'bugs.splice(i, 0)'],
+      ['extra lookup', 'bugFrame++;', 'bugFrame++; bugAt(0, 0);'],
+      ['random read', 'bugFrame++;', 'bugFrame++; Math.random();']
+    ];
+    for (const [name, before, after] of controls) {
+      const edited = source.replace(/^function trackBugs\(now\) \{[^]*?^\}/m, fn => fn.replace(before, after));
+      assert.notEqual(edited, source);
+      assert.throws(() => assert.deepEqual(check(edited), original), assert.AssertionError);
+      console.log('Caught ' + name);
+    }
+  }
+} catch (error) {
+  console.error('Tracking check failed', error.code ?? error.name);
+  process.exitCode = 1;
+}

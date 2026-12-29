@@ -1,0 +1,81 @@
+import { readFileSync } from 'node:fs';
+import { compileFunction } from 'node:vm';
+import { isDeepStrictEqual as equal } from 'node:util';
+
+function trace(source, phase, bits, moving) {
+  const log = [], flag = n => Boolean(bits & 1 << n);
+  const record = (...args) => log.push(args);
+  let muted = flag(3), voices = flag(4);
+  const button = id => ({
+    setAttribute(key, value) { record(id, key, value); if (moving && id === 'pause') phase = 'paused'; },
+    set title(value) { record(id, 'title', value); },
+    set disabled(value) { record(id, 'disabled', value); },
+    dataset: { speed: id, set paused(value) { record(id, 'paused', value); } },
+    firstElementChild: { set textContent(value) { record(id, 'text', value); } },
+  });
+  const classList = { toggle(name, value) {
+    record('class', name, value);
+    if (moving && name === 'playing') phase = 'over';
+  } };
+  const fixture = {
+    get state() { record('state', phase); return phase; },
+    get online() { record('online'); return flag(0); },
+    spectating() { record('watch'); return flag(1); },
+    playerAlive() { record('alive'); return flag(2); },
+    theGame: flag(5) ? {} : null,
+    Engine: { suddenDeath(game) { record('frenzy', game === fixture.theGame); return flag(6); } },
+    Sound: {
+      isMuted() { record('mute?'); if (moving) muted = !muted; return muted; },
+      isMusicOn() { record('music?'); return flag(7); },
+      isVoicesOn() { record('voices?'); if (moving) voices = !voices; return voices; },
+    },
+    pauseBtn: button('pause'), muteBtn: button('mute'), musicBtn: button('music'), voicesBtn: button('voices'),
+    speed: [1, 2, 4][bits % 3],
+    speedEl: {
+      set hidden(value) { record('hidden', value); },
+      querySelectorAll(selector) { record('query', selector); return ['1', '2', '4'].map(button); },
+    },
+    document: { documentElement: { classList } },
+    helpEl: flag(3), updateHelp() { record('help'); }, fitColumn() { record('fit'); },
+    keepAwake() { record('awake'); },
+  };
+  if (moving) Object.defineProperty(fixture.voicesBtn, 'disabled', {
+    set(value) { record('voices', 'disabled', value); phase = 'countdown'; },
+  });
+  const run = compileFunction(source, [], { contextExtensions: [fixture] })();
+  record('result', run());
+  return log;
+}
+
+function check(condition) { if (!condition) throw Error(); }
+try {
+  check(process.versions.node === '24.22.3');
+  const read = path => readFileSync(path, 'utf8');
+  const controls = src => src.match(/^function updateControls\(\) \{[\s\S]*?^\}/m)[0];
+  const before = controls(read(0)) + '\nreturn updateControls;';
+  const swipe = read('game/input.js').match(/^const swiping = .*;$/m)[0];
+  const after = controls(read('game/hud.js')) + '\n' + swipe + '\nreturn updateControls;';
+  let n = 0;
+  for (const phase of ['ready', 'countdown', 'running', 'paused', 'over']) {
+    for (const bits of [0, 1, 2, 4, 8, 16, 32, 64, 96, 128, 165, 255]) {
+      for (const moving of [false, true]) {
+        const base = trace(before, phase, bits, moving);
+        check(base.some(([event]) => event === 'state'));
+        check(equal(base, trace(after, phase, bits, moving)));
+        n++;
+      }
+    }
+  }
+  const dynamic = source => trace(source, 'running', 4, true);
+  const baseline = dynamic(before);
+  for (const fault of [
+    before.replace("'countdown') && playerAlive()", "'paused') && playerAlive()"),
+    before.replace('musicBtn.disabled = Sound.isMuted()', 'musicBtn.disabled = false'),
+    before.replace('aria-checked', 'aria-pressed'),
+    before.replace('keepAwake();', 'keepAwake(); fitColumn();'),
+  ]) check(!equal(baseline, dynamic(fault)));
+  console.log(n, 'traces match, 4 sensitivity controls detected');
+} catch {
+  console.error('Control probe failed');
+  process.exitCode = 1;
+}

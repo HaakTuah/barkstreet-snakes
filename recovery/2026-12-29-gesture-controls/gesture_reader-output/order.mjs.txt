@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const hud = read('game/hud.js').match(/^function updateControls\(\) \{[\s\S]*?^\}/m)[0];
+const input = read('game/input.js').match(/^const swiping = .*;$/m)[0];
+const old = "document.documentElement.classList.toggle('playing', (state === 'running' || state === 'countdown') && playerAlive());";
+const edit = "document.documentElement.classList.toggle('playing', swiping());";
+const patch = read('../hud_controls-output/controls.patch');
+assert(hud.includes(old) && patch.includes('-  ' + old) && patch.includes('+  ' + edit));
+const changed = hud.replace(old, edit);
+function load(code) {
+  const button = () => ({dataset:{}, firstElementChild:{}, setAttribute(){}});
+  const ctx = createContext({
+    state:'ready', online:null, alive:true, theGame:null, helpEl:null,
+    pauseBtn:button(), muteBtn:button(), musicBtn:button(), voicesBtn:button(),
+    speedEl:{querySelectorAll:()=>[]},
+    Sound:{isMuted:()=>false, isMusicOn:()=>false, isVoicesOn:()=>false},
+    spectating:()=>!ctx.alive, playerAlive:()=>ctx.alive,
+    document:{documentElement:{classList:{toggle:(k,v)=>ctx.calls.push([k,v])}}},
+    fitColumn:()=>ctx.calls.push('fit'), keepAwake:()=>ctx.calls.push('wake'),
+    calls:[]
+  });
+  runInContext(code, ctx);
+  return ctx;
+}
+const alone = load(hud), early = load(changed), hidden = load(changed);
+alone.updateControls();
+assert.equal(alone.calls.length,5);
+runInContext('{\n' + input + '\n}', hidden);
+for (const ctx of [early, hidden]) {
+  assert.throws(()=>ctx.updateControls(), {name:'ReferenceError', message:/swiping/});
+  assert.deepEqual(ctx.calls, []);
+}
+runInContext(input, early);
+assert.equal(early.swiping, undefined); // Lexical binding survives across classic scripts off the global object.
+let cases = 0;
+for (const state of ['ready','lobby','countdown','running','paused','over']) {
+  for (const online of [null, {}]) for (const alive of [false,true]) {
+    const round = ['countdown','running'].includes(state);
+    for (const ctx of [alone, early]) {
+      Object.assign(ctx, {state,online,alive,calls:[]});
+      ctx.updateControls();
+      assert.deepEqual(ctx.calls,[['playing',round && alive],['in-round',round],['frenzy',false],'fit','wake']);
+    }
+    cases++;
+  }
+}
+console.log(cases, 'class sequences matched. Missing and block-local bindings failed as expected.');
