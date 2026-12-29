@@ -1,0 +1,68 @@
+diff --git a/render/food.js b/render/food.js
+index 75d7f89acbf5ed4b29595ddb7d5370ef33e25539..209111f22d366004257998c60179e73a18db210a 100644
+--- a/render/food.js
++++ b/render/food.js
+@@ -462,6 +462,7 @@ function drawFood(alpha, now) {
+     }
+     if (prog >= 0 && patch[key]) { const a = (TREMBLE_PX + TREMBLE_MORE * prog) * perPx; x += Math.sin(now / 19 + key) * a; y += Math.cos(now / 26 + key * 1.7) * a * 0.7; }
+     const t = now / 1000 + ((f.x * 7 + f.y * 13) % 10) * 0.63; // each piece on its own beat
++    let effect = null;
+     if (f.kind === 'food') {
+       const drop = b?.fell && !reduced ? Math.max(0, 1 - (now - b.at) / 380) : 0; // (a new apple drops from the tree above)
+       const left = f.expires != null ? f.expires - game.tick : 999;
+@@ -494,10 +495,7 @@ function drawFood(alpha, now) {
+       if (f.cooked && !off) steam(b, x, y, now);
+     } else if (f.kind === 'mushroom') {
+       drawMushroomAt(f, x, y, t, pop);
+-      if (lively && b && pop >= 1 && now > b.next) {
+-        b.next = now + 250 + Math.random() * 300; // (poison spores, puffing off it)
+-        mote(x + (Math.random() - 0.5) * CELL * 0.5, y - CELL * 0.12, (Math.random() - 0.5) * 8, -12 - Math.random() * 8, 1700, 1.8 + Math.random() * 1.2, 0);
+-      }
++      effect = 'spore';
+     } else if (f.kind === 'leaf' || f.kind === 'goldcap' || f.kind === 'spill') {
+       // Golden powers: a glow, a gentle flutter (the leaf), a bob (the mushroom) or a slow turn (a knocked-out
+       // snake's spilled charges, round six B part 6: a gold coin ringed with the pips it held), and glints.
+@@ -512,23 +510,18 @@ function drawFood(alpha, now) {
+         shadowAt(x + 2, y + CELL * 0.3, pop * 0.7);
+         ctx.globalAlpha = fade;
+         blitAbout(goldLeafSprite(), x, y - CELL * 0.05 + lift, 0, 0, pop, pop * (lively ? 0.94 + 0.06 * Math.cos(t * 2.2) : 1), tilt * 0.5);
+-        ctx.globalAlpha = 1;
+       } else if (f.kind === 'spill') {
+         shadowAt(x + 1, y + CELL * 0.3, pop * 0.7);
+         ctx.globalAlpha = fade;
+         drawSpill(x, y, pop, f.leaps, f.dashes, lively ? t * 0.8 : 0);
+-        ctx.globalAlpha = 1;
+       } else {
+         const bob = lively ? Math.sin(t * 2.5) * CELL * 0.04 : 0;
+         shadowAt(x + 1, y + CELL * 0.33, pop * 0.8);
+         ctx.globalAlpha = fade;
+         blitAbout(goldcapSprite(), x, y + bob, 0, 0, pop, pop, 0);
+-        ctx.globalAlpha = 1;
+-      }
+-      if (lively && b && pop >= 1 && now > b.next) {
+-        b.next = now + 160 + Math.random() * 220;
+-        mote(x + (Math.random() - 0.5) * CELL * 1.1, y + (Math.random() - 0.5) * CELL, 0, -6, 650, 0.35 + Math.random() * 0.3, 1);
+       }
++      ctx.globalAlpha = 1;
++      effect = 'powerGlint';
+     } else if (f.kind === 'golden') {
+       // A calm dim instead of a blink when it's about to rot.
+       const left = f.expires - game.tick;
+@@ -543,8 +536,15 @@ function drawFood(alpha, now) {
+       ctx.scale(pop, pop);
+       blit(starSprite(), 0, 0, fade);
+       ctx.restore();
+-      if (lively && b && pop >= 1 && now > b.next) {
+-        b.next = now + 180 + Math.random() * 260;
++      effect = 'appleGlint';
++    }
++    // Steam can start at its deadline. Spores and glints wait for full size and a time past the deadline.
++    if (effect && lively && b && pop >= 1 && now > b.next) {
++      if (effect === 'spore') {
++        b.next = now + 250 + Math.random() * 300;
++        mote(x + (Math.random() - 0.5) * CELL * 0.5, y - CELL * 0.12, (Math.random() - 0.5) * 8, -12 - Math.random() * 8, 1700, 1.8 + Math.random() * 1.2, 0);
++      } else if (effect === 'appleGlint' || effect === 'powerGlint') {
++        b.next = effect === 'appleGlint' ? now + 180 + Math.random() * 260 : now + 160 + Math.random() * 220;
+         mote(x + (Math.random() - 0.5) * CELL * 1.1, y + (Math.random() - 0.5) * CELL, 0, -6, 650, 0.35 + Math.random() * 0.3, 1);
+       }
+     }

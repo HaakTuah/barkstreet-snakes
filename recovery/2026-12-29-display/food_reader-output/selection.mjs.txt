@@ -1,0 +1,31 @@
+// Pipe a trusted render/food.js candidate to this one-frame check.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const kinds = ['mushroom','spore','food','leaf','powerGlint','pellet','golden','appleGlint'];
+const food = kinds.map((kind,x) => ({kind,x,y:0,expires:200}));
+const noop = () => {};
+let draws = 0;
+const env = {
+  game:{tick:5,food}, GRID:12, CELL:12, SIZE:144, SPRITE:2, TAU:Math.PI*2,
+  ctx:new Proxy({}, {get:(target,key)=>target[key] ?? noop}), T:{GOLDEN_DIM_TICKS:20},
+  Math:Object.assign(Object.create(Math),{random(){draws++; return 0.5;}}),
+  boardRect:{w:144}, sprites:new Map(), reduced:false, heldCells:{}, aimed:()=>-1,
+  shadowAt:noop, sprite:kind=>kind, blit:noop, trackBugs:noop
+};
+const {born,drawFood,pool} = runInNewContext(readFileSync(0,'utf8')+
+  '\ntrackFood(0); ({born,drawFood,pool:()=>mkind.slice(0,mLive)})',env);
+const expected = new Map([[0,1400],[3,1270],[6,1310]]);
+for (const [x,b] of born) {
+  b.at = 0;
+  if (!expected.has(x)) Object.defineProperty(b,'next',{
+    get(){assert.fail('unexpected deadline read for '+kinds[x]);},
+    set(){assert.fail('unexpected deadline write for '+kinds[x]);}
+  });
+}
+drawFood(0.25,1000);
+for (const [x,next] of expected) assert.equal(born.get(x).next,next);
+assert.deepEqual([...pool()],[0,1,1]);
+assert.equal(draws,13);
+console.log('Only the three explicitly selected items accessed deadlines and emitted.');

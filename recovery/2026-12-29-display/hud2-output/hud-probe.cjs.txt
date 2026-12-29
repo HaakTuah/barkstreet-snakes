@@ -1,0 +1,167 @@
+// #843. Compare complete classic HUD scripts on identical synthetic frames, including quiet frames.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const [before, after] = process.argv.slice(2);
+assert.equal(process.version, 'v24.22.3');
+
+function play(file, touchFirst) {
+  const frames = [], trace = [], view = {};
+  const log = (...args) => trace.push(args);
+  const node = {querySelector() { return node; }, addEventListener(kind) { log('listen', kind); }};
+  const score = key => {
+    let text = '';
+    return {get textContent() { log('read', key); return text; },
+      set textContent(v) { log(key, v); text = String(v); }};
+  };
+  const engine = key => (g, s) => {
+    assert.equal(g, game);
+    assert.ok(s.alive);
+    if (key === 'jump' || key === 'flash') assert.equal(s, me);
+    log(s.id, key);
+    return s[key];
+  };
+  let passed = false, me;
+  const game = {time: 1000, went: false, season: 'lean', snakes: [],
+    get passedBest() { log('record?'); return passed; },
+    set passedBest(v) { log('record', v); passed = v; }};
+  const scoreEl = score('score'), bestEl = score('best');
+  const box = vm.createContext({
+    console: undefined, Date: undefined, $: () => node, tagsEl: node, overlay: node, document: node,
+    opponentsEl: node, ResizeObserver: class { observe(el) { assert.equal(el, node); log('observe'); } },
+    addEventListener: node.addEventListener, window: {}, touchFirst, best: 4, scoreEl, bestEl, theGame: game,
+    TUNE: {HUNGER_MS: 4000, JUMP_STAMINA_MS: 800, DASH_STAMINA_MS: 1200},
+    TAG_BUMP: 'growth', CROWNED: 'crown', FLAVOR: {seasonMark: {lean: 'lean'}},
+    seasonEl: {setAttribute(...args) { log('season', ...args); }, replaceChildren(...args) { log('replace', ...args); }},
+    guidePic: (kind, size) => kind + size, fitColumn() { log('fit'); },
+    player() { log('player'); return me; }, isMe(s) { log(s.id, 'me?'); return s === me; },
+    Engine: {hungerLeft: engine('left'), hungerWarning: engine('warning'), leapIn: engine('jump'), flashIn: engine('flash')},
+    Render: {colorOf(s) { log(s.id, 'dot'); return s.color; }, ready(s, kind) { log(s.id, 'ready', kind); }},
+    Sound: {play(cue) { log('sound', cue); }}, knock(el) { log('knock', el.id); },
+    bump(el, kind) { log('bump', el === bestEl ? 'best' : el.id, kind); }
+  }, {codeGeneration: {strings: false, wasm: false}});
+  const script = new vm.Script(fs.readFileSync(file, 'utf8'));
+  script.runInContext(box);
+  const hud = box.updateHud;
+  assert.equal(hud.name, 'updateHud');
+  assert.equal(hud.length, 0);
+  const properties = Object.keys(hud);
+  const saved = properties.map(k => hud[k]);
+  assert.ok(saved.every(fn => typeof fn === 'function'));
+  const globals = Object.getOwnPropertyNames(box).sort();
+  box.noteNowFor = s => log('note', s.id);
+  const setup = trace.splice(0);
+  function snake(id, length, extra = {}) {
+    const set = (key, value) => { log(id, key, value); view[id + '.' + key] = value; };
+    const classes = prefix => ({toggle(k, v) { set(prefix + k, v); }});
+    const label = name => ({id: id + name, set textContent(v) { set(name, v); }});
+    let chips, markup, rev = 0;
+    const pow = {
+      set innerHTML(v) { chips = {}; markup = v; rev++; set('html', v); },
+      set hidden(v) { set('hidden', v); },
+      querySelector(css) {
+        log(id, 'find', css, rev);
+        const key = css.slice(1);
+        if (!markup.includes('chip ' + key)) return null;
+        const prefix = key + rev;
+        return chips[key] = {classList: classes(prefix), style: {setProperty(k, v) { set(prefix + k, v); }},
+          set title(v) { set(prefix + 'title', v); }};
+      }
+    };
+    const last = new Proxy({}, {set(o, k, v) { log(id, 'cache', k, v); return Reflect.set(o, k, v); }});
+    const tag = {li: {id, classList: classes('')}, len: label('len'), state: label('words'), pow, last,
+      dot: {style: {set background(v) { set('dot', v); }}}, bar: {style: {set transform(v) { set('bar', v); }}}};
+    return {id, color: 'blue', alive: true, body: Array(length), eaten: 4, leaps: 0, dashes: 0,
+      left: 2000, warning: 1, wrapUntil: 0, jump: 400, flash: 600, tag, ...extra,
+      current() { assert.equal(tag.jump, chips.jump || null); assert.equal(tag.flash, chips.flash || null); }};
+  }
+  const sounds = () => trace.filter(e => e[0] === 'sound').map(e => e[1]);
+  function step(name, force, expectedSounds = []) {
+    trace.length = 0;
+    assert.equal(force === undefined ? hud() : hud(force), undefined);
+    assert.deepEqual(sounds(), expectedSounds, name);
+    for (const s of game.snakes) s.current();
+    assert.equal(box.updateHud, hud);
+    assert.deepEqual(Object.keys(hud), properties);
+    assert.deepEqual(properties.map(k => hud[k]), saved);
+    assert.deepEqual(Object.getOwnPropertyNames(box).sort(), globals);
+    frames.push({name, passed, trace: trace.slice(), view: {...view}});
+  }
+  me = snake('local', 5, {mealMs: 3000, left: 1499});
+  const rival = snake('rival', 5, {persona: {}, leaps: 2, wrapUntil: 2001});
+  const friend = snake('friend', 4, {dashes: 1, wrapUntil: 2000});
+  const out = snake('out', 8, {alive: false, leaps: 1, dashes: 1, wrapUntil: 9000});
+  game.snakes = [rival, me, friend, out];
+  step('forced tie', true);
+  assert.equal(view['local.leader'], false);
+  assert.equal(view['local.bar'], 'scaleX(0.5)');
+  assert.match(view['rival.words'], /for it/);
+  assert.match(view['friend.words'], /for them/);
+  assert.equal(view['out.html'], '');
+  me.left = 1501;
+  step('same rounded value');
+  assert.deepEqual(trace.filter(e => e[1] === 'cache').map(e => e[2]), Array(4).fill(['jumpBack', 'flashBack']).flat());
+  assert.ok(!trace.some(e => ['html', 'bar', 'words', 'find'].includes(e[1])));
+  game.went = true;
+  vm.runInContext('noted = theGame.snakes[0]', box);
+  Object.assign(me, {body: Array(6), eaten: 5, color: 'green', left: 375, warning: 0.99,
+    leaps: 1, dashes: 2, wrapUntil: 2001, jump: 0, flash: 0});
+  step('starving leader with gold', false);
+  assert.ok(passed && view['local.starving'] && view['local.leader']);
+  assert.equal(view['local.bar'], 'scaleX(0.13)');
+  assert.equal(view['local.words'], ', starving, in the lead, 1 golden jump, 2 golden dashes, the edges wrap for you, length ');
+  assert.deepEqual(trace.at(-1), ['note', 'rival']);
+  Object.assign(me, {eaten: 6, mealMs: 1200, left: 1600, warning: 1, leaps: 0, dashes: 0, jump: 400, flash: 200});
+  game.time = 1001;
+  step('full bar and last wrap second');
+  assert.equal(view['local.bar'], 'scaleX(1)');
+  assert.ok(!trace.some(e => e[0] === 'bump' && e[1] === 'best'));
+  game.time = 2001;
+  me.jump = me.flash = 0;
+  step('expired wrap and both ready', false, ['ready', 'flashReady']);
+  step('ready cache hit');
+  me.jump = 500; me.flash = 500;
+  step('cool both without replacing chips');
+  me.jump = 0;
+  step('jump only', false, ['ready']);
+  me.flash = 0;
+  step('flash only', false, ['flashReady']);
+  assert.match(Object.values(view).find(v => typeof v === 'string' && v.startsWith('Your dash is ready')), touchFirst ? /swipe ahead/ : /right-click/);
+  me.jump = me.flash = 200;
+  step('cool again');
+  me.jump = me.flash = 0;
+  step('both ready on reused chips', false, ['ready', 'flashReady']);
+  me.jump = me.flash = 100;
+  step('cool before force');
+  me.jump = me.flash = 0;
+  step('forced suppresses cues', true);
+  me.alive = false;
+  step('leader dies');
+  assert.ok(view['rival.leader'] && view['local.dead'] && view['local.hidden']);
+  step('quiet dead');
+  Object.assign(me, {alive: true, left: -20, warning: 0, jump: 500, flash: 500});
+  step('respawn on same tag');
+  assert.ok(view['local.leader'] && view['local.starving'] && !view['local.dead']);
+  assert.equal(view['local.bar'], 'scaleX(0)');
+  me.jump = me.flash = 0;
+  step('ready after respawn', false, ['ready', 'flashReady']);
+  rival.body = Array(6);
+  me = null;
+  step('spectator tie');
+  friend.body = Array(7);
+  step('friend leads');
+  assert.ok(view['friend.leader']);
+  return {setup, frames, globals, properties};
+}
+
+for (const touch of [false, true]) {
+  const base = play(before, touch), next = after && play(after, touch);
+  assert.deepEqual(base.properties, []);
+  if (next) {
+    assert.deepEqual(next.properties, ['tag']);
+    assert.deepEqual({...next, properties: []}, base);
+  }
+  console.log(touch ? 'touch' : 'keyboard', base.frames.length, 'frames,',
+    base.frames.reduce((n, f) => n + f.trace.length, 0), 'events', next ? 'matched' : 'base');
+}

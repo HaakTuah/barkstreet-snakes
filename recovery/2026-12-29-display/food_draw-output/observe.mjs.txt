@@ -1,0 +1,69 @@
+// #843. Compare ordered drawing requests and food effects against a trusted local revision.
+// Run from the clone with the original render/food.js on stdin.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+
+const original = readFileSync(0, 'utf8');
+const proposed = readFileSync('render/food.js', 'utf8');
+function observe(source, reduced, width) {
+  const events = [], state = { globalAlpha: 1 }, saves = [];
+  const request = name => (...args) => { events.push([name, ...args]); };
+  const ctx = new Proxy(state, {
+    get: (obj, key) => obj[key] ?? request(key),
+    set(obj, key, value) { events.push([key, value]); obj[key] = value; return true; }
+  });
+  state.save = () => { events.push(['save']); saves.push({ ...state }); };
+  state.restore = () => { events.push(['restore']); Object.assign(state, saves.pop()); };
+  const kinds = ['beetle', 'food', 'pellet', 'pellet', 'mushroom', 'leaf', 'goldcap', 'spill',
+    'golden', 'other', 'food', 'pellet', 'golden', 'mushroom', 'leaf', 'spill', 'goldcap', 'leaf'];
+  const food = kinds.map((kind, x) => new Proxy({
+    kind, x, y: 0, expires: 509, leaps: 1, dashes: 2, color: '#312010', cooked: x === 1 || x === 2
+  }, { get(obj, key) { events.push(['read', x, key]); return obj[key]; } }));
+  food[2].expires = 562;
+  food[17].x = -1;
+  let n = 0;
+  const random = () => { const value = ++n % 17 / 17; events.push(['random', value]); return value; };
+  const world = {
+    ctx, reduced, game: { tick: 500, food }, boardRect: { w: width }, heldCells: { 3: true },
+    GRID: 20, CELL: 16, SIZE: 320, SPRITE: 2, TAU: 2 * Math.PI, T: { GOLDEN_DIM_TICKS: 20, OWN_SPIT_TICKS: 12 },
+    INK: '#210', HONEY: '#ab0', GLINT: '#ffa', patch: { 5: true, 8: true }, sprites: new Map(),
+    Date: undefined, performance: undefined, Math: Object.assign(Object.create(Math), { random }),
+    sprite(kind, variant) { events.push(['sprite', kind, variant]); return [kind, variant]; },
+    lumaOf: () => 0.1, aimed: alpha => alpha, shadowAt: request('shadow'), trackBugs: request('bugs'),
+    drawBeetle: request('beetle'), drawPip: request('pip'), circle: request('circle'), blit: request('blit')
+  };
+  const api = runInNewContext(source + `
+    trackFood(0);
+    ({drawFood, born, motes: () => [mNext, mLive, mx, my, mvx, mvy, mlife, mmax, msize, mkind]})
+  `, world);
+  for (const [i, b] of api.born) {
+    b.at = i === 15 ? 1000 : 0;
+    let due = i === 6 || i === 8 ? 1000 : 0;
+    Object.defineProperty(b, 'next', {
+      get() { events.push(['due?', i, due]); return due; },
+      set(time) { events.push(['schedule', i, time]); due = time; }
+    });
+    if (i === 4 || i === 5) Object.assign(b, { movedAt: 950, fx: 3, fy: 1, spat: i === 4, fly: 320 });
+  }
+  api.born.delete(16);
+  for (const now of [1000, 1001, 1200, 1420, 2080]) {
+    events.push(['frame', now]);
+    api.drawFood(0.625, now);
+    assert.equal(saves.length, 0);
+    events.push(['snapshot']);
+    events.push(['state', structuredClone([api.born, api.motes(), { ...state, save: null, restore: null }])]);
+  }
+  if (reduced) assert.equal(n, 0);
+  else assert.ok(n > 0);
+  return events;
+}
+
+for (const reduced of [false, true]) {
+  for (const width of [0, 240]) {
+    const a = observe(original, reduced, width), b = observe(proposed, reduced, width);
+    assert.equal(a.length, b.length);
+    a.forEach((event, i) => assert.deepEqual(b[i], event, 'Event ' + i));
+    console.log({ reduced, width, events: a.length, random: a.filter(e => e[0] === 'random').length });
+  }
+}

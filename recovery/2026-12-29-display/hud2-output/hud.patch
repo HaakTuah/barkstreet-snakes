@@ -1,0 +1,87 @@
+diff --git a/game/hud.js b/game/hud.js
+index b4f75d38..7b2feb9f 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -161,7 +161,13 @@ function updateHud(force = false) {
+     if (!s.alive) continue;
+     if (s.body.length > top) { top = s.body.length; lead = s; } else if (s.body.length === top) lead = null;
+   }
+-  for (const s of theGame.snakes) {
++  for (const s of theGame.snakes) updateHud.tag(s, lead, force);
++  if (noted) noteNowFor(noted); // (a note on the card keeps up: your death's card has the round going on behind it)
++}
++
++// Keep the tag painters local to this script. Only the per-snake entry belongs to updateHud.
++{
++  updateHud.tag = function (s, lead, force) {
+     const t = s.tag, last = t.last;
+     const dot = dotColor(s);
+     const leading = s === lead;
+@@ -176,11 +182,20 @@ function updateHud(force = false) {
+       if (!force && s.alive && last.len !== undefined) bump(t.len, TAG_BUMP);
+       last.len = len;
+     }
++    describeTag(s, t, last, leading, starving, force);
++    if (force || last.bar !== bar) { t.bar.style.transform = `scaleX(${bar / 100})`; last.bar = bar; }
++    paintFlags(s, t, last, leading, starving, force);
++    paintPowers(s, t, last, force);
++  };
++
++  const describeTag = (s, t, last, leading, starving, force) => {
+     // Powers, in words for screen readers (the chips themselves are hidden from them).
+     const holds = !s.alive ? '' : goldWords(s).map(w => `, ${w}`).join('');
+     const said = !s.alive ? ', ' : `${starving ? ', starving' : ''}${leading ? ', in the lead' : ''}${holds}${s.wrapUntil > theGame.time ? `, the edges wrap for ${isMe(s) ? 'you' : s.persona ? 'it' : 'them'}` : ''}, length `; // (for screen readers)
+     if (force || last.said !== said) { t.state.textContent = said; last.said = said; }
+-    if (force || last.bar !== bar) { t.bar.style.transform = `scaleX(${bar / 100})`; last.bar = bar; }
++  };
++
++  const paintFlags = (s, t, last, leading, starving, force) => {
+     if (force || last.alive !== s.alive) {
+       t.li.classList.toggle('dead', !s.alive);
+       if (!force && !s.alive) knock(t.li);
+@@ -192,6 +207,9 @@ function updateHud(force = false) {
+       last.leading = leading;
+     }
+     if (force || last.starving !== starving) { t.li.classList.toggle('starving', starving); last.starving = starving; }
++  };
++
++  const paintPowers = (s, t, last, force) => {
+     // Powers: a chip each, an ink icon and a count. Golden jumps (sky) and
+     // golden flashes (ember) are Honey chips with the count held; the edges
+     // wrapping, a loop and the seconds left in a Honey line. Your own tag
+@@ -202,13 +220,21 @@ function updateHud(force = false) {
+     const jump = s.alive && (mine || s.leaps > 0), flash = s.alive && (mine || s.dashes > 0);
+     const pow = jump || flash || wrapS ? `${jump ? s.leaps : '-'}|${flash ? s.dashes : '-'}|${wrapS}` : '';
+     if (force || last.pow !== pow) {
+-      t.pow.innerHTML = (jump ? chip('jump', s.leaps, s) : '') + (flash ? chip('flash', s.dashes, s) : '') + (wrapS ? chip('wrap', wrapS, s) : '');
+-      t.pow.hidden = !pow;
+-      t.jump = t.pow.querySelector('.jump');
+-      t.flash = t.pow.querySelector('.flash');
++      replaceChips(s, t, jump, flash, wrapS, pow);
+       last.pow = pow;
+       last.jump = last.flash = null; // (new chips: their rests are written afresh)
+     }
++    paintStamina(s, t, last, mine, force);
++  };
++
++  const replaceChips = (s, t, jump, flash, wrapS, pow) => {
++    t.pow.innerHTML = (jump ? chip('jump', s.leaps, s) : '') + (flash ? chip('flash', s.dashes, s) : '') + (wrapS ? chip('wrap', wrapS, s) : '');
++    t.pow.hidden = !pow;
++    t.jump = t.pow.querySelector('.jump');
++    t.flash = t.pow.querySelector('.flash');
++  };
++
++  const paintStamina = (s, t, last, mine, force) => {
+     if (mine) {
+       rest(t, 'jump', Engine.leapIn(theGame, s), TUNE.JUMP_STAMINA_MS, s.leaps);
+       rest(t, 'flash', Engine.flashIn(theGame, s), TUNE.DASH_STAMINA_MS, s.dashes);
+@@ -220,8 +246,7 @@ function updateHud(force = false) {
+     if (!force && jumpBack && last.jumpBack === false && !s.leaps) { Render.ready(s, 'jump'); Sound.play('ready'); }
+     if (!force && flashBack && last.flashBack === false && !s.dashes) { Render.ready(s, 'flash'); Sound.play('flashReady'); }
+     last.jumpBack = jumpBack; last.flashBack = flashBack;
+-  }
+-  if (noted) noteNowFor(noted); // (a note on the card keeps up: your death's card has the round going on behind it)
++  };
+ }
+
+ // A power's chip (jump, flash or wrap): its icon and a count (golden ones

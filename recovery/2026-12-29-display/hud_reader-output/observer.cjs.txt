@@ -1,0 +1,77 @@
+// Run in a clean checkout with Node 24, passing the candidate HUD text on stdin.
+// No game, browser, peer, check or real sound is started.
+const { readFileSync } = require('node:fs');
+const { createContext, runInContext } = require('node:vm');
+const assert = require('node:assert/strict');
+const original = readFileSync('game/hud.js', 'utf8'), candidate = readFileSync(0, 'utf8');
+
+function observe(script) {
+  const trace = [], log = (...args) => trace.push(args);
+  function record(path, obj) {
+    return new Proxy(obj, {
+      set(obj, key, value) {
+        log('write', path, key, typeof value === 'object' ? value?.id : value);
+        obj[key] = key === 'textContent' ? String(value) : value;
+        return true;
+      },
+      get(obj, key) {
+        if (typeof key === 'string') log('read', path, key);
+        return obj[key];
+      }
+    });
+  }
+  let serial = 0;
+  function el(path) {
+    return record(path, {
+      id: path,
+      querySelector(q) { return el(path + q + ++serial); },
+      addEventListener() {},
+      style: record(path + '.style', { setProperty: (...a) => log('css', path, ...a) }),
+      classList: { toggle: (...a) => log('toggle', path, ...a) }
+    });
+  }
+  const actors = [0, 1, 2].map(id => {
+    const tag = {last:record('cache' + id,{})};
+    for (const k of ['li','len','dot','pow','bar','state']) tag[k] = el(id + k);
+    return record('actor' + id, { id, tag:record('tag' + id,tag), alive:true, body:{length:3},
+      leaps:id, dashes:0, wrapUntil:1002, eaten:4, left:5, warn:1, rest:1, persona:id === 2 ? {} : null });
+  });
+  const game = {time:1, snakes:actors};
+  const ctx = createContext({
+    $:el, document:el('doc'), tagsEl:el('tags'), overlay:el('overlay'), opponentsEl:el('opp'),
+    addEventListener(){}, ResizeObserver:class {observe(){}}, scoreEl:el('score'), bestEl:el('best'),
+    best:4, player:()=>actors[0], isMe:s=>s===actors[0], theGame:game, touchFirst:false,
+    Render:{colorOf:s=>'blue',ready:(s,k)=>log('ready',s.id,k)}, Sound:{play:k=>log('sound',k)},
+    TUNE:{HUNGER_MS:10, JUMP_STAMINA_MS:10,DASH_STAMINA_MS:10},
+    Engine:{hungerLeft:(g,s)=>s.left, hungerWarning:(g,s)=>s.warn, leapIn:(g,s)=>s.rest, flashIn:(g,s)=>s.rest},
+    bump:(el,k)=>log('bump',el.id,k), knock:el=>log('knock',el.id), TAG_BUMP:'len', CROWNED:'lead'
+  });
+  runInContext('const paintFlags=1, paintPowers=2, paintStamina=3, describeTag=4, chips=5, replaceChips=6;',ctx);
+  runInContext(script,ctx);
+  assert.equal(runInContext('paintFlags+paintPowers+paintStamina+describeTag+chips+replaceChips',ctx),21);
+  runInContext('noted = theGame.snakes[2]',ctx);
+  ctx.updateHud(true);
+  ctx.updateHud();
+  game.time = 2;
+  Object.assign(actors[0],{eaten:5, rest:0, body:{length:5}, warn:0.999, left:0});
+  actors[2].alive = false;
+  ctx.updateHud();
+  game.time = 1002;
+  actors[1].body.length = 5;
+  ctx.updateHud();
+  ctx.updateHud(true);
+  const keys = Object.keys(ctx).sort(), prop = Object.getOwnPropertyDescriptor(ctx.updateHud,'tag');
+  const observed = trace.slice();
+  const saved = ctx.updateHud;
+  ctx.updateHud = (...args)=>saved(...args);
+  let wrapped = 'ok';
+  try { ctx.updateHud(); } catch(e) { wrapped = e.name; }
+  return { keys, prop, observed, wrapped };
+}
+const a = observe(original), b = observe(candidate);
+assert.deepEqual(a.keys,b.keys);
+assert.deepEqual(a.observed,b.observed);
+assert.equal(a.wrapped,'ok');
+console.log('Matched global object keys and synthetic events:',a.observed.length);
+console.log('Function property flags (writable, enumerable, configurable):', b.prop && [b.prop.writable,b.prop.enumerable,b.prop.configurable]);
+console.log('Synthetic wrapper result before and after:',a.wrapped,b.wrapped);

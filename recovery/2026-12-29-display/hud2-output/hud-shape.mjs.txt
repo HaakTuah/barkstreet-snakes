@@ -1,0 +1,22 @@
+// Read only the HUD with the prepared core's shape readers.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+const [before, after, scripts = 'core/scripts'] = process.argv.slice(2);
+assert.equal(process.version, 'v24.22.3');
+const { reading, shared, index } = await import(pathToFileURL(resolve(scripts, 'shape-readers.mjs')));
+const source = 'game/hud.js', idx = index([], {});
+function read(file) {
+  const info = reading(source, readFileSync(file, 'utf8'));
+  assert.ok(info.functions);
+  const globals = [...shared(source, info, idx)];
+  const start = info.functions.findIndex(fn => fn.name === 'updateHud');
+  const end = info.functions.findIndex(fn => fn.name === 'chip');
+  assert.ok(start >= 0 && end > start);
+  return { globals, fns: info.functions.slice(start, end) };
+}
+const base = read(before), next = read(after);
+assert.deepEqual(next.globals, base.globals);
+console.log(base.globals.length, 'unchanged global bindings');
+console.table([...base.fns, ...next.fns]);

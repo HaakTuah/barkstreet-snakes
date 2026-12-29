@@ -1,0 +1,76 @@
+// Run from the base checkout. Pipe the reviewed render/food.js candidate on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+function timeline(source) {
+  const log = [], stack = [], state = { globalAlpha: 1 };
+  const event = name => (...args) => { log.push([name, ...args]); };
+  const ctx = new Proxy(state, {
+    get(obj, key) {
+      if (key === 'save') return () => { stack.push({...obj}); log.push(['save']); };
+      if (key === 'restore') return () => { assert.ok(stack.length); Object.assign(obj, stack.pop()); log.push(['restore']); };
+      return obj[key] ?? event(key);
+    },
+    set(obj, key, value) { log.push([key, value]); obj[key] = value; return true; },
+  });
+  const food = ['mushroom','golden','leaf','food','spill','goldcap','pellet','other','beetle','mushroom','golden','pellet','leaf','food','spill','mushroom']
+    .map((kind,x) => ({x,y:0,kind,expires:107,leaps:2,dashes:1}));
+  food[0].slideUntil = 103;
+  food[3].cooked = food[6].cooked = food[11].cooked = true;
+  food[6].expires = food[11].expires = 190;
+  food.push({kind:'golden',x:-1,y:0});
+  let randoms = 0;
+  const env = {
+    ctx, game:{food,tick:100}, T:{GOLDEN_DIM_TICKS:20, OWN_SPIT_TICKS:4}, reduced:false,
+    GRID:20, SIZE:400, CELL:20, SPRITE:2, TAU:Math.PI*2, boardRect:{w:200},
+    heldCells:{11:true}, patch:{4:true}, aimed:()=>0.5, sprites:new Map(),
+    INK:'ink',HONEY:'honey',GLINT:'glint',sprite:(kind,v)=>kind+'-'+v,
+    drawBeetle:event('bug'), shadowAt:event('shadow'), trackBugs:event('trackBugs'),
+    drawPip:event('pip'), blit:event('blit'), circle:event('circle'),
+    Math: Object.assign(Object.create(Math), {random() {
+      const value = (++randoms * 37 % 101) / 101;
+      log.push(['random', value]); return value;
+    }}),
+  };
+  const {drawFood, born} = runInNewContext(source+'\n;({drawFood,born})',env);
+  env.record = event('mote');
+  const original = env.mote;
+  env.mote = (...args) => { env.record(...args); original(...args); };
+  const frame = now => {
+    const start = log.length;
+    drawFood(0.375, now);
+    assert.equal(stack.length,0);
+    assert.equal(state.globalAlpha,1);
+    const kinds = log.slice(start).filter(([k])=>k==='mote').map(row=>row.at(-1));
+    log.push(['frame', now, ...Array.from(born, ([key,b])=>[key,{...b}])]);
+    return kinds;
+  };
+  assert.deepEqual(frame(1), []);
+  for (const b of born.values()) Object.assign(b,{at:1,next:1000});
+  born.delete(9); // missing state
+  Object.assign(born.get(10),{movedAt:900,fly:105,spat:true,fx:5,fy:1});
+  Object.assign(born.get(4),{movedAt:900,spat:false,fx:7,fy:1});
+  born.get(12).at = 990; // still growing
+  born.get(14).at = 1010; // delayed
+  born.get(15).at = 725; // overshoot
+  assert.deepEqual(frame(1000), [4,4]); // steam alone fires at equality
+  assert.deepEqual(frame(1001), [0,1,1,1,1,0]);
+  assert.equal(randoms,36);
+  assert.deepEqual(frame(1005), [1]); // golden apple lands
+  const deadline = born.get(2).next;
+  frame(deadline);
+  assert.equal(born.get(2).next, deadline);
+  const beforeReduced = randoms;
+  env.reduced = true;
+  assert.deepEqual(frame(2000), []);
+  assert.equal(randoms,beforeReduced);
+  env.reduced = false;
+  env.game.food = [...food].reverse().map(f => ({...f}));
+  env.game.tick++;
+  assert.deepEqual(frame(2001), [0,1,1,1,4,1,1,4,1,1,0]); // item 9 is born again this tick
+  return log;
+}
+const base = timeline(readFileSync('render/food.js','utf8'));
+assert.deepEqual(timeline(readFileSync(0,'utf8')),base);
+console.log('Matched 7 frames including draw order, canvas writes, random values, motes and item state.');
