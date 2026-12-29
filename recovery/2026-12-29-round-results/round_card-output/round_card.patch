@@ -1,0 +1,37 @@
+diff --git a/game/round.js b/game/round.js
+index 5ded07d0..9ce85458 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -265,12 +265,7 @@ function endRound() {
+   const me = player(), reward = me && newGame.rounds.get(theGame);
+   if (isMe(winner)) Sound.play(reward.newBest ? 'winBest' : 'win'); // (a win that's a new best: one fanfare, not two on top of each other)
+   if (winner) { Render.celebrate(isMe(winner) ? null : winner); flashFrame('win', isMe(winner)); } // confetti: all over for you, from its head for anyone else
+-  const r = reward?.result;
+-  const how = me && !me.alive && me.cause ? howYouDied(me) : '';
+-  const yours = !r ? ''
+-    : r.won ? `Won in ${Records.clock(r.survived)} · score ${me.eaten}`
+-    : r.draw ? `${how ? `${how} · shared 1st` : 'You shared 1st'} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`
+-    : `${how ? `${how} · ${Records.ordinal(r.place)} place` : `You finished ${Records.ordinal(r.place)}`} · lasted ${Records.clock(r.survived)} · score ${me.eaten}`;
++  const { how, yours } = playerSummary();
+   if (online) {
+     if (hosting()) sendLobby(); // (the next round's line-up, for everyone's card)
+     pendingCard = hosting()
+@@ -283,6 +278,18 @@ function endRound() {
+     : { title, flavor, primary: 'Play', secondary: 'Watch again' };
+   cardAt = lastFrame + TUNE.ROUND_END_PAUSE;
+   updateControls();
++
++  function playerSummary() {
++    const result = reward?.result;
++    const how = me && !me.alive && me.cause ? howYouDied(me) : '';
++    if (!result) return { how, yours: '' };
++    if (result.won) return { how, yours: `Won in ${Records.clock(result.survived)} · score ${me.eaten}` };
++    let placement;
++    if (result.draw) placement = how ? `${how} · shared 1st` : 'You shared 1st';
++    else if (how) placement = `${how} · ${Records.ordinal(result.place)} place`;
++    else placement = `You finished ${Records.ordinal(result.place)}`;
++    return { how, yours: `${placement} · lasted ${Records.clock(result.survived)} · score ${me.eaten}` };
++  }
+ }
+
+ // A snake's result is known as soon as its placement is. Yours is saved at

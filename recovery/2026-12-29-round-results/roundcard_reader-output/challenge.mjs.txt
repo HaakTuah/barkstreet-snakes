@@ -1,0 +1,238 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+import { isDeepStrictEqual as same } from 'node:util';
+
+let stage = 'inputs';
+const check = ok => { if (!ok) throw Error(); };
+function source(file, hash) {
+  const text = readFileSync(file, 'utf8');
+  check(createHash('sha256').update(text).digest('hex') === hash);
+  const lines = text.trimEnd().split('\n');
+  return (a, b = a) => lines.slice(a - 1, b).join('\n');
+}
+function inputs() {
+  check(process.version === 'v24.22.3');
+  const round = source('game/round.js','2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+  const core = source('game/core.js','babfd3df5d030fc08be1a18ff75569736135ed44e67dd2ea8493b474ff0d8f7f');
+  const cards = source('game/cards.js','71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a');
+  const rows = source('records.js','101579b18f9463ab6991214732c2a414f2af9ff2042ed852f40642b98ba2b856');
+  const display = source('scores-screen.js','9351d38fcb08e14ef19d272929c27c5800d9a601efef41b61cc9b9c2c4527433');
+  const patch = source('../round_card-output/round_card.patch','6e9831e621ea64e53bb49fa3d992880bbbc6668e7eef871505a573789afcf2c7');
+  const add = patch(1,37).split('\n').filter(s => /^\+(?!\+)/.test(s)).map(s => s.slice(1));
+  check(add.length === 13);
+  const before = round(257,286);
+  const after = [round(257,267),add[0],round(274,285),...add.slice(1),round(286)].join('\n');
+  const shared = [round(249,255),core(242,247),display(8),display(10)].join('\n');
+  const offline = [
+    rows(13),rows(53),rows(126,127),rows(151,157),
+    'Object.assign(Records,{rankOf, MAX_SCORES, clock, ordinal});',
+    // Actual insertion ordering and retention with synthetic rows and no persistence.
+    'function append(entry){const list=scores();', rows(144,145),
+    'replaceRows(sorted.filter(e=>keep.has(e))); return entry.id;}',
+    core(201,209),round(291,313),round(222,237),cards(83,90),
+    'function settle(dying,wasAlive){',core(463,473),
+    'function offer(card){',cards(35,59),'return announcement(card);}',cards(94,100)
+  ].join('\n');
+  return {before,after,shared,offline};
+}
+function run(parts, vars, value) {
+  return new Script(['"use strict";',...parts,value].join('\n')).runInNewContext(vars,
+    {contextCodeGeneration:{strings:false,wasm:false}});
+}
+function fake() {
+  return {
+    state:'running', pendingCard:null, cardAt:0, lastFrame:123, TUNE:{ROUND_END_PAUSE:7},
+    online:null, Chatter:{clearBubbles(){}}, newGame:{rounds:new Map()}, Records:{},
+    Sound:{play(){}}, Render:{celebrate(){}}, updateControls(){}, flashFrame(){},
+    pick: x=>x, FLAVOR:{win:'win', draw:'tie', friendWin:'friend', waiting:n=>n, deathTitle:{}, newBest:()=> 'best'}
+  };
+}
+function standings({shared,offline},end,food,scenario) {
+  const env = fake(), rows = [];
+  const p = {isPlayer:true,alive:false,cause:'out',killer:'hunger',fatal:'hunger',eaten:5};
+  const ai = eaten=>({alive:true,eaten,name:'AI'+eaten,persona:{win:'win'}});
+  const peer = {...ai(food),alive:false}, one=ai(1), two=ai(2);
+  const board = {withPlayer:true,snakes:[p,peer,one,two],time:62000};
+  const reward = {result:null,entryId:null,newBest:false,celebrated:false,carveOffered:null};
+  env.newGame.rounds.set(board,reward);
+  let count=0, sounds=0;
+  const record = score=>api.append({...score,id:++count,date:scenario==='sameDate'?1:count});
+  const focused = scenario==='focus' || scenario==='dropFocus';
+  const best = ['focus','newBest','cutoff'].includes(scenario);
+  Object.assign(env,{
+    theGame:board, guesting:()=>false, thinkQueue:[], best:best?4:0,bestEl:{},
+    deathMoment(){}, killLine:()=> 'out', scores:()=>rows, replaceRows:next=>rows.splice(0,rows.length,...next),
+    Sound:{play:()=>sounds++}, badgeEl:{}, nameRow:{classList:{toggle(){}}}, nameRank:{},
+    CARVE:'offer', nameInput:{}, namingEntry:null,document:{activeElement:null}
+  });
+  Object.assign(env.Records,{addScore:record,recordPlayer:record,setBest(){},hasName:()=>false});
+  const api=run([shared,offline,end],env,'({append,settle,offer,yourRank,flushAiResults})');
+  const initial = scenario==='cutoff' ? 7 : 0;
+  for(let i=0;i<initial;i++) record({place:1,ai:true,won:true,survived:1000,eaten:1});
+  api.settle([peer,p],true);
+  const death = env.pendingCard, id=reward.entryId;
+  check(death.reward===reward && p.result===reward.result && !peer.result.saved && count===initial+1);
+  check(p.result.place===3 && peer.result.place===3 && p.result.survived===peer.result.survived);
+  check(api.yourRank(id).overall===3+initial && env.Records.rankOf(id).overall===1+initial);
+  check(death.text==='You ran out of food at your smallest · 3rd place · score 5');
+  if(scenario==='unshown') {
+    board.time=80000;
+    two.alive=false;
+    api.settle([two],false);
+    const only=env.pendingCard;
+    check(only!==death && only.reward===reward && reward.carveOffered===null);
+    const last=api.offer(only);
+    check(last.includes('Hall of Fame #3')===(food<=5) && env.nameRow.hidden===(food>5));
+    check(reward.carveOffered===(food<=5 ? only.title : null));
+    return;
+  }
+  const first=api.offer(death);
+  check(!env.nameRow.hidden && first.includes('Hall of Fame #'+(3+initial)) && reward.carveOffered===death.title);
+  if(scenario==='abandon') {
+    env.theGame={snakes:[]}; env.pendingCard=null;
+    check(rows.length===1 && rows[0].id===id && !peer.result.saved && env.Records.rankOf(id).overall===1);
+    return;
+  }
+  if(focused) {
+    env.document.activeElement=env.nameInput;
+    env.nameInput.value='draft';
+  }
+  board.time=80000;
+  two.alive=false;
+  api.settle([two],false);
+  const final=env.pendingCard;
+  check(env.state==='over' && final.reward===death.reward && final.reward.result===p.result);
+  check(final.text==='You ran out of food at your smallest · 3rd place · lasted 1:02 · score 5');
+  check(final.howRow==='basic-hunger' && final.how==='Field guide: Hunger');
+  check(count===initial+4 && [peer,one,two].every(s=>s.result.saved));
+  api.flushAiResults();
+  check(count===initial+4);
+  const rank=3+initial+Number(food>5), overall=rank>10?0:rank;
+  for(const r of [api.yourRank(id),env.Records.rankOf(id)]) check(r.overall===overall && r.personal===1);
+  const last=api.offer(final);
+  const visible=focused && (best || rank<=3);
+  check(env.nameRow.hidden===!visible && last.includes('offer')===visible);
+  if (visible) check(last.includes('Hall of Fame #'+rank) && env.nameInput.value==='draft');
+  check(reward.carveOffered===(visible ? final.title : death.title));
+  check(sounds===Number(best));
+}
+const modes = ['unshown','plain','abandon','focus','dropFocus','newBest','sameDate','cutoff'];
+function ranks(src,end) {
+  for(const scenario of modes) for(const food of [4,5,6]) {
+    stage = scenario+' '+food;
+    standings(src,end,food,scenario);
+  }
+}
+const cases = ['win','draw','drawBare','loss','bare','empty','noResult','noReward','badWin',
+               'watch','swap','late','ordinalFail','causeFail','clockFail','both'];
+function trace({shared},end,mode,kind) {
+  const env=fake(), log=[];
+  const win=['win','badWin','both'].includes(kind), draw=kind.startsWith('draw'), watch=kind==='watch';
+  const observe=(tag,obj)=>new Proxy(obj,{get(o,k){log.push(tag+'.'+String(k));return o[k];}});
+  const raw={alive:win,isPlayer:true,eaten:4,cause:kind==='bare'||kind==='drawBare'?'':'out',killer:'fire'};
+  const p=observe('player',raw);
+  const rival={alive:!win&&!draw,name:'AI',persona:kind==='bare'?null:{win:'rival'}};
+  const board={snakes:watch?[rival]:[p,rival],withPlayer:!watch};
+  const score={won:win,draw:draw||kind==='both',place:2,survived:60000};
+  const result=observe('result',score);
+  const fields={newBest:kind==='win',result:kind==='noResult'?null:result};
+  const reward=['noReward','badWin'].includes(kind)?undefined:observe('reward',fields);
+  let current=reward,host=mode==='host'||mode==='switch';
+  const start=()=>{},leave=()=>{},later=()=>{};
+  function event(key,val){
+    log.push([key,val]);
+    if(kind===key+'Fail') throw RangeError();
+  }
+  Object.assign(env,{theGame:board,online:mode==='solo'?null:{seat:0,hostName:'A'},
+    newGame:{rounds:{get(g){check(g===board);event('get');return current;}}},
+    Chatter:{clearBubbles:x=>event('clear',x)}, flushAiResults:()=>event('flush'),
+    startOnlineRound:start,leaveRoom:leave,
+    hosting(){event('hosting',host);return host;},
+    sendLobby(){
+      event('send');env.lastFrame++;env.leaveRoom=later;raw.eaten++;
+      if(mode==='switch'){host=false;env.online={seat:0,hostName:'B'};}
+    },
+    pick(pool){event('pick',pool);return pool;},
+    Render:{celebrate:s=>event('celebrate',s===rival?'rival':s===null?'me':'unknown')},
+    Sound:{play:x=>event('sound',x)},
+    flashFrame(){
+      event('flash');
+      if(kind==='swap'){current={result:null};env.theGame={snakes:[],withPlayer:true};fields.result={...score,place:4};}
+    },
+    howYouDied(s){
+      event('cause',s===p);
+      if(kind==='late'){fields.result=null;score.place=3;}
+      return kind==='empty'?'':'Out';
+    },
+    updateControls(){event('controls',env.cardAt);}
+  });
+  env.Records={
+    ordinal(n){event('ordinal',n);if(kind==='late')score.survived+=3000;return 'place'+n;},
+    clock(t){event('clock',t);if(kind==='late')raw.eaten++;return 'time'+t;}
+  };
+  let problem;
+  try {run([shared,end],env,'endRound()');} catch(e){problem=e.name;}
+  const card=env.pendingCard;
+  if(card){
+    const action=card.actions;
+    log.push(Object.keys(card),JSON.stringify(card,(k,v)=>k==='reward'?'ref':v),
+      !('reward' in card)||card.reward===(watch?null:reward),
+      action&&Object.keys(action),action?.primary===start,action?.secondary===leave,action?.secondary===later);
+  }
+  return {log,problem,deadline:env.cardAt,state:env.state,text:card?.text,row:card?.howRow};
+}
+function summaries(src,end) {
+  let count=0;
+  for(const mode of ['solo','guest','host','switch']) for(const kind of cases){
+    stage=mode+' '+kind;
+    const out=trace(src,end,mode,kind);
+    const error=kind==='badWin'?'TypeError':kind.endsWith('Fail')?'RangeError':undefined;
+    check(out.problem===error && out.state==='over');
+    check(same(out,trace(src,src.before,mode,kind)));
+    if(!error){
+      check(out.deadline===(mode==='host'||mode==='switch'?131:130));
+      if(kind==='late') check(out.text==='Out · place3 place · lasted time63000 · score 5');
+      if(kind==='swap') check(out.text==='Out · place4 place · lasted time60000 · score 4');
+      if(kind==='noResult'||kind==='noReward') check(out.text==='' && out.row===(mode==='solo'?'fire':undefined));
+      if(kind==='drawBare') check(out.text==='You shared 1st · lasted time60000 · score 4');
+      if(kind==='both') check(out.text==='Won in time60000 · score 4');
+    }
+    count++;
+  }
+  return count;
+}
+function challenge(src) {
+  const n=summaries(src,src.after);
+  ranks(src,src.before); ranks(src,src.after);
+  const mutations=[
+    ['after','const result = reward?.result;', 'const result = newGame.rounds.get(theGame)?.result;'],
+    ['after','reward?.result','reward.result'],
+    ['after','if (result.won)','if (result.won && !result.draw)'],
+    ['after','result.draw) placement','false) placement'],
+    ['after','how && guideFor(me)','reward?.result && how && guideFor(me)'],
+    ['after','const { how, yours } = playerSummary();','const { how, yours } = playerSummary(); playerSummary();'],
+    ['after','primary: startOnlineRound','primary: () => startOnlineRound()'],
+    ['after','flavor, reward, primary','flavor, reward: {...reward}, primary'],
+    ['after','const result = reward?.result;','const result = {...reward?.result};'],
+    ['after','flushAiResults();',''],
+    ['offline','b.eaten - a.eaten','0'],
+    ['offline','a.date - b.date','b.date - a.date'],
+    ['offline','s.alive && (!online','false && (!online'],
+    ['offline','reward.carveOffered !== card.title','false'],
+    ['offline','&& document.activeElement !== nameInput) nameRow',' ) nameRow'],
+    ['offline','s.result.saved = true','s.result.saved = false']
+  ];
+  for(const [i,[key,from,to]] of mutations.entries()){
+    const copy={...src,[key]:src[key].replace(from,to)};
+    check(copy[key]!==src[key]);
+    new Script([copy.shared,copy.after,copy.offline].join('\n'));
+    let caught=false;
+    try{if(i<9)summaries(copy,copy.after);else ranks(copy,copy.after);}catch{caught=true;}
+    stage='control '+i;
+    check(caught);
+  }
+  console.log('PASS',n,'summary comparisons,',modes.length*3,'offline cases per version,',mutations.length,'controls detected');
+}
+try { challenge(inputs()); }
+catch {console.error('FAIL',stage);process.exitCode=1;}

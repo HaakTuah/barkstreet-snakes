@@ -1,0 +1,114 @@
+// Feed the pinned game/round.js on stdin. Only the isolated function runs, with synthetic collaborators.
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+import { isDeepStrictEqual } from 'node:util';
+
+const variants = [
+  'won', 'best', 'draw', 'drawCause', 'lost', 'noCause', 'emptyHow', 'friend',
+  'watch', 'watchDraw', 'noReward', 'noResult', 'wonNoReward', 'multiple', 'late'
+];
+const modes = ['offline', 'host', 'guest', 'switch'];
+const tests = modes.flatMap(mode => variants.map(kind => ({ mode, kind })));
+
+function trace(script, { mode, kind }) {
+  const calls = [], ids = new Map();
+  const id = (key, value) => { ids.set(value, key); return value; };
+  const snapshot = value => {
+    if (ids.has(value)) return ['id', ids.get(value)];
+    if (typeof value === 'function') return ['unknown action'];
+    if (value === null || typeof value !== 'object') return value;
+    return Reflect.ownKeys(value).map(k => [k, snapshot(value[k])]);
+  };
+  const stub = (key, run = () => {}) => (...args) => {
+    calls.push([key, ...args.map(snapshot)]);
+    return run(...args);
+  };
+  const watched = (key, fields) => id(key, new Proxy(fields, {
+    get(obj, prop) { calls.push([key, 'get', prop]); return obj[prop]; },
+    set(obj, prop, value) { calls.push([key, 'set', prop, snapshot(value)]); obj[prop] = value; return true; }
+  }));
+  const won = ['won', 'best', 'wonNoReward'].includes(kind);
+  const draw = ['draw', 'drawCause', 'watchDraw'].includes(kind);
+  const watch = kind.startsWith('watch');
+  const person = { name: 'S0', alive: won, cause: kind === 'noCause' || kind === 'draw' ? '' : 'cause', eaten: 8 };
+  const me = watch ? null : watched('me', person);
+  const persona = watched('persona', { win: 'rival' });
+  const other = watched('other', { name: 'S1', alive: !won && !draw, persona: kind === 'friend' ? null : persona });
+  const snakes = [me, other, watched('last', { name: 'S2', alive: kind === 'multiple' })].filter(Boolean);
+  const game = watched('board', { snakes, withPlayer: !watch });
+  const result = { won, draw, place: won || draw ? 1 : 3, survived: 456 };
+  const prize = { newBest: kind === 'best', result: kind === 'noResult' ? null : watched('result', result) };
+  const reward = ['noReward', 'wonNoReward'].includes(kind) ? undefined : watched('reward', prize);
+  let frame = 123.5, host = mode === 'host' || mode === 'switch', picks = 0;
+  let room = mode === 'offline' ? null : watched('room', { hostName: 'H0' });
+  let leave = id('leave', stub('leave'));
+  const ctx = {
+    Chatter: { clearBubbles: stub('clear') }, flushAiResults: stub('flush'),
+    isMe: stub('isMe', s => !!s && s === me), player: stub('player', () => me),
+    FLAVOR: watched('flavor', { win: 'mine', friendWin: 'peer', draw: 'tie', waiting: stub('waiting', n => 'wait-' + n) }),
+    pick: stub('pick', pool => pool + ++picks),
+    newGame: { rounds: { get: stub('lookup', () => reward) } },
+    Sound: { play: stub('sound') }, Render: { celebrate: stub('celebrate') },
+    flashFrame: stub('flash', () => { if (kind === 'late') result.place = 4; }),
+    howYouDied: stub('why', () => kind === 'emptyHow' ? '' : 'out'),
+    guideFor: stub('guide', () => ({ how: 'guide', howRow: 'row' })),
+    Records: {
+      ordinal: stub('ordinal', p => { if (kind === 'late') result.survived++; return 'P' + p; }),
+      clock: stub('clock', t => { if (kind === 'late') person.eaten++; return 'T' + t; })
+    },
+    hosting: stub('hosting', () => host),
+    sendLobby: stub('send', () => {
+      frame++;
+      leave = id('new leave', stub('new leave'));
+      if (mode === 'switch') { host = false; room = watched('next room', { hostName: 'H1' }); }
+    }),
+    updateControls: stub('controls')
+  };
+  const reads = {
+    theGame: () => game, online: () => room, lastFrame: () => frame,
+    TUNE: () => tune, startOnlineRound: () => start, leaveRoom: () => leave
+  };
+  const tune = watched('tune', { ROUND_END_PAUSE: 17 }), start = id('start', stub('start'));
+  for (const [key, get] of Object.entries(reads)) Object.defineProperty(ctx, key, { get: stub('read ' + key, get) });
+  const out = {};
+  for (const key of ['state', 'pendingCard', 'cardAt']) Object.defineProperty(ctx, key, {
+    get: () => out[key], set: stub('write ' + key, value => { out[key] = value; })
+  });
+  try { calls.push(['return', snapshot(script.runInNewContext(ctx))]); }
+  catch (error) { calls.push(['throw', error.name]); }
+  return { calls, out: snapshot(out) };
+}
+
+function compare() {
+  if (process.version !== 'v24.22.3') throw Error();
+  const base = readFileSync(0, 'utf8'), file = readFileSync(process.argv[2], 'utf8');
+  if (createHash('sha256').update(base).digest('hex') !== '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074') throw Error();
+  const select = /^function endRound\(\) \{[\s\S]*?^\}$/m;
+  const original = base.match(select)[0], edited = file.match(select)[0];
+  if (file.replace(select, () => original) !== base) throw Error();
+  const compile = src => new Script('"use strict";\n' + src + '\nendRound()');
+  const reference = compile(original), candidate = compile(edited);
+  const expected = tests.map(test => trace(reference, test));
+  tests.forEach((test, i) => {
+    const { calls } = expected[i];
+    const finish = test.kind === 'wonNoReward' ? ['throw', 'TypeError'] : ['return', undefined];
+    if (!isDeepStrictEqual(calls.at(-1), finish) || !isDeepStrictEqual(calls[0], ['write state', 'over'])) throw Error();
+    if (test.kind !== 'wonNoReward' && calls.at(-2)[0] !== 'controls') throw Error();
+    if (!isDeepStrictEqual(trace(candidate, test), expected[i])) throw Error();
+  });
+  const controls = [
+    ['.filter(', '.slice(0, 2).filter('], ['pick(FLAVOR.win)', 'pick(FLAVOR.draw)'], ["'winBest'", "'win'"],
+    ['Records.ordinal(r.place)', 'Records.ordinal(1)'], ['me.eaten', '0'], ['howYouDied(me)', "''"],
+    ['if (hosting()) sendLobby()', 'if (false) sendLobby()'], ['primary: startOnlineRound', 'primary: () => startOnlineRound()'],
+    ['title, flavor, text: yours', 'title, text: yours, flavor'], ['how && guideFor(me)', 'false'],
+    ['lastFrame +', 'lastFrame + 1 +'], ['updateControls();', ''], ['reward?.result', 'reward.result'],
+    ['online.hostName', "'H0'"], ["'Watch again'", "'x'"], ['reward, primary:', 'reward: { ...reward }, primary:']
+  ];
+  for (const [needle, replacement] of controls) {
+    const mutated = compile(original.replace(needle, replacement));
+    if (!tests.some((test, i) => !isDeepStrictEqual(trace(mutated, test), expected[i]))) throw Error();
+  }
+  console.log('PASS', original === edited ? 'reference' : 'candidate', tests.length, 'cases,', controls.length, 'controls');
+}
+try { compare(); } catch { console.error('FAIL round comparison'); process.exitCode = 1; }
