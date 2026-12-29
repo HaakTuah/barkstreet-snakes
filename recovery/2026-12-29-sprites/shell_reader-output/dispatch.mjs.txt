@@ -1,0 +1,49 @@
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const src = name => readFileSync('render/'+name+'.js','utf8');
+const branch = src('food').split('\n').slice(444,446).join('\n');
+assert.match(branch, /drawBeetle\(f, alpha, now\); continue;/);
+function record(sprites, prefix) {
+  const box = vm.createContext(vm.constants.DONT_CONTEXTIFY);
+  const run = text => vm.runInContext(text, box);
+  const events = [], gradient = {addColorStop(...args){events.push(['stop',...args]);}};
+  box.spy = new Proxy({}, {
+    get(_, key){return (...args)=>{events.push([key,...args]); if(key==='createLinearGradient') return gradient;};},
+    set(_, key, value){events.push([key,value===gradient?'gradient':value]); return true;}
+  });
+  run('const GRID=24, T={BEETLE_DIG:8}, frameDt=21;');
+  for(const name of ['core','sprites','land','food','burrows','holes']) run(prefix+(name==='sprites'?sprites:src(name)));
+  const descriptor = Object.getOwnPropertyDescriptor(box,'drawBeetle');
+  assert.equal(descriptor.value.name,'drawBeetle');
+  assert.equal(descriptor.value.length,3);
+  assert.equal(descriptor.writable,true);
+  run("const paintAt=0, wingLift=0, glowAndShadow=0, legsAndWings=0, shell=0;");
+  run(`ctx=spy; sprites.set('glow',new Map([['','sprite']]));
+    const normal={kind:'beetle',x:4,y:3,dir:{x:1,y:0}};
+    const gold={kind:'beetle',x:6,y:9,dir:{x:0,y:-1},gold:true};
+    game={food:[normal,gold],tick:20};
+    for(const f of game.food) bugFor.set(f,{x:f.x,y:f.y,ang:null,dig:0,at:0,t0:f.gold?200:1500,spray:0});
+    Math.random=()=>0.02;
+    function dispatch(alpha,now){ ${branch} } }
+    const states=[], capture=()=>states.push(JSON.stringify([[...bugFor.values()],mLive,pLive]));
+    dispatch(.3,3200); capture();
+    normal.digUntil=24; gold.dir={x:-1,y:0}; game.food.reverse();
+    dispatch(.7,3260); capture(); reduced=true; dispatch(.8,3270); capture();`);
+  assert.equal(events.filter(([k])=>k==='createLinearGradient').length,1);
+  assert.deepEqual(events.filter(([k])=>k==='fillStyle' || k==='drawImage').map(a=>a[1])
+    .filter(v=>['sprite','#059669','gradient'].includes(v)),
+    ['#059669','#059669','sprite','gradient','gradient',...Array(2).fill(['sprite','gradient','gradient','#059669','#059669']).flat()]);
+  const state=Array.from(run('states'),s=>JSON.parse(s));
+  assert.deepEqual(state.map(([,m,p])=>[m,p]),[[1,0],[2,2],[2,2]]);
+  assert.equal(state[1][0][1].ang,-Math.PI/2-.35*Math.PI/2);
+  return [events,state,descriptor.configurable,descriptor.enumerable];
+}
+const base=readFileSync(0,'utf8'), next=src('sprites');
+const reference=record(base,'');
+for(const prefix of ['', '"use strict";\n']) assert.deepEqual(record(next,prefix), reference);
+const altered=next.replace('frameDt / 60','frameDt / 30');
+assert.notEqual(altered,next);
+assert.throws(()=>record(altered,''),assert.AssertionError);
+console.log('Events',reference[0].length,'Snapshots',reference[1].length,'Configurable and enumerable',...reference.slice(2));

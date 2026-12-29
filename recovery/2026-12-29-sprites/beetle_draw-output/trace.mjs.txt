@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const hash = data => createHash('sha256').update(data).digest('hex');
+const base = readFileSync(0, 'utf8');
+const work = readFileSync('render/sprites.js', 'utf8');
+function section(src) {
+  const start = src.indexOf('\n}', src.indexOf('function trackBugs(')) + 3;
+  const end = src.indexOf("\n// A golden beetle's Honey", start);
+  assert.ok(start > 2 && end > start);
+  return [src.slice(0,start),src.slice(start,end),src.slice(end)];
+}
+const [before,original,after] = section(base);
+const [head,proposal,tail] = section(work);
+assert.equal(head,before);
+assert.equal(tail,after);
+
+function compile(text) {
+  const box = vm.createContext({ observe: fn => box.initial = typeof fn });
+  vm.runInContext('observe(drawBeetle);\n' + text, box);
+  const draw = box.drawBeetle;
+  assert.equal(draw.name, 'drawBeetle');
+  assert.equal(draw.length, 3);
+  assert.equal(Object.getOwnPropertyDescriptor(box, 'drawBeetle').writable, true);
+  assert.deepEqual(Object.keys(box).sort(), ['drawBeetle','initial','observe']);
+  return {box,draw};
+}
+const baseline = compile(original), candidate = compile(proposal);
+assert.equal(baseline.box.initial, 'function');
+const ids = new Set(), evidence = createHash('sha256');
+let calls = 0;
+function trace({box,draw}, {now=6100, alpha=.375, reduced=false, delta=15, ang=3, gold=false,
+  scared=false, move='idle', dig=0, pop=1, random=.06, lookup=true, dir={x:0,y:-1}}) {
+  const log = [], record = (k,...args) => { log.push([k,...args]); };
+  const x=9,y=4, f=Object.freeze({x,y,dir:Object.freeze(dir),gold,scared,
+    movedAt:move==='stale'?6:move==='idle'?undefined:7,px:move==='missing'?null:8,py:5});
+  const state = {x,y,ang,at:pop===1?0:now-25,t0:3400,dig:-1};
+  const st = new Proxy(state,{set(obj,k,v){record('state',k,v);return Reflect.set(obj,k,v);}});
+  const ctx = new Proxy({}, {
+    get(_o,key){return (...args)=>record(key,...args);},
+    set(_o,k,v){record('ctx',k,v);return true;}
+  });
+  const stream=[random,.25,.8,.125];
+  const math=Object.create(Math,{random:{value(){assert.ok(stream.length);const n=stream.shift();record('random',n);return n;}}});
+  Object.assign(box,{ctx,Math:math,game:{tick:8},frameDt:delta,reduced,CELL:32,SPRITE:2,DIG_SHRINK:.45,
+    TAU:Math.PI*2,SIDES2:[-1,1],bugFor:{get(key){assert.equal(key,f);record('get');return lookup?st:undefined;}},
+    scurryOf(key){assert.equal(key,f);record('scurryOf');return move==='scurry'?{x:6,y:2}:null;},
+    popOf(age){record('popOf',age);return pop;},
+    digOf(key,a){assert.equal(key,f);record('digOf',a);return dig;},
+    drawDig(s,...args){assert.equal(s,st);record('drawDig',...args);},
+    rgba(...args){record('rgba',...args);return ['rgba',...args];},
+    glowSprite(){record('glowSprite');return 'glow';},honeyShell(){record('honeyShell');return 'honey';},
+    mote(...args){record('mote',...args);},circle(...args){record('circle',...args);},digCollar(...args){record('digCollar',...args);}
+  });
+  assert.equal(draw(f,alpha,now), undefined);
+  const count = name=>log.filter(row=>row[0]===name).length;
+  if (!lookup || pop<=0) {
+    assert.deepEqual(log,lookup?[['get'],['scurryOf'],['popOf',25]]:[['get']]);
+    return log;
+  }
+  assert.equal(state.dig,dig);
+  assert.deepEqual(log.find(row=>row[0]==='digOf'), ['digOf',alpha]);
+  assert.equal(count('state'),2);
+  const heading=Math.atan2(dir.y,dir.x);
+  const angle=ang===null||reduced?heading:ang+Math.atan2(Math.sin(heading-ang),Math.cos(heading-ang))*Math.min(1,delta/60);
+  assert.equal(state.ang,angle);
+  const moved=move==='walk'||move==='scurry', eased=alpha*alpha*(3-2*alpha);
+  const from=move==='scurry'?[6,2]:[8,5];
+  const tremble=!reduced&&!moved&&(dig||scared);
+  const px=(moved?from[0]+(x-from[0])*eased:x)*32+16+(tremble?Math.sin(now/23)*.7:0);
+  const py=(moved?from[1]+(y-from[1])*eased:y)*32+16+(tremble?Math.cos(now/31)*.7:0);
+  if (dig) assert.deepEqual(log.find(row=>row[0]==='drawDig'), ['drawDig',px,py,dig,now]);
+  if (dig>=1) {assert.equal(log.at(-1)[0],'drawDig');return log;}
+  assert.deepEqual(log.find(row=>row[0]==='translate'), ['translate',px,py]);
+  const step=reduced?0:moved?Math.sin(now/(scared?28:45)):dig?Math.sin(now/30):0;
+  assert.deepEqual(log.find(row=>row[0]==='rotate'),['rotate',angle+step*.07]);
+  const open=!reduced&&!moved&&!dig&&(now-3400)/1000%3.4>2.7;
+  assert.equal(count('rotate'),open?3:1);
+  assert.equal(count('ellipse'),2+(dig<.5?1:0)+(dig?1:0)+(open?3:0));
+  assert.equal(count('quadraticCurveTo'),2);
+  assert.equal(count('restore'),3);
+  assert.equal(count('save'),3);
+  assert.equal(count('mote'),gold&&!reduced&&random<.06?1:0);
+  assert.equal(count('random'),gold&&!reduced?(random<.06?4:1):0);
+  assert.equal(count('honeyShell'),gold?2:0);
+  const opacity=log.filter(row=>row[0]==='ctx'&&row[1]==='globalAlpha').map(row=>row[2]);
+  assert.deepEqual(opacity,gold?[reduced?.9:.75+.25*Math.sin(now/1000*4),1]:[]);
+  if(dig) assert.deepEqual(log.at(-1),['digCollar',px,py,dig,x*7+y*13]);
+  else assert.equal(log.at(-1)[0],'restore');
+  return log;
+}
+function check(id,example) {
+  assert.ok(!ids.has(id)); ids.add(id);
+  const left=trace(baseline, example), right=trace(candidate,example);
+  assert.deepEqual(right,left,id);
+  evidence.update(JSON.stringify([id,left],(_,v)=>Object.is(v,-0)?'-0':v)+'\n');
+  calls+=left.length;
+}
+check('untracked',{lookup:false});
+check('invisible',{pop:0,gold:true});
+check('defensive-dig',{dig:1,gold:true});
+for(const now of [3400,6099,6100,6101,6450,6799,6800,6801,9850])
+  for(const gold of [true,false]) check('cycle-'+now+'-'+gold,{now,gold,random:.059});
+for(const move of ['idle','walk','scurry','missing','stale'])
+  for(const alpha of [0,.25,.5,1]) for(const reduced of [false,true]) for(const scared of [false,true])
+    check(['motion',move,alpha,reduced,scared].join('-'),{move,alpha,reduced,scared,now:6450,gold:true,pop:reduced?1:1.1});
+for(const dig of [.04,.4999,.5,.5001,.95])
+  for(const gold of [false,true]) for(const move of ['idle','walk'])
+    check(['bore',dig,gold,move].join('-'),{dig,move,gold,now:6450,random:0});
+check('still-bore',{dig:.5,reduced:true,gold:true});
+for(const delta of [0,59,60,75]) for(const ang of [null,-3,3])
+  check(['turn',delta,ang].join('-'),{ang,delta,dir:{x:-1,y:0},pop:.2});
+console.log(JSON.stringify({input:hash(base),output:hash(work),initial:[baseline.box.initial,candidate.box.initial],
+  cases:ids.size,eventsPerVersion:calls,trace:evidence.digest('hex')},null,2));
+const controls = [
+  ['interpolation', '(3 - 2 * alpha)', '(3 - alpha)', {move:'walk'}],
+  ['pop gate', 'pop <= 0', 'pop < 0', {pop:0}],
+  ['shadow cutoff', 'dig < 0.5', 'dig <= 0.5', {dig:.5}],
+  ['wing cycle', 'cycle > 2.7', 'cycle > 2.8', {now:6101}],
+  ['opacity', 'ctx.globalAlpha = 1;', 'ctx.globalAlpha = 0;', {gold:true}],
+  ['glint', 'Math.random() < 0.06', 'Math.random() <= 0.06', {gold:true}],
+  ['feeler geometry', 'c * (0.18 + wave)', 'c * (0.18 - wave)', {scared:true}],
+  ['paint order', /ctx\.fill\(\);\n\s+ctx\.stroke\(\);/, 'ctx.stroke(); ctx.fill();', {now:6450}]
+];
+for(const [description, target, replacement, sample] of controls) {
+  const changed=proposal.replace(target,replacement);
+  assert.notEqual(changed, proposal, description);
+  const altered=compile(changed), expected=trace(baseline,sample);
+  assert.throws(()=>assert.deepEqual(trace(altered,sample),expected),assert.AssertionError,description);
+}
+console.log('Detected intentional changes in '+controls.map(row=>row[0]).join(', '));

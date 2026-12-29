@@ -1,0 +1,245 @@
+diff --git a/render/sprites.js b/render/sprites.js
+index 85d35cfa..d3c99715 100644
+--- a/render/sprites.js
++++ b/render/sprites.js
+@@ -476,112 +476,140 @@ function trackBugs(now) {
+   }
+   for (let i = bugs.length - 1; i >= 0; i--) if (bugs[i].frame !== bugFrame) bugs.splice(i, 1); // (caught, gone down a burrow or flown)
+ }
+-function drawBeetle(f, alpha, now) {
+-  const st = bugFor.get(f);
+-  if (!st) return;
+-  const sc = scurryOf(f); // (sent scurrying this tick: it scurries there)
+-  const moved = !!sc || (f.movedAt === game.tick - 1 && f.px != null);
+-  const e = moved ? alpha * alpha * (3 - 2 * alpha) : 1, fx = sc ? sc.x : f.px, fy = sc ? sc.y : f.py;
+-  const gx = moved ? fx + (f.x - fx) * e : f.x, gy = moved ? fy + (f.y - fy) * e : f.y;
+-  let x = gx * CELL + CELL / 2, y = gy * CELL + CELL / 2;
+-  const c = CELL, lively = !reduced, t = now / 1000;
+-  const walking = moved && lively;
+-  const pop = st.at ? popOf(now - st.at) : 1;
+-  if (pop <= 0) return;
+-  const heading = Math.atan2(f.dir.y, f.dir.x);
+-  if (st.ang === null || !lively) st.ang = heading;
+-  else st.ang += Math.atan2(Math.sin(heading - st.ang), Math.cos(heading - st.ang)) * Math.min(1, frameDt / 60);
+-  const dig = digOf(f, alpha); // (digging in: how far it has sunk)
+-  st.dig = dig;
+-  if (lively && (f.scared || dig) && !moved) { x += Math.sin(now / 23) * 0.7; y += Math.cos(now / 31) * 0.7; } // trembling (digging, it's frantic)
+-  if (dig) { drawDig(st, x, y, dig, now); if (dig >= 1) return; }
+-  const step = walking ? Math.sin(now / (f.scared ? 28 : 45)) : dig && lively ? Math.sin(now / 30) : 0;
+-  const cycle = ((now - st.t0) / 1000) % 3.4; // the wing cases lift late in each cycle, if it's not walking (or digging)
+-  const lift = lively && !walking && !dig && cycle > 2.7 ? Math.sin((cycle - 2.7) / 0.7 * Math.PI) : 0;
+-  const sunk = 1 - DIG_SHRINK * dig; // (sinking into the bark: smaller, the lower it is)
+-  if (f.gold) { // a golden beetle glows, and glints now and then
+-    const w = SPRITE * CELL * pop * (1 + (lively ? 0.12 * Math.sin(t * 4) : 0));
+-    ctx.globalAlpha = lively ? 0.75 + 0.25 * Math.sin(t * 4) : 0.9;
+-    ctx.drawImage(glowSprite(), x - w / 2, y - w / 2, w, w);
+-    ctx.globalAlpha = 1;
+-    if (lively && Math.random() < 0.06) mote(x + (Math.random() - 0.5) * c, y + (Math.random() - 0.5) * c, 0, -6, 650, 0.3 + Math.random() * 0.3, 1);
+-  }
+-  if (dig < 0.5) {
+-    ctx.fillStyle = dig ? rgba('#000000', 0.3 * (1 - 2 * dig)) : 'rgba(0,0,0,0.3)'; // shadow (down in its bore, none)
++
++// --- drawBeetle: private drawing helpers made once for all frames
++var drawBeetle;
++{
++  drawBeetle = function drawBeetle(f, alpha, now) {
++    const st = bugFor.get(f);
++    if (!st) return;
++    const sc = scurryOf(f); // (sent scurrying this tick: it scurries there)
++    const moved = !!sc || (f.movedAt === game.tick - 1 && f.px != null);
++    const e = moved ? alpha * alpha * (3 - 2 * alpha) : 1, fx = sc ? sc.x : f.px, fy = sc ? sc.y : f.py;
++    const gx = moved ? fx + (f.x - fx) * e : f.x, gy = moved ? fy + (f.y - fy) * e : f.y;
++    const x = gx * CELL + CELL / 2, y = gy * CELL + CELL / 2;
++    const lively = !reduced;
++    const pop = st.at ? popOf(now - st.at) : 1;
++    if (pop <= 0) return;
++    const heading = Math.atan2(f.dir.y, f.dir.x);
++    if (st.ang === null || !lively) st.ang = heading;
++    else st.ang += Math.atan2(Math.sin(heading - st.ang), Math.cos(heading - st.ang)) * Math.min(1, frameDt / 60);
++    st.dig = digOf(f, alpha); // (digging in: how far it has sunk)
++    paintAt(f, st, x, y, moved, pop, lively, now);
++  };
++
++  const paintAt = (f, st, x, y, moved, pop, lively, now) => {
++    const c = CELL, dig = st.dig, t = now / 1000;
++    const walking = moved && lively;
++    if (lively && (f.scared || dig) && !moved) { x += Math.sin(now / 23) * 0.7; y += Math.cos(now / 31) * 0.7; } // trembling (digging, it's frantic)
++    if (dig) { drawDig(st, x, y, dig, now); if (dig >= 1) return; }
++    const step = walking ? Math.sin(now / (f.scared ? 28 : 45)) : dig && lively ? Math.sin(now / 30) : 0;
++    const lift = wingLift(st, now, lively, walking, dig);
++    const sunk = 1 - DIG_SHRINK * dig; // (sinking into the bark: smaller, the lower it is)
++    glowAndShadow(f, x, y, pop, dig, sunk, lively, t);
++    ctx.save();
++    ctx.translate(x, y);
++    ctx.rotate(st.ang + step * 0.07);
++    const size = 1.35 * pop * sunk * (1 + (lively ? Math.sin(t * 3.1) * 0.02 : 0)); // about an apple's size, so it's easy to spot
++    ctx.scale(size, size);
++    legsAndWings(f, step, lift, lively, t, now);
++    shell(f, lift);
++    if (dig) { // (going down into the dark of its bore)
++      ctx.fillStyle = rgba('#140a04', 0.4 * dig);
++      ctx.beginPath(); ctx.ellipse(0, 0, c * 0.3, c * 0.24, 0, 0, TAU); ctx.fill();
++    }
++    ctx.restore();
++    if (dig) digCollar(x, y, dig, st.x * 7 + st.y * 13);
++  };
++
++  const wingLift = (st, now, lively, walking, dig) => {
++    const cycle = ((now - st.t0) / 1000) % 3.4; // the wing cases lift late in each cycle, if it's not walking (or digging)
++    return lively && !walking && !dig && cycle > 2.7 ? Math.sin((cycle - 2.7) / 0.7 * Math.PI) : 0;
++  };
++
++  const glowAndShadow = (f, x, y, pop, dig, sunk, lively, t) => {
++    const c = CELL;
++    if (f.gold) { // a golden beetle glows, and glints now and then
++      const w = SPRITE * CELL * pop * (1 + (lively ? 0.12 * Math.sin(t * 4) : 0));
++      ctx.globalAlpha = lively ? 0.75 + 0.25 * Math.sin(t * 4) : 0.9;
++      ctx.drawImage(glowSprite(), x - w / 2, y - w / 2, w, w);
++      ctx.globalAlpha = 1;
++      if (lively && Math.random() < 0.06) mote(x + (Math.random() - 0.5) * c, y + (Math.random() - 0.5) * c, 0, -6, 650, 0.3 + Math.random() * 0.3, 1);
++    }
++    if (dig < 0.5) {
++      ctx.fillStyle = dig ? rgba('#000000', 0.3 * (1 - 2 * dig)) : 'rgba(0,0,0,0.3)'; // shadow (down in its bore, none)
++      ctx.beginPath();
++      ctx.ellipse(x + 2, y + 3, c * 0.38 * pop * sunk, c * 0.3 * pop * sunk, 0, 0, TAU);
++      ctx.fill();
++    }
++  };
++
++  const legsAndWings = (f, step, lift, lively, t, now) => {
++    const c = CELL;
++    // Legs: three a side, alternate pairs swinging.
++    ctx.strokeStyle = '#1c1917';
++    ctx.lineWidth = c * 0.05;
++    ctx.lineCap = 'round';
+     ctx.beginPath();
+-    ctx.ellipse(x + 2, y + 3, c * 0.38 * pop * sunk, c * 0.3 * pop * sunk, 0, 0, TAU);
+-    ctx.fill();
+-  }
+-  ctx.save();
+-  ctx.translate(x, y);
+-  ctx.rotate(st.ang + step * 0.07);
+-  const size = 1.35 * pop * sunk * (1 + (lively ? Math.sin(t * 3.1) * 0.02 : 0)); // about an apple's size, so it's easy to spot
+-  ctx.scale(size, size);
+-  // Legs: three a side, alternate pairs swinging.
+-  ctx.strokeStyle = '#1c1917';
+-  ctx.lineWidth = c * 0.05;
+-  ctx.lineCap = 'round';
+-  ctx.beginPath();
+-  for (let leg = -1; leg <= 1; leg++) {
+-    const sw = (leg === 0 ? -step : step) * c * 0.06;
+-    const bx = leg * c * 0.12;
+-    ctx.moveTo(bx, -c * 0.12); ctx.lineTo(bx + c * 0.06 * leg + sw, -c * 0.32);
+-    ctx.moveTo(bx, c * 0.12); ctx.lineTo(bx + c * 0.06 * leg - sw, c * 0.32);
+-  }
+-  // Feelers, waving (twitching when it's scared).
+-  const wave = lively ? Math.sin(t * (f.scared ? 15 : 4.5)) * 0.05 : 0;
+-  ctx.moveTo(c * 0.26, -c * 0.04); ctx.quadraticCurveTo(c * 0.38, -c * (0.06 + wave), c * 0.42, -c * (0.18 - wave));
+-  ctx.moveTo(c * 0.26, c * 0.04); ctx.quadraticCurveTo(c * 0.38, c * (0.06 - wave), c * 0.42, c * (0.18 + wave));
+-  ctx.stroke();
+-  // Head, then (when the wing cases are lifted) the dark body under them and
+-  // the clear wings unfolding behind, buzzing...
+-  ctx.fillStyle = '#14532d';
+-  circle(c * 0.22, 0, c * 0.08);
+-  if (lift > 0) {
+-    ctx.fillStyle = '#052e16';
+-    ctx.beginPath(); ctx.ellipse(-c * 0.04, 0, c * 0.2, c * 0.12, 0, 0, TAU); ctx.fill();
+-    ctx.fillStyle = 'rgba(240,249,255,0.7)';
+-    ctx.strokeStyle = 'rgba(148,163,184,0.7)';
+-    ctx.lineWidth = c * 0.015;
+-    const buzz = 0.9 + 0.1 * Math.sin(now / 9);
++    for (let leg = -1; leg <= 1; leg++) {
++      const sw = (leg === 0 ? -step : step) * c * 0.06;
++      const bx = leg * c * 0.12;
++      ctx.moveTo(bx, -c * 0.12); ctx.lineTo(bx + c * 0.06 * leg + sw, -c * 0.32);
++      ctx.moveTo(bx, c * 0.12); ctx.lineTo(bx + c * 0.06 * leg - sw, c * 0.32);
++    }
++    // Feelers, waving (twitching when it's scared).
++    const wave = lively ? Math.sin(t * (f.scared ? 15 : 4.5)) * 0.05 : 0;
++    ctx.moveTo(c * 0.26, -c * 0.04); ctx.quadraticCurveTo(c * 0.38, -c * (0.06 + wave), c * 0.42, -c * (0.18 - wave));
++    ctx.moveTo(c * 0.26, c * 0.04); ctx.quadraticCurveTo(c * 0.38, c * (0.06 - wave), c * 0.42, c * (0.18 + wave));
++    ctx.stroke();
++    // Head, then (when the wing cases are lifted) the dark body under them and
++    // the clear wings unfolding behind, buzzing.
++    ctx.fillStyle = '#14532d';
++    circle(c * 0.22, 0, c * 0.08);
++    if (lift > 0) {
++      ctx.fillStyle = '#052e16';
++      ctx.beginPath(); ctx.ellipse(-c * 0.04, 0, c * 0.2, c * 0.12, 0, 0, TAU); ctx.fill();
++      ctx.fillStyle = 'rgba(240,249,255,0.7)';
++      ctx.strokeStyle = 'rgba(148,163,184,0.7)';
++      ctx.lineWidth = c * 0.015;
++      const buzz = 0.9 + 0.1 * Math.sin(now / 9);
++      for (const sg of SIDES2) {
++        ctx.beginPath();
++        ctx.ellipse(-c * 0.26 * lift, sg * c * 0.14 * lift, c * 0.34 * buzz * lift, c * 0.1, -sg * 0.45 * lift, 0, TAU);
++        ctx.fill();
++        ctx.stroke();
++      }
++    }
++  };
++
++  const shell = (f, lift) => {
++    const c = CELL;
++    // The shell: two emerald wing cases with a gold rim, which swing
++    // out from the front when it lifts them; the split down the middle and a
++    // shine. A golden one's are in Honey, like the golden leaf's and the
++    // golden mushroom's (gold means a power), pale at the front and deep at
++    // the back, rimmed in emerald.
++    ctx.lineWidth = c * 0.03;
+     for (const sg of SIDES2) {
++      ctx.save();
++      if (lift > 0) { ctx.translate(c * 0.16, 0); ctx.rotate(-sg * 0.4 * lift); ctx.translate(-c * 0.16, 0); }
++      ctx.fillStyle = f.gold ? honeyShell() : '#059669';
++      ctx.strokeStyle = f.gold ? '#047857' : '#fbbf24';
+       ctx.beginPath();
+-      ctx.ellipse(-c * 0.26 * lift, sg * c * 0.14 * lift, c * 0.34 * buzz * lift, c * 0.1, -sg * 0.45 * lift, 0, TAU);
++      ctx.ellipse(-c * 0.02, 0, c * 0.22, c * 0.17, 0, sg < 0 ? Math.PI : 0, sg < 0 ? TAU : Math.PI);
++      ctx.closePath();
+       ctx.fill();
+       ctx.stroke();
++      if (sg < 0) { ctx.fillStyle = f.gold ? 'rgba(255,255,255,0.7)' : 'rgba(209,250,229,0.55)'; circle(c * 0.04, -c * 0.08, c * 0.045); }
++      ctx.restore();
+     }
+-  }
+-  // ...then the shell: two emerald wing cases with a gold rim, which swing
+-  // out from the front when it lifts them; the split down the middle and a
+-  // shine. A golden one's are in Honey, like the golden leaf's and the
+-  // golden mushroom's (gold means a power), pale at the front and deep at
+-  // the back, rimmed in emerald.
+-  ctx.lineWidth = c * 0.03;
+-  for (const sg of SIDES2) {
+-    ctx.save();
+-    if (lift > 0) { ctx.translate(c * 0.16, 0); ctx.rotate(-sg * 0.4 * lift); ctx.translate(-c * 0.16, 0); }
+-    ctx.fillStyle = f.gold ? honeyShell() : '#059669';
+-    ctx.strokeStyle = f.gold ? '#047857' : '#fbbf24';
+-    ctx.beginPath();
+-    ctx.ellipse(-c * 0.02, 0, c * 0.22, c * 0.17, 0, sg < 0 ? Math.PI : 0, sg < 0 ? TAU : Math.PI);
+-    ctx.closePath();
+-    ctx.fill();
+-    ctx.stroke();
+-    if (sg < 0) { ctx.fillStyle = f.gold ? 'rgba(255,255,255,0.7)' : 'rgba(209,250,229,0.55)'; circle(c * 0.04, -c * 0.08, c * 0.045); }
+-    ctx.restore();
+-  }
+-  if (!lift) {
+-    ctx.strokeStyle = 'rgba(6,47,35,0.8)';
+-    ctx.beginPath();
+-    ctx.moveTo(c * 0.18, 0); ctx.lineTo(-c * 0.23, 0);
+-    ctx.stroke();
+-  }
+-  if (dig) { // (going down into the dark of its bore)
+-    ctx.fillStyle = rgba('#140a04', 0.4 * dig);
+-    ctx.beginPath(); ctx.ellipse(0, 0, c * 0.3, c * 0.24, 0, 0, TAU); ctx.fill();
+-  }
+-  ctx.restore();
+-  if (dig) digCollar(x, y, dig, st.x * 7 + st.y * 13);
++    if (!lift) {
++      ctx.strokeStyle = 'rgba(6,47,35,0.8)';
++      ctx.beginPath();
++      ctx.moveTo(c * 0.18, 0); ctx.lineTo(-c * 0.23, 0);
++      ctx.stroke();
++    }
++  };
+ }
+
+ // A golden beetle's Honey, front to back: made once, in the shell's own

@@ -1,0 +1,26 @@
+{
+  "input": "7d69b5cd24816028c21b67fd06dc144281041c7fb294cbb340f0fd75568ba49a",
+  "output": "0b844193f61df9de439ce39d32d42225bafd98024b1e6b5771b9ff6ee057b60f",
+  "initial": [
+    "function",
+    "undefined"
+  ],
+  "cases": 134,
+  "eventsPerVersion": 9665,
+  "trace": "28347b2924c7b99d5c1a35b1d06973d822cc0a717b211376a3fbb37af0406506"
+}
+Detected intentional changes in interpolation, pop gate, shadow cutoff, wing cycle, opacity, glint, feeler geometry, paint order
+{
+  "unchangedTopNames": 76,
+  "privateNames": [
+    "paintAt",
+    "wingLift",
+    "glowAndShadow",
+    "legsAndWings",
+    "shell"
+  ],
+  "from": "FunctionDeclaration",
+  "to": "FunctionExpression",
+  "earlyReferences": 0,
+  "selfReferences": 0
+}

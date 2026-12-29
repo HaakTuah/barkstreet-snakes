@@ -1,0 +1,30 @@
+const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.equal(process.version, 'v24.22.3');
+const parse = src => acorn.parse(src, {ecmaVersion:'latest'}).body;
+const old = parse(fs.readFileSync(0, 'utf8'));
+const candidate = parse(fs.readFileSync('render/sprites.js','utf8'));
+function names(body) {
+  return body.flatMap(node => {
+    if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') return node.id.name;
+    if (node.type !== 'VariableDeclaration') return [];
+    return node.declarations.map(({id}) => {assert.equal(id.type, 'Identifier');return id.name;});
+  });
+}
+const all = names(old);
+assert.deepEqual(names(candidate), all);
+const index = old.findIndex(n => n.id?.name === 'drawBeetle');
+assert.ok(index > 0);
+assert.equal(candidate[index].kind, 'var');
+const [entry,...privateNames] = candidate[index+1].body;
+assert.ok(privateNames.every(n => n.kind === 'const'));
+assert.equal(entry.expression.left.name, 'drawBeetle');
+const fn = entry.expression.right;
+assert.equal(fn.type,'FunctionExpression');
+assert.equal(fn.id.name,'drawBeetle');
+assert.deepEqual(fn.params.map(x => x.name),old[index].params.map(x => x.name));
+assert.ok(!JSON.stringify(fn.body).includes('"name":"drawBeetle"'));
+assert.ok(!JSON.stringify(candidate.slice(0,index)).includes('"name":"drawBeetle"'));
+console.log(JSON.stringify({unchangedTopNames:all.length,privateNames:names(privateNames),
+  from:old[index].type,to:fn.type,earlyReferences:0,selfReferences:0},null,2));
