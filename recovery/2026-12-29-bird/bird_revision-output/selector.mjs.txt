@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { constants, createContext, runInContext, runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+function pinned(file, sha256) {
+  const s = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(s).digest('hex'), sha256);
+  return s;
+}
+const file = 'render/bird-draw.js';
+const before = pinned(0, 'cc8c61bfc0628770180bc0f8c9c77c190d021bf046c2069e5c0b0b8c7a4b16a6');
+const after = pinned(file, '40902f60a4a8a5148ac62b2f00f59373383830967be10fc9ef2dbfcdbce2deb9');
+const lines = pinned('scripts/unused.js', '69005d0f74fe0ef635a0bfaafa8b6c0f410378de2681136200114fa126ba248b').split('\n');
+const stripper = pinned('scripts/js-text.js', 'd12d84bdadb3ddc47a3deb024c1c4a41e28328d7f8fc3b703c56d6def27a3964');
+const { stripComments } = runInNewContext(stripper + '\nmodule.exports', { module: {} });
+
+// Identical logic to the original challenge. Compare all names to catch transitive losses.
+const selector = [lines[20], ...lines.slice(33, 81), 'unusedNames.map(d => d.name)'].join('\n');
+function unused(src, outside = 'drawWoodpecker') {
+  const { code, shape } = stripComments(src);
+  const names = runInNewContext(selector, {
+    corpus: { [file]: code, 'outside.html': outside }, shapes: { [file]: shape.split('\n') },
+  });
+  return Array.from(names).sort();
+}
+
+function inspect(src, expectedAtEntry) {
+  // Evaluate just this script's initializers, with no drawing calls.
+  const env = createContext(constants.DONT_CONTEXTIFY);
+  runInContext(src, env);
+  const globalKeys = Object.keys(env);
+  const { value: fn, ...flags } = Object.getOwnPropertyDescriptor(env, 'drawBird');
+  assert.equal(fn.name, 'drawBird');
+  assert.equal(fn.length, 3);
+  assert.equal(fn, runInContext('drawBird', env));
+  assert.equal(fn.prototype.constructor, fn);
+  assert.equal(runInContext('birdDark', env), 0);
+  assert(!Object.hasOwn(env, 'birdDark'));
+  for (const name of ['withHeadDetails', 'drawCrest', 'drawEye']) {
+    assert.equal(runInContext('typeof ' + name, env), 'undefined');
+    assert(!Object.hasOwn(env, name));
+  }
+  const entry = createContext(constants.DONT_CONTEXTIFY);
+  runInContext('globalThis.early = typeof drawBird;\n' + src, entry);
+  assert.equal(entry.early, expectedAtEntry);
+
+  const cut = src.indexOf('function drawWoodpecker(');
+  const call = '  drawBird(g, P, lay.sc * BU * P.s < partsK * 0.55);';
+  assert(cut > 0 && src.indexOf(call) > cut);
+  const cases = {
+    live: unused(src),
+    prefix: unused(src.slice(0, cut)),
+    callRemoved: unused(src.replace(call, '')),
+    outsideRemoved: unused(src, ''),
+  };
+  const reported = Object.values(cases).map(names => names.includes('drawBird'));
+  assert.deepEqual(reported, [false, true, true, true]);
+  console.log({ reported, globals: globalKeys.length, position: globalKeys.indexOf('drawBird') + 1,
+    entry: entry.early, after: typeof fn, flags });
+  return { globalKeys, flags, cases };
+}
+assert.deepEqual(inspect(before, 'function'), inspect(after, 'undefined'));

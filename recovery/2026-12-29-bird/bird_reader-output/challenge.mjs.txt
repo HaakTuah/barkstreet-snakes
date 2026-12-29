@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { constants, createContext, runInContext, runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+function pinned(s, expected) {
+  assert.equal(createHash('sha256').update(s).digest('hex'), expected);
+  return s;
+}
+const file = 'render/bird-draw.js', read = f => readFileSync(f, 'utf8');
+const original = pinned(read(file), 'cc8c61bfc0628770180bc0f8c9c77c190d021bf046c2069e5c0b0b8c7a4b16a6');
+pinned(read(process.argv[2]), "7af374d8363e203d54fd94523e49cf4dc881e119b99d223045830a56e5498aac");
+const candidate = pinned(read(0), "794cbb26b71ce38645a8bc05f28f5120ecb3eb9fe01b3f5c5f61055e1c1de97f");
+const lines = pinned(read('scripts/unused.js'), '69005d0f74fe0ef635a0bfaafa8b6c0f410378de2681136200114fa126ba248b').split('\n');
+const text = pinned(read('scripts/js-text.js'), 'd12d84bdadb3ddc47a3deb024c1c4a41e28328d7f8fc3b703c56d6def27a3964');
+const { stripComments } = runInNewContext(text + '\nmodule.exports', { module: {} });
+const selector = [lines[20], ...lines.slice(33, 81), 'unusedNames.some(d => d.name === "drawBird")'].join('\n');
+function unused(src) {
+  const { code, shape } = stripComments(src);
+  // Keep the page-facing caller live even with the rest of the page omitted.
+  return runInNewContext(selector, {
+    corpus: { [file]: code, 'outside.html': 'drawWoodpecker' }, shapes: { [file]: shape.split('\n') },
+  });
+}
+function inspect(src) {
+  const cut = src.indexOf('function drawWoodpecker(');
+  assert(cut > 0);
+  const env = createContext(constants.DONT_CONTEXTIFY);
+  runInContext(src, env); // top-level initializers only
+  const keys = Object.keys(env);
+  assert.equal(typeof env.drawBird, 'function');
+  return { keys, hits: stripComments(src).code.split('\n').flatMap((line,i) => /\bdrawBird\b/.test(line) ? [i+1] : []),
+    fullUnused: unused(src), prefixUnused: unused(src.slice(0, cut)) };
+}
+const a = inspect(original), b = inspect(candidate);
+assert.deepEqual([a.fullUnused, a.prefixUnused, b.fullUnused, b.prefixUnused], [false, true, false, false]);
+assert.deepEqual(a.keys.filter(k => k !== 'drawBird'), b.keys.filter(k => k !== 'drawBird'));
+for (const { keys, ...r } of [a, b]) console.log({ ...r, position: keys.indexOf('drawBird') + 1, total: keys.length });

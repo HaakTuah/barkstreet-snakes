@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { constants, createContext, runInContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const before = readFileSync(0, 'utf8');
+const after = readFileSync('render/bird-draw.js', 'utf8');
+const digest = s => createHash('sha256').update(s).digest('hex');
+assert.equal(digest(before), 'cc8c61bfc0628770180bc0f8c9c77c190d021bf046c2069e5c0b0b8c7a4b16a6');
+assert.equal(digest(after), '794cbb26b71ce38645a8bc05f28f5120ecb3eb9fe01b3f5c5f61055e1c1de97f');
+
+// The only code evaluated is the original or proposed drawBird region, including its private helpers.
+const start = before.indexOf('function drawBird(');
+const end = '// On its chunk, drumming';
+assert.equal(before.slice(0, start), after.slice(0, start));
+assert.equal(before.slice(before.indexOf(end)), after.slice(after.indexOf(end)));
+const region = s => s.slice(start, s.indexOf(end));
+
+function setup(source, expectedAtEntry) {
+  const env = createContext(constants.DONT_CONTEXTIFY);
+  runInContext("globalThis.initial = typeof drawBird;\n" + source, env);
+  assert.equal(env.initial, expectedAtEntry);
+  delete env.initial;
+  assert.deepEqual(Object.keys(env), ['drawBird']);
+  assert.equal(runInContext('typeof drawEye + "/" + typeof drawCrest', env), 'undefined/undefined');
+  const { value: fn, ...flags } = Object.getOwnPropertyDescriptor(env, 'drawBird');
+  assert.deepEqual(flags, { writable: true, enumerable: true, configurable: false });
+  assert.equal(fn.name, 'drawBird');
+  assert.equal(fn.length, 3);
+  assert.equal(fn.prototype.constructor, fn);
+  assert.equal(runInContext('drawBird', env), fn);
+
+  let log, dark = 0, pose, g, state, saved;
+  const record = (...event) => log.push(event);
+  const tracked = (tag, data) => new Proxy(Object.freeze(data), {
+    get(target, key) {
+      assert(Object.hasOwn(target, key));
+      record(tag, key, target[key]);
+      return target[key];
+    },
+  });
+  Object.defineProperty(env, 'birdDark', {
+    set(value) { dark = value; record('dark', value); },
+    get() { record('getDark', dark); return dark; },
+  });
+  Object.assign(env, {
+    SIZE: 768, BIRD_INK: 'ink', BIRD_RIM: 'rim', BILL: Object.freeze([2.55, -1.72]),
+    BM: {}, HM: {}, WM: {}, TM: {},
+  });
+  function token(arg) {
+    if (arg === g) return 'g';
+    if (arg === pose) return 'pose';
+    for (const key of ['BM', 'HM', 'WM', 'TM']) if (arg === env[key]) return key;
+    assert.notEqual(typeof arg, 'object');
+    return arg;
+  }
+  for (const name of ['birdMats', 'useBase', 'mThen', 'useM', 'layPart', 'wingMat', 'ghostHead', 'beakPath', 'birdRim', 'oval']) {
+    env[name] = (...args) => { record(name, ...args.map(token), dark, state.globalAlpha); };
+  }
+  return (fields, half) => {
+    log = [];
+    state = { globalAlpha: 0.86, lineJoin: 'bevel' };
+    saved = [];
+    pose = tracked('pose', fields);
+    env.bird = tracked('gaze', { gx: fields.flip * 0.39, gy: half ? -0.7 : 0.52 });
+    const api = {};
+    for (const method of ['save', 'restore', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'fill', 'stroke', 'closePath']) {
+      api[method] = function (...args) {
+        assert.equal(this, g);
+        record(method, ...args);
+        if (method === 'save') saved.push({ ...state });
+        if (method === 'restore') state = saved.pop();
+      };
+    }
+    g = new Proxy(api, {
+      set(target, key, value) {
+        record('set', key, value);
+        state[key] = value;
+        return true;
+      },
+    });
+    assert.equal(fn(g, pose, half), undefined);
+    assert.equal(fn, env.drawBird);
+    assert.equal(saved.length, 0);
+    assert.equal(state.globalAlpha, 1);
+    assert.equal(dark, 0);
+    return { log, state };
+  };
+}
+
+const original = setup(region(before), 'function');
+const candidate = setup(region(after), 'undefined');
+const bool = [false, true];
+let count = 0, events = 0;
+for (const wing of [0, 0.02, 0.020001, 0.5, 0.500001, 1])
+for (const fury of [0, 0.2, 0.5, 0.500001, 1])
+for (const crest of [0, 0.76]) for (const blink of bool) for (const half of bool)
+for (const feet of [0, 1]) for (const blur of [0, 0.6]) for (const flip of [-1, 1])
+for (const gape of [0, 0.31]) {
+  const p = { wing, fury, crest, blink, feet, blur, flip, gape, rot: flip * 0.37,
+    turn: feet ? -0.18 : 0.24, stroke: flip, sweep: 0.15, air: wing, alpha: half ? 0.43 : 1 };
+  const ref = original(p, half);
+  assert.deepEqual(candidate(p, half), ref);
+  events += ref.log.length;
+  count++;
+}
+
+// In-memory negative controls for the exact threshold, gaze, crest geometry and alpha restoration.
+const p = { wing: 0.5, fury: 0.5, crest: 1, blink: false, feet: 1, blur: 0.82, flip: -1,
+  gape: 0.1, rot: -0.41, turn: 0.61, stroke: -1, sweep: 0.07, air: 0.3, alpha: 0.34 };
+const controls = [
+  ['P.fury > 0.5', 'P.fury >= 0.5'],
+  ['ex * 0.094', 'ey * 0.094'],
+  ['i < 4', 'i < 3'],
+  ['g.stroke(); g.globalAlpha = P.alpha;', 'g.stroke(); g.globalAlpha = 1;'],
+  ["'farWing'", "'wing'"],
+  ['drawEye(g, P);', 'drawEye(g, P); P.turn;'],
+];
+for (const [from, to] of controls) {
+  const altered = setup(region(after).replace(from, to), 'undefined');
+  assert.notDeepEqual(altered(p, true), original(p, true), from);
+}
+console.log({ count, events, controls: controls.length });

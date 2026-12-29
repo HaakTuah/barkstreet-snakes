@@ -1,0 +1,36 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+function pin(file, sha) {
+  const s = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(s).digest('hex'), sha);
+  return s;
+}
+const a = pin('render/bird-draw.js', 'cc8c61bfc0628770180bc0f8c9c77c190d021bf046c2069e5c0b0b8c7a4b16a6').split('\n');
+const b = pin(0, '40902f60a4a8a5148ac62b2f00f59373383830967be10fc9ef2dbfcdbce2deb9').split('\n');
+const reader = pin('scripts/js-text.js', 'd12d84bdadb3ddc47a3deb024c1c4a41e28328d7f8fc3b703c56d6def27a3964');
+const { stripComments } = runInNewContext(reader + '\nmodule.exports', { module: {} });
+// Independent static witness for the end of the declaration and its only outside occurrence.
+const { code, shape } = stripComments(b.join('\n'));
+let d = 0, end;
+for (const [i, s] of shape.split('\n').entries()) {
+  if (i < 180) continue;
+  for (const c of s) d += Number('({['.includes(c)) - Number(')}]'.includes(c));
+  if (!d) { end = i+1; break; }
+}
+const mentions = code.split('\n').flatMap((s, i) => /\bdrawBird\b/.test(s) ? [i+1] : []);
+assert.deepEqual([end, mentions], [252, [181,182,344]]);
+// Match every moved statement, including internal whitespace. Check new wiring explicitly.
+assert.deepEqual(a.slice(0,179), b.slice(0,179));
+assert.deepEqual(a.slice(245), b.slice(252));
+const moves = [[181,206,183],[210,218,227],[220,223,210],[225,236,239],[237,244,215]];
+for (const [lo, hi, pos] of moves)
+  assert.deepEqual(a.slice(lo-1,hi).map(s=>s.trimStart()), b.slice(pos-1,pos+hi-lo).map(s=>s.trimStart()));
+assert.deepEqual([181,182,209,214,223,224,226,236,238,251,252].map(n=>b[n-1].trim()), [
+  'var drawBird = function withHeadDetails(drawCrest, drawEye) {', 'return function drawBird(g, P, half) {',
+  'if (P.crest > 0) drawCrest(g, P);', 'drawEye(g, P);', '};', '}(', 'function drawCrest(g, P) {',
+  '},', 'function drawEye(g, P) {', '}', ');',
+]);
+console.log({end, mentions, matchingLines:moves.reduce((n,[lo,hi])=>n+hi-lo+1,0)});
