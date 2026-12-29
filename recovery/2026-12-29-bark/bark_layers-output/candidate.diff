@@ -1,0 +1,233 @@
+diff --git a/render/core.js b/render/core.js
+index 35ff0cfd..a484cf68 100644
+--- a/render/core.js
++++ b/render/core.js
+@@ -150,7 +150,6 @@ function buildBark(from = barkSeed) {
+   const g = b.getContext('2d');
+   g.scale(k, k);
+   const rnd = seededRnd(from);
+-  const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
+   g.fillStyle = BARK;
+   g.fillRect(0, 0, SIZE, SIZE);
+   // Patches of sun and shade from the canopy, very soft.
+@@ -162,55 +161,8 @@ function buildBark(from = barkSeed) {
+     g.fillStyle = grad;
+     g.fillRect(x - r, y - r, 2 * r, 2 * r);
+   }
+-  // Furrows along the grain...
+-  for (let i = 0; i < 260; i++) {
+-    const dark = rnd() < 0.55;
+-    g.strokeStyle = dark ? `rgba(28,16,6,${0.15 + rnd() * 0.25})` : `rgba(150,108,66,${0.08 + rnd() * 0.15})`;
+-    g.lineWidth = 2 + rnd() * 10;
+-    let x = rnd() * SIZE, y = -20;
+-    g.beginPath();
+-    g.moveTo(x, y);
+-    while (y < SIZE + 20) { y += 30 + rnd() * 40; x += (rnd() - 0.5) * 14; g.lineTo(x, y); }
+-    g.stroke();
+-  }
+-  // ...raised plates between them, lit along their upper-left edge...
+-  for (let i = 0; i < 170; i++) {
+-    const x = rnd() * SIZE, y = rnd() * SIZE, w = 5 + rnd() * 9, h = 18 + rnd() * 46, a = (rnd() - 0.5) * 0.2;
+-    g.fillStyle = `rgba(122,86,50,${0.1 + rnd() * 0.14})`;
+-    g.beginPath(); g.ellipse(x, y, w, h, a, 0, TAU); g.fill();
+-    g.strokeStyle = `rgba(196,154,102,${0.1 + rnd() * 0.12})`;
+-    g.lineWidth = 1.4;
+-    g.beginPath(); g.ellipse(x, y, w, h, a, Math.PI * 0.85, Math.PI * 1.2); g.stroke();
+-  }
+-  // ...cracks, thin, dark and jagged...
+-  g.strokeStyle = 'rgba(16,8,2,0.45)';
+-  g.lineCap = 'round';
+-  for (let i = 0; i < 16; i++) {
+-    let x = rnd() * SIZE, y = rnd() * SIZE;
+-    g.lineWidth = 1 + rnd() * 1.5;
+-    g.beginPath(); g.moveTo(x, y);
+-    for (let j = 0, n = 3 + rnd() * 4; j < n; j++) { x += (rnd() - 0.5) * 10; y += 6 + rnd() * 12; g.lineTo(x, y); }
+-    g.stroke();
+-  }
+-  // ...and knots, with the growth rings round them.
+-  for (let i = 0; i < 6; i++) {
+-    const x = rnd() * SIZE, y = rnd() * SIZE, r = 10 + rnd() * 16;
+-    const grad = g.createRadialGradient(x, y, 1, x, y, r);
+-    grad.addColorStop(0, 'rgba(20,10,3,0.8)');
+-    grad.addColorStop(0.6, 'rgba(60,36,16,0.5)');
+-    grad.addColorStop(1, 'rgba(60,36,16,0)');
+-    g.fillStyle = grad;
+-    g.beginPath();
+-    g.ellipse(x, y, r * 0.6, r, 0, 0, TAU);
+-    g.fill();
+-    g.lineWidth = 1.2;
+-    for (let j = 1; j <= 3; j++) {
+-      g.strokeStyle = `rgba(30,16,6,${0.28 - j * 0.06})`;
+-      g.beginPath(); g.ellipse(x, y, r * 0.6 + j * 4, r + j * 6, 0, 0, TAU); g.stroke();
+-    }
+-  }
+-  // The log rounds away down both sides: a little shadow there, and a soft
+-  // vignette, so the edge cells read as the edge of the log.
++  drawGrain();
++  // The shadow and vignette make the edge cells read as the rounded sides of the log.
+   const roll = g.createLinearGradient(0, 0, SIZE, 0);
+   roll.addColorStop(0, 'rgba(8,5,2,0.34)');
+   roll.addColorStop(0.15, 'rgba(8,5,2,0.04)');
+@@ -224,64 +176,111 @@ function buildBark(from = barkSeed) {
+   v.addColorStop(1, 'rgba(0,0,0,0.2)');
+   g.fillStyle = v;
+   g.fillRect(0, 0, SIZE, SIZE);
+-  // Moss: small soft cushions, mostly down the sides (where it wraps round
+-  // the log), a few on top. Each is a clump of rounded tufts: a shadow under
+-  // it, a dark-green body, every tuft lit on its upper left and darker round
+-  // its edge, fuzz over it, and spore stalks out of the bigger ones.
+-  const MOSS = ['#344f1b', '#3a5520', '#2f4a1d', '#3d571a'];
+-  for (let i = 0; i < 12; i++) {
+-    const side = rnd() < 0.75;
+-    const x = side ? (rnd() < 0.5 ? rnd() * SIZE * 0.09 : SIZE - rnd() * SIZE * 0.09) : SIZE * (0.2 + rnd() * 0.6), y = rnd() * SIZE;
+-    const rx = side ? 10 + rnd() * 18 : 6 + rnd() * 9, ry = rx * (side ? 1.3 + rnd() * 0.7 : 1 + rnd() * 0.4);
+-    const bed = g.createRadialGradient(x, y, 0, x, y, ry * 1.15); // a soft bed, so it grows out of the bark
+-    bed.addColorStop(0, 'rgba(38,58,20,0.35)');
+-    bed.addColorStop(1, 'rgba(38,58,20,0)');
+-    g.fillStyle = bed;
+-    g.beginPath(); g.ellipse(x, y, rx * 1.2, ry * 1.15, 0, 0, TAU); g.fill();
+-    const tufts = [];
+-    for (let j = 0, n = 4 + Math.round(rx * ry / 22); j < n; j++) {
+-      const a = rnd() * TAU, d = Math.sqrt(rnd()) * 0.85;
+-      tufts.push([x + Math.cos(a) * rx * d, y + Math.sin(a) * ry * d, 3 + rnd() * Math.min(5, rx * 0.4)]);
++  drawMoss();
++  return b; // No grid lines. Everything on the log sits on the cells.
++
++  function drawGrain() {
++    // Furrows along the grain...
++    for (let i = 0; i < 260; i++) {
++      const dark = rnd() < 0.55;
++      g.strokeStyle = dark ? `rgba(28,16,6,${0.15 + rnd() * 0.25})` : `rgba(150,108,66,${0.08 + rnd() * 0.15})`;
++      g.lineWidth = 2 + rnd() * 10;
++      let x = rnd() * SIZE, y = -20;
++      g.beginPath(); g.moveTo(x, y);
++      while (y < SIZE + 20) { y += 30 + rnd() * 40; x += (rnd() - 0.5) * 14; g.lineTo(x, y); }
++      g.stroke();
+     }
+-    tufts.sort((p, q) => p[1] - q[1]); // (back to front: nearer tufts overlap)
+-    const clump = (dx, dy, grow) => {
+-      g.beginPath();
+-      for (const [tx, ty, tr] of tufts) { g.moveTo(tx + dx + tr + grow, ty + dy); g.arc(tx + dx, ty + dy, tr + grow, 0, TAU); }
+-    };
+-    g.fillStyle = 'rgba(14,8,2,0.28)'; // its shadow on the bark
+-    clump(1, 2, 0.5); g.fill();
+-    g.fillStyle = MOSS[Math.floor(rnd() * MOSS.length)];
+-    clump(0, 0, 0); g.fill();
+-    for (const [tx, ty, tr] of tufts) {
+-      const lit = g.createRadialGradient(tx - tr * 0.35, ty - tr * 0.4, tr * 0.1, tx, ty, tr);
+-      lit.addColorStop(0, 'rgba(128,156,78,0.38)');
+-      lit.addColorStop(0.55, 'rgba(90,120,48,0.1)');
+-      lit.addColorStop(1, 'rgba(18,30,8,0.22)');
+-      g.fillStyle = lit;
+-      dot(tx, ty, tr);
++    // ...raised plates between them, lit along their upper-left edge...
++    for (let i = 0; i < 170; i++) {
++      const x = rnd() * SIZE, y = rnd() * SIZE, w = 5 + rnd() * 9, h = 18 + rnd() * 46, a = (rnd() - 0.5) * 0.2;
++      g.fillStyle = `rgba(122,86,50,${0.1 + rnd() * 0.14})`;
++      g.beginPath(); g.ellipse(x, y, w, h, a, 0, TAU); g.fill();
++      g.strokeStyle = `rgba(196,154,102,${0.1 + rnd() * 0.12})`;
++      g.lineWidth = 1.4;
++      g.beginPath(); g.ellipse(x, y, w, h, a, Math.PI * 0.85, Math.PI * 1.2); g.stroke();
++    }
++    // ...cracks, thin, dark and jagged...
++    g.strokeStyle = 'rgba(16,8,2,0.45)';
++    g.lineCap = 'round';
++    for (let i = 0; i < 16; i++) {
++      let x = rnd() * SIZE, y = rnd() * SIZE;
++      g.lineWidth = 1 + rnd() * 1.5;
++      g.beginPath(); g.moveTo(x, y);
++      for (let j = 0, n = 3 + rnd() * 4; j < n; j++) { x += (rnd() - 0.5) * 10; y += 6 + rnd() * 12; g.lineTo(x, y); }
++      g.stroke();
+     }
+-    for (const [tx, ty, tr] of tufts) { // fuzz: tiny fronds, light and dark
+-      for (let j = 0; j < tr * 2; j++) {
+-        const a = rnd() * TAU, d = tr * (0.2 + rnd() * 0.9);
+-        g.fillStyle = rnd() < 0.5 ? 'rgba(126,154,76,0.4)' : 'rgba(24,40,12,0.4)';
+-        dot(tx + Math.cos(a) * d, ty + Math.sin(a) * d, 0.5 + rnd() * 0.8);
++    // ...and knots, with the growth rings round them.
++    for (let i = 0; i < 6; i++) {
++      const x = rnd() * SIZE, y = rnd() * SIZE, r = 10 + rnd() * 16;
++      const grad = g.createRadialGradient(x, y, 1, x, y, r);
++      grad.addColorStop(0, 'rgba(20,10,3,0.8)');
++      grad.addColorStop(0.6, 'rgba(60,36,16,0.5)');
++      grad.addColorStop(1, 'rgba(60,36,16,0)');
++      g.fillStyle = grad;
++      g.beginPath(); g.ellipse(x, y, r * 0.6, r, 0, 0, TAU); g.fill();
++      g.lineWidth = 1.2;
++      for (let j = 1; j <= 3; j++) {
++        g.strokeStyle = `rgba(30,16,6,${0.28 - j * 0.06})`;
++        g.beginPath(); g.ellipse(x, y, r * 0.6 + j * 4, r + j * 6, 0, 0, TAU); g.stroke();
+       }
+     }
+-    if (rx > 18) { // spore stalks, each with its little capsule
+-      g.lineWidth = 0.9;
+-      for (let j = 0, n = 2 + Math.floor(rnd() * 4); j < n; j++) {
+-        const [tx, ty, tr] = tufts[Math.floor(rnd() * tufts.length)];
+-        const sx = tx + (rnd() - 0.5) * tr, sy = ty + (rnd() - 0.5) * tr, ex = sx + (rnd() - 0.5) * 5, ey = sy - 5 - rnd() * 5;
+-        g.strokeStyle = 'rgba(120,70,30,0.85)';
+-        g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke();
+-        g.fillStyle = '#93522a';
+-        g.beginPath(); g.ellipse(ex, ey, 1.1, 1.7, (ex - sx) * 0.1, 0, TAU); g.fill();
++  }
++
++  // Most cushions grow along the sides of the log. Each tuft catches light on its upper left.
++  function drawMoss() {
++    const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
++    const MOSS = ['#344f1b', '#3a5520', '#2f4a1d', '#3d571a'];
++    for (let i = 0; i < 12; i++) {
++      const side = rnd() < 0.75;
++      const x = side ? (rnd() < 0.5 ? rnd() * SIZE * 0.09 : SIZE - rnd() * SIZE * 0.09) : SIZE * (0.2 + rnd() * 0.6), y = rnd() * SIZE;
++      const rx = side ? 10 + rnd() * 18 : 6 + rnd() * 9, ry = rx * (side ? 1.3 + rnd() * 0.7 : 1 + rnd() * 0.4);
++      const bed = g.createRadialGradient(x, y, 0, x, y, ry * 1.15); // a soft bed, so it grows out of the bark
++      bed.addColorStop(0, 'rgba(38,58,20,0.35)');
++      bed.addColorStop(1, 'rgba(38,58,20,0)');
++      g.fillStyle = bed;
++      g.beginPath(); g.ellipse(x, y, rx * 1.2, ry * 1.15, 0, 0, TAU); g.fill();
++      const tufts = [];
++      for (let j = 0, n = 4 + Math.round(rx * ry / 22); j < n; j++) {
++        const a = rnd() * TAU, d = Math.sqrt(rnd()) * 0.85;
++        tufts.push([x + Math.cos(a) * rx * d, y + Math.sin(a) * ry * d, 3 + rnd() * Math.min(5, rx * 0.4)]);
++      }
++      tufts.sort((p, q) => p[1] - q[1]); // (back to front: nearer tufts overlap)
++      const clump = (dx, dy, grow) => {
++        g.beginPath();
++        for (const [tx, ty, tr] of tufts) { g.moveTo(tx + dx + tr + grow, ty + dy); g.arc(tx + dx, ty + dy, tr + grow, 0, TAU); }
++      };
++      g.fillStyle = 'rgba(14,8,2,0.28)'; // its shadow on the bark
++      clump(1, 2, 0.5); g.fill();
++      g.fillStyle = MOSS[Math.floor(rnd() * MOSS.length)];
++      clump(0, 0, 0); g.fill();
++      for (const [tx, ty, tr] of tufts) {
++        const lit = g.createRadialGradient(tx - tr * 0.35, ty - tr * 0.4, tr * 0.1, tx, ty, tr);
++        lit.addColorStop(0, 'rgba(128,156,78,0.38)');
++        lit.addColorStop(0.55, 'rgba(90,120,48,0.1)');
++        lit.addColorStop(1, 'rgba(18,30,8,0.22)');
++        g.fillStyle = lit;
++        dot(tx, ty, tr);
++      }
++      for (const [tx, ty, tr] of tufts) { // fuzz: tiny fronds, light and dark
++        for (let j = 0; j < tr * 2; j++) {
++          const a = rnd() * TAU, d = tr * (0.2 + rnd() * 0.9);
++          g.fillStyle = rnd() < 0.5 ? 'rgba(126,154,76,0.4)' : 'rgba(24,40,12,0.4)';
++          dot(tx + Math.cos(a) * d, ty + Math.sin(a) * d, 0.5 + rnd() * 0.8);
++        }
++      }
++      if (rx > 18) { // spore stalks, each with its little capsule
++        g.lineWidth = 0.9;
++        for (let j = 0, n = 2 + Math.floor(rnd() * 4); j < n; j++) {
++          const [tx, ty, tr] = tufts[Math.floor(rnd() * tufts.length)];
++          const sx = tx + (rnd() - 0.5) * tr, sy = ty + (rnd() - 0.5) * tr, ex = sx + (rnd() - 0.5) * 5, ey = sy - 5 - rnd() * 5;
++          g.strokeStyle = 'rgba(120,70,30,0.85)';
++          g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke();
++          g.fillStyle = '#93522a';
++          g.beginPath(); g.ellipse(ex, ey, 1.1, 1.7, (ex - sx) * 0.1, 0, TAU); g.fill();
++        }
+       }
+     }
+   }
+-  // (No grid lines: the log is just a log. Everything on it still sits on
+-  // the cells, so the cells are still easy to read.)
+-  return b;
+ }
+
+ // Leaf shadows from the canopy overhead: soft dark dapples on a small layer

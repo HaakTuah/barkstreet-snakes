@@ -1,0 +1,52 @@
+// Use only with the inspected source and patch. Node 24.22.3, no DOM or rasterizer.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+assert.equal(process.version,'v24.22.3')
+const [before, after] = process.argv.slice(2).map(file => readFileSync(file,'utf8'))
+const extract = s => s.match(/^function buildBark\(from = barkSeed\) \{[\s\S]*?^\}$/m)[0]
+assert.equal(before.replace(extract(before), ''), after.replace(extract(after), ''))
+function trace(source, k, barkSeed, args) {
+  const events = [], ids = new Map()
+  const log = (...event) => events.push(event)
+  const g = new Proxy({}, {
+    set(_, key, value) { log(key, ids.get(value) ?? value); return true },
+    get(_, key) {
+      return function(...args) {
+        assert.equal(this,g)
+        log(key,...args)
+        if (key.startsWith('create')) {
+          const id = 'gradient ' + ids.size
+          const grad = { addColorStop(...stop) { assert.equal(this,grad); log(id,...stop) } }
+          ids.set(grad,id)
+          return grad
+        }
+      }
+    }
+  })
+  const b = {getContext(kind) { assert.equal(this,b); log('getContext',kind); return g }}
+  function makeLayer(...size) {log('makeLayer',...size); return b}
+  function seededRnd(seed) {
+    log('seed', seed)
+    return () => {const v = (seed = seed * 16807 % 2147483647) / 2147483647; log('random',v); return v}
+  }
+  const build = runInNewContext('buildBark;\n'+extract(source), {makeLayer,seededRnd,k,barkSeed,SIZE:768,TAU:Math.PI*2,BARK:'#5a3b22'})
+  assert.equal(build.length,0)
+  assert.equal(build(...args),b)
+  assert.deepEqual(events.slice(0,4),[['makeLayer',768*k,768*k],['getContext','2d'],['scale',k,k],['seed',args[0] ?? barkSeed]])
+  return events
+}
+for (const [k,seed,...args] of [[1,7],[0.67,92,undefined],[2,7,1],[1.25,7,2147483645],[1,23,0]]) {
+  const expected = trace(before,k,seed,args)
+  assert.deepEqual(trace(after,k,seed,args), expected)
+  const count = name => expected.filter(([op])=>op===name).length
+  console.log('scale', k, 'seed', args[0] ?? seed, 'events', expected.length, 'random', count('random'), 'stalks', expected.filter(([op,v])=>op==='fillStyle' && v==='#93522a').length)
+}
+// Check that the recorder distinguishes an operation swap, a stray draw and a replacement return.
+const base = trace(before,1,7,[])
+for (const [original, edit] of [
+  ['g.fillStyle = BARK;\n  g.fillRect(0, 0, SIZE, SIZE);', 'g.fillRect(0, 0, SIZE, SIZE);\n  g.fillStyle = BARK;'],
+  ['return b;', 'rnd(); return b;']
+]) assert.notDeepEqual(trace(before.replace(original, edit),1,7,[]), base)
+assert.throws(() => trace(before.replace('return b;', 'return {};'),1,7,[]), assert.AssertionError)
+console.log('All three sensitivity controls detected')

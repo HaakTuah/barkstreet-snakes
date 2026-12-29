@@ -1,0 +1,47 @@
+// Run only on the inspected render/core.js pair. No browser, rendering or frame loop.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {createContext, runInContext} from 'node:vm'
+assert.equal(process.version, 'v24.22.3')
+function inspect(file) {
+  let log, canvas, id
+  function createElement(tag) {
+    assert.equal(tag,'canvas')
+    assert.equal(canvas,null)
+    const g = new Proxy({}, {
+      set(_,name,value) { log.push([name,value.id ?? value]); return true },
+      get(_,name) {
+        return (...args) => {
+          log.push([name,...args])
+          if (name.endsWith('Gradient')) {
+            const ref = 'gradient ' + ++id
+            return {id:ref, addColorStop(...stop) {log.push([ref,...stop])}}
+          }
+        }
+      }
+    })
+    return canvas = {getContext(mode) {assert.equal(mode,'2d'); return g}}
+  }
+  const realm = createContext({GRID:24, document:{createElement}})
+  const run = code => runInContext(code,realm)
+  run('Math.random = () => { throw Error("unexpected global randomness") }')
+  run(readFileSync(file,'utf8'))
+  assert.equal(run('SIZE'),768)
+  run('barkSeed = 424242')
+  function layer(call,scale,side,seed) {
+    log = []; canvas = null; id = 0
+    assert.equal(run('k = ' + scale + '; ' + call),canvas)
+    assert.deepEqual([canvas.width,canvas.height],[side,side])
+    assert.deepEqual(log.shift(),['scale',scale,scale])
+    assert.equal(run('barkSeed'),seed)
+    assert.ok(log.some(([key,v]) => key === 'fillStyle' && v === '#93522a'))
+    return log
+  }
+  const actual = layer('buildBark()',2048/768,2048,424242)
+  run('barkSeed = 7')
+  assert.deepEqual(layer('buildBark(424242)',0.67,515,7),actual)
+  return actual
+}
+const before = inspect(process.argv[2])
+assert.deepEqual(inspect(process.argv[3]),before)
+console.log('Matching operations after scale per build',before.length)
