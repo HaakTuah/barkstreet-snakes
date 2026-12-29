@@ -1,0 +1,16 @@
+// Append after watch.mjs and contacts.mjs. These exercise the controller only.
+// No claim that a particular browser sends this sequence.
+for (const [title, pointer, activation] of [
+  ['mouse, legacy click', mouse, {}],
+  ['pen, identified click', pen, pen],
+  ['pen, legacy click', pen, {}],
+]) test('fresh press on settled final, ' + title, () => {
+  const c = contacts();
+  deliver(c);
+  c.frame(4200);
+  c.down(pointer);
+  c.frame(4250);
+  c.up(pointer);
+  c.click(activation);
+  c.check(started);
+});

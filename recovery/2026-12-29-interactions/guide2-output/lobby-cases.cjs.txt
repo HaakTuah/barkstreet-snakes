@@ -1,0 +1,112 @@
+// Design 42. Escape belongs to the visible book, not to the lobby behind it.
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+
+// Run the original eight cases unchanged and reuse their page fixture.
+const original = readFileSync(join(__dirname, '../guide-output/guide-test.cjs'), 'utf8');
+const fixture = vm.runInNewContext(original + '\nfixture', { require }, { filename: 'guide-test.cjs' });
+const friends = new vm.Script(readFileSync('game/friends.js', 'utf8'), { filename: 'game/friends.js' });
+
+function lobby() {
+  const { page, $, send, focus, speech } = fixture('ready');
+  for (const name of ['lobbyEl', 'lobbyName', 'lobbyStatus', 'lobbyShare', 'lobbyLink', 'lobbyJoin', 'lobbyCopy', 'lobbyCode'])
+    page[name] = $(name);
+  page.lobbyName.closest = s => s === '.lobby-row' ? $('row') : s === 'input, textarea' ? page.lobbyName : null;
+  page.lobbyCode.closest = s => s === 'input, textarea' ? page.lobbyCode : null;
+  page.Records.hasName = () => false;
+  page.Chatter.onSpeak = () => {};
+  page.navigator = {};
+  let backs = 0;
+  page.ready = () => { backs++; page.state = 'ready'; }; // boundary before starting a new board
+  friends.runInContext(page);
+  page.friendsBtn.fire('click', {});
+  const attempt = () => vm.runInContext('joinAttempt', page);
+  const initial = attempt();
+  assert.equal(page.state, 'lobby');
+  assert.equal(page.lobbyEl.hidden, false);
+  assert.equal(page.document.activeElement, page.startBtn);
+  assert.equal(initial, 1);
+  const card = page.shownCard;
+  const announced = speech.slice();
+  function stillHere(book, target) {
+    assert.equal(page.state, 'lobby');
+    assert.equal(backs, 0);
+    assert.equal(attempt(), initial);
+    assert.equal(page.shownCard, card);
+    assert.equal(page.recordsEl.hidden, !book);
+    assert.equal(page.mainEl.inert, book);
+    assert.equal(page.document.activeElement.id, target);
+    assert.deepEqual(speech, announced);
+  }
+  function back() {
+    assert.equal(backs, 1);
+    assert.equal(attempt(), initial + 1);
+    assert.equal(page.state, 'ready');
+    assert.equal(page.recordsEl.hidden, true);
+    assert.equal(page.mainEl.inert, false);
+  }
+  return { page, send, stillHere, back, focus };
+}
+
+for (const [key, tab] of [['g', 'Field guide'], ['H', 'Hall of Fame']]) {
+  test(tab + ' in the lobby takes one Escape, another is Back', () => {
+    const { page, send, stillHere, back, focus } = lobby();
+    assert.equal(send(key), true);
+    send(key, 'up');
+    stillHere(true, 'records-close');
+    assert.equal(page.recordsEl['aria-label'], tab);
+    const cancelled = send('Escape');
+    stillHere(false, 'startBtn');
+    assert.equal(cancelled, true);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(send('Escape', 'repeat'), false);
+      stillHere(false, 'startBtn');
+    }
+    send('Escape', 'up');
+    stillHere(false, 'startBtn');
+    assert.deepEqual([...focus], ['startBtn', 'records-close', 'startBtn']);
+    assert.equal(send('Escape'), false);
+    back();
+  });
+}
+
+test('an Escape repeat delivered to Close leaves the book and lobby intact', () => {
+  const { page, send, stillHere, focus } = lobby();
+  send('g');
+  const cancelled = send('Escape', 'repeat');
+  stillHere(true, 'records-close');
+  assert.equal(cancelled, true);
+  assert.equal(page.recordsEl['aria-label'], 'Field guide');
+  assert.deepEqual([...focus], ['startBtn', 'records-close']);
+  send('Escape', 'up');
+  stillHere(true, 'records-close');
+  assert.equal(send('Escape'), true);
+  stillHere(false, 'startBtn');
+});
+
+for (const field of ['lobbyName', 'lobbyCode']) {
+  test(field + ' keeps typed letters, modified keys and deliberate Escape', () => {
+    const { page, send, stillHere, back } = lobby();
+    page[field].focus({ preventScroll: true });
+    for (const key of ['g', 'H', 'p', 'Enter']) {
+      assert.equal(send(key), false);
+      assert.equal(send(key, 'repeat'), false);
+    }
+    for (const mod of ['ctrlKey', 'altKey', 'metaKey']) assert.equal(send('Escape', 'down', { [mod]: true }), false);
+    stillHere(false, field);
+    assert.equal(send('Escape'), false);
+    back();
+  });
+}
+
+test('Escape repeat on the underlying button does not go Back', () => {
+  const { send, stillHere, back } = lobby();
+  assert.equal(send('Escape', 'repeat'), false);
+  stillHere(false, 'startBtn');
+  send('Escape', 'up');
+  assert.equal(send('Escape'), false);
+  back();
+});

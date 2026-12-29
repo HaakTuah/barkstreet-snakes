@@ -1,0 +1,17 @@
+// Append after watch.mjs, contacts.mjs and boundary.mjs.
+// The first press is early. The next starts in the run at +349 or outside it at +350.
+for (const gap of [349, 350]) {
+  test('late lift after mouse presses ' + gap + ' ms apart', () => {
+    const c = contacts();
+    deliver(c);
+    c.frame(4099);
+    compatiblePress(c, mouse);
+    compatibleLift(c, mouse);
+    c.check(delivered);
+    c.frame(4099 + gap);
+    compatiblePress(c, mouse);
+    c.frame(4900);
+    compatibleLift(c, mouse);
+    c.check(gap < 350 ? delivered : started);
+  });
+}

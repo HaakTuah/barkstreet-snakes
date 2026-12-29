@@ -1,0 +1,35 @@
+// Design 22, equal-length controls. Node 24.22.3 from isolated game root, replay.patch applied.
+const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
+const tools=path.resolve('tools'), local=require('node:module').createRequire(path.join(tools,'rules-test.js'));
+local.main={path:tools};
+const read=(file,end)=>fs.readFileSync(path.join(tools,'rules',file),'utf8').split(end)[0];
+const src=[read('00-setup.js'), read('31-never-know-a-person.js','\n{\n'),read('32-online-replay.js','  // Design 22:'),'({hosted, watching,ACTS,T})}'].join('\n');
+const {hosted, watching, ACTS, T}=vm.runInNewContext(src,{require:local,console,process});
+for(const trial of ['silent twice','between ticks','sampled']) {
+  let quiet=T.AWAY_MS+1;
+  const w=watching(43), h=hosted({seed:42,keys:[],acts:ACTS,season:'normal',quiet:()=>quiet,rtt:0,send:w.take});
+  const s=h.g.snakes[1], land=msg=>h.land(s.peer,msg);
+  function tick() {
+    h.tick();
+    const v=w.g.snakes[1];
+    assert.equal(v.autopilot,!!s.autopilot);
+    assert.equal(v.body[0].x,s.body[0].x); assert.equal(v.body[0].y,s.body[0].y);
+    assert.equal(v.dir.x,s.dir.x); assert.equal(v.dir.y,s.dir.y);
+    return [s.body[0].x,s.body[0].y,!!s.autopilot].join(',');
+  }
+  const a=tick();
+  if(trial==='sampled') {quiet=0;land({t:'away'});}
+  const b=tick();
+  quiet=0;
+  if(trial==='between ticks') land({t:'away'});
+  if(trial!=='silent twice') land({t:'back'});
+  const {x,y}=s.body[0];
+  h.g.food=[{x,y:y-1,kind:'food'}];
+  h.think();
+  assert.equal(s.planned,h.E.DIRS.up);
+  land({t:'pow',k:'letgo'});
+  const c=tick();
+  const d=s.dir.x?'up':'left';
+  land({t:'swipe',d});
+  console.log(trial, a,b,c,d,tick());
+}

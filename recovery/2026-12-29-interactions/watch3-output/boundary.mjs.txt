@@ -1,0 +1,51 @@
+// #783 / #843. The 500 ms settle applies at press time. Append after contacts.mjs.
+// Supply a MouseEvent-shaped compatibility sequence explicitly, without a click id or type.
+function compatiblePress(c, p) {
+  c.down({ ...p, buttons: 1, detail: 0, isPrimary: true });
+  c.send('mousedown', { button: 0, buttons: 1, detail: 1 });
+}
+function compatibleLift(c, p) {
+  c.up({ ...p, buttons: 0, detail: 0, isPrimary: true });
+  c.send('mouseup', { button: 0, buttons: 0, detail: 1 });
+  c.click({ button: 0, buttons: 0 });
+}
+
+for (const p of [mouse, pen]) {
+  for (const at of [4099, 4100]) {
+    test(p.pointerType + ' down at ' + at + ' with a late compatibility click', () => {
+      const c = contacts();
+      deliver(c);
+      c.frame(at);
+      compatiblePress(c, p);
+      c.frame(4600);
+      compatibleLift(c, p);
+      c.check(at === 4099 ? delivered : started);
+      if (at === 4099) {
+        compatiblePress(c, p);
+        compatibleLift(c, p);
+        c.check(started);
+      }
+    });
+  }
+}
+
+test('old pen up, then a fresh pen tap without intervening time', () => {
+  const c = contacts();
+  compatiblePress(c, pen);
+  deliver(c);
+  c.frame(4100);
+  compatibleLift(c, pen);
+  c.check(delivered);
+  compatiblePress(c, pen);
+  compatibleLift(c, pen);
+  c.check(started);
+});
+
+test('touch tap at the first settled instant goes through the swipe handler', () => {
+  const c = contacts();
+  deliver(c);
+  c.frame(4100);
+  c.touch();
+  c.touch('end');
+  c.check(started);
+});

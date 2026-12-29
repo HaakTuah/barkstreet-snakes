@@ -1,0 +1,50 @@
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..8ed862a7 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -432,12 +432,44 @@ click(startBtn, () => {
+   else if (state === 'countdown') go();
+   else start({ aiOnly: false });
+ }, cardSettled);
++// Keep watching can become Watch rivals under a held pointer. Only a press
++// on the settled final can start rivals. A legacy click has no pointer id
++// or type, so it belongs to the release immediately before it, even a pen's.
++const watchPresses = new Map();
++let watchRelease = null;
++function watchPointer(e) {
++  if (e.button !== 0) return;
++  const { type, pointerId: id, pointerType: kind } = e;
++  const press = watchPresses.get(id);
++  watchPresses.delete(id);
++  watchRelease = null;
++  if (e.target !== watchBtn) return;
++  if (type === 'pointerdown' || (type === 'pointermove' && (e.buttons & 1))) {
++    if (state === 'over' && !cardComing() && performance.now() >= cardShownAt + TUNE.CARD_TAP_MS)
++      watchPresses.set(id, { id, kind, card: shownCard });
++  } else if (press?.kind === kind) watchRelease = press;
++}
++watchBtn.addEventListener('pointerdown', watchPointer);
++watchBtn.addEventListener('pointermove', watchPointer);
++document.addEventListener('pointerup', watchPointer); // (a release outside the button also ends the press)
++document.addEventListener('pointercancel', e => watchPresses.delete(e.pointerId));
++function watchSettled(e) {
++  const press = watchRelease || watchPresses.get(undefined); // (an unnumbered press may have only a click)
++  watchRelease = null;
++  watchPresses.delete(undefined);
++  if (!cardSettled(e)) return false;
++  if (state !== 'over' || cardActions?.secondary) return true;
++  if (cardComing()) return false;
++  if (!e.detail) return true; // (keyboard or a tap accepted by endSwipe)
++  return press?.card === shownCard && (!e.pointerType || press.kind === e.pointerType)
++    && (e.pointerId == null || press.id === e.pointerId);
++}
+ click(watchBtn, () => {
+   if (cardActions?.secondary) cardActions.secondary();
+   else if (state === 'running') hideCard();        // keep watching after you died
+   else if (state === 'paused') { if (playerAlive()) askStartOver(null); else start(); } // "Start over" on touch: it asks first, too (out already, there's nothing to lose)
+   else start({ aiOnly: true });
+-}, cardSettled);
++}, watchSettled);
+ // A tap on the board or the napping card's words wakes, as the Wake up
+ // button does (its buttons and links keep their own jobs).
+ overlay.addEventListener('click', e => { if (performance.now() - touchAt < 800 && performance.now() - noteShutAt > 800 && state === 'paused' && !e.target.closest('button, a, input') && cardSettled(e)) wakes(); }); // (a touch's, just now, which Safari's clicks don't say: a mouse's click there stays nothing, as it was)

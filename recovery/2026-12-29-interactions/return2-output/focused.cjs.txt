@@ -1,0 +1,22 @@
+// Focused run of the added return checks from a trusted game checkout.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+assert.equal(process.version, 'v24.22.3');
+const tools = path.resolve('tools');
+const local = require('node:module').createRequire(path.join(tools, 'rules-test.js'));
+local.main = { path: tools };
+const read = f => fs.readFileSync(path.join(tools, 'rules', f), 'utf8');
+function before(source, marker) {
+  const end = source.indexOf(marker);
+  assert(end > 0, marker);
+  return source.slice(0, end);
+}
+const declarations = before(read('31-never-know-a-person.js'), '\n{\n');
+const replay = before(read('32-online-replay.js'), '  // The smallest setups first:');
+const source = [read('00-setup.js'), declarations, replay, '}', '({ failed, checks })'].join('\n');
+const { failed, checks } = vm.runInNewContext(source, { require: local, console, process });
+assert.equal(checks, 5);
+if (failed) process.exitCode = 1;

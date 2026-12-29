@@ -1,0 +1,39 @@
+--- a/watch.mjs
++++ b/watch.mjs
+@@ -49,7 +49,7 @@
+   read(`
+     state = 'running';
+     newGame({ personas: SnakeAI.POOL.slice(0, 2) });
+-    theGame.spent = theGame.went = true;
++    Object.assign(newGame.rounds.get(theGame), { spent: true, went: true });
+     firstCard = false;
+     lastFrame = 1000;
+     Object.assign(player(), { alive: false, killer: 'hunger', fatal: 'hunger', cause: 'starved' });
+@@ -64,6 +64,9 @@
+   assert.ok(visible());
+   assert.equal(btn.textContent, 'Keep watching');
+   assert.equal(read('cardShownAt'), 1350);
++  const rounds = read('newGame.rounds'), saved = rounds.get(original);
++  assert.ok(saved.spent && saved.went);
++  assert.ok(read('shownCard.reward') === saved && read('player().result') === saved.result);
+   let final;
+   function end() {
+     lastWords = true;
+@@ -75,6 +78,7 @@
+     `);
+     assert.equal(final.secondary, 'Watch rivals');
+     assert.equal(final.reward.result.place, 3);
++    assert.ok(final.reward === saved);
+     assert.equal(read('cardAt'), 3600);
+     frame(3300);
+   }
+@@ -97,6 +101,9 @@
+   function check(phase) {
+     const g = read('theGame');
+     assert.ok(board === g);
++    assert.ok(rounds.get(original) === saved);
++    if (g !== original) assert.ok(rounds.has(g) && rounds.get(g) !== saved);
++    if (read('shownCard?.reward')) assert.ok(read('shownCard.reward') === saved);
+     if (phase === started) assert.ok(g.snakes.length === 4 && g.snakes.every(s => !s.isPlayer));
+     if (!phase.pending) assert.equal(read('pendingCard'), null);
+     assert.equal(g.tick, 0);

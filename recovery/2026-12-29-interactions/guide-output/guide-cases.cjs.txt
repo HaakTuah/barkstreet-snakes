@@ -1,0 +1,182 @@
+// Design 42, lines 17–20. A held book shortcut must not undo its first press.
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+const { test } = require('node:test');
+const scripts = ['game/round.js', 'game/cards.js', 'game/input.js', 'game/book.js']
+  .map(filename => new vm.Script(readFileSync(filename, 'utf8'), { filename }));
+
+// Use all registered listeners, including both keyup handlers. Model successful
+// focus and send the next key to the element the controller focused.
+function fixture(state = 'paused', alive = true) {
+  const nodes = new Map(), focus = [], speech = [], sounds = [];
+  function $(id) {
+    if (!nodes.has(id)) {
+      const listeners = {}, classes = new Set();
+      nodes.set(id, {
+        id, hidden: true, style: {}, dataset: {},
+        classList: { add: k => classes.add(k), remove: k => classes.delete(k), contains: k => classes.has(k), toggle() {} },
+        closest: selector => selector === 'input, textarea' && id === 'field' ? $(id) :
+          selector === 'button' && id === 'records-close' ? $(id) : null,
+        querySelector: $, contains: el => el === $('.card'),
+        addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+        fire(type, event) { for (const fn of listeners[type] ?? []) fn(event); },
+        setAttribute(k, v) { this[k] = v; },
+        focus(opts) {
+          assert.equal(opts.preventScroll, true);
+          focus.push(id);
+          document.activeElement = this;
+          document.fire('focusin', { target: this });
+        }
+      });
+    }
+    return nodes.get(id);
+  }
+  const document = $('document'), recordsTabs = ['guide', 'scores', 'stats'].map(tab => {
+    $(tab).dataset.tab = tab;
+    return $(tab);
+  });
+  document.activeElement = $('.card');
+  const page = vm.createContext({
+    $, document, window: $('window'), state, online: null, touchFirst: false, firstCard: false, noted: null,
+    recordsTabs, filterTabs: [], theGame: { went: true }, pendingCard: null, shownCard: null, napOver: null,
+    toastKind: '', toastLevel: '', toastOpts: {}, waiting: [], Records: { isEmpty: () => true, renderScores() {}, renderStats() {} },
+    CAST: {}, PLAYER_COLOR: '', dotByName: {}, Lessons: { rows: [] }, playerAlive: () => alive, hosting: () => false,
+    FLAVOR: { pause: ['Rest.'], wake: 'Wait.', awake: 'Awake.' }, pick: a => a[0], TUNE: { COUNTDOWN_BEAT: 500 },
+    Sound: { unlock() {}, play: s => sounds.push(s) }, Chatter: { onBubble() {}, clearBubbles() {} },
+    keepAwake() {}, updateControls() {}, renderLobby() {}, hideToast() {}, setText() {}, closeNote() {}, toast() {},
+    say: text => speech.push(text)
+  });
+  for (const name of ('boardEl overlay startBtn watchBtn pauseBtn muteBtn musicBtn voicesBtn speedEl chatterBtn ' +
+    'nameInput mainEl recordsEl recordsBody filterEl resetBtn howBtn opponentsEl lobbyPlayers toastEl cardTitle ' +
+    'cardText flavorEl hintEl helpEl friendsBtn cardLinks tagsEl badgeEl nameRow').split(' ')) page[name] = $(name);
+  page.mainEl.inert = false;
+  if (state === 'running') page.overlay.classList.add('hidden');
+  for (const script of scripts) script.runInContext(page);
+  page.newGame.rounds.set(page.theGame, { entryId: null });
+  function send(key, phase = 'down', options = {}) {
+    let prevented = false;
+    document.fire(phase === 'up' ? 'keyup' : 'keydown', {
+      key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, repeat: phase === 'repeat',
+      target: document.activeElement, preventDefault() { prevented = true; }, ...options
+    });
+    return prevented;
+  }
+  function check(tab, expectedState = 'paused') {
+    assert.equal(page.recordsEl.hidden, !tab, 'book visibility');
+    assert.equal(page.mainEl.inert, !!tab);
+    assert.equal(page.state, expectedState);
+    assert.equal(document.activeElement.id, tab ? 'records-close' : '.card');
+    if (!tab) return;
+    assert.equal(page.recordsBody.textContent, '', 'no rendering fallback');
+    assert.equal(page.recordsEl['aria-label'], { guide: 'Field guide', scores: 'Hall of Fame', stats: 'Your story' }[tab]);
+    assert.deepEqual(recordsTabs.filter(t => t['aria-pressed'] === 'true').map(t => t.dataset.tab), [tab]);
+  }
+  return { send, check, focus, speech, sounds, page, $ };
+}
+
+for (const [key, tab] of [['g', 'guide'], ['h', 'scores']]) {
+  test('held ' + key + ' leaves the book open until a fresh press', () => {
+    const { send, check, focus, speech } = fixture();
+    assert.equal(send(key), true);
+    check(tab);
+    for (const k of [key, key.toUpperCase()]) {
+      assert.equal(send(k, 'repeat'), true);
+      check(tab);
+    }
+    assert.equal(send(key, 'up'), false);
+    check(tab);
+    assert.deepEqual(focus, ['records-close']);
+    assert.equal(send(key), true);
+    check(null);
+    assert.deepEqual(focus, ['records-close', '.card']);
+    assert.equal(send(key, 'repeat'), false);
+    check(null);
+    assert.deepEqual(speech, []);
+  });
+}
+
+test('release alone leaves the Field guide open, a fresh G closes it', () => {
+  const { send, check } = fixture();
+  send('g');
+  send('g', 'up');
+  check('guide');
+  send('g');
+  check(null);
+});
+
+test('only fresh keys switch tabs and restore the last Hall page', () => {
+  const { send, check, $, focus } = fixture();
+  send('h');
+  $('stats').fire('click', { target: $('stats') });
+  check('stats');
+  send('G');
+  check('guide');
+  send('h', 'repeat');
+  check('guide');
+  send('h', 'up');
+  send('H');
+  check('stats');
+  send('G', 'repeat');
+  check('stats');
+  assert.deepEqual(focus, ['records-close']);
+});
+
+test('running G pauses and announces once, Escape closes without waking, fresh P wakes', () => {
+  const { send, check, focus, speech, sounds } = fixture('running');
+  send('g');
+  check('guide');
+  assert.deepEqual(speech, ['Napping. Rest. Wait.']);
+  send('g', 'repeat');
+  check('guide');
+  send('Escape');
+  check(null);
+  assert.deepEqual(focus, ['.card', 'records-close', '.card']);
+  send('Escape', 'repeat');
+  send('p', 'repeat');
+  send('p', 'up');
+  check(null);
+  assert.deepEqual(speech, ['Napping. Rest. Wait.']);
+  assert.deepEqual(sounds, []);
+  send('p');
+  check(null, 'countdown');
+  assert.deepEqual(speech, ['Napping. Rest. Wait.', 'Awake.']);
+  assert.deepEqual(sounds, ['beat']);
+});
+
+test('a held Escape cannot dismiss a newly opened book', () => {
+  const { send, check } = fixture();
+  send('g');
+  assert.equal(send('Escape', 'repeat'), true);
+  check('guide');
+  send('Escape', 'up');
+  assert.equal(send('Escape'), true);
+  check(null);
+});
+
+test('typing, modifiers and the picker keep priority, Shift+G leaves the nap alone', () => {
+  const { send, check, $, page, speech } = fixture();
+  for (const options of [{ target: page.nameInput }, { target: $('field') }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+    assert.equal(send('g', 'down', options), false);
+    assert.equal(send('h', 'repeat', options), false);
+  }
+  $('picker').hidden = false;
+  assert.equal(send('G'), false);
+  $('picker').hidden = true;
+  check(null);
+  send('Shift');
+  send('G', 'down', { shiftKey: true });
+  send('Shift', 'up');
+  for (const key of ['p', 'r', 'm', 'n', 'v', 'ArrowRight', 'Enter', 'Tab']) assert.equal(send(key), false);
+  check('guide');
+  assert.deepEqual(speech, []);
+});
+
+test('watching continues with the book open and closed', () => {
+  const { send, check, speech } = fixture('running', false);
+  send('h');
+  check('scores', 'running');
+  send('Escape');
+  check(null, 'running');
+  assert.deepEqual(speech, []);
+});

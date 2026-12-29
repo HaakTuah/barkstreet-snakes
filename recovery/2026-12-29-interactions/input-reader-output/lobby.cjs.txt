@@ -1,0 +1,52 @@
+// Design 42, one press. Run under Node 24.22.3 from an isolated game root with guide-output adjacent.
+// Import only the supplied fixture. The assertions describe observed behaviour, including pre-existing gaps.
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const guide = fs.readFileSync('../guide-output/guide-test.cjs', 'utf8');
+const fixture = vm.runInNewContext(guide.slice(0, guide.indexOf('\nfor (const [key, tab]')) + '\nfixture', {require});
+
+function lobby() {
+  const f = fixture('ready'), {page: p, $} = f;
+  for (const name of ['lobbyEl','lobbyName','lobbyStatus','lobbyShare','lobbyLink','lobbyJoin','lobbyCopy','lobbyCode']) p[name] = $(name);
+  p.Records.hasName = () => false;
+  p.Chatter.onSpeak = () => {};
+  p.navigator = {};
+  p.ready = () => { p.state = 'ready'; }; // stop at ready() in game/screen.js, no new board
+  p.lobbyName.closest = s => s === '.lobby-row' ? $('row') : s === 'input, textarea' ? p.lobbyName : null;
+  vm.runInContext(fs.readFileSync('game/friends.js', 'utf8'), p, { filename: 'game/friends.js' });
+  p.friendsBtn.fire('click', {});
+  assert.equal(p.state,'lobby');
+  assert.equal(p.document.activeElement, p.startBtn);
+  return f;
+}
+for(const phase of ['down','repeat']) {
+  const {page,send} = lobby();
+  assert.equal(send('g'), true);
+  assert.equal(page.document.activeElement.id,'records-close');
+  const cancelled = send('Escape', phase);
+  console.log('lobby+guide Escape', phase, {cancelled, state: page.state, open: !page.recordsEl.hidden, inert: page.mainEl.inert, attempt: vm.runInContext('joinAttempt',page)});
+}
+{
+  const {page,send} = lobby();
+  assert.equal(send('g','down',{target:page.lobbyName,isComposing:true}),false);
+  assert.equal(send('H','repeat',{target:page.lobbyName,isComposing:true}),false);
+  assert.equal(page.recordsEl.hidden,true);
+  assert.equal(send('g','down',{isComposing:true}),true);
+  console.log('fresh composing G on button opens book',!page.recordsEl.hidden);
+}
+{
+  const {send,page,$} = fixture();
+  const powers=[];
+  page.guesting=()=>false; page.player=()=>({alive:true}); page.Engine={letGo:()=>powers.push('letgo')};
+  send('g');
+  assert.equal(send('Tab'), false);
+  $('stats').closest = s => s === 'button' ? $('stats') : null;
+  $('stats').focus({preventScroll:true}); // model successful browser Tab navigation
+  send('Tab','up');
+  assert.equal(send(' '), false);
+  $('stats').fire('click',{target:$('stats')}); // model Space activation
+  send(' ','up');
+  assert.deepEqual(powers,['letgo']);
+  assert.equal(page.recordsEl['aria-label'],'Your story');
+  assert.equal(send('G','repeat',{shiftKey:true}),true);
+  console.log('after tab focus, modelled Space and repeated G',page.recordsEl['aria-label'],page.document.activeElement.id);
+}

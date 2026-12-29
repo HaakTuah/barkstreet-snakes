@@ -1,0 +1,59 @@
+diff --git a/game/book.js b/game/book.js
+index c68ace9f..5857f664 100644
+--- a/game/book.js
++++ b/game/book.js
+@@ -123,8 +123,11 @@ click($('records-open'), () => openRecords('scores'));
+ click($('guide-open'), () => openRecords('guide'));
+ click(howBtn, () => openRecords('guide', howRow));
+ // A door's key in the book: its tab, or out again from there.
+-function recordsKey(tab) {
+-  if ((tab === 'guide') === (recordsTab === 'guide')) return closeRecords();
++function recordsKey(e, tab) {
++  if (!tab && e.key !== 'Escape') return;
++  e.preventDefault();
++  if (e.repeat) return;
++  if (!tab || (tab === 'guide') === (recordsTab === 'guide')) return closeRecords();
+   recordsTab = tab === 'guide' ? 'guide' : storyTab;
+   renderRecordsSafely();
+ }
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..4fa43122 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -184,7 +184,10 @@ document.addEventListener('keydown', e => {
+     if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
+     return;
+   }
+-  if (e.key === 'Escape' && state === 'lobby' && !online) { backToStart(); return; } // (even from the name or code field)
++  if (e.key === 'Escape' && state === 'lobby' && !online && recordsEl.hidden) {
++    if (!e.repeat) backToStart(); // (even from the name or code field, but not on the same press that closed the book)
++    return;
++  }
+   if (e.target.closest?.('input, textarea')) return; // typing a name or a room code
+   // The powers: Space jumps; E (by where it sits, like WASD) or either Shift
+   // flashes. They're the keys you mash in a fight: a held one fires once,
+@@ -201,12 +204,8 @@ document.addEventListener('keydown', e => {
+     if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+     return;
+   }
+-  if (!recordsEl.hidden) {
+-    if (e.key === 'Escape') { e.preventDefault(); closeRecords(); }
+-    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); recordsKey('scores'); }
+-    else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordsKey('guide'); }
+-    return;
+-  }
++  const tab = e.key === 'h' || e.key === 'H' ? 'scores' : e.key === 'g' || e.key === 'G' ? 'guide' : null;
++  if (!recordsEl.hidden) return recordsKey(e, tab);
+   const dir = KEYS[e.key] || CODES[e.code];
+   if (dir) { e.preventDefault(); if (!e.repeat) { if (!playerAlive()) wakes(); steerTo(dir, true); } return; } // (out and napping, it only wakes) // (a fresh press, as a fresh swipe: the way you're going dashes; a held key's repeats do nothing, its first press did)
+   // A held key repeats nothing, not even a focused button (holding Enter on
+@@ -231,8 +230,7 @@ document.addEventListener('keydown', e => {
+     else if ((state === 'running' || state === 'paused') && playerAlive() && !online) askStartOver(key); // (R sits next to D: a slip shouldn't throw a round away, napping or not)
+     else start({ aiOnly: false });
+   }
+-  else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); openRecords('scores'); }
+-  else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openRecords('guide'); }
++  else if (tab) { e.preventDefault(); openRecords(tab); }
+   else if (e.key === 'm' || e.key === 'M') toggleMute();
+   else if (e.key === 'n' || e.key === 'N') toggleMusic();
+   else if (e.key === 'v' || e.key === 'V') toggleVoices();

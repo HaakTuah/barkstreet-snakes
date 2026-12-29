@@ -1,0 +1,170 @@
+// Append to watch.mjs. Each event is delivered explicitly, including pointer releases.
+const mouse = { pointerId: 1, pointerType: 'mouse', button: 0 };
+const pen = { pointerId: 3, pointerType: 'pen', button: 0 };
+const finger = { pointerId: 8, pointerType: 'touch', button: 0 };
+
+function contacts() {
+  const c = setup(), button = c.read('watchBtn'), overlay = c.read('overlay'), doc = c.read('document');
+  button.closest = s => s === 'button' || s.startsWith('button:not') ? button :
+    s === '#overlay' || s === '#overlay, #records, #picker' ? overlay : null;
+  button.contains = overlay.contains = target => target === button;
+  doc.elementFromPoint = () => button;
+  c.read('globalThis.clearTimeout = () => {}');
+  function send(type, data) {
+    const e = { target: button, ...data };
+    if (e.target === button) button.fire(type, e);
+    doc.fire(type, e);
+  }
+  button.click = () => send('click', { detail: 0 });
+  const down = p => send('pointerdown', p);
+  const up = p => send('pointerup', p);
+  const click = p => send('click', { detail: 1, ...p });
+  const cancel = p => send('pointercancel', { ...p, button: -1 });
+  function touch(lift) {
+    const data = { changedTouches: [{ identifier: 11, clientX: 5, clientY: 5 }] };
+    if (!lift) {
+      down(finger);
+      send('touchstart', data);
+      return;
+    }
+    const cancelled = lift === 'cancel';
+    if (cancelled) cancel(finger); else up(finger);
+    let prevented = false;
+    send(cancelled ? 'touchcancel' : 'touchend', { ...data, preventDefault: () => prevented = true });
+    assert.equal(prevented, !cancelled);
+  }
+  c.end();
+  return { ...c, send, down, up, click, cancel, touch };
+}
+
+for (const kind of ['cancel', 'suppressed']) {
+  for (const legacy of [false, true]) {
+    test('held mouse plus ' + kind + ' touch, ' + (legacy ? 'legacy' : 'identified') + ' click', () => {
+      const c = contacts();
+      c.down(mouse);
+      deliver(c);
+      c.frame(3900);
+      c.touch();
+      c.frame(3950);
+      c.touch(kind);
+      c.check(delivered);
+      c.frame(4200);
+      c.up(mouse);
+      c.click(legacy ? {} : mouse);
+      c.check(delivered);
+      c.down(mouse);
+      c.up(mouse);
+      c.click(legacy ? {} : mouse);
+      c.check(started);
+    });
+  }
+}
+
+test('touch crossing the result is suppressed, a fresh tap still starts', () => {
+  const c = contacts();
+  c.touch();
+  deliver(c);
+  c.frame(4200);
+  c.touch('end');
+  c.check(delivered);
+  c.frame(4600);
+  c.touch();
+  c.frame(4650);
+  c.touch('end');
+  c.check(started);
+});
+
+for (const kind of ['different id', 'different type', 'cancel', 'off button', 'replay']) {
+  test(kind + ' cannot borrow a release, a fresh press works', () => {
+    const c = contacts();
+    deliver(c);
+    c.frame(kind === 'replay' ? 3700 : 4200);
+    c.down(pen);
+    if (kind === 'cancel') c.cancel(pen);
+    else c.up(kind === 'off button' ? { ...pen, target: c.read('overlay') } : pen);
+    if (kind === 'replay') {
+      c.click(pen);
+      c.check(delivered);
+      c.frame(4200);
+    }
+    c.click(kind === 'different id' ? { ...pen, pointerId: 4 } :
+      kind === 'different type' ? { ...pen, pointerType: 'mouse' } : pen);
+    c.check(delivered);
+    c.down(pen);
+    c.up(pen);
+    c.click(pen);
+    c.check(started);
+  });
+}
+
+test('second pen stays independent and can still act after stale release', () => {
+  const c = contacts(), other = { ...pen, pointerId: 4 };
+  c.down(pen);
+  deliver(c);
+  c.frame(4200);
+  c.down(other);
+  c.up(pen);
+  c.click(pen);
+  c.check(delivered);
+  c.up(other);
+  c.click(other);
+  c.check(started);
+});
+
+test('primary mouse held through a secondary chord stays stale', () => {
+  const c = contacts();
+  c.down(mouse);
+  deliver(c);
+  c.frame(4200);
+  c.send('pointermove', { ...mouse, button: 2, buttons: 3 });
+  c.send('pointermove', { ...mouse, button: 2, buttons: 1 });
+  c.up(mouse);
+  c.click({});
+  c.check(delivered);
+});
+
+test('a fresh left press and release while right is held still starts', () => {
+  const c = contacts();
+  c.down({ ...mouse, button: 2 });
+  deliver(c);
+  c.frame(4200);
+  c.send('pointermove', { ...mouse, buttons: 3 });
+  c.send('pointermove', { ...mouse, buttons: 2 });
+  c.click({});
+  c.check(started);
+});
+
+test('an unrelated cancellation after a valid mouse release preserves the click', () => {
+  const c = contacts();
+  deliver(c);
+  c.frame(4200);
+  c.touch();
+  c.down(mouse);
+  c.up(mouse);
+  c.touch('cancel');
+  c.click({});
+  c.check(started);
+});
+
+test('a held pointer alone cannot authorize a click reporting that id', () => {
+  const c = contacts();
+  deliver(c);
+  c.frame(4200);
+  c.down(mouse);
+  c.click(mouse);
+  c.check(delivered);
+  c.up(mouse);
+  c.click(mouse);
+  c.check(started);
+});
+
+test('focused Enter on the final does not need a new pointer', () => {
+  const c = contacts();
+  c.down(mouse);
+  deliver(c);
+  let prevented = false;
+  c.send('keydown', { key: 'Enter', preventDefault: () => prevented = true });
+  assert.equal(prevented, false);
+  c.send('click', { detail: 0 });
+  c.check(started);
+});

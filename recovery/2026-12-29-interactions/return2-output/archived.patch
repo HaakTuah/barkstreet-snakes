@@ -1,0 +1,46 @@
+diff --git a/tools/rules/32-online-replay.js b/tools/rules/32-online-replay.js
+index c7b7a446a9c9245385f84484de3042a8ffbd9a49..d990084bc90c737e2b57307922745a290e961d1d 100644
+--- a/tools/rules/32-online-replay.js
++++ b/tools/rules/32-online-replay.js
+@@ -87,6 +87,41 @@
+   }
+   const ROUND = { seed: 3201, keys: ['wildcard', 'capricious'], acts: [1500, 4000, 30000] };
+
++  // Design 22: a tab switch sampled during silence keeps Drab steering until a press.
++  for (const trial of ['traffic resumes', 'away between ticks', 'sampled away', 'immediate swipe']) {
++    let quiet = T.AWAY_MS + 1;
++    const guest = watching(43), stay = trial === 'sampled away', immediate = trial === 'immediate swipe';
++    const h = hosted({ seed: 42, keys: [], acts: ACTS, season: 'normal', quiet: () => quiet, rtt: 0, send: guest.take });
++    const s = h.g.snakes[1], land = msg => h.land(s.peer, msg);
++    h.tick();
++    const tookOver = !!s.autopilot;
++    quiet = 0;
++    if (trial !== 'traffic resumes') {
++      land({ t: 'away' });
++      if (stay || immediate) h.tick();
++      land({ t: 'back' });
++    }
++    const head = s.body[0]; // Heading left. A bite above the head gives Drab a reason to turn.
++    h.g.food = [{ x: head.x, y: head.y - 1, kind: 'food' }];
++    h.think();
++    land({ t: 'pow', k: 'letgo' });
++    const held = !!s.autopilot;
++    if (immediate) land({ t: 'swipe', d: 'down' });
++    const queued = !immediate || (!s.autopilot && s.queue[0] === h.E.DIRS.down);
++    h.tick();
++    const seen = guest.g.snakes[1], d = stay ? h.E.DIRS.up : immediate ? h.E.DIRS.down : h.E.DIRS.left;
++    check(`32: ${trial} after a quiet takeover (host and friend)`, tookOver && held && queued
++      && !!s.autopilot === stay && seen.autopilot === stay
++      && [s, seen].every(o => o.body[0].x === head.x + d.x && o.body[0].y === head.y + d.y));
++    if (stay) {
++      const turn = s.dir.x ? 'up' : 'left';
++      land({ t: 'swipe', d: turn });
++      const steered = !s.autopilot && s.queue[0] === h.E.DIRS[turn];
++      h.tick();
++      check('32: a swipe takes the wheel back after the healthy tick', steered && !guest.g.snakes[1].autopilot && s.dir === h.E.DIRS[turn]);
++    }
++  }
++
+   // The smallest setups first: (1) on a board 40 ticks in, a stand-in that thought ahead, handed back (a friend's press,
+   // or the host's own back from a hidden tab), leaves the round as though it had never thought; (2) before the first tick,
+   // where Wildcard draws its mix and Capricious when its first mood comes, the rivals thinking ahead in either order, or
