@@ -1,0 +1,146 @@
+// #843. Compare the two renderer declarations and their observable effects with the pinned source.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const base = readFileSync(0, 'utf8');
+assert.equal(createHash('sha256').update(base).digest('hex'),
+  '5918c7085324443f3e1e3f4073617f0bb9dd2940644bbc16cc838dfec90a7f13');
+const candidate = readFileSync('render/food.js', 'utf8');
+const mushroom = /^function drawMushroomAt\(f, x, y, t, pop\) \{[\s\S]*?^\}/m;
+const motes = /^function drawMotes\(dt\) \{[\s\S]*?^\}/m;
+const outside = text => text.replace(mushroom, '');
+assert.equal(outside(candidate) === outside(base), true, 'unexpected change outside drawMushroomAt');
+function body(source, pattern) {
+  const [code] = source.match(pattern);
+  return code;
+}
+
+function replay(source, pattern, args, inputs) {
+  const calls = [], state = {globalAlpha: 0.41, fillStyle: 'prior', transform: [2, 0, 0, 2, 3, 5]};
+  const cache = new Map();
+  function sprite(name) {
+    return key => {
+      const id = name + String(key);
+      calls.push([name, key, cache.has(id)]);
+      if (!cache.has(id)) cache.set(id, Object.freeze({id}));
+      return cache.get(id);
+    };
+  }
+  const ctx = new Proxy(state, {
+    get(target, prop) {
+      calls.push(['get', prop]);
+      return prop in target ? target[prop] : (...values) => { calls.push([prop, ...values]); };
+    },
+    set(target, prop, value) {
+      calls.push(['set', prop, value]);
+      target[prop] = value;
+      return true;
+    }
+  });
+  const env = {
+    ...inputs, ctx, CELL: 32, SPRITE: 2, TAU: 2 * Math.PI, TWINKLE: 6,
+    hazeSprite: sprite('haze'), mushroomSprite: sprite('cap'),
+    starSprite: sprite('star'), twinkleSprite: sprite('twinkle'),
+    blitAbout: (...values) => { calls.push(['blit', ...values]); },
+    shadowAt: (...values) => { calls.push(['shadow', ...values]); },
+    Math: Object.assign(Object.create(Math), {
+      sin(v) { calls.push(['sin', v]); return Math.sin(v); },
+      random() { throw Error('unexpected randomness'); }
+    })
+  };
+  if (pattern === mushroom) {
+    const read = (id, fields) => new Proxy(Object.freeze(fields), {
+      get(target, key) {
+        const value = target[key];
+        calls.push([id, key, value]);
+        return value;
+      }
+    });
+    env.f = read('food', inputs.f);
+    let tick = 100;
+    env.game = read('game', { get tick() { return inputs.vary ? tick++ : tick; } });
+    env.T = read('tuning', { OWN_SPIT_TICKS: 6 });
+  }
+  const steps = [];
+  env.capture = value => {
+    const pool = pattern === motes ? Object.fromEntries(Object.entries(inputs)
+      .filter(([,v]) => ArrayBuffer.isView(v)).map(([k,v]) => [k,v.slice()])) : null;
+    steps.push({value, calls: calls.splice(0), state: {...state}, live: env.mLive, pool});
+  };
+  runInNewContext('"use strict";\n' + body(source, pattern) + '\n' + args, env,
+    {timeout: 500, contextCodeGeneration: {strings: false, wasm: false}});
+  return steps;
+}
+
+function caps(source) {
+  const cases = [];
+  for (const reduced of [false, true]) for (const pop of [0, 0.999, 1, 1.125]) {
+    for (const [expires, slideUntil, x, power] of [
+      [null, undefined, 0, undefined], [undefined, null, 1, 0], [130, 99, 4, 2],
+      [129, 100, 5, 3], [115, 101, 2, 4], [100, 106, 3, 2], [98, 109, -1, 3]
+    ]) {
+      cases.push(replay(source, mushroom,
+        'capture(drawMushroomAt(f, 2.25, -7.5, 0, pop)); capture(drawMushroomAt(f, 9, 6, 3.7, pop));',
+        {reduced, pop, f: {expires, slideUntil, x, power}}));
+    }
+  }
+  let expires = 128, slideUntil = 106;
+  cases.push(replay(source, mushroom,
+    'capture(drawMushroomAt(f, -1, 0, 2, 1)); capture(drawMushroomAt(f, -1, 0, 2, 1));',
+    {vary: true, reduced: false, f: {get expires() {return expires--;}, get slideUntil() {return slideUntil--;}, x: 1, power: 2}}));
+  return cases;
+}
+
+function particles(source) {
+  return ['idle', 'expiring', 'mixed', 'full'].map(scene => {
+    const pool = {MAX_M: 96, mLive: scene === 'idle' ? 0 : 96, mNext: 23,
+      MOTE_LOOK: [['violet',0.7], null, ['grey',0.32], ['orange',1], ['white',0.4], ['gold',0.6]]};
+    for (const key of ['mx','my','mvx','mvy','mlife','mmax','msize','mRad']) pool[key] = new Float32Array(96);
+    pool.mBucket = new Uint8Array(96).fill(3);
+    pool.mkind = new Uint8Array(96);
+    for (let i = 0; i < 96; i++) {
+      pool.mx[i] = i + 0.3; pool.my[i] = 9 - i; pool.mvx[i] = 3.4; pool.mvy[i] = -5.2;
+      pool.mRad[i] = 8; pool.msize[i] = 1 + (i % 3) / 7;
+      pool.mkind[i] = i % 12; pool.mmax[i] = 100;
+      pool.mlife[i] = scene === 'expiring' ? 16 : [1,10,20,50,50,91,100,101][Math.floor(i / 12)];
+    }
+    if (scene === 'mixed') { pool.mlife[3] = -2; pool.mlife[95] = 0; }
+    const calls = [0, 16, 2.75, 250, 16].map(dt => 'capture(drawMotes(' + dt + '));').join('\n');
+    return replay(source, motes, calls, pool);
+  });
+}
+
+const beforeCaps = caps(base), beforeParticles = particles(base);
+const controls = [
+  [caps, beforeCaps, 'lively && pop >= 1', 'lively && pop > 1'],
+  [caps, beforeCaps, 'f.expires - game.tick', 'f.expires - 100'],
+  [caps, beforeCaps, '0.5 * wilt', '0.4 * wilt'],
+  [caps, beforeCaps, 'Math.min(1, wet)', 'wet'],
+  [caps, beforeCaps, 'f.power', 'null'],
+  [caps, beforeCaps, 'ctx.stroke();', 'ctx.stroke(); ctx.globalAlpha = 1;'],
+  [caps, beforeCaps, 'ctx.globalAlpha = 1;\n}', 'ctx.globalAlpha = 0;\n}'],
+  [particles, beforeParticles, 'mlife[i] -= dt', 'mlife[i] -= dt / 2'],
+  [particles, beforeParticles, 'mBucket[i] = 0', 'mBucket[i] = 1'],
+  [particles, beforeParticles, 'mLive = live', 'mLive = 0'],
+  [particles, beforeParticles, 'let b = 1; b <= 4; b++', 'let b = 4; b >= 1; b--']
+];
+for (const [run, reference, from, to] of controls) {
+  const original = body(base, run === caps ? mushroom : motes);
+  const changed = original.replace(from, to);
+  assert.notEqual(changed === original, true);
+  assert.notDeepEqual(run(changed), reference, from);
+}
+assert.deepStrictEqual(caps(candidate), beforeCaps);
+assert.deepStrictEqual(particles(candidate), beforeParticles);
+for (const pattern of [mushroom, motes]) {
+  const counts = [base, candidate].map(source => {
+    const code = body(source, pattern).replace(/\/\/.*$/gm, '');
+    return [code.split('\n').length, code.match(/\b(?:if|for|while|case|catch)\b|\?|&&|\|\|/g).length];
+  });
+  console.log(body(base,pattern).split('(')[0], 'lines and branch points', counts);
+}
+console.log(base === candidate ? 'Baseline self-check' : 'Candidate comparison',
+  beforeCaps.length * 2, 'cap calls,', beforeParticles.length * 5, 'pool calls,', controls.length, 'mutations detected');

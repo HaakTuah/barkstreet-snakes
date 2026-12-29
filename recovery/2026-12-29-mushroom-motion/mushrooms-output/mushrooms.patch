@@ -1,0 +1,40 @@
+diff --git a/render/food.js b/render/food.js
+index 75d7f89a..486529ee 100644
+--- a/render/food.js
++++ b/render/food.js
+@@ -263,9 +263,14 @@ function drawMushroomAt(f, x, y, t, pop) {
+   ctx.globalAlpha = 1;
+   const left = f.expires != null ? f.expires - game.tick : 99;
+   const wilt = left < 30 ? Math.min(1, 1 - left / 30) : 0;
+-  const breathe = lively ? Math.sin(t * 5.1) * 0.04 : 0;
+-  const lean = (lively ? Math.sin(t * 2.5) * 0.12 : 0) + 0.5 * wilt * (f.x % 2 ? 1 : -1);
+-  ctx.globalAlpha = 1 - 0.4 * wilt;
++  let breathe = 0, sway = 0;
++  if (lively) {
++    breathe = Math.sin(t * 5.1) * 0.04;
++    sway = Math.sin(t * 2.5) * 0.12;
++  }
++  const lean = sway + 0.5 * wilt * (f.x % 2 ? 1 : -1);
++  const opacity = 1 - 0.4 * wilt;
++  ctx.globalAlpha = opacity;
+   shadowAt(x + 1, y + CELL * 0.36, pop * (1 - 0.25 * wilt));
+   blitAbout(mushroomSprite(f.power), x, y, 0, CELL * 0.34, pop * (1 - 0.2 * wilt) * (1 - breathe * 0.5), pop * (1 - 0.3 * wilt) * (1 + breathe), lean);
+   if (lively && pop >= 1) { // stink lines: two wavy violet wisps rising off it (the cartoon for "don't eat me")
+@@ -274,7 +279,7 @@ function drawMushroomAt(f, x, y, t, pop) {
+     ctx.lineCap = 'round';
+     for (let k = 0; k < 2; k++) {
+       const ph = (t * 0.55 + k * 0.5) % 1, x0 = x + (k ? 0.16 : -0.14) * CELL, y0 = y - CELL * (0.4 + 0.55 * ph);
+-      ctx.globalAlpha = Math.sin(ph * Math.PI) * 0.85 * (1 - 0.4 * wilt);
++      ctx.globalAlpha = Math.sin(ph * Math.PI) * 0.85 * opacity;
+       ctx.beginPath();
+       for (let i = 0; i <= 8; i++) {
+         const yy = y0 - i * CELL * 0.04, xx = x0 + Math.sin(i * 0.9 + t * 4 + k * 2) * CELL * 0.06;
+@@ -287,7 +292,7 @@ function drawMushroomAt(f, x, y, t, pop) {
+   // as the moves its spitter slides over it run out.
+   const wet = f.slideUntil != null ? (f.slideUntil - game.tick) / T.OWN_SPIT_TICKS : 0;
+   if (wet > 0 && pop >= 1) {
+-    ctx.globalAlpha = Math.min(1, wet) * (1 - 0.4 * wilt);
++    ctx.globalAlpha = Math.min(1, wet) * opacity;
+     ctx.fillStyle = 'rgba(132,204,22,0.6)';
+     ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.34, CELL * 0.4, CELL * 0.13, 0, 0, TAU); ctx.fill();
+     ctx.fillStyle = '#f7fee7';

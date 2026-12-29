@@ -1,0 +1,38 @@
+// Independent arithmetic model. No game source, worker code or graphics loaded.
+import { strict as assert } from 'node:assert';
+assert.equal(process.version, 'v24.22.3');
+
+function neighbors(n) {
+  const cell = new Float64Array([n]);
+  const bits = new BigUint64Array(cell.buffer);
+  const adjacent = delta => {
+    cell[0] = n;
+    bits[0] += delta;
+    return cell[0];
+  };
+  return [adjacent(-1n), n, adjacent(1n)];
+}
+
+let traces = 0, detected = 0;
+for (const remaining of [0, 9, 23, ...neighbors(30)]) {
+  const wilt = remaining < 30 ? Math.min(1, 1 - remaining / 30) : 0;
+  for (const pop of neighbors(1)) for (const wet of [...neighbors(1), 0, 0.31]) {
+    for (const wave of [0, 0.3, 0.87, 1]) {
+      // wave stands in for the sine of one wisp's phase.
+      const old = [1 - 0.4 * wilt];
+      if (pop >= 1) old.push(wave * 0.85 * (1 - 0.4 * wilt));
+      if (wet > 0 && pop >= 1) old.push(Math.min(1, wet) * (1 - 0.4 * wilt));
+      const opacity = 1 - 0.4 * wilt;
+      const next = [opacity];
+      if (pop >= 1) {
+        next.push(wave * 0.85 * opacity);
+        if (!Object.is(next[1], wave * (0.85 * opacity))) detected++;
+        if (wet > 0) next.push(Math.min(1, wet) * opacity);
+      }
+      assert.deepEqual(next, old);
+      traces++;
+    }
+  }
+}
+assert(detected > 0);
+console.log({ traces, regroupedDifferences: detected });
