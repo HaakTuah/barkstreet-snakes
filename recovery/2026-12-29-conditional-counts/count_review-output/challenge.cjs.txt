@@ -1,0 +1,34 @@
+// Distinguish all four paired win cells, draw totals and pooled ratios.
+'use strict'
+const assert = require('node:assert/strict')
+const report = require('../count_guard-output/report.cjs')
+const rows = []
+function add(arm, outcomes, events) {
+  for (const [index, outcome] of Array.from(outcomes).entries()) {
+    const [chances, uses, worked] = events[index] ?? [0, 0, 0]
+    const match = String(index)
+    const entry = (wins = 0) => ({ rounds: 1, wins })
+    const per = { Q: entry(), X: entry(+(outcome === 'W')), R: entry(), S: entry(+(outcome === 'L')) }
+    const total = { rounds: 1, draws: +(outcome === 'D'), stalled: 0 }
+    rows.push({ name: 'X', feature: 'Y', arm, seat: 1, match, game: arm + match,
+      chances, uses, worked, round: { per, total } })
+  }
+}
+add('never', 'WWWLWW', [[5, 0, 0]])
+add('fits', 'WWWWDD', [[4, 1, 0], [2, 2, 1], [0, 0, 0], [0, 0, 0], [1, 1, 1], [2, 0, 0]])
+add('always', 'WDLLLL', [[3, 3, 1]])
+const read = () => report('X', 'Y', rows)
+assert.deepEqual(read(), [
+  'X · Y · 6 matched triplets',
+  'fits · uses/chances 4/9 · worked/uses 2/4 · uses/rounds 4/6 · wins/rounds 4/6 · draws 2',
+  'always · uses/chances 3/3 · worked/uses 1/3 · uses/rounds 3/6 · wins/rounds 1/6 · draws 1',
+  'never · uses/chances 0/5 · worked/uses n/a · uses/rounds 0/6 · wins/rounds 5/6 · draws 0',
+  'paired wins · fits only 3 · always only 0 · both 1 · neither 2',
+  'paired wins · fits only 1 · never only 2 · both 3 · neither 0'
+])
+// The upper bound is inclusive, and overflow on the final arm must also fail.
+rows[0].chances = Number.MAX_SAFE_INTEGER
+assert.match(read()[3], /uses\/chances 0\/9007199254740991 /)
+rows[1].chances = 1
+assert.throws(read, /overflow/)
+console.log('3 checks passed')

@@ -1,0 +1,89 @@
+// Check the six lines, including asymmetric wins, and reject contradictory supplied fields.
+'use strict'
+const assert = require('node:assert/strict')
+const report = require('./report.cjs')
+const read = rows => report('A', 'F', rows)
+const arms = ['fits', 'always', 'never']
+const triples = [
+  // Outcomes in arm order. Then fits counts, always chances and successes, never chances.
+  ['WWL', [6, 4, 2], [0, 0], 3],
+  ['WLW', [1, 1, 1], [2, 1], 2],
+  ['WDW', [0, 0, 0], [0, 0], 1],
+  ['DWW', [3, 1, 0], [1, 0], 2],
+  ['LLW', [4, 3, 1], [3, 2], 1],
+  ['LLD', [1, 0, 0], [1, 0], 0]
+]
+function sample() {
+  return triples.flatMap(([out, fits, [all, done], none], i) => arms.map((arm, j) => {
+    const [chances, uses, worked] = [fits, [all, all, done], [none, 0, 0]][j]
+    const entry = (win = false) => ({ rounds: 1, wins: Number(win) })
+    const per = { A: entry(out[j] === 'W'), B: entry(out[j] === 'L'), C: entry(), D: entry() }
+    const total = { rounds: 1, stalled: 0, draws: Number(out[j] === 'D') }
+    return { name: 'A', feature: 'F', match: 'm' + i, game: 'g' + i + j, seat: i % 4,
+      arm, chances, uses, worked, round: { per, total } }
+  }))
+}
+const expected = [
+  'A · F · 6 matched triplets',
+  'fits · uses/chances 9/15 · worked/uses 4/9 · uses/rounds 9/6 · wins/rounds 3/6 · draws 1',
+  'always · uses/chances 7/7 · worked/uses 3/7 · uses/rounds 7/6 · wins/rounds 2/6 · draws 1',
+  'never · uses/chances 0/9 · worked/uses n/a · uses/rounds 0/6 · wins/rounds 4/6 · draws 1',
+  'paired wins · fits only 2 · always only 1 · both 1 · neither 2',
+  'paired wins · fits only 1 · never only 2 · both 2 · neither 1'
+]
+assert.deepEqual(read(sample()), expected)
+assert.deepEqual(read(sample().reverse().values()), expected)
+assert.deepEqual(read(sample().sort((a, b) => arms.indexOf(a.arm) - arms.indexOf(b.arm))), expected)
+const zero = sample().slice(6, 9)
+assert.equal(read(zero)[1], 'fits · uses/chances n/a · worked/uses n/a · uses/rounds 0/1 · wins/rounds 1/1 · draws 0')
+
+// A whole omitted group and a cloned outcome with another ID remain undetectable.
+assert.equal(read(sample().slice(3))[0], 'A · F · 5 matched triplets')
+const copies = sample()
+copies[2].round = structuredClone(copies[0].round)
+assert.match(read(copies)[3], /wins\/rounds 5\/6/)
+
+let rejected = 0
+function refuse(edit, reason) {
+  const rows = sample()
+  edit(rows)
+  assert.throws(() => read(rows), reason)
+  rejected++
+}
+refuse(rows => { rows[0].round.per.B.wins = 1 }, /outcome/)
+refuse(rows => { rows[0].round.per.A.wins = 0 }, /outcome/)
+refuse(rows => { rows[7].round.per.C.wins = 1 }, /outcome/)
+refuse(rows => { for (const row of rows.slice(0, 3)) row.seat = 10 }, /seat/)
+refuse(rows => { rows[2].uses = 1 }, /never/)
+refuse(rows => { rows[4].chances++ }, /always/)
+refuse(rows => { rows[2].round = rows[0].round }, /alias/)
+refuse(rows => rows.pop(), /incomplete/)
+refuse(rows => rows.splice(0), /empty/)
+refuse(rows => { rows[3].game = rows[0].game }, /game/)
+refuse(rows => { rows[1].arm = 'fits' }, /duplicate/)
+refuse(rows => { rows[1].seat = 2 }, /seat/)
+refuse(rows => { rows[0].round.total.draws = 1 }, /outcome/)
+refuse(rows => { rows[0].round.total.stalled = 1 }, /unfinished/)
+refuse(rows => { rows[0].round.per.A.rounds = 2 }, /entrant/)
+refuse(rows => { rows[0].round.per.B.rounds = 0 }, /entrant/)
+refuse(rows => { rows[0].round.per.B.wins = -1 }, /entrant/)
+refuse(rows => { rows[0].round.total.draws = -1; rows[0].round.per.B.wins = 1 }, /outcome/)
+refuse(rows => { rows[0].round.total.rounds = 2 }, /unfinished/)
+refuse(rows => { rows[0].seat = 1.5 }, /seat/)
+refuse(rows => { rows[0].game = ' ' }, /game/)
+refuse(rows => { rows[0].arm = 'other' }, /match/)
+refuse(rows => { rows[0].name = 'B' }, /labels/)
+refuse(rows => { rows[0].feature = 'G' }, /labels/)
+refuse(rows => { delete rows[0].round.per.D }, /roster/)
+refuse(rows => { rows[0].round.per.E = { rounds: 1, wins: 0 } }, /roster/)
+refuse(rows => { rows[0].worked = 5 }, /counts/)
+refuse(rows => { rows[0].uses = 7 }, /counts/)
+refuse(rows => { rows[0].worked = -1 }, /counts/)
+refuse(rows => { rows[0].chances = 6.5 }, /counts/)
+refuse(rows => { rows[0].chances = Number.MAX_SAFE_INTEGER }, /overflow/)
+for (const key of Object.keys(sample()[0])) refuse(rows => { delete rows[0][key] }, Error)
+for (const key of ['total', 'per']) refuse(rows => { delete rows[0].round[key] }, Error)
+for (const key of ['rounds', 'stalled', 'draws']) refuse(rows => { delete rows[0].round.total[key] }, Error)
+for (const key of ['rounds', 'wins']) refuse(rows => { delete rows[0].round.per.A[key] }, Error)
+refuse(rows => { delete rows[0].round.per.A }, Error)
+console.log('4 report checks, %d refusals, 2 accepted limits', rejected)

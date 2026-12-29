@@ -1,0 +1,53 @@
+'use strict'
+const arms = ['fits', 'always', 'never']
+const label = x => typeof x === 'string' && x.trim().length && x.trim() === x
+const natural = x => Number.isSafeInteger(x) && x >= 0
+const bit = x => x === 0 || x === 1
+
+function outcome(round, name) {
+  const total = round?.total
+  if (total?.rounds !== 1 || total.stalled !== 0) throw Error('unfinished or merged round')
+  const per = round.per
+  if (!per || Array.isArray(per) || typeof per !== 'object') throw Error('missing roster')
+  const participants = Object.keys(per)
+  if (participants.length !== 4 || !participants.includes(name)) throw Error('wrong roster')
+  let winners = 0
+  for (const key of participants) {
+    const record = per[key]
+    if (record?.rounds !== 1 || !bit(record.wins)) throw Error('invalid entrant')
+    winners += record.wins
+  }
+  if (!bit(total.draws) || winners + total.draws !== 1) throw Error('contradictory outcome')
+  return { wins: per[name].wins, draws: total.draws }
+}
+
+function counts({ chances, uses, worked, arm }) {
+  if (![chances, uses, worked].every(natural) || worked > uses || uses > chances) throw Error('invalid counts')
+  // These two checks require exhaustive, individually actionable chances.
+  if (arm === 'never' && uses !== 0) throw Error('never count mismatch')
+  if (arm === 'always' && uses !== chances) throw Error('always count mismatch')
+  return { chances, uses, worked }
+}
+
+function matchRounds(name, feature, rows) {
+  if (!label(name) || !label(feature)) throw Error('invalid labels')
+  const groups = new Map(), games = new Set(), rounds = new Set()
+  for (const row of rows) {
+    if (row.name !== name || row.feature !== feature) throw Error('different labels')
+    const { arm, game, match, seat, round } = row
+    if (!label(match) || !arms.includes(arm)) throw Error('invalid match or arm')
+    if (!label(game) || games.has(game)) throw Error('invalid or repeated game')
+    if (rounds.has(round)) throw Error('round alias')
+    const group = groups.get(match) ?? { seat }
+    if (!natural(seat) || seat >= 4 || seat !== group.seat) throw Error('invalid or mismatched seat')
+    if (Object.hasOwn(group, arm)) throw Error('duplicate arm')
+    group[arm] = { ...outcome(round, name), ...counts(row) }
+    groups.set(match, group)
+    games.add(game)
+    rounds.add(round)
+  }
+  if (!groups.size) throw Error('empty comparison')
+  if (games.size !== groups.size * arms.length) throw Error('incomplete match')
+  return [...groups.values()]
+}
+module.exports = { arms: Object.freeze(arms), matchRounds }

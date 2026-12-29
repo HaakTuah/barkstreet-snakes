@@ -1,0 +1,45 @@
+'use strict'
+const { arms, matchRounds } = require('./match.cjs')
+
+function fraction(top, bottom) {
+  return bottom === 0 ? 'n/a' : top + '/' + bottom
+}
+
+function totals(groups, arm) {
+  let uses = 0, chances = 0, worked = 0, wins = 0, draws = 0
+  for (const group of groups) {
+    const item = group[arm]
+    uses += item.uses
+    chances += item.chances
+    worked += item.worked
+    wins += item.wins
+    draws += item.draws
+  }
+  // Chances bound both other event sums. All addends are nonnegative.
+  if (!Number.isSafeInteger(chances)) throw Error('count overflow')
+  return [arm, 'uses/chances ' + fraction(uses, chances), 'worked/uses ' + fraction(worked, uses),
+    'uses/rounds ' + fraction(uses, groups.length), 'wins/rounds ' + fraction(wins, groups.length),
+    'draws ' + draws].join(' · ')
+}
+
+function paired(groups, other) {
+  let fitsOnly = 0, otherOnly = 0, both = 0, neither = 0
+  for (const group of groups) {
+    const fits = group.fits.wins, alternative = group[other].wins
+    if (fits && alternative) both++
+    else if (fits) fitsOnly++
+    else if (alternative) otherOnly++
+    else neither++
+  }
+  return ['paired wins', 'fits only ' + fitsOnly, other + ' only ' + otherOnly,
+    'both ' + both, 'neither ' + neither].join(' · ')
+}
+
+module.exports = function conditionalLines(name, feature, rows) {
+  const groups = matchRounds(name, feature, rows)
+  return [
+    [name, feature, groups.length + ' matched triplets'].join(' · '),
+    ...arms.map(arm => totals(groups, arm)),
+    ...arms.slice(1).map(arm => paired(groups, arm))
+  ]
+}
