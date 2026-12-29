@@ -1,0 +1,204 @@
+// At a first golden bite, the refill must reach an exhausted player before the routine dash prompt.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+import {readFileSync} from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const require = createRequire(resolve('tools/game-files.js'));
+const {board, E, T, D} = runInNewContext(read('tools/rules/00-setup.js')+'\n({board,E,T,D})',
+  {require:Object.assign(k=>require(k),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+function part(file, from, to) {
+  const src = read(file), i=src.indexOf(from), j=src.indexOf(to,i);
+  assert(i>=0 && j>i);
+  return src.slice(i,j);
+}
+const talk=(a,b)=>part('chatter/talk.js',a,b);
+const code=[
+  part('game/core.js','const player =','const localName ='), read('game/banners.js'),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  part('records.js','function load(key, fallback)','// Names from anywhere'),
+  'const Records={kept:{load,save}}, memory=new Map(), headAt={}, taken=[]; let keeping=true;',
+  talk('const COMPACT_CHARS','// Mason'),talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '// Is this bubble'),talk('let banner = null,','\n}')+'\n}',
+  talk('showBubble.voice = {','showBubble.position = function'),
+  'const Chatter=showBubble.voice; Chatter.status={}; showBubble.position=()=>{};',
+  '({Lessons,Chatter,load,toast,waiting,player,endToast,free:()=>freeAt,hold:()=>toastHold})'
+].join('\n');
+function setup(g, flashedEver=false, denied=false) {
+  const log=[], said=[], writes=[], F={weather:{}};
+  const ctx={theGame:g,chatGame:g,Engine:E,TUNE:T,GRID_SIZE:T.GRID,flashedEver,FLAVOR:F,online:null,
+    inWords:String,touchFirst:false,Sound:{play(){}},flashFrame(){},pick:a=>a[0],
+    performance:{now:()=>g.time},setTimeout:()=>1,clearTimeout(){},chatBoardEl:{},boardPx:0,bannerEl:null,compact:false,
+    showBubble:()=>({style:{},dataset:{},offsetWidth:140,offsetHeight:30,remove(){}}),addLog:(s,t)=>log.push(t),
+    params:{has:()=>true},document:{querySelector:()=>null},overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(t){said.push(t)}},
+    window:{SnakeRender:{headPx(s,a,size,out){for(const k of ['x','y']) out[k]=(s.body[0][k]+.5)*size/T.GRID}}},
+    localStorage:{getItem(){return '{'},setItem(k,v){assert.equal(k,'snake-taught');if(denied)throw Error(); writes.push(JSON.parse(v))}}
+  };
+  const api=runInNewContext(code,ctx), me=api.player(), v=api.Chatter;
+  function step(extra){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    if(extra) g.events.push(extra);
+    api.Lessons.announce(deaths);
+  }
+  function fit(block=false){
+    const b=v.current(me,true,g.time);
+    if(!b) return false;
+    v.place(b,1,360,g.time,15,17.25,block?{x:0,y:0,w:360,h:360}:null);
+    return !!b.box;
+  }
+  return {...api,g,me,log,said,F,writes,step,fit,v};
+}
+// Either the opponent's trailing body or a hole obstructs the only turn.
+function corner(hole,flashed=false,before=()=>{},extra=null) {
+  const pair=hole ? [[[[22,0],[22,1],[22,2]],'up'],[[[20,1],[20,2],[20,3]],'up']] :
+    [[[[22,0],[21,0],[20,0]],'right'],[[[21,1],[22,1],[23,1],[23,2],[23,3],[23,4]],'left']];
+  const g=board(pair,{time:6210,food:[[23,0,'golden']]});
+  g.tick=54;
+  if(hole) g.holes.add(23+T.GRID);
+  const f=setup(g,flashed), {me}=f;
+  me.restedAt=g.time+T.STAMINA_MS;
+  assert(E.leapIn(g,me)>0 && E.flashIn(g,me)>0);
+  before(f);
+  if(hole) me.queue.push(D.right);
+  f.step(extra);
+  assert.equal(me.body.length,3);
+  assert(g.events.some(e=>e.type==='eat'&&e.snake===me&&e.kind==='golden'));
+  assert.equal(E.leapIn(g,me),0);
+  me.queue.push(D.down);
+  if(hole) g.snakes[1].queue.push(D.left);
+  return f;
+}
+// The refill gets the free banner before the turn, even when the voice cannot fit.
+for(const hole of [false,true]) for(const action of ['dash','jump','crawl']){
+  const {g,me,log,said,F,step,fit,v,writes}=corner(hole);
+  assert(!fit() && !log.length);
+  assert.deepEqual(writes,[{youRefill:1}]);
+  assert.deepEqual(said,['Golden apples refill my stamina.']);
+  assert(v.lesson.blocked && v.lesson.text===F.youShield);
+  assert(!g.told.flashKey);
+  assert.equal(E.flashIn(g,me),0);
+  if(action==='dash') E.flash(g,me);
+  if(action==='jump') E.leap(g,me);
+  step();
+  if(action==='jump') {
+    assert(me.flight && g.events.some(e=>e.type==='leap'&&e.snake===me&&!e.gold));
+    step();
+    assert(me.alive && me.shieldUntil>g.time);
+    assert.deepEqual([me.body[0].x,me.body[0].y],[23,2]);
+  } else assert(!me.alive && me.fatal==='tiny');
+  console.log(hole?'Hole':'Body', action, me.alive?'alive':'out', said[0]);
+}
+{
+  const f=corner(false,true);
+  assert.deepEqual(f.said,[f.F.youRefill]);
+  assert(!f.fit() && f.v.lesson.text===f.F.youShield);
+  assert.deepEqual(f.writes,[{youRefill:1}]);
+  E.leap(f.g,f.me); f.step(); f.step();
+  f.step(); f.step();
+  assert(f.fit() && f.fit());
+  assert.deepEqual(f.log,[f.F.youShield]);
+  assert.deepEqual(f.writes.at(-1),{youRefill:1,youShield:1});
+}
+function straight(denied=false) {
+  const g=board([[[[8,8],[7,8],[6,8],[5,8]],'right'],[[[17,15],[18,15],[19,15]],'left']],
+    {time:12000,food:[[9,8,'golden']]});
+  g.tick=100;
+  for(const s of g.snakes.slice(1)) {s.lastAte=g.time;s.nextStarve=g.time+T.HUNGER_MS;}
+  const f=setup(g,true,denied);
+  f.me.nextStarve=g.time;
+  return f;
+}
+{
+  const {me,g,step,fit,log,writes,F,toast,said,v,load,Lessons}=straight(true);
+  toast('The round news here uses its full banner allowance',3000,'','round');
+  step();
+  assert.equal(me.body.length,3);
+  assert(g.events.some(e=>e.type==='starving'&&e.snake===me));
+  assert(!fit(true) && v.lesson.text===F.youRefill);
+  const stale=v.lesson.options, until=me.shieldUntil;
+  g.food.push({x:10,y:8,kind:'golden'});
+  step();
+  assert(me.shieldUntil>until && !stale.still());
+  stale.shown();
+  assert(!g.told?.refill && !writes.length);
+  assert(fit() && fit());
+  assert.deepEqual(log,[F.youRefill]);
+  assert.deepEqual(said,['The round news here uses its full banner allowance']);
+  g.time+=v.lesson.remaining;
+  assert(!fit());
+  step();
+  assert(fit());
+  assert.deepEqual(log,[F.youRefill,F.youShield]);
+  assert(!writes.length);
+  Lessons.taught=null;
+  assert.equal(Lessons.readTaught().youRefill,1);
+  assert.equal(load('snake-taught',{}).youShield,1);
+  console.log('Renewal, denied writes, blocked receipt and first fit passed.');
+}
+{
+  const {me,g,step,fit,log,F,toast,v,writes}=straight();
+  toast('The round news here uses its full banner allowance',3000,'','round');
+  step();
+  assert(!fit(true));
+  const old=v.lesson.options;
+  g.time+=5000;
+  g.food.push({x:10,y:8,kind:'mushroom',power:3});
+  step();
+  assert(me.body.length===3 && me.shieldUntil>g.time);
+  assert(!old.still() && !fit(true));
+  old.shown();
+  assert(!writes.length && !log.length);
+  assert(fit() && fit());
+  assert.deepEqual(log,[F.youStarvingSmall]);
+  assert.equal(v.status.textContent,me.name+': '+F.youStarvingSmall);
+  assert(!writes.length);
+  console.log('Safety at three passed.');
+}
+// An unplaced pickup should still get the first free banner after shared news.
+for(const hole of [false,true]) {
+  const f=corner(hole,false,f=>f.toast('Shared news',2800,'','round'));
+  assert.deepEqual(f.said,['Shared news']);
+  assert(!f.fit());
+  const old=f.v.lesson;
+  assert.equal(old.text,f.F.youRefill);
+  assert(!f.writes.length);
+  f.g.time=f.hold(); f.endToast(); f.g.time=f.free();
+  f.g.events=[];
+  f.Lessons.announce([]);
+  assert(!f.g.told.flashKey);
+  assert.deepEqual(f.said,['Shared news',f.F.youRefill]);
+  old.options.shown();
+  assert.deepEqual(f.writes,[{youRefill:1}]);
+  assert(!f.fit() && f.v.lesson.text===f.F.youShield);
+}
+// The prompt keeps its ordinary opportunity once the pickup has been taught.
+{
+  const f=corner(false);
+  E.leap(f.g,f.me); f.step(); f.step();
+  assert.deepEqual(f.said,[f.F.youRefill]);
+  assert(f.me.alive && !f.g.told.flashKey);
+  f.g.time=f.hold(); f.endToast(); f.g.time=f.free();
+  f.g.events=[];
+  assert.equal(E.flashIn(f.g,f.me),0);
+  f.Lessons.announce([]);
+  assert.deepEqual(f.said,[f.F.youRefill,f.F.flashKey]);
+  assert(f.g.told.flashKey);
+}
+console.log('Shared news, delayed refill and later dash prompt passed.');
+// A concurrent global announcement keeps its place even on the never-dashed escape turn.
+for(const hole of [false,true]) {
+  const f=corner(hole,false,undefined,{type:'lastApples'});
+  assert.deepEqual(f.said,[f.F.lastApples]);
+  assert(!f.fit() && f.v.lesson.text===f.F.youRefill);
+  assert(!f.g.told?.flashKey && !f.writes.length);
+  E.leap(f.g,f.me); f.step(); f.step();
+  assert(f.me.alive && f.me.shieldUntil>f.g.time);
+  assert.deepEqual([f.me.body[0].x,f.me.body[0].y],[23,2]);
+}
+console.log('Simultaneous last-apples announcement retained.');

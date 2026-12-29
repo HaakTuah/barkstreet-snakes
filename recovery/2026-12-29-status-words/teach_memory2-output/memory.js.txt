@@ -1,0 +1,49 @@
+// Only personal lines enter this table. Keep one current state and one selected receipt.
+export function voiceMemory(ownLines) {
+  const lastLife = new Set(['youCrashToThree', 'youAtThree', 'youStarvingSmall']);
+  const status = new Set(['youGoldBeetle', 'youLeaf', 'youSpill', 'youGoldcap', 'wrapEnding', 'youSnipped']);
+  const coveredBy = {
+    youAtThree: 'youCrashToThree', youCrash: 'youCrashToThree',
+    youMushroomSpit: 'youSpatOn', dropTail: 'youDropTail',
+  };
+
+  function round(taught = {}) {
+    return { taught, seen: {} };
+  }
+
+  function eligible({ seen, taught }, rule, event) {
+    if (Object.hasOwn(seen, coveredBy[rule])) return false;
+    const repeat = status.has(rule) || rule === 'youHungry' || rule === 'youStarvingSmall';
+    if (repeat && event == null) return false;
+    if (rule === 'youHungry' && seen.youStarvingSmall === event) return false;
+    // New episodes still qualify throughout the second round.
+    if (Object.hasOwn(seen, rule)) return repeat && seen[rule] !== event;
+    return status.has(rule) || lastLife.has(rule) || (taught[rule] ?? 0) < 2;
+  }
+
+  function offer(state, { player, subject, key, why, event, still }) {
+    if (!player?.alive || subject !== player || player.autopilot) return null;
+    if (!Object.hasOwn(ownLines, key) || typeof still !== 'function') return null;
+    const variants = typeof ownLines[key] === 'object';
+    if (variants && !Object.hasOwn(ownLines[key], why)) return null;
+    const rule = variants ? key + '.' + why : key;
+    if (!eligible(state, rule, event) || still() !== true) return null;
+
+    // Replacing the selection cancels an unshown receipt. Any visible line retires its entire batch.
+    function ready(current, local, selected) {
+      return selected === receipt && current === state && local === player &&
+        !!local.alive && !local.autopilot && still() === true;
+    }
+    function shown(current, local, selected) {
+      if (!ready(current, local, selected)) return current;
+      const { taught, seen } = current;
+      const count = !status.has(rule) && !lastLife.has(rule) && !Object.hasOwn(seen, rule);
+      return { seen: { ...seen, [rule]: event ?? true },
+        taught: count ? { ...taught, [rule]: (taught[rule] ?? 0) + 1 } : taught };
+    }
+    const receipt = { ready, shown };
+    return receipt;
+  }
+
+  return { round, offer, tellAgain: () => round() };
+}

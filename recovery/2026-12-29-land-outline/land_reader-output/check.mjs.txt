@@ -1,0 +1,128 @@
+// Guard exact trace order, right-hand boundaries and land kinds across scratch reuse.
+// Run from the patched review clone, feeding the unchanged index copy on stdin.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+assert.equal(process.version, 'v24.22.3');
+const G = 24, N = G * G;
+assert.match(readFileSync('tuning.js', 'utf8'), /\bGRID:\s*24,/);
+
+function block(text, start, end) {
+  const a = text.indexOf(start), b = text.indexOf(end, a);
+  assert(a >= 0 && b > a);
+  return text.slice(a, b);
+}
+function tracer(text, poison) {
+  const trace = block(text, 'const N2 = GRID * GRID', '// Loop l\'s corners');
+  const classify = block(text, '  traceCells(m);', '  const land = new Path2D()');
+  // Only the numeric trace and active-prefix kind calculation above the first path.
+  return Function('GRID', 'poison', `"use strict";
+    ${trace}
+    return (m,other,lost,dirty) => {
+      if (dirty) {
+        tOpen.fill(poison); tOut.fill(poison);
+        if (typeof tSeen !== 'undefined') tSeen.fill(poison);
+        tX.fill(poison); tY.fill(poison); tAt.fill(poison);
+        tKind.fill(poison); tSide.fill(poison); tLoops = poison;
+      }
+      ${classify}
+      const head = a => a.slice(0,tAt[tLoops]);
+      return {loops:tLoops, at:tAt.slice(0,tLoops + 1),
+              sides:head(tSide), kinds:head(tKind), x:head(tX), y:head(tY)};
+    }`)(G, poison);
+}
+const before = tracer(readFileSync(0,'utf8'), 63);
+const after = tracer(readFileSync('render/land.js','utf8'), 103);
+
+const inside = (x,y) => x >= 0 && y >= 0 && x < G && y < G;
+const index = (x,y) => x + G*y;
+const mask = f => Uint8Array.from({length:N}, (_,i) => f(i%G,Math.floor(i/G)));
+const tally = [0,0,0];
+function validate({loops,at,sides,kinds,x,y},m,other,lost) {
+  const solid = (u,v) => inside(u,v) && !!m[index(u,v)];
+  // Count horizontal and vertical transitions independently of the side list.
+  let perimeter = 0;
+  for (let i = 0; i < G; i++) for (let j = 0; j <= G; j++) {
+    perimeter += solid(i,j-1) !== solid(i,j);
+    perimeter += solid(j-1,i) !== solid(j,i);
+  }
+  assert.equal(at[0],0);
+  assert.equal(at[loops],perimeter);
+  const seen = new Set();
+  let area2 = 0, previous = -1;
+  for (let l = 0; l < loops; l++) {
+    const a = at[l], b = at[l+1];
+    assert(b-a >= 4 && b <= perimeter);
+    assert(sides[a] > previous);
+    previous = sides[a];
+    const next = j => j+1 < b ? j+1 : a;
+    for (let j = a; j < b; j++) {
+      const k = next(j), h = next(k);
+      const dx = x[k]-x[j], dy = y[k]-y[j];
+      assert.equal(Math.abs(dx)+Math.abs(dy),1);
+      // Segment midpoint plus half the right or left normal gives cell centers.
+      const rx = (x[j]+x[k]-dy-1)/2, ry = (y[j]+y[k]+dx-1)/2;
+      const lx = rx+dy, ly = ry-dx;
+      assert(solid(rx,ry) && !solid(lx,ly));
+      const side = 4*index(rx,ry) + (dx===1 ? 0 : dy===1 ? 1 : dx===-1 ? 2 : 3);
+      assert.equal(sides[j],side);
+      assert(side >= previous && !seen.has(side));
+      seen.add(side);
+      // At diagonal contact the right turn wins even if the left cell ahead is solid.
+      const turn = !solid(rx+dx,ry+dy) ? 1 : solid(lx+dx,ly+dy) ? -1 : 0;
+      assert.equal(dx*(y[h]-y[k])-dy*(x[h]-x[k]),turn);
+      const across = index(lx,ly);
+      let kind = 0;
+      if (other[across]) kind = 1;
+      if (!inside(lx,ly) || lost.has(across)) kind = 2;
+      assert.equal(kinds[j],kind);
+      tally[kind]++;
+      area2 += x[j]*y[k]-y[j]*x[k];
+    }
+  }
+  assert.equal(seen.size,perimeter);
+  assert.equal(area2,2*m.filter(Boolean).length);
+}
+let count = 0;
+function check(m, dirty=false) {
+  const other = mask((x,y) => (x+y+count)%2);
+  const lost = new Set();
+  for (let i=0; i<N; i++) if ((i+count)%5===0) lost.add(i);
+  const original = m.slice();
+  const base = before(m,other,lost,dirty);
+  assert.deepEqual(m,original);
+  const trial = after(m,other,lost,dirty);
+  assert.deepEqual(m,original);
+  assert.deepEqual(trial,base);
+  validate(trial,m,other,lost);
+  count++;
+  return trial.loops;
+}
+
+const all = mask(() => 1), none = mask(() => 0);
+const parity = mask((x,y) => (x+y)%2);
+for (const dirty of [true,false]) {
+  for (const m of [all,all,none,none,all,none]) assert.equal(check(m,dirty),m===all ? 1 : 0);
+  for (const m of [parity,parity.map(v => 1-v)]) assert.equal(check(m,dirty),N/2);
+  const depth = (x,y) => Math.min(x,y,G-1-x,G-1-y);
+  assert.equal(check(mask((x,y) => depth(x,y)%2===0),dirty),12);
+  assert.equal(check(mask((x,y) => x===y),dirty),G);
+  assert.equal(check(mask((x,y) => x+y===G-1),dirty),G);
+  check(mask((x,y) => x!==y && x+y!==G-1),dirty);
+  check(mask((x,y) => x===0 || x===G-1 || y===0 || y===G-1 || x%2),dirty);
+  check(mask((x,y) => y%2===0 || x===(y%4===1 ? G-1 : 0)),dirty);
+  check(mask((x,y) => x%2===0 && y%2===0 ? 255 : 0),dirty);
+  check(none,dirty);
+}
+// All 3 by 3 patterns, including pinched voids, at every corner and inside.
+// Complement each pattern over the whole grid to surround it with solid cells.
+for (const [x,y] of [[0,0],[G-3,0],[0,G-3],[G-3,G-3],[10,10]]) {
+  for (let bits=0; bits<512; bits++) {
+    const m = none.slice();
+    for (let k=0; k<9; k++) m[index(x+k%3,y+Math.floor(k/3))] = (bits>>k)&1;
+    check(m);
+    check(m.map(v => 1-v));
+  }
+}
+assert(tally.every(n => n>0));
+console.log({count, sides:tally.reduce((a,b)=>a+b), kinds:tally});

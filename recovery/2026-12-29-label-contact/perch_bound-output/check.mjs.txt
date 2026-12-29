@@ -1,0 +1,57 @@
+// A word may touch the padded bird box on either side. The nearest legal
+// position must survive its own clearance test at the original bird size.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync(process.argv[2] ?? 'render/bird-perch.js', 'utf8');
+const constants = source.match(/^const (?:BIRD_GROW|PHONE_SHORT_PX|EYE_BACK|BILL|BIRD_BOX|PERCH_GAP_PX|LEDGE_LOOK|RIM_GRIP|FLIGHT_BACK) = [^\n]+|^let PERCH_NEAR = [^\n]+/gm);
+assert.equal(constants.length, 10);
+const fn = source.match(/^function perchFor\(tx, ty\) \{[\s\S]+?^\}/m)[0];
+const pose = Function('boardRect', 'innerWidth', 'innerHeight', 'tx', 'BU',
+  '"use strict"; const CELL=32,SIZE=768;\n' + constants.join('\n') + '\n' + fn + '\nreturn perchFor(tx,304);');
+const label = (left,right) => ({left,right});
+const failures = [];
+let count = 0;
+function test(name, w, ledge, column, words, nearest, controls=[]) {
+  count++;
+  const x = (390-w)/2, y = 148, bottom = y+w+ledge, sc = w/768;
+  const board = {x,y,w,left:0,right:390,top:y,bottom,phone:true,upright:true,ledge,hang:[],words:[],rims:[]};
+  // The upright limit in setBoardRect, preserving multiplication order.
+  const fit = 0.999*(ledge-3)/((3.2-(-2.55)+2*0.1+0.25)*32*0.85*w/768);
+  const unit = 32*0.85*Math.max(1.7,Math.min(1.7*1.6,fit));
+  const call = () => pose(board,390,bottom,column*32+16,unit);
+  const plain = call();
+  const top = y+w+24;
+  board.words = words.map(word => ({...word,top,bottom:top+16}));
+  board.rims = controls.flatMap(([left,right]) => [{x:left,face:1},{x:right,face:-1}])
+    .map(r => ({...r,top:y+w+10,bottom:y+w+54}));
+  const p = call();
+  assert.equal(p.side,'ledge');
+  assert.equal(p.s,1);
+  assert.equal(p.flip, column < 12 ? -1 : 1);
+  if (nearest === null) { assert.deepEqual(p,plain); return; }
+  const edge = (nearest-x)/sc, pad = 0.1*unit+1.5/sc;
+  const offset = p.flip*(2.65*unit+pad), wanted = edge-offset;
+  const bill = x+(p.x+p.flip*2.55*unit)*sc;
+  const billY = (p.y-768-1.72*unit)*sc;
+  if (p.x !== wanted) {
+    failures.push(name);
+    console.log(name, {origin:p.x,wanted,error:wanted+offset-edge,bill,billY});
+  }
+}
+for (const right of [162,163,164]) {
+  test('centred '+right,360,240,8,[label(100,right)],right);
+  test('mirrored '+right,360,240,15,[label(390-right,290)],390-right);
+  test('wide '+right,382,240,8,[label(100,right)],right);
+}
+test('wide with controls',382,240,8,[label(18,62),label(119,164),label(333,365)],164,[[12,70],[108,175],[323,377]]);
+for (const left of [223,224,225,226]) test('limited growth '+left,382,180,15,[label(left,289)],left);
+test('both ends rejected',382,180,15,[label(18,53),label(225,289),label(333,365)],225,[[12,60],[215,299],[323,377]]);
+const width = 4*(32*0.85*(1.7*1.6))*382/768+3;
+test('spare sliver',382,240,8,[label(100,164),label(164+width+1e-8,368)],164);
+test('too narrow by a sliver',382,240,8,[label(100,164),label(164+width-1e-8,368)],null);
+test('no place at this size',382,240,8,[label(100,300)],null);
+test('already clear',382,240,8,[label(25,55)],null);
+console.log(count,'cases,',failures.length,'failed');
+assert.deepEqual(failures,[]);

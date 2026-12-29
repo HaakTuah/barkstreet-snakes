@@ -1,0 +1,67 @@
+// Design 30. An unshown offer must not cost a round or silence a later danger.
+import assert from 'node:assert/strict';
+import { voiceDevice } from '../teach_device-output/device.js';
+import { voiceMemory } from '../teach_memory2-output/memory.js';
+
+const me = {alive:true}, other = {alive:true}, writes = [], keys = [];
+const kept = {
+  load(key, fallback) { keys.push(key); return structuredClone(writes.at(-1) ?? fallback); },
+  save(key, value) { keys.push(key); writes.push(structuredClone(value)); },
+};
+const lines = { youShield:'', youHungry:'', youStarvingSmall:'', youLeaf:'', youSnipped:'',
+  youCrash:'', youCrashToThree:'', youAtThree:'', youGoldFly:'', fizzle:{landing:'',resting:''} };
+const visit = () => voiceDevice(kept, voiceMemory(lines));
+let device = visit(), current = true;
+const ask = (key, event = Symbol(), why) =>
+  device.offer({key, event, why, player:me, subject:me, still:() => current});
+function show(key, event, why) {
+  const r = ask(key, event, why);
+  assert.ok(r && device.ready(r, me, r) && device.shown(r, me, r), key);
+}
+const held = ask('youShield'), rival = ask('youLeaf');
+assert.equal(device.shown(held, me, rival), false);
+assert.equal(device.shown(held, other, held), false);
+current = false;
+assert.equal(device.shown(held, me, held), false);
+current = true;
+me.autopilot = true;
+assert.equal(device.shown(held, me, held), false);
+me.autopilot = false;
+show('youSnipped');
+assert.equal(device.shown(held, me, held), false);
+const abandoned = ask('youShield');
+device.nextRound();
+assert.equal(device.shown(abandoned, me, abandoned), false);
+assert.deepEqual(writes, []);
+
+for (let round = 1; round <= 3; round++) {
+  const episode = Symbol(), pickup = Symbol();
+  if (round <= 2) {
+    show('youShield'); show('youHungry', episode);
+    assert.equal(ask('youHungry', episode), null);
+    show('youHungry'); show('fizzle', Symbol(), 'landing');
+  } else {
+    assert.equal(ask('youHungry', episode), null);
+    assert.equal(ask('youShield'), null);
+    assert.equal(ask('fizzle', Symbol(), 'landing'), null);
+    assert.ok(ask('fizzle', Symbol(), 'resting'));
+  }
+  show('youStarvingSmall', episode);
+  assert.equal(ask('youHungry', episode), null);
+  show('youStarvingSmall');
+  show('youLeaf', pickup);
+  assert.equal(ask('youLeaf', pickup), null);
+  show('youLeaf'); show('youSnipped'); show('youCrashToThree');
+  assert.equal(ask('youAtThree'), null);
+  assert.ok(ask('youGoldFly'));
+  assert.equal(ask('flashKey'), null);
+  if (round === 1) device.nextRound();
+  else device = visit();
+}
+assert.equal(writes.length, 6);
+assert.deepEqual(keys, Array(9).fill("snake-taught"));
+assert.deepEqual(writes.at(-1), {youShield:2, youHungry:2, 'fizzle.landing':2});
+show('youAtThree');
+assert.ok(ask('youCrashToThree'));
+assert.ok(ask('youCrash'));
+console.log('Synthetic counter challenge passed.');

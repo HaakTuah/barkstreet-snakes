@@ -1,0 +1,46 @@
+// Run from the candidate checkout. Reuse the unchanged powerheard listener adapter.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src=readFileSync('../teach_powerheard-output/check.mjs','utf8');
+assert.equal(createHash('sha256').update(src).digest('hex'),'c1b564fb5eb07b0b20d4a448bc6e1d3a7e1f13c71bc8efb05e995670f90d55f5');
+const adapter=src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('function approach('));
+const {E,T,up,board,seededWhile,copy,jump,observe}=runInNewContext(
+ adapter+'\n({E,T,up,board,seededWhile,copy,jump,observe})',
+ {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+
+// A board with the old wait or no wait cannot acknowledge the new press.
+// The engine receives the new request at most one move after the listener.
+function single(touch,request,accepted){
+ const make=()=>seededWhile(7,()=>board([up(19,19,4),up(8,20,4)],{food:[[1,10],[12,10],[22,10]]}));
+ const g=make(),view=make();
+ copy(g,view);
+ const guest=observe(view,1,touch);
+ assert.equal(g.tick,0);
+ assert(guest.ready());
+ const end=accepted+T.LEAP_WINDOW;
+ for(let move=1;move<=end;move++){
+   if(move===1||move===request)guest.press();
+   if((request>1&&move===1)||move===accepted)jump(g,1);
+   assert.equal(E.step(g).length,0);
+   assert(!g.events.some(e=>['leap','fizzle','crash','cut'].includes(e.type)));
+   copy(g,view);
+   guest.offer();
+   if(move===request&&move<accepted)assert.equal(view.snakes[1].leapArmed,request===1?-1:T.LEAP_WINDOW);
+   const blocked=request>1&&move===T.LEAP_WINDOW+1&&move<request;
+   assert.equal(guest.ready(),blocked||move===end);
+   const result=guest.layout(blocked,'leapNothing');
+   assert.deepEqual(Array.from(result),[move===end,Number(move===end),false]);
+ }
+ assert.equal(g.snakes[1].leapNow,0);
+}
+for(const touch of [false,true]){
+ single(touch,1,1);
+ single(touch,1,2);
+ single(touch,6,7);
+ single(touch,7,8);
+}
+console.log('8 startup and re-arm paths passed on open ground.');

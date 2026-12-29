@@ -1,0 +1,183 @@
+// Protect turn order, identity and timing in game/input.js. Run from the checkout with Node 24.22.3.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { hash } from 'node:crypto';
+import { Script, createContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('game/input.js', 'utf8');
+const start = 'function turn(name, p = player()) {';
+const end = '// A fresh swipe or keydown:';
+function extract(text) {
+  const a = text.indexOf(start), b = text.indexOf(end);
+  assert.ok(a >= 0 && b > a && a === text.lastIndexOf(start) && b === text.lastIndexOf(end));
+  assert.equal(hash('sha256', text.slice(0, a)), '38acee64923151c5b5a6a31e85b18ac59cb28ea2bb667d2cdffa7017b7a7bde3');
+  assert.equal(hash('sha256', text.slice(b)), '018b7dc37c266f87fb1eba3746c754e4736dadaf19e39cb6883338b7c4ae0d7b');
+  assert.equal(text.indexOf('\n}\n', a) + 3, b);
+  new Script(text); // Parse the whole classic script without installing any event handlers.
+  return text.slice(a, text.indexOf('// A direction: steers,', b));
+}
+
+const DIRS = { up: { x: 0, y: -1 }, right: { x: 1, y: 0 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 } };
+for (const d of Object.values(DIRS)) Object.freeze(d);
+Object.freeze(DIRS);
+const { right: R, up: U, left: L, down: D } = DIRS;
+const head = { x: 4, y: 3 }, neck = { x: 3, y: 3 };
+const snake = (options = {}) => ({ body: [head, neck], dir: R, queue: [], stunUntil: 7, ...options });
+
+function exercise(code) {
+  let local, now, reads, defaults, capReads, presses = 0;
+  const TUNE = Object.freeze({ get QUEUE() { capReads++; return 3; }, CHORD_MS: 60, POWER_AFTER_TURN_MS: 300 });
+  const theGame = {}, flashes = [];
+  const ctx = createContext({ DIRS, theGame, TUNE, player: () => { defaults++; return local; },
+    performance: { now: () => { reads++; return now; } },
+    Engine: { flash(game, player) { assert.equal(game, theGame); flashes.push(player); } }
+  });
+  const keys = Object.keys(ctx);
+  new Script('turn.length;\n' + code).runInContext(ctx);
+  assert.deepEqual(Object.keys(ctx).sort(), [...keys, 'turn', 'swipeTo', 'moved'].sort());
+  assert.equal(ctx.turn.length, 1);
+  // Expected queue and both pieces of memory after each press. A missing field stays missing.
+  function press(p, dir, at, tick, queue, turned, held, byDefault = false) {
+    const array = p.queue, body = p.body, facing = p.dir, stun = p.stunUntil;
+    const before = { held: p.heldReverse, turned: p.turnedAt };
+    local = byDefault ? p : Object.freeze(snake({ queue: Object.freeze([]) }));
+    theGame.tick = tick;
+    reads = defaults = capReads = 0;
+    now = at;
+    const name = Object.keys(DIRS).find(k => DIRS[k] === dir);
+    assert.equal(byDefault ? ctx.turn(name) : ctx.turn(name, p), undefined);
+    assert.equal(defaults, Number(byDefault));
+    assert.equal(reads, 1);
+    if (stun > tick) assert.equal(capReads, 0);
+    assert.equal(theGame.tick, tick);
+    assert.equal(p.body, body);
+    assert.equal(p.dir, facing);
+    assert.equal(p.stunUntil, stun);
+    assert.equal(p.queue, array);
+    assert.equal(array.length, queue.length);
+    queue.forEach((d, i) => assert.equal(array[i], d));
+    function memory(key, expected, previous) {
+      assert.equal(Object.hasOwn(p, key), expected !== undefined);
+      const v = p[key];
+      if (!expected) return assert.equal(v, expected);
+      assert.equal(v.dir, expected[0]);
+      assert.equal(v.at, expected[1]);
+      if (key === 'heldReverse') assert.equal(v.tick, expected[2]);
+      if (v.at !== now) assert.equal(v, previous);
+    }
+    memory('turnedAt', turned, before.turned);
+    memory('heldReverse', held, before.held);
+    presses++;
+  }
+  const p = snake();
+  press(p, R, 1, 7, [], undefined, undefined, true);
+  press(p, L, 2, 7, [], undefined, [L, 2, 7]);
+  press(p, R, 3, 7, [], undefined, [L, 2, 7]);
+  press(p, L, 4, 7, [], undefined, [L, 4, 7]);
+  press(p, U, 104, 7, [U, L], [U, 104], null, true);
+  press(p, L, 105, 7, [U, L], [U, 104], null);
+  press(p, R, 106, 7, [U, R], [R, 106], null);
+  press(p, D, 107, 7, [U, R, D], [D, 107], null);
+  press(p, L, 108, 7, [U, R, D], [D, 107], null);
+  press(p, U, 109, 7, [U, R, U], [U, 109], null);
+  const q = snake();
+  press(q, U, 10, 7, [U], [U, 10], null);
+  press(q, D, 11, 7, [D], [D, 11], null);
+  for (const stunUntil of [7, 10]) {
+    for (const elapsed of [59, 60, 61]) {
+      const s = snake({ stunUntil });
+      press(s, L, 10, 7, [], undefined, [L, 10, 7]);
+      press(s, D, 10 + elapsed, 8, elapsed === 59 ? [D, L] : [D], [D, 10 + elapsed], null);
+    }
+  }
+  const s = snake({ stunUntil: 9 });
+  press(s, U, 1, 7, [U], [U, 1], null);
+  press(s, L, 2, 7, [U, L], [U, 1], null);
+  press(s, L, 3, 7, [U, L], [U, 1], [L, 3, 7]);
+  press(s, R, 4, 7, [], [U, 1], [L, 3, 7]);
+  press(s, D, 104, 7, [D, L], [D, 104], null);
+  press(s, U, 105, 7, [U], [U, 105], null);
+  press(s, U, 106, 7, [U], [U, 106], null);
+  press(s, R, 107, 9, [U, R], [R, 107], null);
+  const crash = snake({ stunUntil: 9, dir: U });
+  press(crash, D, 1, 8, [D], [D, 1], null);
+  press(crash, L, 2, 8, [D, L], [D, 1], null);
+  press(crash, U, 3, 8, [], [D, 1], null);
+  press(crash, L, 4, 9, [], [D, 1], [L, 4, 9]);
+  press(crash, D, 5, 9, [D, L], [D, 5], null);
+  const remembered = () => ({ dir: L, at: 4, tick: 7 });
+  press(snake({ queue: [U, L], heldReverse: remembered() }), D, 5, 7, [U, L, D], [D, 5], null);
+  press(snake({ queue: [U], heldReverse: remembered() }), D, 5, 7, [D], [D, 5], [L, 4, 7]);
+  press(snake({ queue: [U], heldReverse: remembered() }), L, 5, 7, [U, L], [L, 5], null);
+  press(snake({ queue: [U], heldReverse: remembered() }), R, 5, 7, [U, R], [R, 5], null);
+  // Synthetic tails in which the last queued direction lies along the same axis as its predecessor.
+  press(snake({ queue: [U, D] }), U, 1, 7, [U, D]);
+  press(snake({ queue: [U, U] }), D, 1, 7, [U, U]);
+  press(snake({ queue: [R], stunUntil: 8 }), L, 1, 7, [R], undefined, [L, 1, 7]);
+  press(snake({ queue: [L], stunUntil: 8 }), L, 1, 7, [L], undefined, [L, 1, 7]);
+  press(snake({ body: [head], dir: U }), D, 1, 7, [], undefined, [D, 1, 7]);
+  press(snake({ body: [head, head], dir: D }), U, 1, 7, [], undefined, [U, 1, 7]);
+  press(snake({ body: [{ x: 0, y: 3 }, { x: 7, y: 3 }], dir: U }), L, 1, 7, [], undefined, [L, 1, 7]);
+  press(snake({ body: [{ x: 2, y: 7 }, { x: 2, y: 0 }], dir: R }), D, 1, 7, [], undefined, [D, 1, 7]);
+  now = 408;
+  ctx.swipeTo('up', p);
+  assert.equal(flashes.length, 0);
+  now = 409;
+  ctx.swipeTo('up', p);
+  assert.equal(flashes.length, 1);
+  assert.equal(flashes[0], p);
+  local = snake();
+  const friend = snake();
+  ctx.swipeTo('down', friend);
+  assert.equal(friend.queue.length, 1);
+  assert.equal(friend.queue[0], D);
+  assert.equal(friend.turnedAt.at, 409);
+  assert.deepEqual(local, snake());
+  assert.equal(defaults, 0);
+  return presses;
+}
+
+const code = extract(source);
+const presses = exercise(code);
+const changes = [
+  ['p.queue.push(next);\n      else p.heldReverse', '{ p.queue.push(next); p.turnedAt = { dir: next, at: now }; }\n      else p.heldReverse'],
+  ['if (next !== p.dir)', 'if (true)'],
+  ['stunUntil >', 'stunUntil >='],
+  ['back = moved(p)', 'back = p.dir'],
+  ['-b.y', 'b.y'],
+  ['p.queue.length === 1', 'p.queue.length > 0'],
+  ['p.queue.length = 0', 'p.queue.length = 1'],
+  ['p.queue[0] !== next', 'true'],
+  ['!reverse(next, p.queue[0])', 'true'],
+  ['next === before', 'false'],
+  ['reverse(next, before)', 'false'],
+  ['p.queue.length - 2', 'p.queue.length - 1'],
+  ['p.queue[p.queue.length - 1] = next', 'p.queue[0] = next'],
+  ['held.tick === theGame.tick', 'false'],
+  ['< TUNE.CHORD_MS', '<= TUNE.CHORD_MS'],
+  ['held.dir !== next', 'true'],
+  ['!reverse(held.dir, next)', 'true'],
+  ['p.heldReverse = null', 'p.heldReverse = p.heldReverse'],
+  ['if (p.queue.length < TUNE.QUEUE)', 'if (p.queue.length <= TUNE.QUEUE)'],
+  ['at: now', 'at: now + 1'],
+  ['tick: theGame.tick', 'tick: theGame.tick + 1'],
+  ['now = performance.now()', 'now = performance.now() + 0 * performance.now()'],
+  ['return turn(name, p)', 'return turn(name)'],
+  ['< TUNE.POWER_AFTER_TURN_MS', '<= TUNE.POWER_AFTER_TURN_MS'],
+];
+if (code.includes('function turnWhileStunned()')) {
+  changes.push(['stunned || p.queue.length < TUNE.QUEUE', 'stunned || p.queue.length <= TUNE.QUEUE']);
+  changes.push(['stunned || p.queue.length < TUNE.QUEUE', 'p.queue.length < TUNE.QUEUE']);
+} else {
+  changes.push(['&& p.queue.length < TUNE.QUEUE)', '&& p.queue.length <= TUNE.QUEUE)']);
+}
+for (const [find, replacement] of changes) {
+  assert.ok(code.includes(find), find);
+  assert.throws(() => exercise(code.replaceAll(find, replacement)), assert.AssertionError, find);
+}
+for (const altered of [source.replace(start, 'function turn(name, p) {'), source.replace('const KEYS', 'let KEYS'),
+  source.replace('function swipeTo', 'function other'), source.replace(end, 'const accidental = 0;\n' + end)]) {
+  assert.throws(() => extract(altered), assert.AssertionError);
+}
+console.log(presses, 'turn transitions, 3 swipe probes,', changes.length, 'behavior mutations and 4 source mutations passed');

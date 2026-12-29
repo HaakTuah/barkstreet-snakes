@@ -1,0 +1,95 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 0b5f907..6d340ab 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -24,6 +24,7 @@ const Lessons = {
+       return;
+     }
+     Lessons.news(dying);
++    Lessons.goldenApple(player());
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+@@ -35,12 +36,12 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  atThree(me, key, still, shown) {
++  say(me, key, still, shown, urgent = false) {
+     const game = theGame, text = FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++      key, ms, urgent, still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+@@ -59,10 +60,10 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.atThree(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.say(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+-      Lessons.atThree(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
++      Lessons.say(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+         () => { (game.told ||= {}).atThree = true; });
+     }
+   },
+@@ -91,6 +92,35 @@ const Lessons = {
+     return first;
+   },
+
++  // A fresh drop to three leaves the voice to the last-life warning.
++  holdsShield(game, me, apple) {
++    return game === theGame && game.appleLesson === apple && me?.alive && isMe(me) &&
++      !me.autopilot && apple.id === me.id && me.shieldUntil === apple.until &&
++      game.time < apple.until && (me.body.length > TUNE.MIN_LENGTH || apple.small && Lessons.feeding(game, me));
++  },
++
++  // A refill can buy an escape on the very next move. Keep the pickup
++  // banner for it if free, otherwise say it before the shield line.
++  goldenApple(me) {
++    const game = theGame;
++    if (game.told?.shield) return;
++    const picked = me?.alive && game.events.some(e => e.type === 'eat' && e.kind === 'golden' && e.snake === me);
++    if (picked) game.appleLesson = { id: me.id, until: me.shieldUntil, small: me.body.length <= TUNE.MIN_LENGTH };
++    const apple = game.appleLesson;
++    if (!apple) return;
++    const live = () => Lessons.holdsShield(game, me, apple);
++    if (!live()) { game.appleLesson = null; return; }
++    if (!game.told?.refill) {
++      const refilled = () => { (game.told ||= {}).refill = true; };
++      if (!newsFree()) return Lessons.say(me, 'youRefill', () => !apple.banner && live(), refilled, picked);
++      // A previously blocked voice must not repeat the banner.
++      apple.banner = true;
++      toast(FLAVOR.youRefill, 3000, 'gold', 'lesson', { still: () => game === theGame && isMe(me) && me.alive && !me.autopilot });
++      refilled();
++    }
++    Lessons.say(me, 'youShield', live, () => { (game.told ||= {}).shield = true; }, picked);
++  },
++
+   news(dying) {
+     const me = player();
+     // Even a tick taken by higher-priority news can separate two warnings.
+@@ -181,7 +211,7 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+-      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
++      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (!theGame.told?.refill) return; }
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+@@ -251,7 +281,8 @@ const Lessons = {
+           : `Plenty: ${inWords(Engine.seasonApples(k))} apples, more beetles. Mind the crowd.`,
+       }],
+       ['golden', 'Golden apple', `Worth ${TUNE.GOLDEN_GROWTH}, a full bar of stamina, and a shield round your head for ${secs(TUNE.GOLDEN_SHIELD_MS)} s: it takes your next bump (no tail lost). Boxed in, it can’t save you. Everyone saw it land.`, {
+-        youShield: 'Golden apple: full stamina and a shield for one bump.', // (2u+: your first golden apple; the bubble round your head is the shield: see render/shield.js)
++        youRefill: 'Golden apples refill my stamina.',
++        youShield: 'At\u00a04+ I may shield my tail once.',
+       }],
+       ['beetle', 'Beetles', `Worth ${TUNE.BEETLE_GROWTH}, up to ${inWords(TUNE.BEETLE_MAX ?? 2)} out at once, even in sudden death. They scurry from heads at half your speed. A cornered one digs in: come straight at it and it’s gone, so be nearer, or cut it off from its burrow. They flee the woodpecker’s mark too, and it eats any still on it when it strikes.`, {
+         birdBeetle: 'The woodpecker eats beetles too.', // (round six B, 2m: the first beetle you see the bird eat, one that didn't get off its mark in time)

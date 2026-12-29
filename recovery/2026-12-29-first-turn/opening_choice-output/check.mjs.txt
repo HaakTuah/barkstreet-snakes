@@ -1,0 +1,42 @@
+// Isolated text and choice branches on invented inputs only. Run at the pinned source root.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const snippet = (file, first, last) => readFileSync(file, 'utf8').split('\n').slice(first - 1, last).join('\n');
+const run = (js, vars = {}) => runInNewContext(js, vars, {timeout: 100, contextCodeGeneration: {strings: false, wasm: false}});
+const notice = [snippet('update.js', 13, 18), snippet('update.js', 86, 112)].join('\n');
+const choice = snippet('game/screen.js', 368, 368).match(/text: (.*?), primary:/)[1];
+const intro = run('({' + snippet('game/core.js',71,71) + '}).intro');
+const day = '2001-01-02', prior = '2001-01-01', line = 'Sample change', news = 'New: ' + line;
+const old = (left, text = line, on = day) => ({on, line: text, left});
+function values({record, key, blocked = false, fail = false, empty = false} = {}) {
+  const storage = {};
+  if (record) storage['snake-news'] = JSON.stringify(record);
+  if (key) storage[key] = '0';
+  Object.defineProperties(storage, {
+    getItem: {value(k){return this[k] ?? null;}},
+    setItem: {value(k,v){if (fail) throw Error(); this[k] = v;}},
+  });
+  const window = {get localStorage(){if (blocked) throw Error(); return storage;}};
+  return run(notice + '\nwindow.SnakeUpdate = {news}; const result = []; for(let i = 0; i < 4; i++){result.push(' + choice + '); started();} result.join("|")',
+    {window, FLAVOR: {intro}, V:{news:empty ? [] : [{on:day, line}]}});
+}
+const cases = [
+  [{},0], [{key:'snake-deck'},0], [{blocked:true},0], [{record:old(4)},0],
+  [{record:old(2),empty:true},0], [{record:old(2)},2], [{record:old(0,line,prior)},0],
+  [{record:old(0,'Previous')},3], [{record:old(1,'Previous',prior)},3],
+  [{record:old(1,line,prior)},1], [{record:{on:day,left:1}},1],
+  [{record:{on:prior,left:0}},3], [{record:old(2),fail:true},2],
+  ...['snake-name','snake-best','snake-highscores','snake-stats'].map(key=>[{key},3])
+];
+for (const [opts,n] of cases) assert.equal(values(opts), Array.from({length:4}, (_,i) => i<n ? news : intro).join('|'));
+console.log(cases.length,'synthetic notice cases matched, each sampled before four starts');
+const directions = snippet('game/input.js',22,78);
+const dirs={up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}};
+for (const [key,expected] of [['up','up'],['down','down'],['left',''],['right','']]) {
+  const result = run(directions+'\nturn(key,p);p.queue.map(d=>Object.keys(DIRS).find(k=>DIRS[k]===d)).join(",")',
+    {key, p:{queue:[], body:[{x:5,y:3},{x:4,y:3}],stunUntil:0,get dir(){return dirs.right;}}, DIRS:dirs, performance:{now:()=>0},theGame:{tick:0},TUNE:{QUEUE:3}});
+  assert.equal(result,expected);
+}
+console.log('Four single turn requests matched at an invented right-facing head. No simulation or rendering.');

@@ -1,0 +1,144 @@
+// Guard the cell/direction order, continuous bends and fade on synthetic strike marks.
+// This file uses transcribed math only. It never loads any project code.
+import assert from 'node:assert/strict'
+assert.equal(process.version, 'v24.22.3')
+
+const styles = [['lip', 0.35, 1.7], ['split', -0.02, 1.25], ['edge', 0, 0.9]]
+const orders = [[0], [18, 2], [31, 0, 12], [12, 0, 31], [7, 8, 9, 23, 1]]
+const stops = [-1, 0, 2 ** -40, 0.2 - Number.EPSILON, 0.2, 0.2 + Number.EPSILON,
+               0.5 - Number.EPSILON, 0.5, 0.5 + Number.EPSILON, 1 - Number.EPSILON, 1]
+
+function pack(keys) {
+  const n = keys.length
+  const cx = new Float32Array(n + 1).fill(NaN)
+  const cy = new Float32Array(n + 1).fill(NaN)
+  const cr = new Float32Array(8 * (n + 1)).fill(NaN)
+  const paths = []
+  keys.forEach((key, i) => {
+    const cell = 12.34
+    const x = cx[i] = Math.fround((key % 8 + 0.5) * cell)
+    const y = cy[i] = Math.fround((Math.floor(key / 8) + 0.5) * cell)
+    for (const c of [0, 1]) {
+      const dir = c ? 1 : -1
+      const bx = Math.fround((key + 3 * c - 9) / 37)
+      const by = Math.fround(dir * (2.5 + key / 90))
+      const tx = Math.fround(bx + dir / 7)
+      const ty = Math.fround(by + dir * (1.6 + key / 70))
+      cr.set([bx, by, tx, ty], 8 * i + 4 * c)
+      paths.push({x, y, bx, by, tx, ty})
+    }
+  })
+  return {n, cx, cy, cr, paths}
+}
+
+function nested({n, cx, cy, cr}, off, part, prog, emit) {
+  for (let i = 0; i < n; ++i) {
+    const x = cx[i] + off, y = cy[i] + off
+    for (let p = 8*i; p < 8*i + 8; p += 4) {
+      if (part) {
+        emit('move', x + cr[p]*prog, y + cr[p+1]*prog)
+        emit('line', x + cr[p+2]*prog, y + cr[p+3]*prog)
+      } else {
+        emit('move', x, y)
+        emit('line', x + cr[p]*prog, y + cr[p+1]*prog)
+      }
+    }
+  }
+}
+
+function flat({n, cx, cy, cr}, off, part, prog, emit) {
+  for (let crack = 0; crack < 2*n; ++crack) {
+    const i = Math.floor(crack / 2), p = 4*crack
+    const x = cx[i] + off, y = cy[i] + off
+    const bendX = x + cr[p]*prog, bendY = y + cr[p+1]*prog
+    if (part) {
+      emit('move', bendX, bendY)
+      emit('line', x + cr[p+2]*prog, y + cr[p+3]*prog)
+    } else {
+      emit('move', x, y)
+      emit('line', bendX, bendY)
+    }
+  }
+}
+
+// Symbols for unchanged work on either side of the changed loop.
+function trace(visit, data, prog, reduced, phase) {
+  const log = []
+  const emit = (...event) => log.push(event)
+  if (prog < 0) return log
+  const pulse = reduced ? 0.5 : 0.5 + 0.5*Math.sin(phase * (0.008 + 0.03*prog))
+  emit('glow', 0.45 + 0.45*pulse*(0.4 + prog*0.6))
+  emit('inside')
+  if (prog > 0) {
+    emit('alpha', Math.min(1, prog*5))
+    emit('join', 'round')
+    emit('cap', 'round')
+    for (const [tone, off, width] of styles) {
+      emit('style', tone)
+      for (let part = 0; part < 2; part++) {
+        emit('width', width * (part ? 0.55 : 0.9))
+        emit('begin')
+        visit(data, off, part, prog, emit)
+        emit('stroke')
+      }
+    }
+  }
+  emit('alpha', 1)
+  emit('rim')
+  emit('dents', Math.floor(prog*2))
+  emit('fall')
+  emit('rings')
+  return log
+}
+
+// Independent ordered points from the unpacked paths, without an index calculation.
+function expected(paths, prog) {
+  if (prog < 0) return []
+  const events = [['inside']]
+  if (prog !== 0) {
+    events.push(['alpha', prog < 0.2 ? 5*prog : 1], ['join', 'round'], ['cap', 'round'])
+    for (const [tone, offset, width] of styles) {
+      const points = paths.map(({x, y, bx, by, tx, ty}) => [
+        [x+offset, y+offset],
+        [x+offset+bx*prog, y+offset+by*prog],
+        [x+offset+tx*prog, y+offset+ty*prog]
+      ])
+      events.push(['style', tone])
+      for (const [from, to, weight] of [[0, 1, 0.9], [1, 2, 0.55]]) {
+        events.push(['width', width*weight], ['begin'])
+        for (const pair of points) events.push(['move', ...pair[from]], ['line', ...pair[to]])
+        events.push(['stroke'])
+      }
+    }
+  }
+  events.push(['alpha', 1], ['rim'], ['dents', prog === 1 ? 2 : Number(prog >= 0.5)], ['fall'], ['rings'])
+  return events
+}
+
+let cases = 0
+for (const order of orders) {
+  const data = pack(order)
+  for (const prog of stops) {
+    const want = expected(data.paths, prog)
+    for (const reduced of [false, true]) {
+      const logs = [0, 37].map(phase => {
+        const actual = trace(flat, data, prog, reduced, phase)
+        assert.deepEqual(actual, trace(nested, data, prog, reduced, phase))
+        assert.deepEqual(actual.slice(1), want)
+        cases++
+        return actual
+      })
+      if (reduced || prog < 0) assert.deepEqual(...logs)
+      else assert.notDeepEqual(logs[0][0], logs[1][0])
+    }
+  }
+}
+
+// Probe the oracle with a lost second direction, a cell mix-up and a shifted tip.
+const data = pack([31, 0, 12])
+const oracle = expected(data.paths, 0.5)
+const matches = fields => trace(flat, {...data, ...fields}, 0.5, true, 0).slice(1)
+assert.notDeepEqual(matches({cr: data.cr.slice().copyWithin(4, 0, 4)}), oracle)
+assert.notDeepEqual(matches({cx: data.cx.with(1, data.cx[0])}), oracle)
+assert.notDeepEqual(matches({cr: data.cr.with(23, 0)}), oracle)
+console.log(cases, 'synthetic traces matched, 3 packing faults distinguished')

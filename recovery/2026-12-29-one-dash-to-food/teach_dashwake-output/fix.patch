@@ -1,0 +1,97 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 29ca979..6d7a833 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -34,6 +34,8 @@ const Lessons = {
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
++    // A forward swipe can dash on the same move that stamina takes the banner.
++    if (!flashedEver && theGame.events.some(e => e.type === 'dash' && isMe(e.snake))) flashedEver = true;
+     // A landing counts even if other news takes this move.
+     toast.refresh(me);
+     Lessons.news(dying);
+@@ -235,8 +237,9 @@ const Lessons = {
+     const warning = theGame.warnedHunger;
+     const deferred = warning?.deferred && !warning.spoken && me.body.length > TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me);
+     // A few seconds in, your dash ready and never used yet this visit.
+-    if (!deferred && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) {
+-      toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    const needsDashKey = () => me.alive && !flashedEver && Engine.flashIn(theGame, me) === 0;
++    if (!deferred && theGame.time >= 6000 && needsDashKey() && newsFree() && once('flashKey')) {
++      toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still: needsDashKey });
+       return true;
+     }
+     if (Lessons.missedJump(me, once)) return true;
+@@ -349,7 +352,6 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if (Lessons.tiring(e) && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+-      if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+       if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
+diff --git a/game/round.js b/game/round.js
+index 2c523a7..2b4459d 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -82,6 +82,7 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
+     return;
+   }
+   if (state !== 'ready' || aiOnly !== !theGame.withPlayer) newGame({ aiOnly, personas: state === 'ready' ? lineUp(aiOnly) : null, chosen: state === 'ready' && theGame.chosen });
++  napToast = null;
+   waking = false;
+   speed = watchSpeed = 1; // every round starts at normal speed (watching, you can speed it up again)
+   start.countdown();
+@@ -135,8 +136,8 @@ function go() {
+     waking = false;
+     state = 'running';
+     hideCard();
+-    hideToast(true);
+-    if (napToast) { const { text, kind, level, opts, rest } = napToast; napToast = null; if (text) toast(text, 2800, kind, level, opts); for (const w of rest) toast(w.text, w.ms, w.kind, w.level, w.opts); } // (in turn, after the beat's fade and a breather)
++    resume.banners();
++    hideToast(true); // (after the beat's fade and a breather)
+     lastFrame = 0; // (acc as it was: the board carries on from the very moment it stopped)
+     updateControls();
+     return;
+@@ -163,8 +164,11 @@ function pause() {
+   if (state !== 'running' || online) return; // no napping online: the round goes on for everyone
+   if (pendingCard && !playerAlive()) return; // (your death's card is on its way: it comes up as it would, not under a nap)
+   state = 'paused';
++  if (!waking) { // A nap during Ready… still owes the banners from the first nap.
++    const showing = !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked';
++    napToast = { text: showing ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() };
++  }
+   waking = false;
+-  napToast = { text: !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked' ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() }; // (the banner showing and those waiting, back on waking, each for its whole time)
+   napOver = !overlay.classList.contains('hidden') && shownCard?.reward ? shownCard : null; // your death card: back on waking
+   Chatter.clearBubbles(false, 'pause');
+   showCard({
+@@ -207,6 +211,10 @@ function resume() {
+   if (quick && theGame.went) {
+     state = 'running';
+     hideCard();
++    if (playerAlive()) {
++      resume.banners();
++      nextToast();
++    }
+     lastFrame = 0;
+     updateControls();
+     return;
+@@ -220,6 +228,16 @@ function resume() {
+   beat();
+ }
+
++// The interrupted banner gets its whole turn back. Those already waiting
++// keep their places and ages, even when all three lesson slots were full.
++resume.banners = () => {
++  if (!napToast) return;
++  const { text, kind, level, opts, rest } = napToast;
++  napToast = null;
++  if (text) waiting.push({ text, ms: 2800, kind, level, opts, at: theGame.time });
++  waiting.push(...rest);
++};
++
+ function youDied() {
+   const p = player();
+   const reward = newGame.rounds.get(theGame);

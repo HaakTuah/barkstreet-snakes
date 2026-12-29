@@ -1,0 +1,61 @@
+// Guard frame's layer order, including what can cover a strike, a bridge or the player marker.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+
+const file = readFileSync('render/world.js', 'utf8');
+const start = file.indexOf('function frame(alpha, now) {');
+const end = file.indexOf('\n}', start);
+assert.ok(start >= 0 && end > start, 'Check frame boundaries before running');
+const frame = new Script(`"use strict";\n${file.slice(start, end + 2)}\nframe(0.25, 10)`);
+const layers = `syncHoles trackFire:10 syncScorch easeSky:16 updateCorpses:10
+  drawCanopy:10 drawSnowCover drawFields:10 drawBurrows:10 drawWatch:10 drawCut:0.25
+  drawPatch:0.25,10 drawFalls:10 drawFallenFlags:10 drawSplats:10 drawLeaves:10,16
+  drawFood:0.25,10 drawDive:10 drawFire:0.25,10 drawSkyTint drawStrikes:0.25,10 drawRainbow:10
+  drawCorpses:0.25,10 drawWrapEdges:10 drawStreaks:10 drawLandings:10 drawSpitLines:10
+  drawSnakes:0.25,10 drawCheeks:0.25,10 drawSpitsInAir:0.25,10 drawPortals:10 drawBentFlags:10
+  forgetBends:10 drawTossed:10 drawRipples:10 drawRefusal:10 drawRain:10 drawSnow:10 drawEmbers:10
+  breathe:10 drawBolt:10 drawMotes:16 drawBlasts:10 drawParticles:16 drawYou:10 drawFloaters:16
+  drawPress drawFlash:10 drawWoodpecker:0.25,10,16`.split(/\s+/);
+const gates = {drawFallenFlags:'fallenFlags', drawSplats:'splats', drawCorpses:'corpses',
+  drawStreaks:'streaks', drawBentFlags:'flagsLater', forgetBends:'flagBends', breathe:'snow'};
+const all = [...Object.values(gates), 'deaths'];
+
+function check(active, reduced, muted, shakeUntil) {
+  const trace = [], random = [0.75, 0.25], on = key => active.includes(key);
+  const record = name => (...args) => {
+    trace.push(args.length ? name + ':' + args.map(v => JSON.stringify(v)).join() : name);
+  };
+  const ctx = Object.freeze({setTransform:record('transform'), drawImage:record('image'),
+    fillRect:record('fill'), set fillStyle(v) { record('paint')(v); }, globalCompositeOperation:'source-over'});
+  const env = {ctx, muted, reduced, shakeUntil, shakePx:4, k:2, T:{SHAKE_MS:20}, BARK:'bark',
+    canvas:{width:101,height:77}, staticLayer:'base', Math:{min:Math.min, max:Math.max, round:Math.round,
+    random:() => random.shift()}, performance:{now:() => 5}, game:{time:10,tick:1,snakes:[{alive:true},{alive:true}]},
+    sized:true, lastNow:0, lastDrawAt:0, frameDt:0, shownTime:0, timeAt:0, leadNow:0, leadTicks:1, leadRest:false,
+    shakeX:0, shakeY:0, sky:{snow:on('snow') ? 0.51 : 0.5}};
+  const expected = [];
+  const shake = !reduced && shakeUntil === 20;
+  const shift = shake ? '2,-2' : '0,0';
+  for (const key of all) if (key !== 'snow') env[key] = on(key) ? [{}] : [];
+  env.flagBends = new Set(env.flagBends);
+  for (const entry of layers) {
+    const name = entry.split(':')[0];
+    env[name] = record(name);
+    if (name === 'drawCanopy') {
+      if (shake) expected.push('transform:1,0,0,1,0,0','paint:"bark"','fill:0,0,101,77');
+      expected.push('transform:1,0,0,1,' + shift, 'image:"base",0,0', 'transform:2,0,0,2,' + shift);
+    }
+    if (name === 'updateCorpses' ? on('deaths') || on('corpses') : !gates[name] || on(gates[name])) expected.push(entry);
+  }
+  frame.runInNewContext(env, {contextCodeGeneration:{strings:false, wasm:false}});
+  assert.deepEqual(trace, expected);
+  assert.equal([env.shakeX, env.shakeY].join(), shift);
+  assert.equal(random.length, shake ? 0 : 2);
+}
+check([], false, false, 10);
+check(all, false, false, 20);
+check(all, true, false, 20);
+check(all, false, true, 20);
+check(all, true, true, 20);
+for (const key of all) check([key], false, true, 10);
+console.log('Frame order passed for ordinary, active, reduced and individual cue cases.');

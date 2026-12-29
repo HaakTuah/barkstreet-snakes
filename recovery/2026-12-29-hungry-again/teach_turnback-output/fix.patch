@@ -1,0 +1,75 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 5163f16..9d13631 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -32,19 +32,44 @@ const Lessons = {
+     }
+     // A swipe can dash on the same tick that stamina or a warning takes the banner.
+     if (!flashedEver && theGame.events.some(e => e.type === 'dash' && isMe(e.snake))) flashedEver = true;
++    if (playerAlive()) Lessons.checkWarnings();
+     Lessons.news(dying);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
+-  warnHunger(me, small) {
+-    const still = () => me.alive && Engine.hungerWarning(theGame, me) < 1;
+-    const wasHungry = theGame.warnedHunger;
+-    theGame.warnedHunger = still();
+-    if (!theGame.warnedHunger || wasHungry) return false;
++  atThree: () => playerAlive() && player().body.length <= TUNE.MIN_LENGTH,
++  hungry: () => playerAlive() && Engine.hungerWarning(theGame, player()) < 1,
++  hungerLine(text = '') {
++    if (Lessons.atThree()) return FLAVOR.youStarvingSmall;
++    return text && text !== FLAVOR.youStarvingSmall ? text : pick(FLAVOR.youHungry);
++  },
++
++  // An old warning must release its place before this tick's news, even
++  // if hunger returns before the queue advances. A change of size alone
++  // changes the advice but keeps the same alarm and place in line.
++  checkWarnings() {
++    if (theGame.warnedHunger) theGame.warnedHunger = Lessons.hungry();
++    for (let i = waiting.length - 1; i >= 0; i--) {
++      const w = waiting[i], still = w.opts.still;
++      if (still !== Lessons.hungry && still !== Lessons.atThree) continue;
++      if (!still()) {
++        waiting.splice(i, 1);
++        logBanner(w.text, w.level, 'skipped');
++      } else if (still === Lessons.hungry) w.text = Lessons.hungerLine(w.text);
++    }
++    if (toastOpts.still !== Lessons.hungry || toastEl.hidden || toastEl.classList.contains('leaving')) return;
++    if (!theGame.warnedHunger) return hideToast(true);
++    const text = Lessons.hungerLine(bannerText);
++    if (text !== bannerText) showToast(text, 2800, toastKind, toastLevel, toastOpts);
++  },
++
++  warnHunger() {
++    if (theGame.warnedHunger || !Lessons.hungry()) return false;
++    theGame.warnedHunger = true;
+     Sound.play('hungerWarn');
+-    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    toast(Lessons.hungerLine(), 2800, 'warn', 'lesson', { still: Lessons.hungry });
+     return true;
+   },
+
+@@ -85,7 +110,7 @@ const Lessons = {
+     }
+     const newsOnce = key => newsFree() && once(key); // (news that can't show now waits for its next chance, not spent on nothing)
+     if (me?.alive) {
+-      const small = me.body.length <= TUNE.MIN_LENGTH;
++      const small = Lessons.atThree();
+       // Your first crash: the rule, first (landing at 3, the lesson says so too).
+       if (theGame.events.some(e => e.type === 'crash' && e.snake === me) && once('crash')) {
+         if (small) once('atThree');
+@@ -94,8 +119,8 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      if (Lessons.warnHunger(me, small)) return;
+-      if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
++      if (Lessons.warnHunger()) return;
++      if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: Lessons.atThree });
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the

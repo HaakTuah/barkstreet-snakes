@@ -1,0 +1,22 @@
+// Preload for one older local fixture at a time. Its own program and assertions run unchanged.
+// From the candidate root, e.g. node --import ../teach_tinyfeed2-output/check.mjs ../teach_bite-output/check.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import vm from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const guesting = readFileSync('game/core.js', 'utf8').split('\n')[223];
+assert.match(guesting, /^const guesting = /);
+const run = vm.runInNewContext;
+let loaded = 0;
+vm.runInNewContext = function (code, context, ...args) {
+  if (code.includes('const Lessons = {') && !code.includes('const guesting =') && !('guesting' in context)) {
+    assert('online' in context);
+    code = guesting + '\n' + code;
+    loaded++;
+  }
+  return run(code, context, ...args);
+};
+syncBuiltinESMExports();
+process.on('exit', () => console.log('Local lesson contexts supplied with guesting:', loaded));

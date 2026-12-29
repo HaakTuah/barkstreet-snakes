@@ -1,0 +1,247 @@
+// Keep a routine reminder usable on the current turn. Inert adapter from gains.
+// Inert speech recipients. One fixed human press at a time, no play loop.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+function setup(kind,touch,start=10,device={}) {
+  const cells=[0,1,2,3].map(i=>[start-i,9]);
+  const g=seededWhile(7,()=>board([[cells,'right'],[[[6,4],[5,4],[4,4],[3,4]],'right']],{food:[[start+1,9,kind]]}));
+  const [me,other]=g.snakes;
+  g.food[0].expires=90;
+  if(kind==='beetle') g.food[0].gold=1;
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    q.Lessons.announce(E.step(g));
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function move(u, name) {
+ if (u.ctx.touchFirst) {
+   if(name==='jump') u.finger();
+   if(name==='dash') u.finger(24,0);
+   if(name==='turn') u.finger(0,24);
+ } else {
+   if(name==='jump') u.key(' ','Space');
+   if(name==='dash') u.key('e','KeyE');
+   if(name==='turn') u.key('ArrowDown','ArrowDown');
+ }
+}
+
+function small(touch,x=10){
+  const u=setup('food',touch,x), {g,me}=u;
+  me.body.pop();
+  g.food=[];
+  g.tick=47;g.time=5650;
+  me.lastAte=4000;
+  u.step();u.place();
+  assert(g.told.atThree && me.body.length===3 && me.alive);
+  assert(u.status.textContent.includes(u.ctx.FLAVOR.youAtThree));
+  assert(!g.told.flashKey && u.q.newsFree());
+  return u;
+}
+function pending(u) {
+  assert(!u.g.told.flashKey && u.q.newsFree() && !u.announcer.textContent);
+}
+function active(u) {
+  assert(u.g.told.flashKey && !u.q.newsFree() && !u.toastEl.hidden);
+  assert.equal(u.toastEl.textContent,u.ctx.FLAVOR.flashKey);
+  assert(!u.toastEl.classList.contains('leaving'));
+}
+function fading(u) {
+  assert(u.toastEl.hidden || u.toastEl.classList.contains('leaving'));
+}
+function dashed(u,x,y) {
+  assert(u.g.events.some(e=>e.snake===u.me && e.type==='dash' && e.plain));
+  assert(u.me.alive && u.me.stunUntil<u.g.tick);
+  assert.deepEqual([u.me.body[0].x,u.me.body[0].y],[x,y]);
+}
+
+// Start each case small and fed. The at-three warning has actually shown.
+for(const touch of [false,true]){
+  const u=small(touch,18);
+  u.step();u.place();u.step();u.place();
+  assert(u.g.time>=6000 && u.me.body[0].x===21);
+  active(u);
+  u.step();u.place();fading(u);
+  assert(u.me.body[0].x===22);
+  move(u,'turn');u.step();u.place();
+  assert(u.me.alive && u.me.body[0].y===10);
+}
+console.log('Active at two clear cells. With one left the old reminder leaves.');
+
+// A valid wrap allows the two-cell dash. The far side may hold a hole.
+for(const touch of [false,true])for(const hole of [true,false]){
+  const u=small(touch,20);
+  const {g,me}=u;
+  me.wrapUntil=g.time+T.WRAP_WARN_MS+2000;
+  if(hole)g.holes.add(T.GRID*9);
+  u.step();u.place();u.step();u.place();
+  assert(me.body[0].x===23);
+  if(hole)pending(u);else active(u);
+  move(u,'dash');u.step();u.place();
+  if(hole)assert(!me.alive && me.fatal==='tiny');
+  else dashed(u,1,9);
+}
+console.log('Active wrap allows the cross-board dash. The same wrap exposes a lethal hole.');
+
+// Turning away opens the next chance. The key waits until a fresh press works.
+for(const touch of [false,true]){
+  const u=small(touch,20);
+  u.step();u.place();u.step();u.place();
+  assert(u.me.body[0].x===23);
+  pending(u);
+  move(u,'turn');
+  for(let i=1;i<=3;i++){
+    u.step();u.place();
+    assert.equal(u.me.body[0].y,9+i);
+    if(i<3)pending(u);else active(u);
+  }
+  move(u,'turn');u.step();u.place();
+  dashed(u,23,14);
+}
+console.log('The reminder is still due after the turn away. Its direction key or swipe works.');
+
+// While the finger is held, and at the lift boundary, use the same
+// synthetic input clock as the real listeners. Leave board time alone.
+for(const elapsed of [T.POWER_AFTER_TURN_MS-1,T.POWER_AFTER_TURN_MS]){
+  const u=small(true);
+  let now=u.g.time;
+  u.ctx.performance.now=()=>now;
+  const finger=(type,y)=>u.fire(type,{changedTouches:[{identifier:2,clientX:100,clientY:y}]});
+  finger('touchstart',100);finger('touchmove',124);
+  for(let i=0;i<3;i++){now+=125;u.step();u.place();pending(u);}
+  finger('touchend',124);
+  now+=elapsed;
+  u.step();u.place();
+  if(elapsed<T.POWER_AFTER_TURN_MS)pending(u);else active(u);
+  move(u,'turn');
+  u.step();u.place();
+  if(elapsed<T.POWER_AFTER_TURN_MS)assert(!u.g.events.some(e=>e.snake===u.me && e.type==='dash'));
+  else dashed(u,11,15);
+}
+console.log('Held turn suppressed. A new swipe works at the guard boundary, one unit earlier still steers.');
+
+// During a plain jump the visible ring is already fixed. The head can
+// have room for two steps while a dash queued from the ring cannot.
+for(const touch of [false,true])for(const condition of ['clear','edge','hole']){
+  const x=condition==='edge'?20:19;
+  const u=setup('food',touch,x);
+  const {me,other,g}=u;
+  g.food=[];g.tick=52;g.time=5930;me.lastAte=4000;
+  me.bank=T.JUMP_STAMINA_MS;
+  if(condition==='hole')g.holes.add(9*T.GRID+23);
+  other.body=[9,8,7,6].map(y=>({x:x+1,y}));other.dir=D.down;
+  move(u,'jump');u.step();u.place();
+  assert(me.flight && !me.flight.gold && me.flight.ring.x===x+2);
+  assert(me.body[0].x===x+1 && E.flashIn(g,me)===0);
+  if(condition==='clear')active(u);
+  else {assert(!g.told?.flashKey);assert(u.q.newsFree());}
+  move(u,'dash');u.step();u.place();
+  assert(!me.flight && me.body[0].x===x+2 && me.flashArmed===g.tick);
+  u.step();u.place();
+  if(condition==='clear')dashed(u,23,9);
+  else assert(g.events.some(e=>e.snake===me && e.type==='crash' && e.failed));
+}
+console.log('A dash queued over a body reaches the edge from a clear ring. Hole and edge limits held at the ring.');
+
+// Withdraw at the next layout, even if a pressed turn has not moved yet.
+for(const touch of [false,true]){
+  const u=small(touch);
+  u.step();u.place();u.step();u.place();active(u);
+  move(u,'turn');u.place();
+  assert(u.me.queue.length===1 && u.me.dir===D.right);
+  fading(u);
+}
+console.log('A fresh turn withdraws a reminder before the board advances.');

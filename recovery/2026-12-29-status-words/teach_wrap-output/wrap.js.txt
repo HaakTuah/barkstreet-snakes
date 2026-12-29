@@ -1,0 +1,46 @@
+// Replace these two entries in ownLines. The total is a snapshot, including any earlier wrap.
+const wrapLines = {
+  youGoldcap: seconds => `My wrap at pickup was about ${seconds}s.`,
+  wrapEnding: 'My wrap’s ending.',
+};
+
+// Collect alongside the other personal candidates each tick. Only the winner calls teach.
+function wrapLesson(running) {
+  const game = theGame, me = player();
+  if (!running() || !me?.alive || me.autopilot) return null;
+  const until = me.wrapUntil, left = until - game.time;
+  if (!(left > 0)) return null;
+  const ending = left <= TUNE.WRAP_WARN_MS;
+  if (!ending && !game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) return null;
+
+  const key = ending ? 'wrapEnding' : 'youGoldcap';
+  const text = ending ? wrapLines.wrapEnding : wrapLines.youGoldcap(Math.round(left / 1000));
+  const ms = ownLineMs(text), event = me.id + '/' + until;
+  let visible = false;
+  function still() {
+    if (!running() || game !== theGame || player() !== me || !me.alive || me.autopilot || me.wrapUntil !== until) return false;
+    const remaining = until - game.time;
+    if (ending) return remaining > 0 && remaining <= TUNE.WRAP_WARN_MS;
+    // Leave room for the warning even when the first fit comes late.
+    return remaining > TUNE.WRAP_WARN_MS && (visible || remaining >= TUNE.WRAP_WARN_MS + ms);
+  }
+
+  return {
+    key, event, player: me, subject: me, still,
+    teach(shown, urgent) {
+      return still() && Chatter.teach(me, text, {
+        key: key + '/' + event, ms, urgent, still,
+        get avoid() {
+          // Both ends of a crossing, including a turn near a corner.
+          const { x, y } = me.body[0], far = TUNE.GRID - 1;
+          return [{ x: 0, y }, { x: far, y }, { x, y: 0 }, { x, y: far }];
+        },
+        shown() {
+          if (visible || !still()) return;
+          visible = true;
+          shown();
+        },
+      });
+    },
+  };
+}

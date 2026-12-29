@@ -1,0 +1,86 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 580cd6e..4215a41 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -155,6 +155,7 @@ const Lessons = {
+   ordinaryHunger(me, warning) {
+     // A skip at three leaves room to warn again if a meal in snow keeps us hungry.
+     if (warning.spoken || warning.banner) return;
++    warning.afterMeal = false;
+     warning.banner = true;
+     const game = theGame;
+     const current = () => game === theGame && isMe(me) && me.alive &&
+@@ -168,21 +169,50 @@ const Lessons = {
+   },
+
+   hunger(me, small, warned) {
+-    const game = theGame;
+-    if (Lessons.feeding(game, me)) return false;
+-    const first = warned && !game.warnedHunger;
++    const game = theGame, feeding = Lessons.feeding(game, me);
++    if (warned && !game.warnedHunger) {
++      game.warnedHunger = { id: me.id, spoken: false, banner: false, afterMeal: feeding, sounded: false };
++    }
++    if (feeding) return false;
++    const warning = game.warnedHunger;
++    const first = warning && !warning.sounded;
+     if (first) {
+-      game.warnedHunger = { id: me.id, spoken: false, banner: false };
++      warning.sounded = true;
+       Sound.play('hungerWarn');
+     }
+-    if (small) Lessons.lastLife(me, game.warnedHunger);
+-    // A tired move has only this tick. Keep the alarm and urgent voice,
+-    // but let the ordinary banner wait until the next eligible turn.
+-    if (game.warnedHunger && !game.told?.stamina && game.events.some(e => e.snake === me && Lessons.tiring(e))) return false;
+-    if (!small && game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
++    if (small) Lessons.lastLife(me, warning);
++    if (!warning || warning.afterMeal) return false;
++    if (!game.told?.stamina && game.events.some(e => e.snake === me && Lessons.tiring(e))) return false;
++    if (!small) Lessons.ordinaryHunger(me, warning);
+     return first;
+   },
+
++  // A warning that began on a meal can wait for another move. A first
++  // lesson about this move, including a jump that ran out, cannot.
++  afterMove(me, once) {
++    if (!me?.alive) return false;
++    const warning = theGame.warnedHunger;
++    const deferred = warning?.afterMeal && !warning.spoken && me.body.length > TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me);
++    // A few seconds in, your dash ready and never used yet this visit.
++    if (!deferred && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) {
++      toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++      return true;
++    }
++    if (Lessons.missedJump(me, once)) return true;
++    if (!deferred) return false;
++    Lessons.ordinaryHunger(me, warning);
++    return true;
++  },
++
++  missedJump(me, once) {
++    if (me.leapArmed < 0 || me.leapArmed !== theGame.tick - 1) return false;
++    if (theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle'))) return false;
++    const early = hurdleAhead(me, 8);
++    if (!once(early ? 'leapEarly' : 'leapNothing')) return false;
++    toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
++    return true;
++  },
++
+   news(dying) {
+     const me = player();
+     // Even a tick taken by higher-priority news can separate two warnings.
+@@ -291,12 +321,7 @@ const Lessons = {
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
+-    // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+-    if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+-      const early = hurdleAhead(me, 8);
+-      if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+-    }
++    if (Lessons.afterMove(me, once)) return;
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.

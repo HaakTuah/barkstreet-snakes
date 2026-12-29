@@ -1,0 +1,17 @@
+# Teaching fire on your snake
+
+Local step 3 proposal only. All holds remain. Apply fix.patch after staged tree 57f88fca74ba1bb1626a01e0d1fbc3244daf26ab. The increment touches only game/lessons.js.
+
+## Reading and decisions
+
+“Fire bites my tail. Fatal at 3.” teaches the cost and danger. “At 3, a burn ends me. Eat early!” puts the saving action in the same warning when at minimum length and there is time to grow. The lines use 31 and 32 characters. Tone remains for the owner. The food line gives no direction and promises no reachable meal or survival. It stops before the damage move itself and while stunned, carrying a mushroom or already feeding. A late first placement can still name the danger alone. No active warning is due once there is no more damage scheduled, even if rain leaves a tick of flames.
+
+The deadline follows the engine’s burn start, interval and expiry on the post-step board. That calculation in the lesson must stay aligned with singe. The code asks for no future path, power, rival or input. The saved counter uses the existing device map and counts only visible ordinary fire in two rounds. Minimum-length warnings are separate, available every round and once per threatened bite. A fresh fire hurt takes over from ordinary hunger or the generic crash warning at three. A displayed food warning at three also covers simultaneous hunger, preserving the alarm and leaving the ordinary count alone. The existing news order, crash path, fire flash and shared weather notices stay in place. No changes to game rules, records adapter, guide, controls or power lessons.
+
+## Focused evidence
+
+Run check.mjs from the patched checkout using Node 24.22.3. The first ordinary fire on the staged parent failed the no-banner assertion. The increment passed. In rain the first move enters a burning cell at length three while hungry. With an ordinary apple below the head after move four, a fixed down turn eats on move five. On move six the new segment takes the hit. The snake survives at three and the burn expires. With the apple one cell farther on, eating on move six still gives an eat event, but the snake dies from fire with growth pending. The delayed line on that turn offers no food instruction. The active advice protects the adjacent food through the existing placement reservation.
+
+Checked actual rule steps, lesson selection, queue and Chatter teaching, reservation, fit, display, log and status with two fixed human queues and synthetic recipients. Covered blocked and repeated placements, stale callbacks, changing seats, watching, autopilot cancellation, board replacement, both hunger priorities, loss to three, third and later rounds, rain starting on ignition and fire expiring. The supplied firsttwo check also passed. The incremental diff passed whitespace and index applicability checks.
+
+Read AGENTS and imports, other-builder, security and input, bug, game design, screen, testing, test writing, shape and text guidance, entry 4, its queue spec, designs 30, 41, weather and move sections. Used the supplied challenge, patches, checks, line proposal and prior hunger report, plus the player, round, teaching, toast, Chatter, tuning, food, weather, movement and damage paths and normal harness. No additional helpers or unrelated bugs. No live game, browser, rendering, audio, actual storage, networking in game, AI decisions, studies, timing measurements, project suites or gates. Guest transport and visual readability remain untested.

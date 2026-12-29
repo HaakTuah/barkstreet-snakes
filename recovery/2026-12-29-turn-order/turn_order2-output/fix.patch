@@ -1,0 +1,67 @@
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..4bd21969 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -22,40 +22,40 @@ const CODES = { KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right' }; // phys
+ function turn(name, p = player()) {
+   const next = DIRS[name], now = performance.now(), back = moved(p);
+   const reverse = (a, b) => a.x === -b.x && a.y === -b.y;
+-  if (p.stunUntil > theGame.tick) {
+-    if (next === p.dir && !p.queue.length) return; // (at what you hit: nothing to change)
+-    if (reverse(next, back)) { // (into your neck: unless it's a U-turn's second key, after a turn)
+-      if (p.queue.length === 1 && p.queue[0] !== next && !reverse(next, p.queue[0])) p.queue.push(next);
+-      else p.heldReverse = { dir: next, at: now, tick: theGame.tick };
+-      return;
+-    }
+-    p.queue.length = 0;
+-    if (next !== p.dir) {
+-      p.queue.push(next);
+-      p.turnedAt = { dir: next, at: now };
+-      const held = p.heldReverse;
+-      p.heldReverse = null;
+-      if (held && (held.tick === theGame.tick || now - held.at < TUNE.CHORD_MS) && held.dir !== next && !reverse(held.dir, next)) p.queue.push(held.dir); // (the U-turn, reverse key first)
+-    }
+-    return;
+-  }
++  const stunned = p.stunUntil > theGame.tick;
++  if (stunned) return turnWhileStunned();
++
+   const lastQ = p.queue.length ? p.queue[p.queue.length - 1] : null;
+   if (next === (lastQ || p.dir)) return; // (the way you're already going: nothing)
+-  const last = lastQ || back;
+-  if (reverse(next, last)) {
+-    if (!p.queue.length) { p.heldReverse = { dir: next, at: now, tick: theGame.tick }; return; } // (maybe a U-turn's second key, early: see below)
++  if (reverse(next, lastQ || back)) {
++    if (!p.queue.length) { p.heldReverse = { dir: next, at: now, tick: theGame.tick }; return; }
+     const before = p.queue.length > 1 ? p.queue[p.queue.length - 2] : back;
+     if (next === before || reverse(next, before)) return;
+     p.queue[p.queue.length - 1] = next;
+     p.turnedAt = { dir: next, at: now };
+     return;
+   }
+-  if (p.queue.length < TUNE.QUEUE) {
++  if (p.queue.length < TUNE.QUEUE) queueTurn();
++
++  function turnWhileStunned() {
++    if (next === p.dir && !p.queue.length) return; // (at what you hit: nothing to change)
++    if (reverse(next, back)) { // (into your neck: unless it's a U-turn's second key, after a turn)
++      if (p.queue.length === 1 && p.queue[0] !== next && !reverse(next, p.queue[0])) p.queue.push(next);
++      else p.heldReverse = { dir: next, at: now, tick: theGame.tick };
++      return;
++    }
++    p.queue.length = 0;
++    if (next !== p.dir) queueTurn();
++  }
++
++  function queueTurn() {
+     p.queue.push(next);
+     p.turnedAt = { dir: next, at: now };
+     const held = p.heldReverse;
+     p.heldReverse = null;
+-    if (held && (held.tick === theGame.tick || now - held.at < TUNE.CHORD_MS) && held.dir !== next && !reverse(held.dir, next) && p.queue.length < TUNE.QUEUE) p.queue.push(held.dir); // (the U-turn, both keys, any time before the snake moves)
++    // Try a held reversal if pressed this tick or less than CHORD_MS ago.
++    if (held && (held.tick === theGame.tick || now - held.at < TUNE.CHORD_MS) &&
++        held.dir !== next && !reverse(held.dir, next) && (stunned || p.queue.length < TUNE.QUEUE)) p.queue.push(held.dir);
+   }
+ }
+ // A fresh swipe or keydown: the way you're already going flashes, any other

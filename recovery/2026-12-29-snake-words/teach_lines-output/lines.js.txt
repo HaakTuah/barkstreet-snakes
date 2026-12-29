@@ -1,0 +1,68 @@
+// Local declarations for the lesson block. These words never replace FLAVOR or a guide row.
+// Only lesson counters and held powers go into the copy. Names stay out, even on a hit.
+const ownLines = {
+  youCrash: 'Ow! Crashes can shorten my tail.',
+  youCrashToThree: 'Ow! At\u00a03, a crash can end me.',
+  youAtThree: 'At\u00a03, a crash can finish me.',
+  youHungry: 'I need a snack soon.',
+  youStarvingSmall: 'At\u00a03, I need food now.',
+  youAlight: 'Hot! Fire eats my tail.',
+  youBumped: 'Ow! A midair bump drops me.',
+  youFlashFailed: 'A failed dash stuns me longer.',
+  youSnipped: _name => 'Ow! A dash cut my tail.',
+
+  youShield: 'My shield takes one bump.',
+  youDig: 'I’d better grab it as it digs.',
+  youSquash: 'I can’t eat my own beads.',
+  youMushroomSpit: 'I steer to aim my spit.',
+  youSpatOn: _name => 'Ptoo! I steer to aim my spit.',
+  youSpitWet: 'I slide over my wet mushroom.',
+  youStamina: 'My jump and dash share one bar.',
+  youCharged: 'I bank extra stamina from food.',
+
+  youGoldBeetle: n => `I’ve got ${n} free golden jump${n === 1 ? '' : 's'}.`,
+  youLeaf: n => `My ${n} dash${n === 1 ? '' : 'es'}. No edges or holes.`,
+  youSpill: ({ leaps, dashes }) => {
+    const held = [];
+    if (leaps) held.push(`${leaps} jump${leaps === 1 ? '' : 's'}`);
+    if (dashes) held.push(`${dashes} dash${dashes === 1 ? '' : 'es'}`);
+    return `I’ve got ${held.join(' and ')}.`;
+  },
+  youGoldcap: s => `My edges wrap for ${s} seconds.`,
+  wrapEnding: s => `My wrap ends in ${s} seconds.`,
+  youGoldFly: 'I fly 5 cells on a held jump.',
+  youDashFirst: 'My golden dash puts out fire.',
+
+  fizzle: { resting: 'I need a rest before I jump.', landing: 'I have nowhere to land.' },
+  fizzleFlash: { resting: 'I need a rest before I dash.', landing: 'I can’t dash that way.' },
+  leapNothing: 'I had nothing to jump over.',
+  leapEarly: 'I tried to jump too soon.',
+  youCutFirst: 'My dash can cut a thin body.',
+  youDropTail: 'I dashed through my own tail.',
+  youPeckedUnder: 'My body bridges the hole.',
+  youWatched: "Eep. That bird's watching me.",
+  youWoodpecker: 'I’ll watch the ring for food.',
+
+  bridgeFirst: 'I can cross till the tail goes.',
+  dropTail: 'I can dash through my tail.',
+  ringRace: 'I could steal that landing.',
+  youRingRaced: 'They could reach my ring first.',
+  leapNow: 'I can jump over open ground.',
+  islandHop: 'I could jump that gap.',
+};
+
+// Coach words only. powersFirst supplies the jump prompt after steering, never at Go.
+const coachLines = {
+  steerHint: 'I can turn here.',
+  powersFirst: 'I can jump over that.',
+  flashKey: 'My dash is ready.',
+};
+
+// Action only. The caller knows the input device, the move already used and any legal turn.
+const ownCues = {
+  steerHint: 'turn', powersFirst: 'jump', flashKey: 'dash',
+  youGoldFly: 'holdJump', leapNow: 'pressJumpTwice', islandHop: 'jump', dropTail: 'dash',
+};
+
+// Count spoken words only, including a number joined to a word by a nonbreaking space.
+const ownLineMs = text => Math.max(2400, Math.min(4200, 1200 + 450 * text.trim().split(/\s+/).length));

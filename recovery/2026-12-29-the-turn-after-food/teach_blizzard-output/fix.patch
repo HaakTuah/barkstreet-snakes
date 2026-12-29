@@ -1,0 +1,78 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index e473c33..5db4f7e 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -40,12 +40,24 @@ const Lessons = {
+     Lessons.bridge(me, move);
+   },
+
+-  // A guest sees the bite but not the pending growth. Give the pickup
+-  // this move alone, even if the hunger warning is still in range.
++  // The guest sees the score rise before those segments reach the tail.
++  // Count only growth already seen or lost, even across a dash or another bite.
+   guestMeals: new WeakMap(),
++  guestMeal(game, me, move) {
++    const old = Lessons.guestMeals.get(me);
++    const eaten = me.eaten, length = me.body.length;
++    const gained = move.meal && old ? eaten - old.eaten : 0;
++    const lost = (move.lost || 0) + (move.shot && me.cheek ? me.cheek.power : 0);
++    const used = Math.max(0, length - (old?.length ?? length) + lost);
++    const pending = Math.max(0, (old?.pending || 0) + gained - used);
++    Lessons.guestMeals.set(me, { eaten, length, pending, bite: move.meal ? game.tick : -1 });
++  },
++
+   feeding(game, me) {
++    // A cut can leave us at three while a stun holds up the meal.
++    const guest = Lessons.guestMeals.get(me);
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1) ||
+-      Lessons.guestMeals.get(me) === game.tick;
++      guest?.pending > 0 || guest?.bite === game.tick;
+   },
+
+   readingMs(text) {
+@@ -153,6 +165,7 @@ const Lessons = {
+     if (['crash', 'cut', 'alight', 'starving'].includes(e.type)) move.hit = true;
+     if (e.type === 'crash' && theGame.told?.crash) move.laterCrash = e;
+     if (e.type === 'singe') move.singe = true;
++    if (['crash', 'cut', 'singe', 'starving'].includes(e.type)) move.lost = (move.lost || 0) + (e.lost ?? 1);
+     if (e.type === 'fizzle') move.refused = true;
+     if (e.type === 'dash') {
+       move.dash = e;
+@@ -511,17 +524,21 @@ const Lessons = {
+     }, aiming);
+   },
+
+-  ordinaryHunger(me, warning) {
+-    if (warning.spoken || warning.ordinary || me.autopilot || Lessons.pickupHeld()) return;
+-    const game = theGame, { ateTick } = me;
++  ordinaryHungerDue(me, warning) {
++    if (warning.spoken || warning.ordinary || me.autopilot || Lessons.pickupHeld()) return false;
+     // Each new episode can speak throughout the second round that actually shows it.
+-    if (!game.told?.hungry && !Lessons.learning('youHungry')) return;
++    return theGame.told?.hungry || Lessons.learning('youHungry');
++  },
++
++  ordinaryHunger(me, warning) {
++    if (!Lessons.ordinaryHungerDue(me, warning)) return;
++    const game = theGame, { eaten, ateTick } = me;
+     // In snow, hunger can return as soon as growth finishes. Retire the
+     // pending pickup offer so hunger gets the first fit, even on that tick.
+     if (game.appleLesson && game.appleLesson.waitFor !== warning) game.appleLesson = { ...game.appleLesson, waitFor: warning };
+-    const current = () => game === theGame && isMe(me) && me.alive && me.ateTick === ateTick &&
+-      game.warnedHunger === warning && !warning.spoken && me.body.length > TUNE.MIN_LENGTH &&
+-      Engine.hungerWarning(game, me) < 1;
++    const current = () => game === theGame && isMe(me) && me.alive &&
++      me.eaten === eaten && me.ateTick === ateTick && game.warnedHunger === warning && !warning.spoken &&
++      me.body.length > TUNE.MIN_LENGTH && Engine.hungerWarning(game, me) < 1;
+     return Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+       Lessons.remember('youHungry', 'hungry');
+@@ -1326,7 +1343,7 @@ const Lessons = {
+   prepareVoice(me, move) {
+     const game = theGame;
+     // Both the guest copy and local announcements follow the step's tick increment.
+-    if (move.meal && guesting()) Lessons.guestMeals.set(me, game.tick);
++    if (me?.alive && guesting()) Lessons.guestMeal(game, me, move);
+     Lessons.hunger(game, me);
+     const danger = me?.alive && !me.autopilot && Lessons.urgent(me, move);
+     const busy = Lessons.pickupVoice(me, danger, move);

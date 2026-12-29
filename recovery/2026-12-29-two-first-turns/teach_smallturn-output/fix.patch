@@ -1,0 +1,129 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index b3a0459..bf89eeb 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -342,7 +342,7 @@ showBubble.voice = {
+
+   // Protect both the moving head and the tiles it will cross, including a turn
+   // waiting on this device. No input leaves this layout.
+-  reserve(s, cell, avoid) {
++  reserve(s, cell, avoid, queue = s.queue) {
+     const mark = (x, y) => taken.push({ x, y, w: cell, h: cell });
+     const tile = p => mark(p.x * cell, p.y * cell);
+     mark(headAt.x - cell / 2, headAt.y - cell / 2);
+@@ -351,9 +351,9 @@ showBubble.voice = {
+     let x = head.x, y = head.y, turn = s.dir;
+     for (let i = 0; i < 3; i++) {
+       mark((head.x + (i + 1) * s.dir.x) * cell, (head.y + (i + 1) * s.dir.y) * cell);
+-      turn = s.queue?.[i] || turn;
++      turn = queue?.[i] || turn;
+       x += turn.x; y += turn.y;
+-      if (s.queue?.length) mark(x * cell, y * cell);
++      if (queue?.length) mark(x * cell, y * cell);
+     }
+     for (const c of avoid || []) tile(c);
+     for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
+@@ -362,9 +362,9 @@ showBubble.voice = {
+
+   // Keep a safe side. Prefer one that also fits at the next tick, so the
+   // first step can't immediately flip the bubble to the other side.
+-  spot(b, w, h, size, cell, gap) {
++  spot(b, w, h, size, cell, gap, queue = b.snake.queue) {
+     if (!w || !h || w + CLEAR * 2 > size || h + CLEAR * 2 > size) return null;
+-    const s = b.snake, d = s.queue?.[0] || s.dir;
++    const s = b.snake, d = queue?.[0] || s.dir;
+     const clamp = (v, span) => Math.round(Math.max(CLEAR, Math.min(size - CLEAR - span, v)));
+     const candidate = (side, cx, cy) => {
+       const x = clamp(cx + (side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2), w);
+@@ -401,12 +401,13 @@ showBubble.voice = {
+     const me = b.snake;
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+-    this.reserve(me, cell, b.options.avoid);
++    const turns = b.options.turns;
++    this.reserve(me, cell, b.options.avoid, turns);
+     if (!b.w || b.size !== size || b.compact !== compact) {
+       b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+       b.size = size; b.compact = compact;
+     }
+-    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    const box = this.spot(b, b.w, b.h, size, cell, gap, turns);
+     taken.length = count;
+     b.box = box;
+     b.blocked = !box;
+diff --git a/game/input.js b/game/input.js
+index 8ebc231..bb8809f 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -91,7 +91,7 @@ function steerTo(name, swipe = false) {
+     // Online the countdown runs its course; presses go to the host's game.
+     if (state !== 'countdown' && state !== 'running') return;
+     heard();
+-    if (guesting()) online.room.send({ t: press === swipeTo ? 'swipe' : 'turn', d: name });
++    if (guesting()) { online.room.send({ t: press === swipeTo ? 'swipe' : 'turn', d: name }); Lessons.heardTurn(name); }
+     else hostPress(me => press(name, me));
+     return;
+   }
+diff --git a/game/lessons.js b/game/lessons.js
+index 0b5f907..8dfc687 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -18,7 +18,9 @@ const Lessons = {
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+-    if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++    const me = player();
++    Lessons.followTurn(me);
++    if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       theGame.warnedHunger = null;
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+@@ -29,6 +31,39 @@ const Lessons = {
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
++  // Board copies leave out the guest's queue. Let the usual turn rules
++  // resolve replacements and quick pairs on a separate, local queue.
++  guestTurns: new WeakMap(),
++  heardTurn(name) {
++    const me = player(), { body, dir, stunUntil } = me;
++    const pending = Lessons.guestTurns.get(me) || { queue: [], missed: 0 };
++    const input = { body, dir, stunUntil, queue: pending.queue, heldReverse: pending.heldReverse };
++    turn(name, input);
++    pending.heldReverse = input.heldReverse;
++    Lessons.trackTurn(me, pending);
++  },
++
++  trackTurn(me, pending) {
++    const { tick } = theGame;
++    if (!pending.queue.length && pending.heldReverse?.tick !== tick) return Lessons.guestTurns.delete(me);
++    pending.tick = tick;
++    pending.waiting = !!me.flight || me.stunUntil > tick;
++    Lessons.guestTurns.set(me, pending);
++  },
++
++  // A matching heading spends one turn. Bound stale guesses by a full
++  // queue of opportunities to turn on the ground, excluding the landing.
++  followTurn(me) {
++    const pending = Lessons.guestTurns.get(me);
++    if (!pending || pending.tick === theGame.tick) return;
++    if (pending.queue[0] === me.dir) {
++      pending.queue.shift();
++      pending.missed = 0;
++    } else if (!pending.waiting) pending.missed++;
++    if (pending.missed >= TUNE.QUEUE || !me.alive || me.autopilot || !guesting()) Lessons.guestTurns.delete(me);
++    else Lessons.trackTurn(me, pending);
++  },
++
+   // Announcements follow the step's tick increment. In snow a full meal can
+   // leave the warning in range even before the new segment reaches the tail.
+   feeding(game, me) {
+@@ -41,6 +76,7 @@ const Lessons = {
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+       key, ms, urgent: key === 'youStarvingSmall', still: live,
++      get turns() { return me.queue?.length ? me.queue : Lessons.guestTurns.get(me)?.queue; },
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];

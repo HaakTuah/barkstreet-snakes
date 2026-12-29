@@ -1,0 +1,389 @@
+// Inert recipients and listener fixture adapted from gofruit.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+
+const rules = {window:{},console,Math:Object.create(Math)};
+for(const f of req('./game-files.js')('.'))runInNewContext(read(f),rules);
+const {SnakeEngine:E,TUNING:T}=rules.window,D=E.DIRS;
+const humans=['Green','Pear','Orange','Peach'].map((name,i)=>({name,color:['#4ade80','#da4e80','#ff9900','#ffbbaa'][i]}));
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  flags = new Set(); classList = { toggle:(k,v)=>v ? this.flags.add(k) : this.flags.delete(k) };
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.writes?.push(x); this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return this.className==='bubble lesson' ? 140 : 80; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+
+const chatterCode = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const lessonText=read('game/lessons.js');
+const local=[
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  part('game/round.js','newGame.rounds =',"// A round's rivals"),
+  part('game/round.js','function go()','function pause()'),
+  '({Lessons,player,toastFade,swipeTo,turn,newGame,go,powerOf,endToast,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const source=read('online.js').split('\n');
+const section=(first,last)=>source.slice(first-1,last).join('\n');
+const Online=runInNewContext([section(102,102),section(108,116),section(142,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+function copy(g,guest) {
+  return Online.apply(guest,Online.tick(g,{holesFrom:guest.holes.size,tickLen:E.tickMs(g)}),D);
+}
+function listener(inputs,canvasEl,touch){
+  return function press(dir){
+    const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+    if(touch) {
+      const finger=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+      const x=dir?D[dir].x*50:0,y=dir?D[dir].y*50:0;
+      finger('touchstart',0,0);
+      if(dir) finger('touchmove',x,y);
+      finger('touchend',x,y);
+    } else {
+      const key=dir?'Arrow'+dir[0].toUpperCase()+dir.slice(1):' ';
+      fire('keydown',{key,code:dir?key:'Space',repeat:false});
+      fire('keyup',{key,code:dir?key:'Space'});
+    }
+  }
+
+}
+function recipients(seat,touch,size,performance) {
+  const records={};
+  runInNewContext(read('records.js'),{window:records});
+  const Records=records.SnakeRecords;
+  assert.equal(Records.kept.isKept(),false);
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=size/2;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+    return h;
+  }}};
+  const inputs={}, sounds=[];
+  const document={body,addEventListener:(type,fn)=>(inputs[type]??=[]).push(fn),createElement:tag=>new Element(tag),querySelector:()=>null};
+  runInNewContext(chatterCode,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+
+  assert(api.isEnabled());api.onSpeak(()=>assert.fail("shared speech"));
+  const ctx={theGame:undefined,Records,online:{seat,room:{send:()=>true,broadcast(){},rtt:()=>0}},state:'lobby',Engine:E,DIRS:D,TUNE:T,hosting:()=>!seat,guesting:()=>!!seat,
+    touchFirst:touch,powersTold:false,helpEl:{getClientRects:()=>[]},flashedEver:false,FLAVOR:runInNewContext('({'+part('game/core.js','  go: [','  pause: [')+part('game/core.js','  weather: {','  weatherWatch:')+part('game/core.js','  season: {','  seasonMark:')+'})'),inWords:String,
+    pick:xs=>xs[0],flashFrame(){}, Sound:{weather(){},play(k){sounds.push(k)},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:size,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{setGame(){},setViewer(){}},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  Object.assign(ctx,{
+    pinnedActs:null, SnakeAI:{POOL:[]},planSent:false,waking:false,
+    markYou(on){ctx.steerHintOn=on},hideCard(){},updateControls(){},leadWanted:()=>0,
+    buildTags(){},buildOpponents(){},updateHud(){},hintBox:{x:0,y:0,w:0,h:0}
+  });
+  Records.undeal=()=>{};
+  ctx.hideSteerHint=()=>{ctx.steerHintOn=false};
+  const q=runInNewContext(local,ctx);
+  const press=listener(inputs,canvasEl,touch);
+  function layout(){
+    const me=q.player();
+    const h=me.body[0];
+    Object.assign(ctx.hintBox,{x:Math.min(size-160,Math.max(0,h.x*size/24-70)),y:h.y*size/24+40,w:160,h:22});
+    api.layout(0,boardEl.noSpace?120:size,me,true,()=>{ q.toastFade();return ctx.steerHintOn && ctx.hintBox; });
+    const line = boardEl.children.find(c=>c.className==='bubble lesson' && c.style.visibility!=='hidden')?.textContent;
+    const history = Array.from(logEl.children,c=>c.textContent);
+    if(line){
+      assert.equal(history[0],me.name+' '+line);
+      assert.equal(body.firstElementChild.textContent,me.name+': '+line);
+    }
+    return {line,history,status:body.firstElementChild.textContent,held:q.Lessons.voiceHeld?.(),tally:structuredClone(Records.kept.load('snake-taught',{}))};
+  }
+  return {q,ctx,api,announcer,toastEl,boardEl,press,layout};
+}
+function device(seat,touch,size){
+  let g,me,offset=0;
+  const performance={now:()=>offset + (g?.time || 0)};
+  const {q,ctx,api,announcer,toastEl,boardEl,press,layout}=recipients(seat,touch,size,performance);
+  function create(seed){
+    offset+=g?.time || 0;
+    rules.Math.random=()=>seed/4294967296;
+    q.newGame({humans,personas:[]});
+    g=ctx.theGame;
+    me=q.player();
+    assert.equal(g.seed,seed);
+    assert.equal(me,g.snakes[seat]);
+    assert.equal(g.season,'normal');
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot && !s.eaten && !s.grow && s.body.length===4));
+    ctx.state='countdown';
+    return g;
+  }
+
+  function begin(){
+    const initial=!ctx.powersTold;
+    announcer.writes=[];
+    q.go();
+    const powers='Tap jumps. Swipe ahead dashes.';
+    assert.deepEqual(announcer.writes,initial&&touch?[powers,'Go.']:['Go.']);
+    assert(g.went && ctx.state==='running' && g.tick===0 && g.time===0);
+    assert.equal(toastEl.textContent,initial&&touch?'Tap jumps. Swipe ahead dashes.':'Slither!');
+    assert.equal(q.Lessons.guestMeals?.has(me)??false,false);
+    if(process.argv.includes("--go-only"))return;
+    const first=layout();
+    assert(!first.line && !first.history.length);
+    return first.tally;
+  }
+  function observe(noSpace){
+    boardEl.noSpace=noSpace;
+    ctx.tickLen=E.tickMs(g);
+    if(q.hold() && performance.now()>=q.hold()) q.endToast();
+    if(q.fade() && performance.now()>=q.free()-T.BANNER_BREATHE_MS) q.fade()();
+    if(!seat)api.update();
+    q.Lessons.announce([]);
+    const shown=layout();
+    const record=q.Lessons.guestMeals.get(me);
+    if(g.tick<25)assert(!g.warnedHunger);
+    return {...shown,record,warning:g.warnedHunger,banner:toastEl.hidden?'':toastEl.textContent,
+      announced:announcer.textContent,canHint:q.Lessons.flashHint(me)};
+  }
+  return {create,begin,observe,press,q,flavor:ctx.FLAVOR};
+}
+const others=[{8:'down',14:'left',22:'up',30:'right'},
+ {4:'right',6:'up',10:'left',13:'down',17:'right',20:'up',24:'left',27:'down',31:'right'},
+ {12:'down',14:'right',30:'up'},{9:'left',11:'up',18:'right',23:'down'}];
+function pair(touch, size=576){
+  const a=device(0,touch,size), b=device(1,touch,size);
+  return function start(seat) {
+    const g=a.create([552,1578][seat]),guest=b.create(113);
+    assert(!copy(g,guest).length);
+    const initial=[a.begin(),b.begin()][seat];
+    function press(id,dir){
+      if(id===0)return a.press(dir);
+      if(id===1)b.press(dir);
+      const s=g.snakes[id];
+      if(dir)a.q.swipeTo(dir,s);
+      else {a.q.powerOf(s,'leap'); a.q.powerOf(s,'letgo');}
+    }
+    function step(noSpace=false){
+      assert(!E.step(g).length);
+      assert(!copy(g,guest).length);
+      const shown=[a.observe(noSpace),b.observe(noSpace)];
+      const status=s=>[s.eaten,s.restedAt,s.bank,s.body.length,s.body[0].x,s.body[0].y,!!s.flight];
+      for(const i of [0,1])assert.deepEqual(status(guest.snakes[i]),status(g.snakes[i]));
+      return shown[seat];
+    }
+    return {g,press,step,initial,p:g.snakes[seat],f:[a,b][seat].flavor};
+  }
+}
+function route(seat,skip){
+  return seat ? {...(skip?{1:'left',2:'down'}:{}),[skip?13:12]:'left',22:'up',27:'right'} :
+    {...(skip?{1:'up',2:'right'}:{}),[skip?11:10]:'up',13:'right',16:'down',27:'right'};
+}
+const race=[
+ {4:'right',7:'down',13:'left',17:'up',20:'right',28:'down'},
+ {4:'right',6:'up',9:'up',10:'left',13:'down',17:'right',20:'up',21:'left',24:'down',25:'right',29:'down'},
+ ...others.slice(2)
+];
+const bank='I save extra stamina from food.';
+const refusal='I needed more stamina to dash.';
+const shared='My jump and dash share stamina.';
+const refused='fizzleFlash.resting';
+const fixed=process.argv.includes('--fixed');
+const xy=s=>[s.body[0].x,s.body[0].y];
+let count=0;
+function action(i,seat,press,path,course,chance,early,retry,contest,until){
+    for(let j=0;j<4;j++)if(j!==seat && course[j][i])press(j,course[j][i]);
+    if(path[i])press(seat,path[i]);
+    if(i===2){press(seat);press(seat);}
+    if(i===early||i===31&&retry)press(seat,i===6&&seat?'down':'right');
+    if(until===34 && i===31)press(seat,"down");
+    if(until===32 && i===32)finish(press,seat,contest,chance());
+}
+function finish(press,seat,contest,apple){
+  if(contest || !apple)press(seat,'down');
+  if(contest && !apple)press(1-seat,'left');
+}
+function play(start,seat,{skip=false,contest=false,early=0,retry=false,block=0,until=32}={}){
+  const {g,press,step,initial,p}=start(seat);
+  const path=route(seat,skip), opponent=g.snakes[1-seat], course=contest?race:others;
+  const x=seat?16:23;
+  const chance=()=>g.food.some(f=>f.x===x&&f.y===11&&f.kind==='food');
+  const rows=[{tally:initial}];
+  for(let i=1;i<=until;i++){
+    action(i,seat,press,path,course,chance,early,retry,contest,until);
+    const wait=Math.round(E.flashIn(g,p));
+    const s=step(i===block);
+    const mine=g.events.filter(e=>e.snake===p);
+    const events=Array.from(mine,e=>e.type);
+    const fizzle=mine.find(e=>e.type==='fizzle');
+    assert(!g.events.some(e=>['cut','crash'].includes(e.type)));
+    assert(!s.warning && !s.canHint && !g.told?.flashKey);
+    assert(!s.banner || ['Tap jumps. Swipe ahead dashes.','Slither!'].includes(s.banner));
+    assert.equal(s.announced,'Go.');
+    const row={...s,wait,events,time:Math.round(g.time),why:fizzle?.why,flash:fizzle?.flash,
+      us:xy(p),them:xy(opponent),score:p.eaten,theirScore:opponent.eaten,apple:chance()};
+    rows.push(row);
+    if(i===1)assert.equal(p.bank,skip?0:300);
+    if(i===2) {
+      assert.deepEqual(events,['leap']);
+      assert.deepEqual([p.restedAt,p.bank],[skip?5970:5670,0]);
+    }
+    if(contest && i===(seat?4:9)){
+      assert(g.events.some(e=>e.snake===opponent&&e.type==='dash'&&e.plain));
+    }
+  }
+  count++;
+  return rows;
+}
+function line(r,text){
+  assert.equal(r.line,text);
+  if(text)assert(r.held && r.status.endsWith(text));
+  else assert.equal(r.status,'');
+}
+function rested(r){
+  assert.deepEqual(r.events,['fizzle']);
+  assert.equal(r.why,'resting');
+  assert(r.flash);
+}
+function opening(start,seat,options){
+  const rows=play(start,seat,options), x=seat?16:23;
+  const {skip,early,retry,contest,block}=options;
+  const win=retry&&!skip;
+  for(let i=1;i<(early||31);i++)line(rows[i],skip||block===1?undefined:bank);
+  assert.equal(rows[29].tally.youCharged,skip||block===1?undefined:1);
+  assert.equal(rows[29].time,3567);
+  assert.equal(rows[30].wait,skip?403:103);
+  assert.equal(rows[30].time,3686);
+  assert.deepEqual(rows[30].us,[x-2,11]);
+  assert(rows[30].apple);
+  if(early) {
+    rested(rows[30]);
+    line(rows[30],block===30?undefined:refusal);
+    assert.equal(rows[30].tally[refused],block===30?undefined:1);
+    assert.equal(rows[30].held,refused);
+  }
+  result(rows,x,options,win);
+  return rows;
+}
+function result(rows,x,{skip,early,retry,contest,block},win){
+  assert.equal(rows[31].wait,skip?284:0);
+  assert.equal(rows[31].apple,!win);
+  if(win) {
+    assert.deepEqual(rows[31].us,[x,11]);
+    assert.deepEqual(rows[31].events,['dash','eat']);
+    line(rows[31],block===31?undefined:shared);
+    assert.equal(rows[31].held,'youStamina');
+    assert.equal(rows[31].tally.youStamina,block===31?undefined:1);
+  } else {
+    if(retry)rested(rows[31]);
+    else assert.deepEqual(rows[31].events,[]);
+    assert.deepEqual(rows[31].us,[x-1,11]);
+    line(rows[31],early||retry?refusal:bank);
+  }
+  if(contest) {
+    assert.deepEqual(rows[31].them,[x,10]);
+    assert.deepEqual(rows[32].them,win?[x-1,10]:[x,11]);
+    assert.equal(rows[32].theirScore,+!win);
+  }
+  assert.equal(rows[32].score,+!skip+Number(win||!contest));
+  assert(!rows[32].apple);
+
+}
+function repeat(seat,touch,early) {
+  const start=pair(touch);
+  for(let n=1;n<=2;n++) {
+    const row=play(start,seat,{skip:true,early:6,until:7})[6];
+    rested(row);
+    line(row,refusal);
+    assert.deepEqual(row.tally,{[refused]:n});
+  }
+  for(let n=1;n<=3;n++) {
+    const rows=play(start,seat,{early,until:34});
+    const before=rows[early-1], after=rows[early];
+    assert.equal(before.time,early===6?700:3567);
+    assert.equal(after.time,early===6?820:3686);
+    rested(after);
+    assert.equal(after.wait,early===6?2970:103);
+    const credit=Math.min(n,2);
+    for(let i=1;i<=34;i++){
+      const row=rows[i];
+      assert.deepEqual(row.tally,{[refused]:2,youCharged:credit});
+      assert.deepEqual(row.events,i===1?['eat']:i===2?['leap']:i===early?['fizzle']:[]);
+      assert.equal(row.history.length,n<=2?1:0);
+      if(n<=2)assert(row.history[0].endsWith(bank));
+      const reading=n<=2 && (i<early || fixed&&i<34);
+      line(row,reading?bank:undefined);
+    }
+  }
+}
+function controls(seat,touch){
+  for(const config of [
+    {retry:true},{},{skip:true,retry:true},{early:30},{early:30,retry:true},
+    {contest:true,retry:true},{contest:true,early:30,retry:true},
+    {contest:true,early:30},{contest:true,skip:true,retry:true}
+  ])opening(pair(touch),seat,config);
+  for(const block of [1,30,31]){
+    const start=pair(touch);
+    const rows=opening(start,seat,{early:30,retry:true,block});
+    const key={1:'youCharged',30:refused,31:'youStamina'}[block];
+    assert.equal(rows[block].tally[key],undefined);
+    assert.equal(rows[block].held,key);
+    assert.equal(rows[block].history.length,block===1?0:block===30?1:2);
+    if(block===31){
+      line(rows[32],shared);
+      assert.equal(rows[32].tally[key],1);
+    }else{
+      assert.equal(rows[32].tally[key],undefined);
+      const next=play(start,seat,{early:30,until:30});
+      assert.equal(next[block].tally[key],1);
+      line(next[block],block===1?bank:refusal);
+    }
+  }
+}
+for(const seat of [0,1])for(const touch of [false,true]){
+  if(process.argv.includes('--go-only'))pair(touch)(seat);
+  else {
+    controls(seat,touch);
+    repeat(seat,touch,6);
+    repeat(seat,touch,30);
+  }
+}
+console.log(count,'opening paths, both seats and controls. Go receiver writes checked.');

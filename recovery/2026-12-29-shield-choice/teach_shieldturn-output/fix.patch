@@ -1,0 +1,75 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 0b5f907..da4bb9e 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,12 +35,12 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  atThree(me, key, still, shown) {
++  say(me, key, still, shown, urgent = false) {
+     const game = theGame, text = FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++      key, ms, urgent, still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+@@ -59,10 +59,10 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.atThree(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.say(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+-      Lessons.atThree(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
++      Lessons.say(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+         () => { (game.told ||= {}).atThree = true; });
+     }
+   },
+@@ -91,8 +91,22 @@ const Lessons = {
+     return first;
+   },
+
++  // A pickup may coincide with round news. Its voice doesn't need the banner.
++  shield(me) {
++    const game = theGame;
++    if (!me?.alive || game.told?.shield || !(me.shieldUntil > game.time)) return false;
++    if (!game.events.some(e => e.type === 'eat' && e.kind === 'golden' && e.snake === me)) return false;
++    const until = me.shieldUntil;
++    // Growth starts on the next move. A crash at three still ends the round.
++    const small = me.body.length <= TUNE.MIN_LENGTH;
++    const live = () => game === theGame && isMe(me) && me.alive && me.shieldUntil === until &&
++      game.time < until && (small || me.body.length > TUNE.MIN_LENGTH);
++    Lessons.say(me, small ? 'youShieldSmall' : 'youShield', live, () => { (game.told ||= {}).shield = true; }, true);
++    return true;
++  },
++
+   news(dying) {
+-    const me = player();
++    const me = player(), shield = Lessons.shield(me);
+     // Even a tick taken by higher-priority news can separate two warnings.
+     const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+     if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
+@@ -181,7 +195,7 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+-      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
++      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (shield) return; }
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+@@ -251,7 +265,8 @@ const Lessons = {
+           : `Plenty: ${inWords(Engine.seasonApples(k))} apples, more beetles. Mind the crowd.`,
+       }],
+       ['golden', 'Golden apple', `Worth ${TUNE.GOLDEN_GROWTH}, a full bar of stamina, and a shield round your head for ${secs(TUNE.GOLDEN_SHIELD_MS)} s: it takes your next bump (no tail lost). Boxed in, it can’t save you. Everyone saw it land.`, {
+-        youShield: 'Golden apple: full stamina and a shield for one bump.', // (2u+: your first golden apple; the bubble round your head is the shield: see render/shield.js)
++        youShield: 'My shield can save my tail once.',
++        youShieldSmall: 'My shield won’t save me at\u00a03.',
+       }],
+       ['beetle', 'Beetles', `Worth ${TUNE.BEETLE_GROWTH}, up to ${inWords(TUNE.BEETLE_MAX ?? 2)} out at once, even in sudden death. They scurry from heads at half your speed. A cornered one digs in: come straight at it and it’s gone, so be nearer, or cut it off from its burrow. They flee the woodpecker’s mark too, and it eats any still on it when it strikes.`, {
+         birdBeetle: 'The woodpecker eats beetles too.', // (round six B, 2m: the first beetle you see the bird eat, one that didn't get off its mark in time)

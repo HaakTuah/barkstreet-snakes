@@ -1,0 +1,44 @@
+// #843 – a canceled turn must leave only the armed mark, independent of the ready flick and displaced pips.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+const [base, joined] = readFileSync(0, 'utf8').split('\n---joined---\n');
+const T = {STAMINA_MS:11500, JUMP_STAMINA_MS:5800, DASH_STAMINA_MS:9500, START_TICK:120};
+function scenario(source, goldJumps, canHop, armed) {
+  const ahead = {x:0,y:1}, left = {x:-1,y:0}, game = {tick:9,time:800};
+  const s = {id:1, alive:true, body:[{x:0,y:0},{x:1,y:0}], dir:ahead, queue:[left], stunUntil:9,
+    leaps:goldJumps, dashes:3, leapArmed:armed, flashArmed:armed};
+  const a = {n:2, pts:[16,16], rad:[17.28], jc:true, fc:false};
+  const path = [], calls = [], waits = [], choices = [];
+  const ctx = {beginPath(){}, moveTo:(...v)=>path.push(['move',...v]), lineTo:(...v)=>path.push(['line',...v]),
+    quadraticCurveTo:(...v)=>path.push(['curve',...v]), stroke(){calls.push([this.strokeStyle,this.lineWidth])}};
+  const env = {game, T, ctx, viewerId:1, anim:new Map([[s,a]]), findById:()=>s, wrapX:(_,v)=>v,
+    shownTime:790, timeAt:800, timeFrom:680, INK:'ink', SKY:'sky', EMBER:'ember', HONEY:'gold',
+    CELL:32, SIZE:768, PIP_RING:2.3, PIPS:new Float64Array(0), SIDES2:[-1,1],
+    hops:(_s,_h,q,at)=>{choices.push([q,at]);return canHop},
+    SnakeEngine:{stamina:()=>5800,staminaIn:(_g,_s,c,t)=>{waits.push([c,t]);return 0}}};
+  const f = runInNewContext(source+'\n({pressed,queuedOf,drawRests,drawPress,starsOff,moved:()=>PIP_MOVED})',env);
+  const ring=[], flick=[];
+  env.restRing=(...v)=>ring.push(v); env.restFlick=(...v)=>flick.push(v);
+  f.pressed(left); assert.equal(f.queuedOf(s,a),left); f.pressed(ahead);
+  assert.equal(f.queuedOf(s,a),armed===9 ? ahead : null);
+  f.drawRests(s,a,1000);
+  assert.deepEqual(waits,goldJumps ? [] : [[5800,790]]);
+  assert.deepEqual([a.jc,a.fc,ring.length,flick.map(v=>v[4])],[false,false,goldJumps?0:1,goldJumps?[]:['sky']]);
+  const offset=f.starsOff(s);
+  assert(f.moved()); assert.equal(offset.toFixed(3), goldJumps ? "66.322" : "43.731");
+  f.drawPress();
+  assert.deepEqual(choices,armed===9 ? [[ahead,800]] : []);
+  if (armed===9) {
+    assert.deepEqual(calls,[['ink',32*.17],[canHop && !goldJumps?'sky':'gold',32*.09]]);
+    assert.equal(path[1][0],canHop?'curve':'line');
+    const tip=path[1].at(-1);
+    assert(Math.abs(tip-16-offset-32*(canHop ? .90 : .80))<1e-10);
+  } else assert.deepEqual([calls,path],[[],[]]);
+  return {path,calls,ring,flick,offset,pips:Array.from(env.PIPS)};
+}
+for(const args of [[0,true,9],[0,false,9],[3,true,9],[3,false,9],[0,false,8]]) {
+  const before=scenario(base,...args), after=scenario(joined,...args);
+  assert.deepEqual(after,before);
+  console.log(args,'stars',after.offset.toFixed(3),'mark',after.calls[1]?.[0]??'none','tip',after.path[1]?.at(-1));
+}

@@ -1,0 +1,56 @@
+// A skipped banner must not consume an unseen warning after growth in snow.
+// Run in the patched checkout with Node 24. No timers, DOM or engine loop.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+const part = (file, start, end) => readFileSync(file, 'utf8').split('\n').slice(start - 1, end).join('\n');
+const logic = [
+  part('tuning.js', 1), 'const TUNE = window.TUNING, T = TUNE;',
+  part('engine/core.js', 184, 203), 'Engine.hungerWarning = hungerWarning;',
+  part('game/core.js', 242, 247),
+  part('game/toasts.js', 25, 246), part('game/toasts.js',249,249),
+  readFileSync('game/lessons.js', 'utf8').match(/^const Lessons = \{.*?^\};$/ms)[0],
+  'const taken = [], headAt = {x:82.5,y:7.5}, chatGame = theGame;',
+  readFileSync('chatter/talk.js', 'utf8').match(/^const SIDE_DELAY = .+$/m)[0],
+  readFileSync('chatter/talk.js', 'utf8').match(/^function free\(.*?^\}$/ms)[0],
+  'const voice = {',part('chatter/talk.js',345,385),'};',
+  '({ voice, news: Lessons.news, nextToast, queue: waiting, history: bannerLog, busy: () => {freeAt = 1;} })'
+].join('\n');
+function trial(skipAtThree) {
+  const me = { id:1, alive:true, isPlayer:true, body:[{x:5,y:0},{},{},{}], dir:{x:1,y:0}, grow:0, ateTick:-1, eaten:0, lastAte:48000, nextStarve:60000 };
+  const theGame = { tick:501, time:50000, snakes:[{}, me], events:[], food:[{x:5,y:1}], weather:{ kind:'snow' } };
+  const lessons = [], signals = [];
+  const ctx = {
+    theGame, online:{ seat:1 }, window:{}, Engine:{ suddenDeath:()=>false },
+    Chatter:{ teach:(s,text,opts)=>lessons.push(opts) }, Sound:{ play:k=>signals.push(k) },
+    flashedEver:true, newsFree:()=>false, pick:a=>a[0], FLAVOR:{ youHungry:['ordinary'], youStarvingSmall:'urgent' },
+    document:{ querySelector:()=>null }, params:{has:()=>true}, performance:{now:()=>0},
+    toastEl:{hidden:true,addEventListener(){},dataset:{},style:{removeProperty(){}},classList:{remove(){},contains:()=>false}},
+    overlay:{classList:{contains:()=>true}}, boardPx:0, announcer:{}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic, ctx);
+  const tick = () => { theGame.tick++; theGame.time+=100; f.news([]); };
+  f.busy();
+  f.news([]);
+  assert.equal(f.queue.length,1);
+  me.body.pop(); // A segment lost while the ordinary warning is still waiting.
+  tick();
+  assert.equal(lessons.at(-1).urgent,true);
+  // No clear placement before the saving meal.
+  me.queue = [{x:0,y:1}];
+  f.voice.reserve(me,15,lessons.at(-1).avoid);
+  assert.equal(f.voice.spot({snake:me},140,30,360,15,17.25),null);
+  if (skipAtThree) f.nextToast();
+  Object.assign(me, {grow:1, eaten:1, ateTick:theGame.tick, lastAte:46600, nextStarve:58600});
+  tick();
+  assert.equal(lessons.at(-1).still(),false);
+  me.body.push({}); me.grow=0;
+  tick();
+  assert(ctx.Engine.hungerWarning(theGame,me)<1);
+  if (f.queue.length) f.nextToast();
+  assert.deepEqual(signals,['hungerWarn']);
+  console.log(skipAtThree?'queue drained at three':'queue drained at four', f.history.map(x=>x.fate).join(', '));
+  return f.history.filter(x=>x.fate==='shown').length;
+}
+assert.equal(trial(false),1);
+assert.equal(trial(true),1,'the same warning should reach the player after growth');

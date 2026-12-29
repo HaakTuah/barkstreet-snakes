@@ -1,0 +1,721 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index b3a0459..c39c20b 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -302,11 +302,17 @@ function showBubble(s, text, at = null, lesson = false) {
+ showBubble.voice = {
+   lesson: null, status: null, notice: null, watcher: null,
+
++  active(s) {
++    const line = showBubble.voice.lesson;
++    if (line?.snake !== s || !line.options.still()) return null;
++    return showBubble.voice.left(line, performance.now()) > 0 ? line : null;
++  },
++
+   // The local lesson never enters speak, the rivals' conversation or their sound.
+   teach(s, text, options) {
+     if (!chatBoardEl || !s?.alive || !text || text.length > COMPACT_CHARS || !options.still()) return false;
+-    const old = showBubble.voice.lesson;
+-    if (old && old.snake === s && old.options.still() && showBubble.voice.left(old, performance.now()) > 0) {
++    const old = showBubble.voice.active(s);
++    if (old) {
+       if (old.options.key === options.key) return true;
+       // A warning already seen won't be offered again. Let it finish after a blocked move.
+       if (!options.urgent && (!old.blocked || (old.options.urgent && old.side))) return false;
+@@ -315,10 +321,49 @@ showBubble.voice = {
+     const el = showBubble(s, text, null, true);
+     el.className = 'bubble lesson';
+     el.style.visibility = 'hidden';
+-    showBubble.voice.lesson = { el, snake: s, text, options, remaining: options.ms, since: null, side: null, tail: NaN, x: NaN, y: NaN };
++    const control = showBubble.voice.control(el.firstElementChild, options);
++    showBubble.voice.lesson = { el, snake: s, text, options, control, remaining: options.ms, since: null, side: null, tail: NaN, x: NaN, y: NaN };
++    options.onHold?.(() => showBubble.voice.lesson?.options === options && !!showBubble.voice.active(s), control?.cue);
+     return true;
+   },
+
++  // Only the caller knows whether the control is still new and safe to
++  // suggest. Never infer an invitation from the words of a warning.
++  control(host, { cue, touch, descriptive }) {
++    if (!host || (cue !== 'jump' && cue !== 'dash') || typeof touch !== 'boolean') return null;
++    const jump = cue === 'jump', el = document.createElement('span');
++    const mark = document.createElement(touch ? 'i' : 'kbd');
++    el.className = 'lesson-control';
++    if (touch) mark.className = jump ? 'tap' : 'swipe';
++    else mark.textContent = jump ? 'Space' : 'E';
++    const label = touch ? (jump ? 'Tap' : 'Swipe ahead') : (jump ? ' or click' : ' or right-click');
++    // Pickup counts name a binding without asking for a press.
++    if (descriptive) el.append(jump ? ' Jump control ·' : ' Dash control ·');
++    el.append(' ', mark, label);
++    const plain = document.createElement('span');
++    plain.textContent = el.textContent;
++    return { host, cue, touch, el, mark, plain };
++  },
++
++  withdraw(b) {
++    b.control.el.remove();
++    b.control.plain.remove();
++    b.control = null;
++  },
++
++  refreshControl(b) {
++    const c = b.control;
++    if (b.options.cue !== c.cue || b.options.touch !== c.touch) return this.withdraw(b);
++    if (!c.touch || c.cue !== 'dash') return;
++    // Never point at a queued turn. Only the settled heading is unambiguous.
++    if (b.snake.queue?.length) return this.withdraw(b);
++    const d = b.snake.dir;
++    if (d !== c.dir) {
++      c.dir = d;
++      c.mark.style.transform = `rotate(${Math.atan2(d.y, d.x)}rad)`;
++    }
++  },
++
+   // A nap and a crowded board both suspend the visible interval. Keep the
+   // first placement (side) so a return never repeats the log or live words.
+   left(b, now) {
+@@ -392,6 +437,29 @@ showBubble.voice = {
+     return b;
+   },
+
++  // Measure both versions. If even the words have to wait, keep the cue
++  // for the next clear spot. Once shown, the log records what was there.
++  fit(b, size, cell, gap) {
++    if (b.control) this.refreshControl(b);
++    const c = b.control;
++    if (!b.w || b.size !== size || b.compact !== compact) {
++      c?.el.remove();
++      b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
++      b.size = size; b.compact = compact;
++      if (c) {
++        c.host.append(c.el);
++        c.w = b.el.offsetWidth; c.h = b.el.offsetHeight;
++      }
++    }
++    if (c) {
++      const full = this.spot(b, c.w, c.h, size, cell, gap);
++      if (full) return full;
++    }
++    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    if (box && c) this.withdraw(b);
++    return box;
++  },
++
+   place(b, alpha, size, now, cell, gap, hint) {
+     readBanner(size);
+     taken.length = 0;
+@@ -402,11 +470,7 @@ showBubble.voice = {
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+     this.reserve(me, cell, b.options.avoid);
+-    if (!b.w || b.size !== size || b.compact !== compact) {
+-      b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+-      b.size = size; b.compact = compact;
+-    }
+-    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    const box = this.fit(b, size, cell, gap);
+     taken.length = count;
+     b.box = box;
+     b.blocked = !box;
+@@ -426,9 +490,11 @@ showBubble.voice = {
+     b.el.style.visibility = '';
+     b.since = now;
+     if (!first) return;
+-    addLog(b.snake, b.text);
+-    this.status.textContent = b.snake.name + ': ' + b.text;
+-    b.options.shown();
++    addLog(b.snake, b.text + (b.control?.plain.textContent || ''));
++    const line = b.snake.name + ': ' + b.text;
++    if (b.control) this.status.replaceChildren(line, b.control.plain);
++    else this.status.textContent = line;
++    b.options.shown(b.control?.cue);
+   }
+ };
+
+diff --git a/game/lessons.js b/game/lessons.js
+index d4cacd1..42574cf 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -20,6 +20,8 @@ const Lessons = {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+     const me = player();
+     if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++      if (!me.autopilot) Lessons.readPowers(me); // A fatal swipe still used the control.
++      Lessons.wrapStatus = Lessons.foodHeld = Lessons.dashHeld = Lessons.countHeld = theGame.goldPickup = null;
+       theGame.warnedHunger = null;
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+@@ -38,19 +40,226 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  speak(me, key, still, shown, urgent = false) {
+-    const game = theGame, text = FLAVOR[key];
+-    const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
++  readingMs(text) {
++    return Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
++  },
++
++  // Keep nearby holes visible for a dash warning, whichever way you turn.
++  dashHoles(game, me, reach = TUNE.DASH_LENGTH) {
++    const head = me.body[0], cells = [];
++    const distance = d => me.wrapUntil > game.time ? Math.min(d, TUNE.GRID - d) : d;
++    for (const tile of game.holes || []) {
++      const x = tile % TUNE.GRID, y = Math.floor(tile / TUNE.GRID);
++      if (distance(Math.abs(x - head.x)) + distance(Math.abs(y - head.y)) <= reach) cells.push({ x, y });
++    }
++    return cells;
++  },
++
++  speak(me, key, still, shown, urgent = false, text = FLAVOR[key], control = null) {
++    const game = theGame;
++    const ms = Lessons.readingMs(text);
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent, still: live,
++    if (!live()) return;
++    const accepted = Chatter.teach(me, text, {
++      key, ms, urgent, still: live, touch: touchFirst, descriptive: true,
++      get cue() { return control?.(); },
++      onHold(held, move) {
++        if (move) game.goldPickup[move].offered = game.tick;
++        if (key === 'youStarvingSmall') Lessons.foodHeld = held;
++        if (key === 'goldRisk') Lessons.dashHeld = held;
++        if (key === 'goldHeld') Lessons.countHeld = held;
++      },
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+-        return game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        const food = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        if (key === 'goldRisk' || key === 'goldHeld' && me.dashes) food.push(...Lessons.dashHoles(game, me));
++        return food;
+       },
+-      shown: () => { if (live()) shown(); },
++      shown: move => { if (live()) shown(move); },
+     });
++    if (accepted && Lessons.wrapStatus) Lessons.wrapStatus.request = null;
++    return accepted;
++  },
++
++  goldMeal(e) {
++    return e.type === 'eat' && (e.kind === 'leaf' || e.kind === 'spill' || e.kind === 'beetle' && e.gold);
++  },
++
++  jumped: false,
++  readPowers(me) {
++    let grabbed;
++    for (const e of theGame.events) if (e.snake === me) {
++      if (e.type === 'leap') Lessons.jumped = true;
++      if (e.type === 'dash') flashedEver = true;
++      if (Lessons.goldMeal(e)) (grabbed ||= {})[e.kind] = true;
++    }
++    return grabbed;
++  },
++
++  currentGold(game, p) {
++    return game === theGame && game.goldPickup === p && p.tick === game.tick &&
++      isMe(p.me) && p.me.alive && !p.me.autopilot;
++  },
++
++  // A binding describes the pickup, never a route. Keep it off warning-only lines,
++  // mixed counts and the neighbourhood of a hole or rim, in any direction.
++  pickupControl(p, ticket) {
++    const { me } = p;
++    const move = me.dashes ? 'dash' : 'jump';
++    if (me.leaps && me.dashes) return;
++    if (ticket.shown !== move && !Lessons.pendingCue(p[move])) return;
++    if (!Lessons.bindingDue(me, move === 'dash')) return;
++    if (Lessons.quietPickup(theGame, me, ticket.shown)) return move;
++  },
++
++  bindingDue(me, dash) {
++    if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) && Lessons.swipeClear(me);
++    return !Lessons.jumped && !(me.leapArmed >= theGame.tick);
++  },
++
++  // A swipe sees the last queued direction, a dash takes the first.
++  // Wait out turns and the repeated-swipe guards, including a held finger.
++  swipeClear(me) {
++    if (!touchFirst) return true;
++    if (me.queue?.length || me.heldReverse?.tick === theGame.tick) return false;
++    const now = performance.now();
++    if (me.turnedAt && now - me.turnedAt.at < TUNE.POWER_AFTER_TURN_MS) return false;
++    if (typeof lastSwipe === 'undefined' || !lastSwipe?.turn) return true;
++    return lastSwipe.up && now - lastSwipe.up >= TUNE.POWER_AFTER_TURN_MS;
++  },
++
++  quietPickup(game, me, shown) {
++    if (me.flight || me.stunUntil > game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
++    const left = me.wrapUntil - game.time;
++    if (left > 0 && left <= TUNE.WRAP_WARN_MS) return false;
++    const { x, y } = me.body[0], far = TUNE.GRID - 1;
++    // Don't start a label one ordinary step before it has to come down.
++    const reach = TUNE.DASH_LENGTH + (shown ? 0 : 1);
++    return Math.min(x, y, far - x, far - y) > reach && !Lessons.dashHoles(game, me, reach).length;
++  },
++
++  // A first mixed count could be followed by a fatal dash before another line.
++  goldLine(p, risk) {
++    const game = theGame, me = p.me;
++    const key = risk ? 'goldRisk' : 'goldHeld';
++    const text = risk ? FLAVOR.goldRisk : FLAVOR.youSpill(me);
++    const ticket = p[key] ||= { leaps: me.leaps, dashes: me.dashes };
++    const still = () => Lessons.currentGold(game, p) && p[key] === ticket &&
++      (risk ? me.dashes > 0 : me.leaps === ticket.leaps && me.dashes === ticket.dashes);
++    const control = risk ? null : () => Lessons.pickupControl(p, ticket);
++    const shown = move => {
++      if (move && control?.() === move) {
++        ticket.shown = move;
++        p[move].pending = false;
++        p[move].seen = true;
++      }
++      if (risk) (game.told ||= {}).goldRisk = true;
++      else { p.unread = false; p.goldRisk = null; }
++    };
++    // A fresh count can take over a reminder, but let a warning or a
++    // mushroom picked up with these charges finish first.
++    const urgent = risk || !(p.goldRisk || Lessons.wrapStatus?.request);
++    if (!Lessons.speak(me, key, still, shown, urgent, text, control)) p[key] = null;
++  },
++
++  // One dash can take several meals. Use the final holdings even at the cap.
++  goldPickup(me) {
++    const game = theGame;
++    if (!me?.alive || me.autopilot) { game.goldPickup = null; return; }
++    if (game.goldPickup?.me !== me) game.goldPickup = Lessons.dashHeld = Lessons.countHeld = null;
++    const grab = game.goldPickup?.tick !== game.tick ? Lessons.readPowers(me) : null;
++    if (!me.leaps && !me.dashes) { game.goldPickup = null; return; }
++    if (!grab && !game.goldPickup) return;
++    const p = game.goldPickup ||= { me };
++    p.tick = game.tick;
++    if (grab) { flashFrame('gold', true); p.unread = true; }
++    Lessons.refreshGold(p, grab);
++    return p;
++  },
++
++  refreshGold(p, grab) {
++    const me = p.me;
++    p.jump = Lessons.controlCue(p.jump, me.leaps, Lessons.jumped, grab?.beetle);
++    p.dash = Lessons.controlCue(p.dash, me.dashes, flashedEver, grab?.leaf);
++    // A dash can teach the control and pick up a more dangerous dash on the way.
++    if (p.warning?.count !== me.dashes) p.warning = null;
++    if (me.dashes && (grab?.leaf || grab?.spill && !p.warning)) {
++      p.warning = { count: me.dashes, at: theGame.time };
++    }
++    if (grab || p.goldHeld?.leaps !== me.leaps || p.goldHeld?.dashes !== me.dashes) p.goldHeld = null;
++    if (!me.dashes || grab && !theGame.told?.goldRisk) p.goldRisk = null;
++  },
++
++  // Waiting starts at the meal, even when news or blocked speech gets
++  // the first turn. A control already on screen keeps its reading time.
++  freshCue(cue) {
++    return theGame.time - cue.at <= TUNE.LESSON_WAIT_MS;
++  },
++
++  pendingCue(cue) {
++    return cue?.pending && Lessons.freshCue(cue);
++  },
++
++  // A spill changes only the counts it adds to. A new leaf or golden
++  // beetle can teach a missed control even at the charge cap.
++  controlCue(cue, count, used, teach) {
++    if (!count || used || (!cue && !teach)) return null;
++    if (cue?.count !== count || teach && !cue.seen) return { count, pending: true, at: theGame.time };
++    if (!Lessons.freshCue(cue)) cue.pending = cue.awaiting = false;
++    else if (cue.awaiting && newsFree()) {
++      cue.awaiting = false;
++      cue.pending = true;
++    }
++    return cue;
++  },
++
++  // If speech cannot fit, the danger still matters. Leave the control
++  // for a clear opening and never queue this warning about the moment.
++  dashWarning(p) {
++    const warning = p.warning;
++    if (!warning || warning.seen || !p.unread || !Lessons.freshCue(warning) || !newsFree()) return false;
++    const game = theGame;
++    if (Lessons.quietPickup(game, p.me, false)) return false;
++    warning.seen = true;
++    const still = () => Lessons.currentGold(game, p) && p.warning === warning && p.me.dashes === warning.count;
++    toast(FLAVOR.youLeaf(warning.count, true), 3000, 'gold', 'lesson', { still });
++    return true;
++  },
++
++  goldCue(me) {
++    const p = theGame.goldPickup;
++    if (!p) return false;
++    if (Lessons.dashWarning(p)) return true;
++    const pendingDash = Lessons.pendingCue(p.dash);
++    if (!pendingDash && !Lessons.pendingCue(p.jump)) return false;
++    if (!Lessons.quietPickup(theGame, me, false)) return false;
++    const dash = pendingDash && Lessons.bindingDue(me, true);
++    const cue = dash ? p.dash : p.jump;
++    // Give the bubble its first layout. A refusal, a plain placement or
++    // no room leaves the explicit banner due. Only one gets the control.
++    if (!Lessons.pendingCue(cue) || cue.offered === theGame.tick) return false;
++    return Lessons.controlBanner(p, cue, dash);
++  },
++
++  controlBanner(p, cue, dash) {
++    const game = theGame, me = p.me;
++    const valid = () => Lessons.currentGold(game, p) && Lessons.bindingDue(me, dash) && (dash
++        ? p.dash === cue && me.dashes === cue.count
++        : p.jump === cue && me.leaps === cue.count);
++    if (!valid()) return false;
++    cue.pending = false;
++    cue.awaiting = true;
++    // Check the original deadline and the same margin again on dequeue.
++    const still = () => {
++      if (!valid() || !cue.seen && !Lessons.freshCue(cue)) return false;
++      if (!Lessons.quietPickup(game, me, cue.seen)) return false;
++      cue.seen = true;
++      cue.awaiting = false;
++      return true;
++    };
++    toast(dash ? FLAVOR.youLeaf(cue.count) : FLAVOR.youGoldBeetle(cue.count), 3000, 'gold', 'lesson', { still });
++    return true;
+   },
+
+   lastLife(me, warning) {
+@@ -91,8 +300,15 @@ const Lessons = {
+     Records.kept.save(Lessons.taughtKey, taught);
+   },
+
++  // A single dash can take a leaf and an apple. Leave the first warning
++  // at the head even if its placement is blocked. The refill can still
++  // use the banner while the shield waits for the voice.
++  pickupHeld() {
++    return Lessons.wrapReserved() || Lessons.dashHeld?.() || Lessons.countHeld?.();
++  },
++
+   ordinaryHunger(me, warning) {
+-    if (warning.spoken || warning.ordinary || me.autopilot) return;
++    if (warning.spoken || warning.ordinary || me.autopilot || Lessons.pickupHeld()) return;
+     const game = theGame, { ateTick } = me;
+     // Each new episode can speak throughout the second round that actually shows it.
+     if (!game.told?.hungry && !Lessons.learning('youHungry')) return;
+@@ -137,24 +353,35 @@ const Lessons = {
+     const chargedPickup = picked && game.told?.refill;
+     if (Lessons.holdsShield(game, me, apple)) Lessons.appleLines(game, me, apple, picked);
+     else apple.until = null;
++    // Shared news and an untaught refill get first call on this banner.
++    // If both leave it free, warn before explaining the bank.
++    if (picked && game.goldPickup) Lessons.dashWarning(game.goldPickup);
+     if (!game.told?.charged && me.bank > 0) {
+       if (chargedPickup || newsFree()) Lessons.charge(me);
+     } else if (apple.until === null) game.appleLesson = null;
+   },
+
++  refillLesson(game, me, apple, picked, live) {
++    const refilled = () => Lessons.remember('youRefill', 'refill');
++    if (!newsFree()) {
++      if (!Lessons.pickupHeld()) Lessons.speak(me, 'youRefill', () => !apple.banner && live(), refilled, picked);
++      return;
++    }
++    // With no card, queue or banner, toast shows synchronously. Retire any blocked voice.
++    apple.banner = true;
++    toast(FLAVOR.youRefill, 3000, 'gold', 'lesson', { still: () => game === theGame && isMe(me) && me.alive && !me.autopilot });
++    refilled();
++  },
++
+   appleLines(game, me, apple, picked) {
+     const live = () => Lessons.holdsShield(game, me, apple);
+     const warning = apple.waitFor;
+     if (warning && game.warnedHunger === warning && !warning.ordinary && !warning.spoken && !Lessons.feeding(game, me)) return;
+     if (!game.told?.refill && Lessons.learning('youRefill')) {
+-      const refilled = () => Lessons.remember('youRefill', 'refill');
+-      if (!newsFree()) return Lessons.speak(me, 'youRefill', () => !apple.banner && live(), refilled, picked);
+-      // With no card, queue or banner, toast shows synchronously. Retire any blocked voice.
+-      apple.banner = true;
+-      toast(FLAVOR.youRefill, 3000, 'gold', 'lesson', { still: () => game === theGame && isMe(me) && me.alive && !me.autopilot });
+-      refilled();
++      Lessons.refillLesson(game, me, apple, picked, live);
++      if (!game.told?.refill) return;
+     }
+-    if (!game.told?.shield && Lessons.learning('youShield')) {
++    if (!game.told?.shield && !Lessons.pickupHeld() && Lessons.learning('youShield')) {
+       Lessons.speak(me, 'youShield', live, () => Lessons.remember('youShield', 'shield'), picked);
+     }
+   },
+@@ -173,10 +400,142 @@ const Lessons = {
+     return apple && !game.told?.refill && Lessons.holdsShield(game, me, apple) && Lessons.learning('youRefill');
+   },
+
++  // Keep one claim through no-fit retries. The first visible placement
++  // spends it, but its deadline still applies while it's on screen.
++  wrapRequest(wrap, key) {
++    const { game, me, until, seconds } = wrap;
++    const ending = key !== 'youGoldcap';
++    const text = ending ? FLAVOR[key] : FLAVOR.youGoldcap(seconds);
++    const ms = Lessons.readingMs(text);
++    const still = () => {
++      if (state !== 'running' || theGame !== game || !isMe(me) || !me.alive || me.autopilot) return false;
++      if (Lessons.wrapStatus !== wrap || wrap.request !== request || me.wrapUntil !== until) return false;
++      const left = until - game.time;
++      if (key === 'wrapDash' && !me.dashes) return false;
++      if (ending) return left > 0 && left <= TUNE.WRAP_WARN_MS;
++      return left > TUNE.WRAP_WARN_MS && (wrap.spoken === key || left >= TUNE.WRAP_WARN_MS + ms);
++    };
++    const request = {
++      key, text, ms, urgent: ending || !game.goldPickup?.goldRisk, still,
++      onHold(held) { wrap.held = held; },
++      get avoid() {
++        const { x, y } = me.body[0], far = TUNE.GRID - 1;
++        const rim = [{ x: 0, y }, { x: far, y }, { x, y: 0 }, { x, y: far }];
++        if (key === 'wrapDash') rim.push(...Lessons.dashHoles(game, me));
++        return rim;
++      },
++      // A short edge warning never spends the full dash lesson.
++      shown() { if (still()) wrap.spoken = ending ? 'wrapEnding' : key; },
++    };
++    return request;
++  },
++
++  mealDanger(me, warned) {
++    if (!me?.alive || !warned || me.body.length > TUNE.MIN_LENGTH || Lessons.feeding(theGame, me)) return false;
++    // Hunger can outlast the spoken warning. Once the voice is free the
++    // returning edges need their turn, ahead of the ordinary reminder.
++    return !theGame.warnedHunger?.spoken || !!Lessons.foodHeld?.();
++  },
++
++  // A blocked warning needs its turn even before its first placement.
++  wrapReserved() {
++    if (Lessons.mealDanger(player(), theGame.warnedHunger)) return true;
++    const wrap = Lessons.wrapStatus;
++    const line = wrap?.request;
++    return !!line?.still() && (line.key !== 'youGoldcap' || wrap.spoken !== line.key);
++  },
++
++  currentWrap(me) {
++    const game = theGame;
++    if (!me?.alive || !(me.wrapUntil > game.time)) {
++      Lessons.wrapStatus = null;
++      return null;
++    }
++    const until = me.wrapUntil;
++    let wrap = Lessons.wrapStatus;
++    if (wrap?.game !== game || wrap.me !== me || wrap.until !== until) {
++      wrap = Lessons.wrapStatus = { game, me, until };
++    }
++    if (me.autopilot) {
++      wrap.request = null;
++      return null;
++    }
++    if (game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
++      wrap.seconds = Math.ceil((until - game.time) / 1000);
++    }
++    return wrap;
++  },
++
++  wrapVoice(wrap, key) {
++    if (wrap.request?.key !== key) wrap.request = Lessons.wrapRequest(wrap, key);
++    if (!wrap.request.still()) return false;
++    if (!Chatter.teach(wrap.me, wrap.request.text, wrap.request)) wrap.request = null;
++    return true;
++  },
++
++  // A first caution interrupted while it is being read gets a full turn
++  // later. A finished caution keeps its receipt.
++  interruptDash(p) {
++    if (!p) return false;
++    const interrupted = p.goldRisk && theGame.told?.goldRisk && Lessons.dashHeld?.();
++    if (interrupted) theGame.told.goldRisk = false;
++    p.goldHeld = p.goldRisk = Lessons.dashHeld = null;
++    return interrupted;
++  },
++
++  // A golden dash can still kill at a hole during wrap. Fold both dangers
++  // into one line if both are due. Keep the count until the edges return.
++  edgeVoice(wrap, p, risk) {
++    if (risk && wrap.request?.key === 'wrapEnding' && wrap.held?.()) wrap.spoken = null;
++    if (wrap.spoken !== 'wrapEnding') {
++      const interrupted = Lessons.interruptDash(p);
++      return Lessons.wrapVoice(wrap, risk || interrupted ? 'wrapDash' : 'wrapEnding');
++    }
++    const covered = wrap.request?.key === 'wrapDash' && Lessons.wrapReserved();
++    if (risk && !covered) Lessons.goldLine(p, true);
++    return true;
++  },
++
++  pickupVoice(me, danger) {
++    const p = Lessons.goldPickup(me), wrap = Lessons.currentWrap(me);
++    if (danger) {
++      Lessons.interruptDash(p);
++      return false;
++    }
++    const ending = wrap && wrap.until - theGame.time <= TUNE.WRAP_WARN_MS;
++    const risk = p?.unread && me.dashes && (me.leaps || wrap) && !theGame.told?.goldRisk;
++    if (ending) return Lessons.edgeVoice(wrap, p, risk);
++    if (risk) {
++      Lessons.goldLine(p, true);
++      return true;
++    }
++    if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
++    if (!p?.unread) return false;
++    Lessons.goldLine(p, false);
++    return true;
++  },
++
++  // Urgent speech competes before a banner can end this tick's news.
++  // Ordinary hunger and the crash reminder keep their place after round news.
++  prepareVoice(me) {
++    const game = theGame;
++    const warned = me?.alive && Engine.hungerWarning(game, me) < 1;
++    if (!warned || game.warnedHunger?.id !== me.id) {
++      game.warnedHunger = null;
++      Lessons.foodHeld = null;
++    }
++    const small = me?.alive && me.body.length <= TUNE.MIN_LENGTH;
++    const danger = Lessons.mealDanger(me, warned);
++    const busy = Lessons.pickupVoice(me, danger);
++    if (danger && !game.warnedHunger?.spoken) Lessons.hunger(me, small, warned);
++    return () => {
++      if (danger || small && busy) return;
++      return Lessons.hunger(me, small, warned);
++    };
++  },
++
+   news(dying, me, picked) {
+-    // Even a tick taken by higher-priority news can separate two warnings.
+-    const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+-    if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
++    const hunger = Lessons.prepareVoice(me);
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -218,10 +577,7 @@ const Lessons = {
+         if (small) once('atThree');
+         return toast(small ? FLAVOR.youCrashToThree : pick(FLAVOR.youCrash), 3000, 'warn', 'lesson', { still: () => me.alive });
+       }
+-      const wrapLeft = me.wrapUntil - theGame.time;
+-      if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+-      if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      Lessons.hunger(me, small, warned);
++      hunger();
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -257,17 +613,14 @@ const Lessons = {
+       if (e.type === 'spat' && me?.alive && e.hit === me.id && once('spatOn')) { once('mushroom'); return toast(FLAVOR.youSpatOn(who(e.snake, true)), 2800, 'warn', 'lesson'); } // (round six B: hit by one; it teaches the aim, as a first mushroom would)
+       if (!me || !isMe(e.snake || {}) && e.by !== me.id) continue; // (the rest is about you)
+       if (e.type === 'squash' && once('squash')) return toast(FLAVOR.youSquash, 2600, 'you', 'lesson');
+-      if (e.type === 'eat' && e.gold) { flashFrame('gold', true); return toast(FLAVOR.youGoldBeetle(e.snake.leaps), 3000, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'spill') { flashFrame('gold', true); return toast(FLAVOR.youSpill(e.snake), 2800, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
++      if (Lessons.goldMeal(e)) continue; // Key cues follow the step's other news.
++      if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); continue; }
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); continue; }
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && Lessons.charge(e.snake)) return;
+       if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+-      if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+       if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
+@@ -280,9 +633,12 @@ const Lessons = {
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
+-    const promptFree = () => !picked && newsFree() && !Lessons.refillPending(me);
++    const refill = picked || Lessons.refillPending(me);
++    const promptFree = () => !refill && newsFree();
++    if (!refill && Lessons.goldCue(me)) return; // A larger announcement or the other power took the earlier slot.
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && promptFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    const plain = () => me?.alive && isMe(me) && !me.autopilot && !me.dashes;
++    if (plain() && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && promptFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still: () => plain() && !flashedEver });
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+@@ -290,7 +646,7 @@ const Lessons = {
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && promptFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
++    if (plain() && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson', { still: plain });
+     // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+@@ -362,17 +718,29 @@ const Lessons = {
+         youGoldFly: touchFirst ? 'Hold your finger down to fly 5 cells. Steer to land!' : 'Hold the jump to fly 5 cells. Steer to land!', // (your first golden jump)
+       }],
+       ['leaf', 'Golden leaf', `${TUNE.DASH_CHARGES} golden dashes: three cells at once, cutting through a body up to ${TUNE.DASH_THICK} thick and putting out every fire. Never at an edge or a hole: you blow up.`, {
+-        youLeaf: n => `${n} golden dash${n === 1 ? '' : 'es'}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
++        youLeaf: (n, warn = false) => {
++          const count = `${n} golden dash${n === 1 ? '' : 'es'}`;
++          if (warn) return `${count}. Holes and edges can kill you.`;
++          return `${count}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`;
++        }, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
+         youDashFirst: 'Golden dashes cut bodies two thick and put out fire.',
+       }],
+       ['goldcap', 'Golden mushroom', `Up in the rain. The edges wrap round for you, ${secs(TUNE.WRAP_MS)} s a mushroom (up to ${secs(TUNE.WRAP_MAX_MS)}). Going off one opens a blue portal and an orange one: anyone may follow you through, for a moment.`, {
+-        youGoldcap: s => `A golden mushroom: ${s} seconds with no edges.`,
+-        wrapEnding: s => [`The edges are back in ${s} seconds.`, `Edges back in ${s} seconds.`],
++        youGoldcap: s => `I wrap edge to edge, up to ${s}s.`,
++        wrapEnding: 'My edges are coming back.',
++        wrapDash: 'My wrap ends. No dash at holes.',
+         portalFollow: 'Anyone can follow you through a portal, for a moment.', // (round six B, part 5: the first time anyone follows anyone through a portal)
+       }],
+       ['spill', 'Spilled powers', `Knocked out (never just bumped), a snake drops the golden jumps and dashes it held where its head fell: a gold coin with its pips round it. Grab it before it fades and they’re yours, up to ${TUNE.LEAP_MAX} of each.`, {
+         spillFirst: 'A snake knocked out drops its powers. Grab them!', // (round six B, part 6: the first spill anyone sees)
+-        youSpill: s => `Spilled powers: now ${[s.leaps ? `${s.leaps} golden jump${s.leaps === 1 ? '' : 's'}` : '', s.dashes ? `${s.dashes} golden dash${s.dashes === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' and ')}.`, // (what you hold after the grab, not what it gave: full already, it gives nothing)
++        goldRisk: 'My dash. Holes & edges can kill.',
++        youSpill: ({ leaps, dashes }) => {
++          const jump = leaps === 1 ? 'jump' : 'jumps';
++          const dash = dashes === 1 ? 'dash' : 'dashes';
++          if (!dashes) return `I’ve got ${leaps} free golden ${jump}.`;
++          if (!leaps) return `My ${dashes} ${dash}. Mind holes & edges.`;
++          return `My gold — ${leaps} ${jump} and ${dashes} ${dash}.`;
++        },
+       }],
+     ]],
+     ['Your powers', [
+diff --git a/style/panels.css b/style/panels.css
+index 0b9ccaa..6f30a8e 100644
+--- a/style/panels.css
++++ b/style/panels.css
+@@ -383,6 +383,40 @@ header:has(> .toast.above:not([hidden]):not(.leaving)) .stats .stat { opacity: 0
+ }
+ /* The lesson fades on a change of side. No spring past its measured edges. */
+ .bubble.lesson > span { animation: none; font-weight: 600; overflow-wrap: anywhere; }
++.lesson-control { display: inline-block; max-width: 95%; margin-left: 0.35em; }
++.lesson-control kbd {
++  display: inline-block;
++  max-width: 100%;
++  font: inherit;
++  padding: 0 0.3em;
++  border: 1px solid;
++  border-bottom-width: 2px;
++  border-radius: 0.3em;
++}
++/* A fingertip meeting a ring, or trailing an arrow. Both marks stay in
++   the measured line box as the swipe turns with the snake. */
++.lesson-control i {
++  display: inline-block;
++  position: relative;
++  vertical-align: middle;
++  width: 1.5em;
++  height: 1.5em;
++  margin-right: 0.2em;
++}
++.lesson-control i::before, .lesson-control i::after { content: ''; position: absolute; }
++.lesson-control i::before {
++  inset: 40% 34% 5%;
++  border: 0.13em solid;
++  border-bottom: 0;
++  border-radius: 50% 50% 0 0 / 30% 30% 0 0;
++}
++.lesson-control .tap::after { inset: 4% 18% 32%; border: 0.1em solid; border-radius: 50%; }
++.lesson-control .swipe::before { top: 54%; }
++.lesson-control .swipe::after {
++  inset: 2% 6% 54%;
++  background: currentColor;
++  clip-path: polygon(0 36%, 65% 36%, 65% 0, 100% 50%, 65% 100%, 65% 64%, 0 64%);
++}
+ .bubble.near { opacity: 0.3; } /* your head is close: the bubble gets out of your way */
+ .compact-chat .bubble { max-width: 62%; }
+ .bubble[data-side="below"] > span { transform-origin: var(--tail, 50%) -8px; }

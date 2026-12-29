@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src = readFileSync('../teach_redline-output/check.mjs','utf8');
+const fixed = process.argv.includes('--fixed');
+const main = process.argv.includes('--main');
+const trace = process.argv.includes('--trace');
+const fixture = src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('const tracks={\n  full:'))
+  .replace('if(seat===u.me.id)return;', 'if(seat===u.me.id || (seat===3 && i>=103))return;')
+  .replace('toastFade,bannerLog','toastFade,bannerLog,nextToast')
+  .replace('status:body.firstElementChild','status:main?receiver():body.firstElementChild')
+  .replace("api.layout(0,360,me,true,","if(main){q.toastFade();api.layout(0,360);}else api.layout(0,360,me,true,");
+const {setup,start,press,outside,clear,E,T,D,urgent,full} = runInNewContext(
+  fixture+'\n({setup,start,press,outside,clear,E,T,D,urgent,full})',
+  {assert,readFileSync,process,runInNewContext,resolve,createRequire,console,structuredClone,main});
+const regular='At\u00a03, a crash knocks me out.';
+const recipes=[
+  {bank:true},{bank:true,open:127},{bank:true,open:135},
+  {small:true},{small:true,deny:138,open:147},{small:true,deny:139},
+  {wet:true,drain:154},{wet:true,deny:140,drain:154},{wet:true,deny:140,drain:154,open:151},
+  {},{deny:139},{deny:140},{deny:141},{deny:140,early:true},
+  {deny:140,open:151},{deny:140,drain:141},{deny:140,avoid:true}
+];
+function controls(seat,r) {
+  const first={...start(seat),28:'up',36:'right',44:'down',52:'left',60:'up'};
+  if(r.bank)return {...first,68:'right',79:'down',88:'left',93:'down',98:'right',102:'up',
+     108:'right',109:'up',118:'right',120:'down',127:'left',134:'up',138:'right',145:'down'};
+  const circle={...first,76:'right',82:'down',91:'right',92:'down',96:'down',99:'right',102:'up',108:'left',114:'down'};
+  if(r.small)return {...circle,121:'right',128:'up',134:'left',144:'down'};
+  if(r.deny===141)return {...circle,123:'right',130:'up',138:'left',144:'down'};
+  return {...circle,125:'right',130:'up',140:'left',[r.avoid?142:144]:'down',148:'right'};
+}
+function others(u,i,bank){
+  outside(u,i);
+  const peach=bank ? {104:'right',115:'down',122:'left',129:'up',134:'right',140:'down',144:'left',150:'up'}
+    : {109:'right',112:'down',118:'left',122:'up',126:'right',130:'down',134:'left',138:'up',142:'right',146:'down',150:'left',154:'up'};
+  if(bank&&i===108)u.move.swipeTo('right',u.host.snakes[3]);
+  if(peach[i])u.move.turn(peach[i],u.host.snakes[3]);
+}
+function ask(u,i,r,keys) {
+  const p=u.host.snakes[u.me.id];
+  others(u,i,r.bank);
+  const refusal=i===r.deny || i===102&&r.early;
+  if(refusal) {
+    assert(E.flashIn(u.host,p)>0);
+    press(u,i===102?'right':r.small||i===141?'left':'up');
+    assert.equal(p.flashArmed,i-1);
+  }
+  if(keys[i])press(u,keys[i]);
+  if(i===102) {
+    assert.deepEqual([p.body[0].x,p.body[0].y,p.body.length],[15,17,3]);
+    assert(u.host.time>=p.nextStarve && p.queue[0]===D.up);
+    u.place();
+    if(!main){clear(u,15,16);clear(u,15,17);}
+  }
+  return !!refusal;
+}
+function moves(u,i,denied) {
+  const {host,me,g}=u, p=host.snakes[me.id], warned=E.hungerWarning(host,p)<1;
+  assert.equal(E.hungerWarning(g,me)<1,warned);
+  for(const [board,s] of [[host,p],[g,me]]) {
+    assert.equal(s.alive,true);
+    const own=board.events.filter(e=>e.snake===s);
+    assert.equal(own.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'),denied,'refusal '+i);
+    if(i===102)assert(own.some(e=>e.type==='eat'&&e.kind==='food'));
+    if(i===153)assert(own.some(e=>e.type==='spat'&&e.lx===18));
+    if(i===155) {
+      assert.equal(s.cheek,null);
+      assert.equal(s.eaten,1);
+      assert.equal(s.body[0].x,18);
+      assert.equal(s.body[0].y,16);
+      assert(board.food.some(f=>f.kind==='mushroom'&&f.x===18&&f.y===16));
+    }
+  }
+  return warned;
+}
+function place(u,i,r,voices) {
+    const w=u.status.writes.length;
+    u.place(i>=126 && i<r.open);
+    if(i===(r.drain||144))for(let j=0;j<5;j++) {
+      const n=u.q.bannerLog.length;
+      u.q.nextToast();
+      const last=u.q.bannerLog.at(-1);
+      if(u.q.bannerLog.length>n && last.fate==='shown')assert.equal(u.ctx.announcer.textContent,last.text);
+    }
+    if(w!==u.status.writes.length) {
+      assert.equal(u.bubble.style.visibility,'');
+      assert.equal(u.status.textContent,u.me.name+': '+u.bubble.textContent);
+      voices.push([i,u.status.textContent]);
+    }
+}
+function run(seat,touch,r) {
+  const u=setup(touch,seat,true), {g,host,me,q}=u;
+  u.status.writes=[];
+  const keys=controls(seat,r), entries=[], alarms=[], voices=[], warns=[];
+  assert(g.went && !g.tick && !g.time && !g.told && !g.warnedHunger);
+  let previous=false,episode;
+  for(let i=1;i<=(r.bank?136:r.small?147:r.wet?156:151);i++){
+    const n=q.bannerLog.length;
+    const denied=ask(u,i,r,keys);
+    u.step(i===115?2:0);
+    const p=host.snakes[seat], warned=moves(u,i,denied);
+    if(warned!==previous)warns.push(i);
+    previous=warned;
+    if(i===37)episode=g.warnedHunger;
+    if(i===102)assert(!g.warnedHunger);
+    if(i>=102&&i<=103)assert.deepEqual([p.body.length,p.grow,p.bank,p.eaten],[i-99,103-i,r.bank?T.STAMINA_FOOD_MS:0,1]);
+    if(!main&&i>102&&warned)assert(g.warnedHunger?.id===seat && g.warnedHunger!==episode);
+    if(u.cues.filter(k=>k==='hungerWarn').length>alarms.length)alarms.push(i);
+    place(u,i,r,voices);
+    for(const b of q.bannerLog.slice(n))entries.push([i,b.text,b.fate]);
+
+  }
+  const result={warns,alarms,voices,entries:entries.filter(([i])=>i>=100)};
+  if(trace&&!touch&&!seat)console.log(JSON.stringify([r,result]));
+  return {u,...result};
+}
+function reports(r,where,q) {
+  const f=q.FLAVOR;
+  const fish=where(f.fizzleFlash.resting,'queued');
+  if(r.bank) {
+    assert.deepEqual(where(f.youCharged,'queued'),[102]);
+    assert.deepEqual(where(f.youSpitWet,'queued'),[103]);
+    return;
+  }
+  if(r.small) {
+    assert.deepEqual(where(f.youMushroomSpit,'queued'),[]);
+    assert.deepEqual(fish,r.deny===139?[139]:[]);
+    return;
+  }
+  const refusal=r.early?102:r.deny;
+  const refused=!!refusal && !(main&&refusal===140);
+  assert.deepEqual(fish,refused?[refusal]:[]);
+  assert.equal(where(f.fizzleFlash.resting,'shown').length,+refused);
+  assert.deepEqual(where(f.youMushroomSpit,'queued'),r.avoid?[]:[142]);
+  assert.deepEqual(where(f.youHungry[0],'queued'),[!main&&refusal===140?141:140]);
+  assert.equal(where(f.youHungry[0],'shown').length,Number(main||r.avoid||r.drain===141));
+}
+function wet(r,where,u) {
+  const f=u.q.FLAVOR, lost=!fixed&&!main&&!!r.deny;
+  assert(u.g.told.spitWet);
+  assert.deepEqual(where(f.youSpitWet,'dropped'),lost?[153]:[],'wet lesson dropped');
+  assert.deepEqual(where(f.youSpitWet,'queued'),lost?[]:[153]);
+  assert.deepEqual(where(f.youSpitWet,'shown'),lost?[]:[154]);
+  assert.deepEqual(where(f.youMushroomSpit,'shown'),[154]);
+  if(!main&&r.deny)assert.deepEqual(where(f.fizzleFlash.resting,'shown'),[154]);
+}
+function check(seat,touch,r) {
+  const {u,warns,alarms,voices,entries}=run(seat,touch,r);
+  const crossing=r.bank?127:r.small?138:140;
+  assert.deepEqual(warns,[37,102,crossing]);
+  assert.deepEqual(alarms,[37,crossing]);
+  const where=(text,fate)=>entries.filter(([,t,k])=>t===text&&k===fate).map(([i])=>i);
+  reports(r,where,u.q);
+  if(r.wet)wet(r,where,u);
+  if(main)return;
+  const expected=r.bank?[[92,full]]:[[seat?(touch?77:74):72,urgent]];
+  if(r.bank&&!r.open)expected.push([126,regular]);
+  const event=r.bank?127:r.small?138:142;
+  if(!r.avoid)expected.push([r.open||event,r.open>event?urgent:full]);
+  assert.deepEqual(voices,expected.map(([i,line])=>[i,u.me.name+': '+line]));
+  assert.deepEqual(Array.from(u.logEl.children,e=>e.textContent),expected.map(([,t])=>u.me.name+' '+t).reverse());
+  assert.equal(u.ctx.Records.kept.load('snake-taught',null),null);
+}
+for(const r of recipes)for(const seat of [0,2])for(const touch of [false,true]){
+  try{check(seat,touch,r);}catch(e){console.error(seat,touch,r);throw e;}
+}
+console.log(main?'main':fixed?'fixed':'reproduced',recipes.length*4,'fresh human paths');

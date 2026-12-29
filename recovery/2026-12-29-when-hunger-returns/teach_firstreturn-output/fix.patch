@@ -1,0 +1,68 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 4215a41..efcd17a 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -155,7 +155,7 @@ const Lessons = {
+   ordinaryHunger(me, warning) {
+     // A skip at three leaves room to warn again if a meal in snow keeps us hungry.
+     if (warning.spoken || warning.banner) return;
+-    warning.afterMeal = false;
++    warning.deferred = false;
+     warning.banner = true;
+     const game = theGame;
+     const current = () => game === theGame && isMe(me) && me.alive &&
+@@ -168,10 +168,22 @@ const Lessons = {
+     return (e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0;
+   },
+
++  jumpExpired(me) {
++    return me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1;
++  },
++
++  // An alarm can coincide with a move lesson even if growth took us
++  // briefly out of warning range. Let the event selectors decide what's new.
++  personalMove(me) {
++    return Lessons.jumpExpired(me) || theGame.events.some(e =>
++      e.snake === me || e.by === me.id || e.hit === me.id || e.under?.includes(me.id));
++  },
++
+   hunger(me, small, warned) {
+     const game = theGame, feeding = Lessons.feeding(game, me);
+     if (warned && !game.warnedHunger) {
+-      game.warnedHunger = { id: me.id, spoken: false, banner: false, afterMeal: feeding, sounded: false };
++      const deferred = feeding || !small && Lessons.personalMove(me);
++      game.warnedHunger = { id: me.id, spoken: false, banner: false, deferred, sounded: false };
+     }
+     if (feeding) return false;
+     const warning = game.warnedHunger;
+@@ -181,18 +193,17 @@ const Lessons = {
+       Sound.play('hungerWarn');
+     }
+     if (small) Lessons.lastLife(me, warning);
+-    if (!warning || warning.afterMeal) return false;
++    if (!warning || warning.deferred) return false;
+     if (!game.told?.stamina && game.events.some(e => e.snake === me && Lessons.tiring(e))) return false;
+     if (!small) Lessons.ordinaryHunger(me, warning);
+     return first;
+   },
+
+-  // A warning that began on a meal can wait for another move. A first
+-  // lesson about this move, including a jump that ran out, cannot.
++  // If a lesson took the move, the ordinary warning still gets another chance.
+   afterMove(me, once) {
+     if (!me?.alive) return false;
+     const warning = theGame.warnedHunger;
+-    const deferred = warning?.afterMeal && !warning.spoken && me.body.length > TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me);
++    const deferred = warning?.deferred && !warning.spoken && me.body.length > TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me);
+     // A few seconds in, your dash ready and never used yet this visit.
+     if (!deferred && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) {
+       toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+@@ -205,7 +216,7 @@ const Lessons = {
+   },
+
+   missedJump(me, once) {
+-    if (me.leapArmed < 0 || me.leapArmed !== theGame.tick - 1) return false;
++    if (!Lessons.jumpExpired(me)) return false;
+     if (theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle'))) return false;
+     const early = hurdleAhead(me, 8);
+     if (!once(early ? 'leapEarly' : 'leapNothing')) return false;

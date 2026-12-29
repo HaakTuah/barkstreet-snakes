@@ -1,0 +1,131 @@
+// Teaching by showing, lines 38–49 and 178–185. Count only a current, visible personal lesson.
+import assert from 'node:assert/strict';
+import { voiceMemory } from './memory.js';
+
+const status = ['youGoldBeetle', 'youLeaf', 'youSpill', 'youGoldcap', 'wrapEnding', 'youSnipped'];
+const keys = [...status, 'youCrash', 'youCrashToThree', 'youAtThree', 'youHungry', 'youStarvingSmall',
+  'youShield', 'youSpatOn', 'youMushroomSpit', 'youDropTail', 'dropTail'];
+const lines = Object.fromEntries(keys.map(key => [key, 'line']));
+lines.fizzle = lines.fizzleFlash = { resting: 'line', landing: 'line' };
+const { round, offer, tellAgain } = voiceMemory(lines);
+const me = { alive: true }, other = { alive: true };
+const a = Symbol(), b = Symbol();
+let s = round(), selected = null;
+const ask = (key, event, opts = {}) =>
+  offer(s, { key, event, player: me, subject: me, still: () => true, ...opts });
+const next = () => { selected = null; s = round(s.taught); };
+function place(receipt) {
+  selected = receipt;
+  assert.ok(receipt.ready(s, me, selected));
+  const before = s;
+  s = receipt.shown(s, me, selected);
+  assert.notEqual(s, before);
+  selected = null;
+}
+function rejected(receipt, local = me) {
+  assert.equal(receipt.ready(s, local, selected), false);
+  assert.equal(receipt.shown(s, local, selected), s);
+}
+
+for (const key of ['seasonRule', 'flashKey', 'powersFirst', 'fizzle']) assert.equal(ask(key), null);
+for (const opts of [{ player: null }, { subject: other }, { still: true }, { still: () => false }]) {
+  assert.equal(ask('youShield', a, opts), null);
+}
+let live = true;
+const missed = selected = ask('youShield', a, { still: () => live });
+rejected(missed, other);
+rejected(missed, null);
+for (const field of ['alive', 'autopilot']) {
+  me[field] = field === 'autopilot';
+  assert.equal(ask('youShield'), null);
+  rejected(missed);
+  me[field] = !me[field];
+}
+assert.ok(missed.ready(s, me, selected));
+live = false;
+rejected(missed); // relevance lost between placement check and receipt
+live = true;
+selected = ask('youCrash');
+rejected(missed); // replacement has not yet appeared
+next();
+selected = missed;
+rejected(missed);
+assert.deepEqual(s.taught, {});
+
+let interval = a;
+const oldWarning = selected = ask('wrapEnding', a, { still: () => interval === a });
+interval = b; // wrap extended before placement
+rejected(oldWarning);
+assert.equal(ask('wrapEnding', a, { still: () => interval === a }), null);
+place(ask('wrapEnding', b, { still: () => interval === b }));
+
+for (const key of status) {
+  s = round();
+  assert.equal(ask(key), null);
+  for (let i = 0; i < 4; i++) {
+    const old = ask(key, a);
+    if (i % 2) place(old); // A, B, duplicate A or B, delayed A
+    place(ask(key, b));
+    selected = old;
+    rejected(old);
+    assert.equal(ask(key, b), null);
+    assert.deepEqual(s.taught, {});
+    next();
+  }
+}
+
+s = round();
+for (let i = 0; i < 4; i++) {
+  const lower = ask('youHungry', a);
+  place(ask('youStarvingSmall', a));
+  if (lower) { selected = lower; rejected(lower); }
+  assert.equal(ask('youHungry', a), null);
+  assert.equal(s.taught.youHungry ?? 0, Math.min(i, 2));
+  if (i < 2) {
+    place(ask('youHungry', b));
+    assert.equal(ask('youHungry', b), null);
+    place(ask('youHungry', Symbol()));
+    place(ask('youCrash'));
+    for (const key of ['fizzle', 'fizzleFlash']) for (const why of ['landing', 'resting']) {
+      place(ask(key, null, { why }));
+      assert.equal(ask(key, null, { why }), null);
+    }
+  } else {
+    assert.equal(ask('youHungry', b), null);
+    assert.equal(ask('youCrash'), null);
+    assert.equal(ask('fizzle', null, { why: 'landing' }), null);
+  }
+  const warning = Symbol();
+  if (i < 2) place(ask('youHungry', warning));
+  place(ask('youStarvingSmall', warning));
+  assert.equal(ask('youStarvingSmall', warning), null);
+  assert.equal(ask('youHungry', warning), null);
+  place(ask('youCrashToThree'));
+  assert.equal(ask('youCrashToThree'), null);
+  assert.equal(ask('youAtThree'), null);
+  next();
+  place(ask('youAtThree'));
+  assert.equal(ask('youAtThree'), null);
+  next();
+}
+assert.equal(s.taught.youHungry, 2);
+for (const key of ['youCrashToThree', 'youAtThree', 'youStarvingSmall']) assert.equal(s.taught[key], undefined);
+for (const [first, covered] of [['youCrashToThree', 'youCrash'], ['youSpatOn', 'youMushroomSpit'], ['youDropTail', 'dropTail']]) {
+  s = round();
+  const old = ask(covered);
+  place(ask(first));
+  selected = old;
+  rejected(old);
+  assert.equal(ask(covered), null);
+  next();
+  assert.ok(ask(covered));
+}
+place(ask('youDropTail'));
+next();
+assert.equal(ask('youDropTail'), null);
+const pending = selected = ask('youShield');
+s = tellAgain();
+rejected(pending);
+assert.deepEqual(s.taught, {});
+assert.ok(ask('youDropTail'));
+console.log('Personal lesson memory checks passed.');

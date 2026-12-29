@@ -1,0 +1,35 @@
+// Isolate only the proposed record-card block, using the existing player and ok helpers.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+assert.deepEqual(process.argv.slice(2), process.argv.includes('--candidate') ? ['--candidate'] : []);
+const read = file => readFileSync(file, 'utf8');
+const tests = read('tools/records-test.js');
+const player = tests.match(/^function player\(storage\) \{[^]*?^\}/m)[0];
+const require = createRequire(resolve('tools/records-test.js'));
+const block = read(new URL('test.patch', import.meta.url)).split('\n')
+  .filter(line => line.startsWith('+') && !line.startsWith('+++ ')).map(line => line.slice(1)).join('\n');
+assert.ok(block.includes('card.showCard('));
+const cardsFile = resolve('game/cards.js');
+let cards = read(cardsFile);
+if (process.argv.includes('--candidate')) {
+  const patch = read('../best_replay2-output/fix.patch');
+  assert.ok(patch.includes('+++ b/game/cards.js\n'));
+  const [, hunk, extra] = patch.split(/^@@ [^\n]*\n/m);
+  assert.equal(extra, undefined);
+  const lines = hunk.trimEnd().split('\n');
+  const version = sign => lines.filter(line => line.startsWith(' ') || line.startsWith(sign))
+    .map(line => line.slice(1)).join('\n');
+  assert.equal(cards.split(version('-')).length, 2);
+  cards = cards.replace(version('-'), () => version('+'));
+}
+const fs = { readFileSync(file) { assert.equal(file, cardsFile); return cards; } };
+const MathStub = Object.assign(Object.create(Math), { random: () => 0.5 });
+vm.runInNewContext(player + '\n' + block, {
+  require, __dirname: resolve('tools'), vm, fs, ok: require('./ok.js'),
+  srcs: [read('records.js')], document: {}, console, Math: MathStub, Date: { now: () => 12345678 }, Intl,
+}, { filename: 'record-card.js' });

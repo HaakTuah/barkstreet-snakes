@@ -1,0 +1,39 @@
+// Isolate the proposed bridge checks on the unmodified game. Run from the pinned checkout.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+assert.equal(process.version, 'v24.22.3');
+const lines = file => fs.readFileSync(file, 'utf8').split('\n');
+const setup = lines('tools/rules/00-setup.js').slice(7);
+const helpers = [
+  ...lines('tools/rules/01-crashes.js').slice(14, 16),
+  lines('tools/rules/02-beetles-and-leaps.js')[19],
+  lines('tools/rules/17-bridges.js')[4]
+];
+const additions = lines(new URL('test.patch', import.meta.url)).slice(3)
+  .filter(line => line.startsWith('+')).map(line => line.slice(1));
+assert.ok(additions[0].startsWith('{ // The snakes move together.'));
+const guards = `
+let steps = 0;
+const step = E.step;
+E.step = g => {
+  assert.equal(g.snakes.length, 2);
+  assert.ok(g.snakes.every((s, i) => s.id === i && s.isPlayer && !s.autopilot && s.alive && s.nextStarve > g.time));
+  assert.equal(g.holes.size, 1);
+  assert.equal(g.food.length, 0);
+  const tick = g.tick, rider = g.snakes.find(s => s.dir === D.up);
+  const result = step(g);
+  assert.equal(g.tick, tick + 1);
+  console.log(++steps, 'rider', rider.id, 'head', rider.body[0].x, rider.body[0].y, 'length', rider.body.length,
+    rider.alive ? 'alive' : rider.fatal);
+  return result;
+};
+`;
+const run = vm.compileFunction([...setup, ...helpers, guards, ...additions,
+  'assert.equal(steps, 6); assert.equal(checks, 6); return failed;'].join('\n'),
+  ['ROOT', 'require', 'vm', 'fs', 'path', 'assert']);
+const require = createRequire(path.resolve('tools/game-files.js'));
+process.exitCode = run(process.cwd(), require, vm, fs, path, assert) ? 1 : 0;

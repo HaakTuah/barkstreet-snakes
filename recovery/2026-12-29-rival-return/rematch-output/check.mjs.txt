@@ -1,0 +1,113 @@
+// Run from the named revision's root. Only the deck and three isolated key-list helpers execute.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const read = path => readFileSync(path, 'utf8');
+function body(path, first, last, fn) {
+  const lines = read(path).split('\n').slice(first - 1, last);
+  assert.ok(lines[0].startsWith('function ' + fn + '('));
+  assert.equal(lines.at(-1), '}');
+  return lines.join('\n');
+}
+const code = [read('lineup.js'), body('game/round.js',52,56,'dealLineUp'),
+  body('game/screen.js',352,356,'lineUp'), body('game/cards.js',228,235,'reseat')].join('\n');
+const pool = [...'ABCDEFGHIJKLMNOPQR'];
+const asText = keys => keys.join('');
+function make(deck) {
+  const saved = new Map([['snake-deck', [...deck]]]);
+  const Records = {kept: {
+    load: (key, fallback) => structuredClone(saved.get(key) ?? fallback),
+    save: (key, value) => saved.set(key, structuredClone(value))
+  }};
+  const tab = new Map();
+  const ctx = {
+    window: {SnakeRecords: Records}, Records, SnakeAI: {POOL: pool}, TUNE: {OPPONENTS: 3},
+    sessionStorage: {getItem: key => tab.get(key) ?? null, setItem: (key,value) => tab.set(key,value)},
+    Math: {floor: Math.floor, random: () => 0.99} // Identity shuffle for eighteen entries or fewer.
+  };
+  runInNewContext(code, ctx);
+  ctx.deck = () => asText(saved.get('snake-deck'));
+  ctx.draw = (n=3) => asText(ctx.dealLineUp(n).keys);
+  return ctx;
+}
+// Explicit full-deck order, then a fixed left rotation. No random draws.
+{
+  const x = make(pool);
+  x.Math.random = () => 0;
+  const first = ['ABC','DEF','GHI','JKL','MNO','PQR'];
+  const second = ['BCD','EFG','HIJ','KLM','NOP','QRA'];
+  for (const trio of first.concat(second)) assert.equal(x.draw(), trio);
+  assert.equal(x.deck(),'');
+  console.log('Two complete decks dealt by threes. A appears in groups 1 and 12.');
+}
+{
+  const x = make('ABC'); // Previous fifteen keys D through R consumed.
+  assert.equal(x.draw(),'ABC');
+  assert.equal(x.draw(),'ABC');
+  const y = make('A');
+  assert.equal(y.draw(),'ABC');
+  assert.equal(y.draw(),'ADE'); // A skipped within the boundary deal, eligible on the next.
+  console.log('A fresh shuffle permits the same trio. A split deal can also repeat one.');
+}
+{
+  const x = make(pool);
+  const shown = x.dealLineUp(3);
+  x.readyPersonas = shown.keys;
+  assert.equal(asText(x.lineUp(true)), 'ABCD');
+  assert.equal(x.draw(4), 'EFGH');
+  assert.equal(x.draw(), 'IJK');
+  const y = make(pool);
+  assert.equal(y.draw(),'ABC');
+  assert.equal(y.draw(4),'DEFG');
+  console.log('Ready plus one, then four, then three. A separate Watch after play deals four.');
+}
+{
+  const x = make(pool);
+  x.Records.setSeat(pool,1,'D');
+  const one = x.dealLineUp(3);
+  assert.equal(asText(one.keys),'ADB');
+  assert.equal(asText(one.fresh),'AB');
+  assert.equal(one.chosen,true);
+  assert.equal(x.draw(4),'CDEF');
+  assert.equal(x.deck().startsWith('D'),true);
+  x.Records.setSeat(pool,0,'A');
+  x.Records.setSeat(pool,2,'B');
+  const before = x.deck();
+  assert.equal(x.draw(),'ADB');
+  assert.equal(x.deck(),before);
+  assert.equal(x.draw(4),'ADBG');
+  console.log('Held choices persist. A skipped key stays available. Three held seats spend no solo cards.');
+}
+{
+  const x = make(pool);
+  const first = x.dealLineUp(3);
+  const replace = x.reseat(first.keys, first.fresh, 0, 'D');
+  assert.equal(asText(replace.keys), 'DBC');
+  assert.equal(asText(replace.kept),'BC');
+  const unpin = x.reseat(replace.keys, replace.kept, 0, null);
+  assert.equal(asText(unpin.keys), 'DBC');
+  assert.equal(unpin.chosen, false);
+  assert.equal(asText(unpin.fill),'D');
+  assert.equal(x.draw(),'EFG');
+  const y = make(pool);
+  const shown = y.dealLineUp(3);
+  const any = y.reseat(shown.keys, shown.fresh, 0, null);
+  assert.equal(asText(any.keys),'DBC');
+  assert.equal(any.chosen,false);
+  const swap = y.reseat(any.keys, [...any.kept,...any.fill], 0, 'C');
+  assert.equal(asText(swap.keys),'CBD');
+  assert.equal(swap.chosen,true);
+  console.log('Picking D and releasing it can show D again. Any can replace A before play. A seated pick swaps.');
+}
+{
+  const x = make(pool);
+  const shown = x.dealLineUp(3);
+  x.Records.undeal(pool, shown.fresh);
+  assert.equal(x.draw(),'ABC');
+  const back = x.Records.undeal(pool, shown.fresh, {anywhere:true});
+  assert.ok(x.deck().endsWith('ABC'));
+  x.Records.takeOut(back);
+  assert.equal(x.deck(),'DEFGHIJKLMNOPQR');
+  console.log('Top return, fixed end insertion and cache restoration agree.');
+}

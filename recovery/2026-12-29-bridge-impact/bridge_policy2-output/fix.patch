@@ -1,0 +1,82 @@
+diff --git a/engine/pits.js b/engine/pits.js
+index 364d189..986f067 100644
+--- a/engine/pits.js
++++ b/engine/pits.js
+@@ -1,26 +1,39 @@
+ // Round six B, bridges: a snake's body lying over a pit is a bridge for
+ // anyone else's head, there (never its head, nor anywhere on bark, where
+ // a body is a wall): it may crawl onto it and along its back, for as long
+-// as that body is still there once everyone has moved this tick (see
+-// bodyStamp: a tail leaving now isn't). Once the tail has passed, the
+-// cell's open pit again, and a head over it falls in (see fallIn). A
+-// blown-up flash (boom) bridges nothing.
++// as that body is still there once everyone has moved this tick. A tip
++// due to leave does not count for entry, even if a shield then saves it.
++// Once the tail has passed, a head over the open pit falls in (see
++// fallIn). A blown-up flash (boom) bridges nothing.
+ // (Never its head's cell: a head-on, or right behind a head. Never a
+ // body whose own head is over a pit, riding or held there: two snakes
+ // can't keep each other up. Never where s's own body still lies: that's
+ // biting itself. A body that crashes this tick bridges only what it keeps.)
+-function bridgeAt(game, s, x, y) {
++function bridgeAt(game, s, x, y, gone) {
+   const k = key(x, y);
+-  if (s.boom || bodyStamp[k] !== stamp || !game.holes.has(k)) return false;
+-  const keep = s.tailMoves ? s.body.length - 1 : s.body.length;
+-  for (let j = 0; j < keep; j++) if (s.body[j].x === x && s.body[j].y === y) return false;
+-  if (game.snakes.some(o => o !== s && o.alive && o.body[0].x === x && o.body[0].y === y)) return false; // (another's head there now: a head-on, or running into it, as on bark)
+-  return game.snakes.some(o => {
+-    if (o === s || !o.alive || o.flight || game.holes.has(key(o.body[0].x, o.body[0].y))) return false;
++  if (s.boom) return { bridge: false, other: null };
++  const marked = bodyStamp[k] === stamp ? game.snakes[bodyOwner[k]] : null;
++  if (!game.holes.has(k)) return { bridge: false, other: marked };
++
++  // Bodies can overlap on a pit. A flash can clear another's mark, or a
++  // crash restore a departing tip. Check the bodies themselves for entry.
++  const here = o => {
++    if (!o.alive || gone.has(o) || (o.air && o.flight?.path.includes(k))) return false;
++    const keep = o.tailMoves && !o.bumped ? o.body.length - 1 : o.body.length;
++    return o.body.some((c, j) => j < keep && c.x === x && c.y === y);
++  };
++  const occupants = game.snakes.filter(here);
++  // Keep the recorded impact owner where valid, else follow the original
++  // body pass, which records the last occupant in seat order.
++  const other = occupants.includes(marked) ? marked : occupants.at(-1);
++  if (!other || occupants.includes(s)) return { bridge: false, other };
++  if (game.snakes.some(o => o !== s && o.alive && o.body[0].x === x && o.body[0].y === y)) return { bridge: false, other };
++  const bridge = occupants.some(o => {
++    if (o.flight || o.boom || game.holes.has(key(o.body[0].x, o.body[0].y))) return false;
+     const j = o.body.findIndex(c => c.x === x && c.y === y), L = o.body.length;
+-    const stays = crashes0.has(o) ? L - Math.min(T.CRASH_LOSS, L - T.MIN_LENGTH) : o.tailMoves ? L - 1 : L;
+-    return j > 0 && j < stays && !o.boom;
++    return !crashes0.has(o) || j < L - Math.min(T.CRASH_LOSS, L - T.MIN_LENGTH);
+   });
++  return { bridge, other };
+ }
+ // Another's body over a pit at (x, y) that's a bridge for s, still there
+ // after `moves` moves (this one the first), as the rule above has it.
+diff --git a/engine/step.js b/engine/step.js
+index 197a376..19ed4b9 100644
+--- a/engine/step.js
++++ b/engine/step.js
+@@ -201,16 +201,16 @@ function step(game) {
+   // (walls and holes), 'self', or the name of the snake that was hit
+   // (killerId: its id). Causes use names; the game turns the name of
+   // whoever is watching into "you". A snake that crashes stays put, so its
+-  // tail stays too, and anyone heading into that tail crashes as well.
++  // tail still blocks on bark. Over pits bridgeAt checks each occupant.
+   const crashes = crashes0 = new Map(bumps);
+   moving0 = moving;
+   const crashOf = s => {
+     const { x, y } = s.next;
+     const k = key(x, y);
+     if (!inside(x, y)) return { cause: s.boom ? 'dashed into the edge and blew up' : 'hit the edge', killer: 'wall', killerId: null };
+-    if (bridgeAt(game, s, x, y)) return headOnAt(s, x, y); // (round six B: another's body over a pit is a bridge, crossed on its back)
+-    if (bodyStamp[k] === stamp && !s.boom) { // (a body first: one lying over a hole is what it hit)
+-      const other = game.snakes[bodyOwner[k]];
++    const { bridge, other } = bridgeAt(game, s, x, y, gone);
++    if (bridge) return headOnAt(s, x, y);
++    if (other) { // (a body first: one lying over a hole is what it hit)
+       // Two heads swapping cells met head-on, just as if they'd met in one.
+       const swapped = other !== s && x === other.body[0].x && y === other.body[0].y && other.next?.x === s.body[0].x && other.next?.y === s.body[0].y;
+       return { cause: other === s ? 'bit itself' : swapped ? `crashed head-on into ${other.name}` : `ran into ${other.name}`, killer: other === s ? 'self' : other.name, killerId: other.id, headOn: swapped };

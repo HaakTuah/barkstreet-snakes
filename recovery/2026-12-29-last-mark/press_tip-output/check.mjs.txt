@@ -1,0 +1,40 @@
+// Check steering mark geometry and accent choices with invented inputs, in cells.
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const near = (x, y) => assert(Math.abs(x - y) < 1e-12);
+const clamp = v => Math.min(24 - .12, Math.max(.12, v));
+const ink = .17 / 2, accent = .09 / 2, w = .2;
+near(24 - clamp(23.5 + .95) - ink, .035);
+near(clamp(.25 - 1.23) - ink, .035);
+near(.5 - w - ink, .215);
+near(.25 - w - ink, -.035);
+near(.25 - w - accent, .005);
+const span = w * 1.25, rise = w * 1.5;
+near(.25 - 2 * .5 * (1 - .5) * rise - ink, .015);
+for (const sign of [-1, 1]) {
+  const angle = 2.5 * sign, scale = .75 * w / Math.hypot(span, rise);
+  const along = (span * Math.cos(angle) - rise * Math.sin(angle)) * scale;
+  const across = (span * Math.sin(angle) + rise * Math.cos(angle)) * scale;
+  assert(along < 0 && along > -.15 && Math.abs(across) < .15);
+}
+// Fixed requests. A flash loses only if a simultaneous jump can hop.
+const cases = [
+  [false, false, false, 1, 1, 'glint', 1],
+  [true, false, false, 0, 1, 'sky', 0],
+  [false, true, false, 1, 0, 'ember', 2],
+  [true, true, true, 1, 0, 'honey', 0],
+  [true, true, false, 0, 1, 'honey', 2],
+];
+for (const [jump, armed, canHop, leaps, dashes, expected, count] of cases) {
+  const flash = armed && !(jump && canHop), power = flash || jump;
+  const old = !power ? 'glint' : (flash ? dashes : leaps) > 0 ? 'honey' : flash ? 'ember' : 'sky';
+  function color() {
+    if (!power) return 'glint';
+    if (flash) return dashes > 0 ? 'honey' : 'ember';
+    return leaps > 0 ? 'honey' : 'sky';
+  }
+  assert.equal(old, expected);
+  assert.equal(color(), expected);
+  assert.equal(flash || !power ? (flash ? 2 : 1) : 0, count);
+}
+console.log('Bounds and five request records passed');

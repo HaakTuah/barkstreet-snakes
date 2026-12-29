@@ -1,0 +1,28 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 0591d0a..e473c33 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -886,16 +886,18 @@ const Lessons = {
+         game.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'fizzle' && !e.flash))) {
+       return Lessons.guestJumps.delete(me);
+     }
+-    const armed = me.leapArmed;
+-    if (armed > press.armed) return Lessons.jumpArmed(me, press, armed);
++    // A stun makes both waits start on waking. Even with the same
++    // expiry, that start is at or after the new press, unlike an old wait.
++    const armed = me.leapArmed, start = armed - TUNE.LEAP_WINDOW;
++    if (armed > press.armed || press.pending && start >= press.tick) return Lessons.jumpArmed(me, press, armed, start);
+     const expired = press.pending ? game.tick - press.tick > TUNE.LEAP_WINDOW : game.tick > armed + 1;
+     if (expired) Lessons.guestJumps.delete(me);
+   },
+
+   // The board gives the end of the wait, not leapNow. A fresh arm
+   // starting past the old one's last move is a single again.
+-  jumpArmed(me, press, armed) {
+-    const twice = !press.discard && (press.pair || armed - TUNE.LEAP_WINDOW <= press.first);
++  jumpArmed(me, press, armed, start) {
++    const twice = !press.discard && (press.pair || start <= press.first);
+     Lessons.guestJumps.set(me, { armed, first: armed, doubleUntil: twice ? armed : null });
+   },
+
+# End of patch.

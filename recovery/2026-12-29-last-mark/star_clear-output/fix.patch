@@ -1,0 +1,47 @@
+--- a/render/marks.js
++++ b/render/marks.js
+@@ -159,26 +159,26 @@
+ function starsOff(s) {
+   const pips = s.leaps + s.dashes, h = s.body[0], hx = h.x * CELL + CELL / 2, hy = h.y * CELL + CELL / 2, star = !!anim.get(s)?.star;
+   const more = star ? CELL * 0.26 : 0, nigh = CELL * 0.72 + more; // (a star's points reach further than a round head: its stars go round further out)
+-  let up = 0, down = 0, moved = false;
++  let up = nigh, down = nigh;
+   if (pips) { // (where its pips are, its head in its cell)
+     const n = placePips(hx, hy, Math.atan2(-s.dir.y, -s.dir.x), CELL * 0.54 * (star ? STAR_TIP : 1), 0, s.leaps, s.dashes, !anim.get(s)?.offs), reach = (PIP_R + PIP_RING) * 1.5;
+-    moved = PIP_MOVED;
+-    for (let i = 0; i < n; i++) { up = Math.max(up, hy - PIPS[3 * i + 1] + reach); down = Math.max(down, PIPS[3 * i + 1] - hy + reach); }
+-  }
+-  let past = 0;
+-  for (let sgn = -1; sgn <= 1; sgn += 2) {
+-    let behind, off;
+-    if (moved) { // (clear of them)
+-      const clear = (sgn < 0 ? up : down) + STAR_REACH;
+-      behind = clear > nigh; // (its pips are on this side)
+-      off = sgn * Math.max(nigh, clear);
+-    } else {
+-      behind = pips && s.dir.y === -sgn;
+-      off = sgn * (CELL * (behind ? (pips > 2 ? 1.78 : 1.44) : pips && !s.dir.y ? (pips > 4 ? 1.5 : pips > 3 ? 1.3 : 1.02) : 0.72) + more); // (higher when pips show beside its head, higher still for both kinds' wider arc; further past three, which sit further back)
++    if (PIP_MOVED) {
++      for (let i = 0; i < n; i++) {
++        const y = PIPS[3 * i + 1];
++        up = Math.max(up, hy - y + reach + STAR_REACH);
++        down = Math.max(down, y - hy + reach + STAR_REACH);
++      }
++    } else if (s.dir.y) {
++      const past = CELL * (pips > 2 ? 1.78 : 1.44) + more;
++      if (s.dir.y === 1) up = past;
++      else down = past;
++    } else { // (wider arcs beside the head need more room both ways)
++      up = down = CELL * (pips > 4 ? 1.5 : pips > 3 ? 1.3 : 1.02) + more;
+     }
+-    if (hy + off < STAR_REACH || hy + off > SIZE - STAR_REACH) continue;
+-    if (!behind) return off;
+-    past ||= off;
+   }
+-  return past || -nigh;
++  // Above wins ties. Prefer below only if it alone fits close to the head.
++  const fitsAbove = hy - up >= STAR_REACH;
++  if (fitsAbove && (up === nigh || down > nigh)) return -up;
++  if (hy + down <= SIZE - STAR_REACH) return down;
++  return fitsAbove ? -up : -nigh;
+ }

@@ -1,0 +1,159 @@
+diff --git a/render/shadows.js b/render/shadows.js
+index 90ee4c13..7e148348 100644
+--- a/render/shadows.js
++++ b/render/shadows.js
+@@ -105,7 +105,63 @@ const PIT_REACH = CELL * 0.54 + 18; // (round a segment's shadow well over a pit
+ const pitNear = new Uint8Array(GRID * GRID), pitCells = [];
+ let pitRuns = new Float32Array(5 * 32), pitRunN = 0; // (the straight runs well over a pit: x0, y0, x1, y1 along the spine, and half the widest segment)
+ const pitAreas = new Float32Array(4 * GRID * GRID); let pitAreaN = 0; // (the hole cells near them, merged: x0, y0, x1, y1, where the veil draws them)
+-const pitPend = new Float32Array(5 * 4 * GRID); // (pitCellAreas's runs open from one row to the next)
++// Each pending rectangle holds x, width, y, height and two flags. A run
++// can meet the next row only where there is no rim between them.
++const pitPend = {
++  runs: new Float32Array(5 * 4 * GRID),
++  OPEN_BELOW: 1,
++  THIS_ROW: 2,
++
++  inset(onBoard, key, rim) {
++    return onBoard && holeMask[key] === 1 ? 0 : rim;
++  },
++
++  // Only the first 'previous' entries can continue from above.
++  add(previous, count, row, x, width, top, bottom) {
++    const runs = this.runs;
++    let p = 0;
++    while (p < 5 * previous) {
++      if (runs[p + 4] === this.OPEN_BELOW && !top && runs[p] === x && runs[p + 1] === width) break;
++      p += 5;
++    }
++    if (p < 5 * previous) {
++      runs[p + 3] += CELL - bottom;
++    } else {
++      p = 5 * count++;
++      runs[p] = x;
++      runs[p + 1] = width;
++      runs[p + 2] = row * CELL + top;
++      runs[p + 3] = CELL - top - bottom;
++    }
++    runs[p + 4] = this.THIS_ROW + (bottom ? 0 : this.OPEN_BELOW);
++    return count;
++  },
++
++  // Keep this row's rectangles in order. The others are complete.
++  finishRow(count) {
++    const runs = this.runs;
++    let kept = 0;
++    for (let p = 0; p < 5 * count; p += 5) {
++      const flags = runs[p + 4];
++      if (flags >= this.THIS_ROW) {
++        const next = 5 * kept++;
++        runs[next] = runs[p];
++        runs[next + 1] = runs[p + 1];
++        runs[next + 2] = runs[p + 2];
++        runs[next + 3] = runs[p + 3];
++        runs[next + 4] = flags - this.THIS_ROW;
++      } else {
++        // Undo the veil's offset so the light stays inside the inked lip.
++        const q = 4 * pitAreaN++;
++        pitAreas[q] = runs[p] - 2;
++        pitAreas[q + 1] = runs[p + 2] - 4;
++        pitAreas[q + 2] = runs[p] + runs[p + 1] - 2;
++        pitAreas[q + 3] = runs[p + 2] + runs[p + 3] - 4;
++      }
++    }
++    return kept;
++  }
++};
+ function pitLight() {
+   pitCells.length = 0;
+   for (const s of live) { // (the hole cells near each segment well over one)
+@@ -139,51 +195,58 @@ function pitLight() {
+   ctx.globalAlpha = PIT_STEP;
+   for (const grow of PIT_GLOW) {
+     for (let r = 0; r < pitRunN; r++) {
+-      const g = pitRuns[5 * r + 4] + grow, x0 = pitRuns[5 * r] - g, y0 = pitRuns[5 * r + 1] - g, x1 = pitRuns[5 * r + 2] + g, y1 = pitRuns[5 * r + 3] + g;
++      const run = 5 * r, g = pitRuns[run + 4] + grow;
++      const x0 = pitRuns[run] - g, y0 = pitRuns[run + 1] - g;
++      const x1 = pitRuns[run + 2] + g, y1 = pitRuns[run + 3] + g;
+       for (let q = 0; q < pitAreaN; q++) {
+-        const ax = Math.max(x0, pitAreas[4 * q]), ay = Math.max(y0, pitAreas[4 * q + 1]), bx = Math.min(x1, pitAreas[4 * q + 2]), by = Math.min(y1, pitAreas[4 * q + 3]);
++        const area = 4 * q;
++        const ax = Math.max(x0, pitAreas[area]), ay = Math.max(y0, pitAreas[area + 1]);
++        const bx = Math.min(x1, pitAreas[area + 2]), by = Math.min(y1, pitAreas[area + 3]);
+         if (bx > ax && by > ay) ctx.fillRect(ax, ay, bx - ax, by - ay);
+       }
+     }
+   }
+   ctx.globalAlpha = 1;
+ }
+-// (The hole cells marked near a span, as rectangles into pitAreas, short
+-// of the pit's edge, its ink and all, where the bark is, where the veil
+-// draws them (it lands 2 and 4 units off): each row's run of them with
+-// the same rims above and below, and a run going on down the next row,
+-// the same across and the hole open between, with it: a ditch crossed is
+-// one. Their marks cleared.)
++// Merge the marked cells into rectangles. The full hole mask decides
++// where the rim is, even if the light reaches only part of a ditch.
+ function pitCellAreas() {
+-  const PIT_IN = PIT_RIM + 1, hole = key => holeMask[key] === 1;
++  const rim = PIT_RIM + 1;
+   let cx0 = GRID, cy0 = GRID, cx1 = -1, cy1 = -1;
+-  for (const key of pitCells) { const x = key % GRID, y = (key - x) / GRID; if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y; }
++  for (const key of pitCells) {
++    const x = key % GRID, y = (key - x) / GRID;
++    if (x < cx0) cx0 = x;
++    if (x > cx1) cx1 = x;
++    if (y < cy0) cy0 = y;
++    if (y > cy1) cy1 = y;
++  }
+   pitAreaN = 0;
+-  let open = 0; // (the runs open from the row before: pitPend[0..open), each x, w, y, h, open below)
+-  for (let cy = cy0; cy <= cy1 + 1; cy++) {
+-    let now1 = open;
+-    for (let cx = cx0; cy <= cy1 && cx <= cx1; cx++) {
++  let previous = 0;
++  for (let cy = cy0; cy <= cy1; cy++) {
++    let count = previous;
++    for (let cx = cx0; cx <= cx1; cx++) {
+       let key = cy * GRID + cx;
+       if (!pitNear[key]) continue;
+-      const t = cy > 0 && hole(key - GRID) ? 0 : PIT_IN, b = cy < GRID - 1 && hole(key + GRID) ? 0 : PIT_IN, l = cx > 0 && hole(key - 1) ? 0 : PIT_IN;
+-      let ex = cx;
+-      while (ex < cx1 && pitNear[key + 1] && (cy > 0 && hole(key + 1 - GRID) ? 0 : PIT_IN) === t && (cy < GRID - 1 && hole(key + 1 + GRID) ? 0 : PIT_IN) === b) { ex++; key++; }
+-      const r = ex < GRID - 1 && hole(key + 1) ? 0 : PIT_IN, x = cx * CELL + l, w = (ex + 1) * CELL - r - x;
+-      let j = 0;
+-      while (j < open && !(pitPend[5 * j + 4] === 1 && !t && pitPend[5 * j] === x && pitPend[5 * j + 1] === w)) j++;
+-      if (j < open) { pitPend[5 * j + 3] += CELL - b; pitPend[5 * j + 4] = (b ? 0 : 1) + 2; } // (it goes on down: carried on)
+-      else { pitPend[5 * now1] = x; pitPend[5 * now1 + 1] = w; pitPend[5 * now1 + 2] = cy * CELL + t; pitPend[5 * now1 + 3] = CELL - t - b; pitPend[5 * now1 + 4] = (b ? 0 : 1) + 2; now1++; }
+-      cx = ex;
+-    }
+-    let n1 = 0; // (the row before's runs that didn't go on: done; those that did, and this row's, open for the next)
+-    for (let j = 0; j < now1; j++) {
+-      const o = pitPend[5 * j + 4];
+-      if (o >= 2) { pitPend[5 * n1] = pitPend[5 * j]; pitPend[5 * n1 + 1] = pitPend[5 * j + 1]; pitPend[5 * n1 + 2] = pitPend[5 * j + 2]; pitPend[5 * n1 + 3] = pitPend[5 * j + 3]; pitPend[5 * n1 + 4] = o - 2; n1++; continue; }
+-      const q = 4 * pitAreaN++;
+-      pitAreas[q] = pitPend[5 * j] - 2; pitAreas[q + 1] = pitPend[5 * j + 2] - 4; pitAreas[q + 2] = pitPend[5 * j] + pitPend[5 * j + 1] - 2; pitAreas[q + 3] = pitPend[5 * j + 2] + pitPend[5 * j + 3] - 4;
++      const top = pitPend.inset(cy > 0, key - GRID, rim);
++      const bottom = pitPend.inset(cy < GRID - 1, key + GRID, rim);
++      const left = pitPend.inset(cx > 0, key - 1, rim);
++
++      // A change in either rim ends this horizontal run.
++      let end = cx;
++      while (end < cx1 && pitNear[key + 1]) {
++        if (pitPend.inset(cy > 0, key + 1 - GRID, rim) !== top ||
++            pitPend.inset(cy < GRID - 1, key + 1 + GRID, rim) !== bottom) break;
++        end++;
++        key++;
++      }
++      const right = pitPend.inset(end < GRID - 1, key + 1, rim);
++      const x = cx * CELL + left, width = (end + 1) * CELL - right - x;
++      count = pitPend.add(previous, count, cy, x, width, top, bottom);
++      cx = end;
+     }
+-    open = n1;
++    previous = pitPend.finishRow(count);
+   }
++  pitPend.finishRow(previous); // No more rows can extend the last rectangles.
+   for (const key of pitCells) pitNear[key] = 0;
+ }
+ // (What's well over a pit and the bands either side, as straight runs

@@ -1,0 +1,182 @@
+// Run from the candidate root. Borrow the inert recipients and real listener
+// adapters only, with a retained context and the game's own newGame reset.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src=readFileSync('../teach_powerheard-output/check.mjs','utf8');
+assert.equal(createHash('sha256').update(src).digest('hex'),'c1b564fb5eb07b0b20d4a448bc6e1d3a7e1f13c71bc8efb05e995670f90d55f5');
+const adapter=src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('  const q=runInNewContext(local,ctx)'))+
+  'return {api,ctx,boardEl,body,logEl,keys:controls(inputs,canvasEl,false),tap:controls(inputs,canvasEl,true)}; }\n'+
+  src.slice(src.indexOf('// Load only the game'),src.indexOf('function approach('));
+const {E,T,D,up,make,part,local,observe,copy,jump}=runInNewContext(
+  adapter+'\n({E,T,D,up,make,part,local,observe,copy,jump})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+const controller=local+';\n'+part('game/round.js','newGame.rounds =','// A round\'s rivals')+
+  '\n({newGame,player,Lessons,toastFade})';
+const no=()=>{};
+const storage='snake-taught';
+function page(seat,coarse,device){
+  let next;
+  const empty=make([up(8,20,4),up(18,20,4)]);
+  const {api,ctx,boardEl,body,logEl,keys,tap}=observe(empty,seat,coarse,device);
+  const writes=[];
+  let elapsed=0;
+  ctx.performance.now=()=>elapsed+ctx.theGame.time;
+  Object.assign(ctx,{Engine:{...E,createGame:()=>next},pinnedActs:null,SnakeAI:{POOL:[]},
+    markYou:no,leadWanted:no,buildTags:no,buildOpponents:no,updateHud:no,flashFrame:no,
+    Render:{setGame:no,setViewer:no},pendingCard:null});
+  ctx.Sound.weather=no;
+  ctx.Records.undeal=no;
+  ctx.Records.kept.save=(k,v)=>{assert.equal(k,storage);writes.push(device[k]=structuredClone(v));};
+  const q=runInNewContext(controller,ctx);
+  function reset(view){
+    elapsed+=ctx.theGame.time;
+    next=view;
+    q.newGame({humans:view.snakes.map(({name})=>({name})),personas:[]});
+    assert.equal(q.player(),view.snakes[seat]);
+    assert(!boardEl.firstElementChild&&!logEl.textContent&&!body.firstElementChild.textContent);
+    assert(ctx.toastEl.hidden);
+    assert(q.Lessons.jumpReady(view,q.player()));
+    assert(!q.player().queue.length&&q.player().leapArmed<0);
+  }
+  function layout(block=false){
+    const s=q.player();
+    api.layout(0,360,s,true,()=>{q.toastFade();return block?{x:0,y:0,w:360,h:360}:null;});
+    const el=boardEl.firstElementChild;
+    return {line:el?.style.visibility===''?el.textContent:'',pending:el?.textContent||'',
+      log:logEl.textContent,live:body.firstElementChild.textContent};
+  }
+  return {seat,device,coarse,reset,layout,keys,tap,q,writes,api};
+}
+const phrase=(rule,coarse)=>{
+  const noun=coarse?'taps':'presses';
+  if(rule==='leapNow')return 'Two '+noun+' let me jump at once.';
+  if(rule==='leapNothing')return 'I need two '+noun+' on bare bark.';
+  return 'I jump holes up to 3 cells wide.';
+};
+let boards=0,landings=0;
+function attempt(p,rule,{touch,blocked=false,abandon=false,learned=false,leaveOffer=false}){
+  const {seat,device,coarse,reset,layout,keys,tap,q,writes,api}=p;
+  const narrow=rule==='islandHop',cross=rule==='leapNow';
+  const people=cross?[up(9,9,4),up(13,13,4)]:[narrow?up(23,13,6):up(8,20,4),up(18,20,4)];
+  const g=make(people,!!seat),view=seat?make(people,true):g;
+  g.food=[[1,1],[2,1],[1,2,"mushroom"],[2,2,"mushroom"]].map(([x,y,kind="food"])=>({x,y,kind}));
+  g.given=new Set(g.food.map(f=>f.y*T.GRID+f.x));
+  if(narrow){
+    for(let y=9;y<=18;y++)g.holes.add(y*T.GRID+22);
+    for(const y of [8,19])g.holes.add(y*T.GRID+23);
+  }
+  if(seat)copy(g,view);
+  reset(view);boards++;
+  const me=q.player(),who=g.snakes[seat],press=touch?tap:keys;
+  const initial=device[storage]?.[rule]||0,base=writes.length;
+  assert.equal(q.Lessons.jumped,learned);
+  assert.equal(!!view.told?.[rule],false);
+  const host=runInNewContext(part('game/input.js','function turn(','// A friend sees')+'\nswipeTo',
+     {theGame:g,TUNE:T,DIRS:D,performance:{now:()=>g.time},Engine:E});
+  function enter(dir){
+    const before=structuredClone(view.snakes);
+    press(dir);
+    if(seat){
+      assert.deepEqual(structuredClone(view.snakes),before);
+      if(dir)host(dir,who);else jump(g,seat);
+    }
+  }
+  function step(){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot&&s.alive));
+    assert.equal(E.step(g).length,0);
+    if(seat)copy(g,view);else api.update();
+    assert(!view.events.some(e=>['crash','cut','fizzle'].includes(e.type)));
+    q.Lessons.announce([]);
+  }
+  if(cross){
+    enter('right');jump(g,1-seat);jump(g,1-seat);step();
+    const {x,y,n}=g.snakes[1-seat].flight.ring;
+    assert.deepEqual([x,y,n],[13,9,3]);
+  } else if(narrow){
+    step();assert.equal(me.body[0].y,12);
+  } else {
+    enter();
+    for(let i=0;i<=T.LEAP_WINDOW;i++){
+      step();
+      if(i<T.LEAP_WINDOW)assert.equal(layout().line,'');
+    }
+    assert.equal(me.leapArmed,view.tick-1);
+    assert.equal(me.body[0].y,14);
+  }
+  const words=phrase(rule,coarse)+(learned?'':coarse?' Tap':' Space or click');
+  const shown=initial<2&&!blocked,expected=shown?words:'';
+  const row=shown?me.name+' '+words:'';
+  const count=()=>{
+    assert.equal(writes.length,base+Number(shown));
+    assert.equal(device[storage]?.[rule]||0,initial+Number(shown));
+    assert.equal(!!view.told?.[rule],shown);
+  };
+  assert.equal(writes.length,base);
+  for(let i=0;i<2;i++){
+    const {line,pending,live,log}=layout(blocked);
+    assert.equal(line,expected);
+    assert.equal(live,shown?me.name+': '+words:'');
+    assert.equal(log,row);
+    assert.equal(pending,initial<2?words:'');
+    count();
+  }
+  if(leaveOffer)return;
+  enter();
+  assert(!who.leapNow&&who.leapArmed>=g.tick);
+  assert.deepEqual({...layout()},{line:'',pending:'',log:row,live:''});
+  assert.equal(q.Lessons.jumped,learned);count();
+  if(abandon)return;
+  if(!narrow){enter();assert(who.leapNow);}
+  for(let i=1;i<=(narrow?5:4);i++){
+    step();
+    const start=i===(narrow?4:1);
+    const event=view.events.find(e=>e.type==='leap'&&e.snake===me);
+    assert.equal(!!event,start);
+    if(start)assert.equal(!!event.now,!narrow);
+    assert.equal(q.Lessons.jumped,learned||!narrow||i>=4);
+    const output=layout();
+    assert.equal(output.line+output.live,'');
+    assert.equal(output.log,row);count();
+  }
+  assert.deepEqual([me.body[0].x,me.body[0].y],cross?[14,9]:narrow?[23,7]:[8,10]);
+  assert(me.alive&&!me.flight);landings++;
+}
+for(const seat of [0,1])for(const coarse of [false,true])for(const rule of ['leapNow','leapNothing','islandHop']){
+  // A hidden offer and a visible line are left in place when switching boards.
+  // Even on a device with a credit, the next offer must still name the key if
+  // there has been no successful jump.
+  {
+    const device={},p=page(seat,coarse,device);
+    attempt(p,rule,{touch:coarse,blocked:true,leaveOffer:true});
+    attempt(p,rule,{touch:coarse,leaveOffer:true});
+    attempt(p,rule,{touch:!coarse});
+    attempt(page(seat,!coarse,device),rule,{touch:!coarse});
+    assert.deepEqual(device[storage],{[rule]:2});
+  }
+  // Conversely a successful jump while blocked retires the key alone.
+  {
+    const device={},p=page(seat,coarse,device);
+    attempt(p,rule,{touch:coarse,blocked:true});
+    assert.equal(device[storage],undefined);
+    attempt(p,rule,{touch:!coarse,learned:true});
+    attempt(p,rule,{touch:coarse,learned:true});
+    attempt(p,rule,{touch:!coarse,learned:true});
+    assert.deepEqual(device[storage],{[rule]:2});
+  }
+  for(const reopen of [false,true]){
+    const device={};
+    let p=page(seat,coarse,device);
+    attempt(p,rule,{touch:!coarse,blocked:true,abandon:true});
+    attempt(p,rule,{touch:coarse});
+    if(reopen)p=page(seat,!coarse,device);
+    attempt(p,rule,{touch:!coarse,learned:!reopen});
+    attempt(p,rule,{touch:coarse,learned:true});
+    attempt(page(seat,!coarse,device),rule,{touch:!coarse});
+    assert.deepEqual(device[storage],{[rule]:2});
+  }
+}
+console.log(boards+' short boards, '+landings+' successful landings, two placements per device history.');

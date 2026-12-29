@@ -1,0 +1,199 @@
+// Real jump and turn listeners, in-memory records and inert layout recipients.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const source=readFileSync(new URL('../teach_pressjoin2-output/check.mjs',import.meta.url),'utf8');
+const start=source.indexOf('assert.equal(process.version'), end=source.indexOf('function setup(');
+assert(start>0 && end>start);
+const fixture=source.slice(start,end)
+  .replace('80 : commandWidth','182 : commandWidth').replace('20 : 44','40 : 44');
+assert(fixture.includes('182 : commandWidth')&&fixture.includes('40 : 44'));
+const {E,D,board,seededWhile,observe,head,Online,part,T}=runInNewContext(
+  fixture+'\n({E,D,board,seededWhile,observe,head,Online,part,T})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone});
+const words='My turns aim my spit at heads.';
+const reply='Hit! I turn to aim my spit back.';
+function setup(touch,learner,target,meal,devices=[{},{}]) {
+  const food=[[...meal,'mushroom'],[4,18,'mushroom'],[2,22],[3,22]];
+  function make(local) {
+    const g=seededWhile(1,()=>board(local?[learner,target]:[target,learner],{food}));
+    g.told={crash:true};
+    for(const f of g.food)f.expires=140;
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    return g;
+  }
+  const host=make(false), local=make(true), view=make(false);
+  const sync=()=>Online.apply(view,Online.tick(host,{holesFrom:view.holes.size,tickLen:E.tickMs(host)}),D);
+  assert.equal(sync().length,0);
+  const solo=observe(local,0,touch,devices[0]), guest=observe(view,1,touch,devices[1]);
+  const [other,me]=host.snakes, peer=view.snakes[1], [self,rival]=local.snakes;
+  const steer=g=>runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:g,TUNE:T,DIRS:D,performance:{now:()=>g.time}});
+  const control=steer(host), alt=steer(local);
+  function press(d) {
+    const before=structuredClone(view.snakes);
+    solo.press(d);guest.press(d);
+    assert.deepEqual(structuredClone(view.snakes),before);
+    if(d)control(d,me);
+    else {E.leap(host,me);E.letGo(host,me);}
+    assert.deepEqual(self.queue,me.queue);
+  }
+  const move=d=>{control(d,other);alt(d,rival);};
+  const pending=()=>[...(guest.q.Lessons.guestTurns.get(peer)?.queue||[])];
+  function step() {
+    assert.equal(E.step(host).length,0);
+    assert.equal(E.step(local).length,0);
+    solo.announce([]);guest.announce(sync());
+    assert.deepEqual(self.queue,me.queue);
+    assert.equal(peer.queue.length,0);
+    assert.deepEqual(head(other),head(rival));
+    for(const s of [self,peer]) {
+      assert.deepEqual(head(s),head(me));
+      assert.equal(s.dir,me.dir);
+      assert.equal(!!s.flight,!!me.flight);
+      assert.equal(s.cheek?.spitAt,me.cheek?.spitAt);
+    }
+  }
+  return {me,host,other,local,view,step,press,solo,guest,devices,move,pending};
+}
+const row=(x,y,n,d='right')=>[Array.from({length:n},(_,i)=>[x-i*D[d].x,y-i*D[d].y]),d];
+const fixed=process.argv.includes('--fixed');
+const key=back=>back?'youSpatOn':'youMushroomSpit';
+const devices=(back,n)=>[0,1].map(()=>n?{'snake-taught':{[key(back)]:n}}:{});
+function observeAim(f,{back,prior,first,missing=false}) {
+  for(const [seat,reader] of [f.solo,f.guest].entries()) {
+    const g=seat?f.view:f.local, line=back?reply:words;
+    const before=structuredClone(g.snakes);
+    const state=reader.layout(),receipt=f.devices[seat]['snake-taught'];
+    assert.deepEqual(structuredClone(g.snakes),before);
+    const credit=prior<2 && g.tick>=first && !(seat && missing && !fixed);
+    const detail=JSON.stringify({back,seat,t:g.tick,prior,first,missing,line,credit,state});
+    assert.equal(state.log.split(line).length-1,+credit,detail);
+    assert.equal(state.live.endsWith(line),credit,detail);
+    assert.equal(!!g.told[key(back)],credit,detail);
+    assert.equal(!!g.told.youMushroomSpit,credit,detail);
+    assert.equal(receipt?.[key(back)]||0,prior+Number(credit),detail);
+    if(back)assert.equal(receipt?.youMushroomSpit,undefined);
+    if(g.tick<=first || !credit || (first===1 || first===10) && g.tick>=first+8)assert.equal(state.text===line,credit,detail);
+  }
+}
+function verifyShot(f,back,origin,hit,stopAt) {
+  const due=back?18:9;
+  for(const [g,i] of [[f.local,0],[f.host,1],[f.view,1]]) {
+    if(g.tick===due+1){
+      const fired=g.events.find(e=>e.type==='spit');
+      assert.equal(fired.snake,g.snakes[i]);
+      assert.deepEqual([fired.x,fired.y,fired.power],[...origin,back?5:4]);
+    }
+    if(g.tick!==due+stopAt)continue;
+    const stop=g.events.find(e=>e.type==='spat');
+    assert.equal(stop.hit,hit?g.snakes[1-i].id:-1);
+    assert.equal(g.snakes[1-i].body.length,hit?3:back?6:7);
+  }
+}
+function enterStun(f,t,back,kind) {
+  const {move,press,me}=f;
+  if(back&&t===0)move('left');
+  if(back&&t===2)move('down');
+  if(back&&t===3)move('right');
+  if(t!==3)return;
+  press('up');
+  if(kind!=='bare')press('right');
+  if(kind==='repeat')press('right');
+  assert.deepEqual([...me.queue],kind==='bare'?[D.up]:[D.up,D.right]);
+}
+function steerOnWake(f,t,{locked,missing,correct,hit,observe}) {
+    const {move,press,host,other,me,pending}=f;
+    if(t===6&&locked){press('down');press('right');press('right');}
+    if(t===7)move('down');
+    if(t===8){
+      assert.deepEqual([...head(other)],[12,4]);
+      assert.equal(me.stunUntil,host.tick);
+      assert.deepEqual([...me.queue],locked?[D.right]:[]);
+      assert.deepEqual(pending(),locked||missing&&!fixed?[D.right]:[]);
+      move('right');
+      if(correct)press(locked?'down':'right');
+      observe();
+    }
+    if(t===9){move('up');if(hit)press('right');}
+    if(t===10)move('right');
+}
+function wake(touch,back,kind,correct,prior){
+  const target=back?row(10,11,9,'up'):row(5,3,6);
+  const learner=back?row(1,0,2):row(10,0,11);
+  if(!back)target[0].push([0,4]);
+  else for(let y=1;y<=10;y++)learner[0].push([0,y]);
+  const f=setup(touch,learner,target,back?[10,10]:[11,0],devices(back,prior));
+  const {me,host,step}=f;
+  const offset=back?9:0, locked=kind==='fresh', missing=kind==='early'||kind==='repeat';
+  const observe=()=>observeAim(f,{back,prior,missing,first:locked?Infinity:offset+8});
+  while(host.tick<offset+12) {
+    const t=host.tick-offset;
+    enterStun(f,t,back,kind);
+    const hit=!correct&&!locked;
+    steerOnWake(f,t,{locked,missing,correct,hit,observe});
+    step();
+    if(t===0&&back)assert.equal(host.events.find(e=>e.type==='spat').hit,me.id);
+    if(t===3) {
+      assert.equal(me.queue.length,0);
+      assert.equal(me.stunUntil,offset+8);
+    }
+    if(t>=0&&t<=7)assert.equal(me.cheek.spitAt,offset+9);
+    observe();
+    verifyShot(f,back,hit?[13,1]:[14,0],hit,hit?1:3);
+  }
+}
+for(const touch of [false,true])for(const back of [false,true]){
+  for(const kind of ['early','bare','repeat','fresh'])for(const correct of [false,true])
+    wake(touch,back,kind,correct,kind==='repeat'?1:0);
+  wake(touch,back,'early',false,2);
+}
+console.log('36 wake pairs passed',fixed?'strict':'observed');
+function earlyLandingTurns(f,t,back,locked){
+    const {press,move}=f;
+    if(back&&t===-5)press('right');
+    if(back&&t===0)move('right');
+    if(back&&t===1)move('down');
+    if(back&&t===2)move('right');
+    if(t===4){press();press();}
+    if(t===5){press('up');press('up');}
+    if(t===6&&locked)press('right');
+}
+function landing(touch,back,locked,correct,shown) {
+  const y=shown?6:1, offset=back?9:0;
+  const learner=back?row(0,y+4,8,'up'):row(5,y,6);
+  const target=back?row(5,y+11,9,'up'):row(4,y+3,5);
+  if(!back) {
+    learner[0].push([0,y+1]);
+    target[0].push([0,y+4],[0,y+5]);
+  }
+  const f=setup(touch,learner,target,back?[5,y+10]:[6,y],devices(back,1));
+  const {host,me,step,press,pending}=f;
+  const observe=()=>observeAim(f,{back,prior:1,first:shown?offset+1:locked?Infinity:offset+8});
+  const hit=correct&&!locked;
+  while(host.tick<offset+(hit||!shown?10:12)) {
+    const t=host.tick-offset;
+    earlyLandingTurns(f,t,back,locked);
+    if(t===8){
+      assert.deepEqual([...head(me)],[13,y]);
+      assert.deepEqual([...me.queue],locked?[D.up,D.right]:[D.up]);
+      if(correct)press('down');
+      assert.equal(me.queue[0],hit?D.down:D.up);
+      observe();
+    }
+    if(t===9&&!locked)press('right');
+    step();
+    assert.deepEqual(pending(),[...me.queue]);
+    if(t>=0&&t<=7)assert.equal(me.cheek.spitAt,offset+9);
+    if(t===0&&back)assert.equal(host.events.find(e=>e.type==='spat').hit,me.id);
+    assert.equal(!!me.flight,t>=4&&t<7);
+    observe();
+    verifyShot(f,back,[13,hit?y+1:y-1],hit,hit||!shown?1:3);
+  }
+}
+for(const touch of [false,true])for(const back of [false,true])
+  for(const locked of [true,false])for(const correct of [false,true])
+    for(const shown of [true,false])landing(touch,back,locked,correct,shown);
+console.log('32 landing pairs passed');

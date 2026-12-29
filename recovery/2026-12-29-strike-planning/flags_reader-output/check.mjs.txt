@@ -1,0 +1,175 @@
+// #843. Preserve tile priority, lean, cut neighbours and the exact order of band calls.
+// Read only the named base and reviewed patch. Run isolated helpers against inert data.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+const base = read('../flags_reader/render/flags.js');
+const patch = read('../flags_plan-output/fix.patch');
+function blob(s) {
+  return createHash('sha1').update('blob ' + Buffer.byteLength(s) + '\0' + s).digest('hex');
+}
+assert.equal(blob(patch),'873a10d25847576898f6291e9aef66d556c7ab99');
+function withHunks(source) {
+  const lines = source.split('\n');
+  for (const chunk of patch.trimEnd().split(/^@@ /m).slice(1).reverse()) {
+    const [header, ...body] = chunk.trimEnd().split('\n');
+    const [, start, n] = header.match(/^-(\d+),(\d+) /);
+    const side = skip => body.filter(line => line[0] !== skip).map(line => line.slice(1));
+    assert.deepEqual(lines.splice(start-1, +n, ...side('-')), side('+'));
+  }
+  const result = lines.join('\n');
+  assert.ok(blob(result).startsWith('2283ffd4'));
+  return result;
+}
+const G=24, cell=(x,y)=>y*G+x;
+const mask=(...cells)=>{const m=new Uint8Array(G*G); for(const c of cells)m[c]=1;return m};
+function fixture(source, reduced=false) {
+  function section(first,last) {
+    const start=source.indexOf(first), end=source.indexOf(last,start);
+    assert.ok(start>=0 && end>start);
+    return source.slice(start,end);
+  }
+  const game={snakes:[],holes:new Set()}, fieldSpecs=[], calls=[];
+  const pre={specs:[],post:[],colors:[],todo:[],holes:mask(),step:1};
+  const ctx={beginPath:()=>calls.push(['begin']),fill:()=>calls.push(['fill'])};
+  const bindings={game,fieldSpecs,pre,GRID:G,N2:G*G,TAU:2*Math.PI,CELL:32,k:2,LAND_STEPS:3,reduced,ctx,
+    near:(a,b)=>Math.abs(a-b)<0.01,bandR:(a,i)=>i+8,bends:(a,i)=>i===1,
+    rectPiece:(...p)=>calls.push(['rect',...p]),circle:(...p)=>calls.push(['circle',...p]),
+    starPath:(a,g)=>calls.push(['star',g])};
+  const expose = Function(...Object.keys(bindings), '"use strict";\n'+
+    section('function prePlan(target)', 'const preBox =')+
+    section('const BEND =', 'function bentPole(')+
+    section('function onShown(', 'function drawRipples(')+
+    'return {prePlan,bendOn,look,flagBends,forgetBends,wrapping,lying,bodyFillsOn}');
+  return {game,fieldSpecs,pre,calls,...expose(...Object.values(bindings))};
+}
+const snake=(...body)=>({alive:true,body:body.map(([x,y])=>({x,y})),dir:{x:1,y:0}});
+const tile=cell(0,2);
+function takeover(source) {
+  const f=fixture(source), press=t=>f.bendOn(0,2,t);
+  assert.equal(press(0),false);
+  const a=snake([0,2],[23,2]), b=snake([0,2],[0,1]);
+  f.game.snakes=[a];
+  assert.equal(press(1),false);
+  const state=f.flagBends.get(tile);
+  assert.deepEqual(state.to,[0.6,0,-1,1,0]);
+  f.game.snakes=[b,a];
+  assert.ok(press(56));
+  assert.equal(state.who,a);
+  assert.deepEqual(f.look,[0.3,0,0,0.5,0]);
+  a.body=[{x:1,y:2}];
+  press(56);
+  assert.equal(state.who,b);
+  assert.deepEqual(state.from,[0.3,0,0,0.5,0]);
+  assert.deepEqual(state.to,[0,1,1,1,1]);
+  assert.ok(f.lying() && f.wrapping(315) && !f.wrapping(316));
+  const c=snake([0,1],[0,2],[0,2],[0,3]);
+  b.alive=false;
+  f.game.snakes.push(c);
+  press(316);
+  assert.equal(state.who,c);
+  assert.deepEqual(state.from,[0,1,1,1,1]);
+  assert.deepEqual(state.to,[0.45,-1,1,1,0]);
+  assert.ok(!state.head && !f.wrapping(316));
+  press(426);
+  assert.ok(!f.lying());
+  f.game.snakes=[];
+  c.alive=false;
+  press(427);
+  assert.equal(state.who,null);
+  press(1326);
+  assert.ok(f.flagBends.has(tile));
+  assert.equal(press(1327),false);
+  assert.ok(!f.flagBends.has(tile));
+}
+function newAndReduced(source) {
+  for (const reduced of [false,true]) {
+    const f=fixture(source,reduced);
+    f.game.snakes=[snake([0,2],[0,3])];
+    assert.ok(f.bendOn(0,2,10));
+    assert.deepEqual(f.look,[0,-1,1,1,1]);
+    assert.ok(f.lying() && !f.wrapping(10));
+    f.forgetBends(11);
+    assert.ok(!f.flagBends.has(tile));
+    f.game.snakes=[];
+    f.bendOn(0,2,12);
+    f.game.snakes=[snake([0,2],[0,1])];
+    f.bendOn(0,2,13);
+    assert.equal(f.wrapping(14),!reduced);
+    if(reduced) {
+      assert.deepEqual(f.look,[0,1,1,1,1]);
+      f.game.snakes[0].alive=false;
+      f.game.snakes=[];
+      assert.equal(f.bendOn(0,2,14),false);
+      assert.deepEqual(f.look,[0,0,1,0,0]);
+    }
+  }
+}
+function cuts(source) {
+  const f=fixture(source), right=cell(23,3), left=cell(0,0), last=cell(23,23);
+  const realm=(color,...cells)=>({color,shown:mask(...cells)});
+  const neighbour=realm('a',right-1), across=realm('b',right+1),
+        overlap=realm('c',right,11), corner=realm('d',left,right,last),
+        vertical=realm('e',right-G,left+G), diagonal=realm('f',right-G-1),
+        chain=realm('g',right-2), emptyNear=realm('h',cell(4,5)),
+        below=realm('i',right+G), inward=realm('j',left+1), above=realm('k',last-G);
+  f.fieldSpecs.push(neighbour,across,overlap,corner,vertical,diagonal,chain,emptyNear,below,inward,above);
+  const target=[left,last,right,right,cell(4,4)];
+  f.game.holes.add(13);
+  f.prePlan(target);
+  assert.deepEqual(f.pre.todo,[overlap,corner,neighbour,vertical,below,inward,above]);
+  assert.equal(f.pre.steps,29);
+  assert.deepEqual(f.pre.holes,mask(...target,13));
+  assert.deepEqual(f.pre.specs,f.fieldSpecs);
+  assert.deepEqual(f.pre.colors,f.fieldSpecs.map(r=>r.color));
+  const saved=f.pre.post.slice();
+  assert.deepEqual(saved[2],mask(11));
+  assert.deepEqual(saved[3],mask());
+  assert.deepEqual(overlap.shown,mask(right,11));
+  f.prePlan([cell(4,4)]);
+  assert.deepEqual(f.pre.todo,[]);
+  assert.equal(f.pre.steps,0);
+  assert.deepEqual(f.pre.holes,mask(cell(4,4),13));
+  saved.forEach((m,i)=>{assert.equal(f.pre.post[i],m); assert.deepEqual(m,f.fieldSpecs[i].shown)});
+}
+function bands(source) {
+  const f=fixture(source), r={shown:mask(0,1)};
+  const body={n:4,pts:[16,16,48,16,80,48,80,80],cor:[16,16,80,16,80,48],rad:[2,3,4,5],star:true};
+  for (const soft of [true,false]) {
+    const h=soft?6:11;
+    f.bodyFillsOn(body,2,r,soft);
+    assert.deepEqual(f.calls,[
+      ['rect',48,16,80,16,h],['rect',80,16,80,48,h],['rect',16,16,48,16,soft?5:10],
+      ['circle',80,16,h],...soft?[]:[['circle',48,16,5]],['begin'],['star',2],['fill']
+    ]);
+    f.calls.length=0;
+  }
+  f.bodyFillsOn({...body,n:2,pts:[-16,16,16,16],cor:[-16,16]},0,r);
+  assert.deepEqual(f.calls,[['rect',-16,16,16,16,8],['circle',16,16,3]]);
+}
+for(const [name,source] of [['base',base],['candidate',withHunks(base)]]) {
+  for(const check of [takeover,newAndReduced,cuts,bands]) {
+    check(source);
+    console.log(name,check.name,'pass');
+  }
+}
+// Conditional observations. No claim that the rest of the game produces these states.
+function conditional(source) {
+  const f=fixture(source), s=snake([0,2],[0,1]);
+  f.bendOn(0,2,1); // Previously visible and unoccupied.
+  f.forgetBends(2); // No visibility call for any tile during this intervening frame.
+  f.game.snakes=[s];
+  const bent=f.bendOn(0,2,3);
+  f.bendOn(0,2,4);
+  const wrapped=f.wrapping(4);
+  f.game.snakes=[];
+  f.bendOn(0,2,5); // No longer listed, still live and on the tile in the saved object.
+  const retained=f.flagBends.get(tile)?.who===s;
+  return {bent,wrapped,retained};
+}
+const original=conditional(base), proposed=conditional(withHunks(base));
+assert.deepEqual(proposed,original);
+console.log('Conditional observations in both',proposed);

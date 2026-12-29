@@ -1,0 +1,90 @@
+diff --git a/render/gaze.js b/render/gaze.js
+index 4dea40a2..264b6269 100644
+--- a/render/gaze.js
++++ b/render/gaze.js
+@@ -3,23 +3,21 @@
+
+ // ------------------------------------------------------------ the gaze
+
+-// What a snake is looking at: a cell, or null for straight ahead. Each rival
+-// looks at what it cares about, read from its memory (purely for show: what
+-// it draws never changes how anyone plays), so you can read who's hunting whom.
++// Eyes hint at a rival's interest. The nearest head can stand in for a
++// missing target, so a glance alone doesn't tell you who is being hunted.
+ const spot = { x: 0, y: 0 };
+ function focusOf(s, look, a, now) {
+   const m = s.memory;
++  let target = null;
+   switch (look) {
+-    case 'player': case 'gobbler': return nearest(s, 'food');
+-    case 'drab': return nearest(s, 'food'); // a lazy look at lunch
+-    case 'sniper': case 'sovereign': case 'mute': return headOf(m.victimId) || nearest(s, 'head');
+-    case 'colonist': return headOf(m.victimId) || m.site || nearest(s, 'head');
+-    case 'vulture': return headOf(m.lureId) || nearest(s, 'head');
+-    case 'copycat': return headOf(m.modelId) || nearest(s, 'head');
+-    case 'creeper': return nearest(s, 'tail') || nearest(s, 'head');
+-    case 'mason': return nearest(s, 'head'); // keeping an eye on whoever's near the wall
+-    case 'ghost': case 'metagamer': case 'desperado': case 'joker': return nearest(s, 'head');
+-    case 'star': return nearest(s, 'gold') || nearest(s, 'head'); // (it craves golden powers above everything)
++    case 'player': case 'gobbler': case 'drab':
++      return nearest(s, 'food'); // straight ahead if there's no food
++    case 'sniper': case 'sovereign': case 'mute': target = headOf(m.victimId); break;
++    case 'colonist': target = headOf(m.victimId) || m.site; break;
++    case 'vulture': target = headOf(m.lureId); break;
++    case 'copycat': target = headOf(m.modelId); break;
++    case 'creeper': target = nearest(s, 'tail'); break;
++    case 'star': target = nearest(s, 'gold'); break;
+     case 'wildcard': // looks wherever, changing its mind every second or two
+       if (now > a.wanderAt) {
+         a.wanderAt = now + 900 + Math.random() * 1600;
+@@ -28,8 +26,8 @@ function focusOf(s, look, a, now) {
+       }
+       spot.x = a.wx; spot.y = a.wy;
+       return spot;
+-    default: return nearest(s, 'head');
+   }
++  return target || nearest(s, 'head');
+ }
+
+ function headOf(id) {
+@@ -37,26 +35,24 @@ function headOf(id) {
+   return o && o.alive ? o.body[0] : null;
+ }
+
+-// The nearest food (not mushrooms), golden power (a golden beetle, a
+-// golden leaf or a golden mushroom), rival head, or long rival's tail.
+-// Every snake's eyes follow something, so no face ever just stares ahead.
++// Skip the snake's own cell. Strictly closer wins, so ties keep the first match.
+ function nearest(s, what) {
+   const h = s.body[0];
++  const food = what === 'food' || what === 'gold', heads = what === 'head';
+   let best = 1e9, out = null;
+-  if (what === 'food' || what === 'gold') {
+-    for (const f of game.food) {
+-      if (f.kind === 'mushroom' || (what === 'gold' && !(f.kind === 'leaf' || f.kind === 'goldcap' || f.kind === 'spill' || (f.kind === 'beetle' && f.gold)))) continue;
+-      const d = (f.x - h.x) * (f.x - h.x) + (f.y - h.y) * (f.y - h.y);
+-      if (d > 0 && d < best) { best = d; out = f; }
+-    }
+-  } else {
+-    for (const o of game.snakes) {
+-      if (o === s || !o.alive) continue;
+-      const c = what === 'head' ? o.body[0] : o.body.length >= 8 ? o.body[o.body.length - 1] : null;
+-      if (!c) continue;
+-      const d = (c.x - h.x) * (c.x - h.x) + (c.y - h.y) * (c.y - h.y);
+-      if (d > 0 && d < best) { best = d; out = c; }
++  for (const item of food ? game.food : game.snakes) {
++    let cell = item;
++    if (food) {
++      if (item.kind === 'mushroom') continue;
++      if (what === 'gold' && !(item.kind === 'leaf' || item.kind === 'goldcap' ||
++          item.kind === 'spill' || (item.kind === 'beetle' && item.gold))) continue;
++    } else {
++      if (item === s || !item.alive || (!heads && item.body.length < 8)) continue;
++      cell = item.body[heads ? 0 : item.body.length - 1];
++      if (!cell) continue;
+     }
++    const dx = cell.x - h.x, dy = cell.y - h.y, d = dx * dx + dy * dy;
++    if (d > 0 && d < best) { best = d; out = cell; }
+   }
+   return out;
+ }

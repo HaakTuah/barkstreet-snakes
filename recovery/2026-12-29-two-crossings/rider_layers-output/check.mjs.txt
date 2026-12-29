@@ -1,0 +1,46 @@
+// Design 40, bridge cue. Record pass order and shadow eligibility only.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+
+assert.equal(process.version, 'v24.22.3');
+const lines = (file, first, last) => readFileSync(file, 'utf8').split('\n').slice(first - 1, last).join('\n');
+const order = lines('render/marks.js', 662, 716);
+const noop = () => {};
+function record(seats, viewerId, highSupport) {
+  const snakes = [...seats].map((role, id) => ({ role, id, alive: true, isPlayer: true }));
+  const anim = new Map(snakes.map(s => [s, { leapUntil: s.role === 'B' && highSupport ? 9 : 0 }]));
+  const log = [];
+  const pass = runInNewContext(order + '\ndrawSnakes', {
+    game: { tick: 1, snakes }, viewerId, anim, animOf: s => anim.get(s),
+    syncStays: noop, meetings: noop, prepare: noop, fieldSpecs: [], OFFS: [[0,0]],
+    // Only the moment a previously unset rider flag changes is of interest.
+    predict(s,a) { if (s.role === 'R') a.rideUntil = 6; },
+    drawShadows: n => log.push(n), drawAirShadows: () => log.push('/'),
+    drawBody: s => log.push(s.role), drawTrails: noop, drawHalo: noop,
+    drawOutline: noop, staminaWash: noop, drawPale: noop
+  });
+  pass(0,0);
+  log.push(' ');
+  pass(0,0);
+  return log.join('');
+}
+// Digit = ground count, slash = air-shadow call, letters = body calls.
+for (const [seats, high, expected] of [
+  ['RB', false, '2RB 1B/R'], ['BR', false, '2BR 1B/R'],
+  ['RB', true, '0/RB 0/RB'], ['BR', true, '0/RB 0/BR']
+]) {
+  for (const viewer of [0,1]) assert.equal(record(seats, viewer, high), expected);
+  console.log(seats, high ? 'B raised' : 'B low', expected);
+}
+const leftOut = runInNewContext(lines('render/shadows.js',56,56) + '\n' +
+  lines('render/lead.js',417,417) + '\nleftOut', { CELL: 1 });
+for (const lift of [0,1]) {
+  const part = { hang: [0.5,0], lift: [lift,lift] };
+  for (const j of [0,1]) {
+    assert.ok(!leftOut(part,0,j,2,0)); // floor
+    assert.ok(leftOut(part,0,j,1,2));  // above ground bodies
+  }
+  assert.equal(!leftOut(part,1,1,1,2), !!lift); // rim control
+}
+console.log('Shadow routing matched for deep head, joining band and rim control.');

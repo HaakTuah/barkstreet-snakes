@@ -1,0 +1,190 @@
+// Step 3. Compare each offered explanation to the next move and to pickup and danger notices.
+// Reuse the staged harness's setup and inert recorders, with a new board and real Chatter placement.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const prior = process.argv.includes('--prior'); // Supply the prior staged game/lessons.js on stdin.
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  prior ? read(0) : read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {}, banner = null, compact = false;',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,waiting,free:()=>freeAt,voice})'
+].join('\n');
+function setup(x,{length=4,time=1600,food=[]}={}) {
+  const body=Array.from({length},(_,i)=>[x-i,11]);
+  const g=seededWhile(3,()=>board([[body,'right'],[[[3,6],[3,5],[3,4],[3,3]],'down']],{food,time}));
+  g.tick=14;
+  if (g.food[0]?.kind==='leaf') {
+    // After the first gust, with time for the snakes to approach a leaf.
+    g.time=T.WEATHER_FIRST_MS+7500;
+    g.tick=192;
+    Object.assign(g.weather,{kind:'wind',since:T.WEATHER_FIRST_MS,until:T.WEATHER_FIRST_MS+T.SPELL_MIN_MS,nextGust:g.time+3000});
+    g.food[0].expires=g.tick+T.LEAF_TICKS-63;
+    for(const s of g.snakes) { s.lastAte=g.time-2200; s.nextStarve=s.lastAte+T.HUNGER_MS; }
+  }
+  const me=g.snakes[0], FLAVOR={}, announced=[], log=[], writes=[];
+  const kept={load:()=>({}),save:(key,val)=>{assert.equal(key,'snake-taught');writes.push(structuredClone(val));}};
+  const ctx={theGame:g, online:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:false,
+    Sound:{play(){}}, Records:{kept}, chatBoardEl:{}, readBanner(){},
+    showBubble:()=>({style:{},dataset:{},offsetWidth:164,offsetHeight:40,remove(){}}),
+    addLog:(s,text)=>{assert.equal(s,me);log.push(text);}, Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>g.time>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>g.time}, setTimeout:()=>1, clearTimeout(){},
+    window:{SnakeRender:{headPx:(s,a,size,out)=>{for(const p of ['x','y'])out[p]=(s.body[0][p]+0.5)*size/T.GRID;}}}
+  };
+  const f=runInNewContext(logic,ctx);
+  function move(input='') {
+    assert(g.snakes.every(s=>s.alive && s.isPlayer && !s.autopilot));
+    if (input==='jump') { E.leap(g,me); E.letGo(g,me); }
+    else if (input==='dash') E.flash(g,me);
+    else if (input) me.queue.push(D[input]);
+    const dead=E.step(g);
+    f.Lessons.announce(dead);
+    const b=f.voice.current(me,true,g.time);
+    if(b) f.voice.place(b,1,960,g.time,960/T.GRID,40,null);
+    const events=Array.from(g.events).filter(e=>e.snake===me);
+    return {events,heard:b?.options.key,why:events.find(e=>e.type==='fizzle')?.why,
+            pickup:events.find(e=>e.type==='eat')?.kind};
+  }
+  return {...f,g,me,log,announced,writes,move,FLAVOR};
+}
+const rest='fizzleFlash.resting';
+for (const dx of [3,4]) {
+  const {g,me,move,log,announced,waiting,writes,FLAVOR}=setup(18,{food:[[18+dx,11,'leaf']]});
+  assert(move('dash').events.some(e=>e.type==='dash' && e.plain));
+  const early=move('dash');
+  assert.equal(early.why,'resting');
+  assert.equal(early.heard,prior?undefined:rest);
+  const got=dx===3 ? early : move();
+  assert.equal(got.pickup,'leaf');
+  assert.equal(got.heard,prior?undefined:rest);
+  assert.equal(me.dashes,2);
+  assert.equal(E.flashIn(g,me),0);
+  assert.deepEqual(log,prior?[]:[FLAVOR.fizzleFlash.resting]);
+  assert.deepEqual(writes,prior?[]:[{[rest]:1}]);
+  assert.deepEqual(announced,[FLAVOR.youStamina]);
+  assert.equal(waiting[0].text,prior?FLAVOR.fizzleFlash.resting:FLAVOR.youLeaf(2));
+  assert.equal(waiting.some(w=>w.text===FLAVOR.youLeaf(2)),!prior||dx===4);
+  const retry=move('dash');
+  assert(retry.events.some(e=>e.type==='dash' && !e.plain));
+  assert.equal(me.alive,false);
+  assert.equal(me.boom,true);
+  assert(!announced.includes(FLAVOR.youLeaf(2)));
+  console.log('Leaf',dx,prior?'prior banner':'new voice','edge warning unheard at death');
+}
+
+if (prior) process.exit(0);
+
+// Real impact and four stunned moves. The press is made while stunned.
+for (const power of ['jump','dash']) {
+  const {g,me,move,log,writes}=setup(T.GRID-1);
+  if (power==='jump') for (const y of [9,13]) g.holes.add(y*T.GRID+T.GRID-1);
+  assert(move().events.some(e=>e.type==='crash'));
+  assert.equal(me.body.length,T.MIN_LENGTH);
+  assert.equal(me.stunUntil-g.tick,T.STUN_TICKS);
+  for (let i=0;i<T.STUN_TICKS;i++) move(i===1?power:'');
+  const back=move();
+  assert.equal(back.why,'landing');
+  assert.equal(back.heard,power==='jump'?'fizzle.landing':'fizzleFlash.landing');
+  assert.equal(me.dir.x,0);
+  assert.equal((power==='jump'?E.leapIn:E.flashIn)(g,me),0);
+  const again=move(power);
+  assert(again.events.some(e=>e.type===(power==='jump'?'leap':'dash')));
+  assert.equal(again.heard,back.heard);
+  assert(me.alive);
+  assert.equal(log.length,1);
+  assert.deepEqual(writes,[{[back.heard]:1}]);
+  console.log(power,'blocked at edge, succeeded after automatic turn');
+}
+{
+  const {g,me,move,writes,log}=setup(12,{length:8});
+  move('dash');
+  assert.equal(move('dash').heard,rest);
+  const same=move('dash');
+  assert.equal(same.why,'resting');
+  assert.equal(same.heard,rest);
+  assert.deepEqual(writes,[{[rest]:1}]);
+  assert.equal(log.length,1);
+  assert.equal(move('up').heard,rest);
+  assert.equal(me.dir,D.up);
+  assert(E.flashIn(g,me)>0);
+}
+{
+  const {move,log,writes,FLAVOR}=setup(10,{time:3300,food:[[14,11,'mushroom']]});
+  move('dash');
+  assert.equal(move('dash').heard,rest);
+  const shrink=move();
+  assert.equal(shrink.pickup,'mushroom');
+  assert.equal(shrink.heard,'youStarvingSmall');
+  assert.deepEqual(log,[FLAVOR.fizzleFlash.resting,FLAVOR.youStarvingSmall]);
+  assert.deepEqual(writes,[{[rest]:1}]);
+  const again=move('dash');
+  assert.equal(again.why,'resting');
+  assert.equal(again.heard,'youStarvingSmall');
+}
+{
+  const {move,g,me,log,writes}=setup(20,{length:8});
+  move('dash');
+  assert.equal(move('dash').heard,rest);
+  const impact=move('jump');
+  assert.equal(impact.why,'landing');
+  assert(impact.events.some(e=>e.type==='crash'));
+  assert.equal(me.body.length,5);
+  assert.equal(impact.heard,rest);
+  for (let i=0;i<T.STUN_TICKS;i++) move(i===1?'jump':'');
+  const other=move();
+  assert.equal(other.why,'resting');
+  assert.equal(other.heard,rest);
+  assert.equal(log.length,1);
+  assert.deepEqual(writes,[{[rest]:1}]);
+  assert(E.leapIn(g,me)>0);
+  console.log('Dash explanation remained through a crash and two different jump refusals');
+}
+// No remaining charges. A dash took the stamina before the edge impact.
+{
+  const {move,g,me,log,FLAVOR}=setup(21,{length:8});
+  move('dash');
+  const impact=move();
+  assert(impact.events.some(e=>e.type==='crash'));
+  for(let i=0;i<T.STUN_TICKS;i++) move(i===2?'jump':'');
+  const jump=move();
+  assert.equal(jump.heard,'fizzle.resting');
+  assert(E.leapIn(g,me)>0);
+  assert.deepEqual(log,[FLAVOR.fizzle.resting]);
+  const flee=move('left');
+  assert.equal(me.dir,D.left);
+  assert(!flee.events.some(e=>e.type==='crash'));
+}
+// The newly gained power is safe if the player steers away from the edge.
+{
+  const {move,g,me}=setup(18,{food:[[21,11,'leaf']]});
+  move('dash');
+  move('dash');
+  move('up');
+  const follow=move('dash');
+  assert(follow.events.some(e=>e.type==='dash'&&!e.plain));
+  assert.equal(follow.heard,rest);
+  assert(me.alive && me.dashes===1 && E.flashIn(g,me)===0);
+}
+console.log('Verified controls for all four lines, repeated presses, turning, safe retry and urgent hunger');

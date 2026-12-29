@@ -1,0 +1,69 @@
+// A golden meal extends wrap at movement time. Speech sees the remaining total after the step.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+import {voiceMemory} from '../teach_memory2-output/memory.js';
+assert.equal(process.version, 'v24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const tool = createRequire(resolve('tools/game-files.js'));
+const {board,E,T,D} = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,T,D})', {
+  require: Object.assign(name => tool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+const source = read('../teach_truth-output/lines.js') + '\n' + read('../teach_wrap2-output/wrap.js') +
+  '\n({wrapVoice, lines:{...ownLines,...wrapLines}})';
+function setup(until, food = []) {
+  const g = board([[[[22,8],[21,8],[20,8],[19,8]],'right']], {food}), me = g.snakes[0];
+  assert.ok(me.isPlayer && !me.autopilot);
+  me.wrapUntil = until;
+  const offers = [];
+  const {wrapVoice,lines} = runInNewContext(source, {TUNE:T, theGame:g, player:()=>me,
+    Chatter:{teach:(s,text,o)=>{assert.equal(s, me); offers.push({text,o}); return true;}}});
+  const memory = voiceMemory(lines), voice = wrapVoice(memory, {state:memory.round()}, ()=>true);
+  return {g,me,offers,voice};
+}
+for (const [before,until,rounded] of [[-1,12000,12],[1600,13600,13],[2000,14000,14],[11000,20000,20]]) {
+  const {g,me,offers,voice} = setup(before, [[23,8,'goldcap']]);
+  const renewal = before === 1600 || before === 2000;
+  if (renewal) {
+    assert.ok(voice.tick());
+    assert.equal(offers[0].text,'My edges are coming back.');
+    offers[0].o.shown();
+  }
+  E.step(g);
+  assert.ok(g.events.some(e=>e.type==='eat' && e.snake===me && e.kind==='goldcap'));
+  assert.equal(me.wrapUntil, until);
+  assert.equal(g.time, 170);
+  assert.ok(voice.tick());
+  assert.equal(offers.length, renewal ? 2 : 1);
+  if (renewal) assert.equal(offers[0].o.still(), false);
+  assert.equal(offers.at(-1).text, `My wrap at pickup was about ${rounded}s.`);
+  assert.ok(offers.at(-1).o.still());
+}
+// Right rim after one approach step. Each branch starts without a portal.
+for (const [left,warn,turn,expected] of [
+  [2001,false], [2000,true], [1,true,false,[0,8,4]],
+  [0,false,false,[23,8,3]], [-1,false,false,[23,8,3]], [0,false,true,[23,7,4]]
+]) {
+  const {g,me,offers,voice} = setup(170+left);
+  E.step(g);
+  assert.equal(me.body[0].x,23);
+  assert.equal(me.wrapUntil-g.time,left);
+  assert.equal(voice.tick(),warn);
+  assert.equal(offers.length, Number(warn));
+  if (warn) {
+    assert.equal(offers[0].text,'My edges are coming back.');
+    assert.equal(offers[0].o.ms,3450);
+    assert.ok(offers[0].o.still());
+    offers[0].o.shown();
+  }
+  if (!expected) continue;
+  assert.equal(g.portals.length,0);
+  if (turn) me.queue.push(D.up);
+  E.step(g);
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.body.length],expected);
+  assert.equal(g.events.some(e=>e.type==='crash' && e.snake===me),expected[2]===3);
+  if (warn) assert.equal(offers[0].o.still(), false);
+}
+console.log('Goldcap totals, renewal, warning bounds, rim crossing and queued turn passed.');

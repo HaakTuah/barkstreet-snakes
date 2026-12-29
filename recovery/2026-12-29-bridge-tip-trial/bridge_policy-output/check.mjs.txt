@@ -1,0 +1,88 @@
+// Hypothesis: a scheduled departure over a pit cannot turn into a wall or a bridge in the crash loop.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {createRequire} from 'node:module';
+
+assert.equal(process.version, 'v24.22.3');
+const require = createRequire(path.resolve('tools/game-files.js'));
+const setup = fs.readFileSync('tools/rules/00-setup.js', 'utf8').split('\n').slice(7).join('\n');
+const load = vm.compileFunction(setup + '\nreturn {board, D, E, T, seededWhile};', ['ROOT','require','vm','fs','path']);
+const {board, D, E, T, seededWhile} = load(process.cwd(), require, vm, fs, path);
+
+function trial(id, n, mode) {
+  const head = ['moving','stun','grow','stranded','free-bark'].includes(mode) ? 22 : 23;
+  const x = mode === 'neck' ? head - 1 : head - n + 1;
+  const held = mode === 'stranded' || mode === 'held-shield';
+  const shield = mode === 'shield' || mode === 'held-shield';
+  const y = held ? 10 : 11;
+  const cells = mode === 'overlap' ? [[21,11],[21,12],[20,12],[20,11],[20,10],[21,10],[21,9]]
+    : Array.from({length:4}, (_,i) => [x,y+i]);
+  const rider = [cells, 'up'], bridge = [Array.from({length:n}, (_,i) => [head-i,10]), 'right'];
+  const g = board(id ? [bridge,rider] : [rider,bridge]);
+  const r = g.snakes[id], b = g.snakes[1-id];
+  if (mode === 'chain') {
+    // The rider hits the pit. Its tip on bark stops the bridge on the next collision pass.
+    r.body = [[9,8],[8,8],[8,9],[8,10],[8,11],[9,11],[10,11]].map(([x,y]) => ({x,y}));
+    b.body = [{x:10,y:10},{x:10,y:9},{x:10,y:8}];
+    r.dir = D.right;
+    b.dir = D.down;
+    g.holes.add(8*T.GRID+10);
+  } else if (mode !== 'bark' && mode !== 'free-bark') g.holes.add(10*T.GRID+x);
+  if (mode === 'stun') b.stunUntil = g.tick+1;
+  if (mode === 'grow' || mode === 'grow-crash') b.grow = 1;
+  if (held) r.stunUntil = g.tick+1;
+  if (shield) b.shieldUntil = g.time+T.GOLDEN_SHIELD_MS;
+  if (mode === 'landing') r.flight = {dir:D.up, over:[], land:{x,y:10}, gold:false, flown:1, path:[y*T.GRID+x]};
+  assert.equal(g.snakes.length,2);
+  assert.ok(g.snakes.every((s,i) => s.id === i && s.isPlayer && !s.autopilot && s.alive && s.nextStarve > g.time));
+  const tick = g.tick;
+  E.step(g);
+  assert.equal(g.tick,tick+1);
+  if (mode === 'chain') {
+    assert.ok(!b.alive && b.fatal === 'tiny' && b.killerId === r.id);
+  }
+  if (head === 23 && mode !== 'chain') {
+    assert.equal(b.alive,n > T.MIN_LENGTH);
+    assert.equal(b.body.length,shield ? n : T.MIN_LENGTH);
+    if (!b.alive) assert.equal(b.fatal,'tiny');
+  }
+  if (shield) {
+    const hit = g.events.find(e => e.snake === b && e.type === 'crash');
+    assert.ok(hit.shield && hit.lost === 0 && b.shieldUntil === -1 && b.alive && b.body.length === n);
+  }
+  function result(s) {
+    const hit = g.events.find(e => e.snake === s && e.type === 'crash');
+    const source = hit || s;
+    if (source.killer === 'wall') assert.equal(source.killerId,null);
+    const by = source.killerId === b.id ? 'bridge' : source.killerId === r.id ? 'rider' : source.killer;
+    return [s.body[0].x,s.body[0].y,s.body.length,s.alive,s.fatal || '',(source.cause || '').replace(b.name,'bridge').replace(r.name,'rider'),by || '',hit?.lost];
+  }
+  return [result(r), result(b)];
+}
+
+const rim = x => [x,11,3,true,'','hit a woodpecker hole','wall',1];
+const fall = (x,y=10) => [x,y,4,false,'hole','fell into a woodpecker hole','wall',undefined];
+const pass = x => [x,10,4,true,'','','',undefined];
+const body = [21,11,3,true,'','ran into bridge','bridge',1];
+const self = [21,11,4,true,'','bit itself','rider',3];
+for (const [n,mode,expected] of [
+  [3,'moving',rim(20)], [3,'grow',pass(20)], [3,'stun',pass(20)], [3,'stranded',fall(20)],
+  [4,'neck',pass(22)], [3,'neck',fall(22)], [3,'bark',body], [3,'overlap',self],
+  [3,'free-bark',pass(20)], [3,'grow-crash',fall(21)], [4,'held-shield',pass(20)],
+  [3,'chain',[9,8,4,true,'','hit a woodpecker hole','wall',3]],
+  [3,'tip',rim(21)], [4,'tip',rim(20)], [4,'shield',rim(20)],
+  [3,'landing',fall(21,11)], [4,'landing',fall(20,11)]
+]) {
+  const pair = [0,1].map(id => seededWhile(1, () => trial(id,n,mode)));
+  try {
+    assert.deepEqual(pair[0],pair[1]);
+    assert.deepEqual(pair[0][0],expected);
+    console.log('ok',n,mode);
+  } catch (error) {
+    if (!(error instanceof assert.AssertionError)) throw error;
+    console.error('FAIL',n,mode,'expected rider',expected,'actual pairs',JSON.stringify(pair));
+    process.exitCode = 1;
+  }
+}

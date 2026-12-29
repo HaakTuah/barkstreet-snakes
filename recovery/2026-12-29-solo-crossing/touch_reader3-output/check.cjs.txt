@@ -1,0 +1,185 @@
+'use strict';
+// Check from a clean review copy. In candidate mode the two patched files
+// arrive concatenated in patch order on stdin, without editing the checkout.
+const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
+assert.equal(process.version,'v24.22.3');
+assert.ok(!fs.existsSync('../STOP'));
+const candidate=process.argv[2]==='candidate';
+const read=f=>fs.readFileSync(f,'utf8');
+const joined=candidate?read(0):read('game/core.js')+read('game/input.js');
+const split=joined.indexOf('// The game controller (see game/core.js): input');
+assert.ok(split>0);
+const core=joined.slice(0,split),input=joined.slice(split),round=read('game/round.js');
+function pick(src,start,end){
+ const a=src.indexOf(start),b=end?src.indexOf(end,a):src.length;
+ assert.ok(a>=0 && b>a,start);
+ return src.slice(a,b);
+}
+const c={window:{}};
+vm.runInNewContext(read('tuning.js'),c);
+const T=c.window.TUNING,G=T.GRID, y=8, key=x=>y*G+x;
+const right={x:1,y:0},left={x:-1,y:0},up={x:0,y:-1},down={x:0,y:1};
+const ec=read('engine/core.js'),step=read('engine/step.js');
+const engine=[
+ pick(ec,'const key =','const WEATHER'),pick(ec,'function tickLength','// The act'),
+ pick(ec,'const hungerLeft =','\n'),pick(read('engine/food.js'),'function shrink('),
+ pick(read('engine/weather.js'),'const burning =','\n'),
+ pick(read('engine/pits.js'),'function bridgeOver','// A head on the ground over'),
+ read('engine/powers.js'),read('engine/portals.js'),
+ pick(step,'function step(game) {','  const bumps = airBumps'),
+ 'if (advance) for (const s of moving) {',
+ pick(step,'    s.body.unshift(s.next);','    if (!s.air && burning'),
+ '} const moved=game.time; game.time+=tickLength(game); game.tick++; if(advance) portals(game,moved); return dying;}',
+ 'this.Engine={step,leap,letGo,flash,leapIn};'
+].join('\n');
+// Scripts share one lexical environment. Load in page order, core before input.
+// Resolve the real move seam, pause and wake functions, real turn queue and touches.
+// The rest of the game and all drawing, sound and timers are inert.
+const coreSrc=pick(core,'const player = () =>','const localName =')+
+ '\nfunction move(){\n'+pick(core,'  if (hosting()) checkAway();','  tickLen = Engine.tickMs')+'\n}';
+const napSrc=pick(round,'function go()','// Start over?')+pick(round,'function resume()','function youDied');
+const touchSrc=[
+ pick(input,'function turn(name','// A friend sees'),
+ pick(input,'const swipes =','// The mouse, over the board'),
+ pick(input,"document.addEventListener('visibilitychange'","// Online the round goes on"),
+ pick(input,"window.addEventListener('blur'"),
+ 'this.active=swipes;'
+].join('\n');
+function setup(flat=false) {
+ const x=flat?6:G-1;
+ const me={id:0,body:[0,1,2,3].map(i=>({x:x-i,y})),alive:true,isPlayer:true,dir:right,queue:[],
+  nextStarve:22000,lastAte:10000,stunUntil:-1,wrapUntil:0,leapArmed:-1,flashArmed:-1,leaps:1,grow:0,bank:0,restedAt:0};
+ const g={tick:134,time:16000,went:true,snakes:[me],spits:[],events:[],holes:new Set([key(flat?7:0),key(flat?8:1)]),fires:new Map(),
+ portals:flat?[]:[{x,y,tx:0,ty:y,dx:1,dy:0,owner:1,shutAt:17500,followed:[],wrappers:[]}]};
+ const events={},timers=new Map(),calls=[];
+ const noop=()=>{},listen=(type,cb)=>{events[type]=cb;};
+ let now=110,id=0;
+ const ctx={T,TUNE:T,GRID:G,GRID_SIZE:G,theGame:g,DIRS:{up,right,left,down},bodyStamp:[],bodyOwner:[],stamp:1,moving0:[],
+   advance:false,state:'running',online:null,hosting:()=>false,guesting:()=>false,tickLen:118,cardShownAt:-1000,boardPx:320,
+   performance:{now:()=>now},window:{addEventListener:listen},document:{addEventListener:listen,hidden:false},
+   setTimeout(cb,ms){assert.equal(ms,T.TAP_JUMP_MS);timers.set(++id,{cb,due:now+ms});return id;},clearTimeout:i=>timers.delete(i),
+   hideSteerHint:noop,Render:{},youHideAt:0,Sound:{unlock:noop},pendingCard:null,toastEl:{hidden:true},toastKind:'',toastLevel:'',
+   toastOpts:{},waiting:[],overlay:{classList:{contains:()=>true}},Chatter:{clearBubbles:noop},showCard:noop,hideCard:noop,
+   hideToast:noop,say:noop,beat:noop,updateControls:noop,FLAVOR:{},pick:noop,touchFirst:true,askingStartOver:false};
+ vm.createContext(ctx);
+ for(const code of [engine,coreSrc,napSrc,pick(read('game/banners.js'),'// Is there something to hop','// Could a routine'),touchSrc]) vm.runInContext(code,ctx);
+ for(const kind of ['leap','letGo','flash']) {
+   const real=ctx.Engine[kind];
+   ctx.Engine[kind]=(...args)=>{calls.push(kind);return real(...args);};
+ }
+ function touch(type,i=1,x=0,y=0){
+   const name='touch'+type;
+   events[name]({type:name,target:{},changedTouches:[{identifier:i,clientX:x,clientY:y}],preventDefault:noop});
+ }
+ function elapse(ms){now+=ms;for(const [i,v] of timers) if(now>=v.due){timers.delete(i);v.cb();}}
+ function hold(){touch('start');elapse(T.TAP_JUMP_MS);}
+ function tap(i=2){touch('start',i);touch('end',i);}
+ function move(advance=false){
+   assert.equal(ctx.state,'running');assert.ok(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+   ctx.advance=advance;ctx.move();
+ }
+ function nap(how,ending){
+   if(how==='pause')ctx.pause();
+   else {ctx.document.hidden=how==='visibilitychange'; events[how]();}
+   assert.equal(ctx.state,'paused');elapse(2400);
+   if(ending)touch(ending);
+   ctx.document.hidden=false;ctx.resume();assert.equal(ctx.state,'countdown');ctx.go();
+ }
+ return {ctx,g,me,calls,touch,elapse,hold,tap,move,nap};
+}
+for(const flat of [false,true]) for(const how of ['blur','visibilitychange','pause']) {
+ const b=setup(flat);b.hold();
+ const armed=b.me.leapArmed>=b.g.tick;
+ b.nap(how);b.move();
+ console.log(flat?'flat':'entry',how,'at timer',armed,'events',b.calls.join(','),'gold held',b.me.flight?.held??'no flight');
+ if(how!=='pause' && b.me.flight?.held) process.exitCode=1;
+ if(how==='pause' && !b.me.flight?.held) process.exitCode=1;
+ if (flat) assert.equal(b.me.flight.held,how==='pause'?1:0);
+}
+for (const ending of ['cancel','end']){
+  const b=setup(); b.hold(); b.nap('blur',ending); b.move();
+  assert.ok(!b.me.flight && b.me.leapArmed===-1);
+}
+// A long flight is distinct from the released two-cell hop.
+{
+  const b=setup(); b.hold(); b.nap('visibilitychange'); b.move();
+  if(b.me.flight) {
+    const held=b.ctx.flightRing(b.g,b.me);
+    b.touch('end');
+    const released=b.me.flight.ring;
+    console.log('Delayed focus release, projected landings',held.x,released.x);
+    assert.equal(released.x,2);
+  }
+}
+{
+  const b=setup(); b.hold();
+  b.move();
+  if(b.me.flight) {
+    assert.equal(b.me.flight.held,1); b.touch('end');
+    assert.equal(b.me.flight.held,0); assert.equal(b.me.flight.ring.x,2);
+  }
+  if(!b.me.flight) process.exitCode=1;
+  assert.equal(b.calls.filter(k=>k==='leap').length,b.me.flight?1:0);
+}
+for (const id of [1,2]){
+  const b=setup(); b.hold();
+  if(id===2)b.touch('start',2);
+  b.touch('move',id,0,-30);
+  assert.equal(b.me.queue[0],up); b.move(); b.touch('end',1);
+  assert.ok(!b.me.flight && b.me.leapArmed===-1 && !b.calls.includes('leap'));
+}
+for (const by of ['first','second']) {
+  const b=setup(); b.hold();
+  if(by==='first')b.touch('end'); else b.tap();
+  assert.equal(b.me.leapNow,0);
+  b.move(); assert.equal(b.me.flight.held,0);
+  assert.equal(b.calls.filter(k=>k==='leap').length,1);
+}
+// Real pending request from another press, both stationary fingers eligible.
+{
+  const b=setup(); b.touch('start');b.touch('start',2);b.elapse(80);b.move();
+  assert.ok(b.calls.filter(k=>k==='leap').length<=1);
+  if(b.me.flight) assert.equal(b.me.leapNow,0);
+}
+{
+  const b=setup(); b.g.holes.clear(); b.ctx.power('leap'); b.hold();
+  assert.equal(b.me.leapNow,1); b.move();
+  assert.ok(b.g.events.some(e=>e.type==='leap' && e.now));
+}
+function clearing() {
+  const b=setup(); b.g.holes.clear(); b.me.leaps=0;
+  b.g.snakes.push({...b.me,id:1,queue:[],dir:down,
+    body:[3,2,1,0,-1].map(d=>({x:0,y:y+d})),nextStarve:b.g.time,lastAte:b.g.time-T.HUNGER_MS});
+  return b;
+}
+for (const scenario of ['hold','pause','other tap before move','both lift','two held','swipe after crossing']) {
+  const b=clearing(); b.hold();
+  if(scenario==='pause') b.nap('pause');
+  if(scenario==='other tap before move') b.tap();
+  if(scenario==='two held'){b.touch('start',2);b.elapse(80);}
+  b.move(true);
+  assert.equal(b.me.body[0].x,0);assert.ok(!b.me.flight);
+  if(scenario==='other tap before move') {
+    assert.equal(b.me.leapArmed,b.g.tick+T.LEAP_WINDOW-1);
+    assert.equal(b.me.leapNow,0);
+  } else {
+    assert.equal(b.me.leapArmed,-1);assert.ok(!b.me.jumpHeld);
+    if(scenario==='swipe after crossing') {
+      b.touch('move',1,0,-30);b.touch('end');assert.equal(b.me.queue[0],up);
+      assert.equal(b.me.leapArmed,-1);
+    }
+    b.tap(3);
+    assert.equal(b.me.leapNow,0);
+    if(scenario==='both lift') b.touch('end');
+  }
+  b.move();
+  const forced=b.g.events.some(e=>e.type==='leap'&&e.now);
+  console.log('Clear crossing, '+scenario,forced?'forced':'waits');
+  assert.equal(forced,scenario==='both lift');
+}
+for(const mode of ['host','guest']) {
+  const b=setup(); b.ctx.online={seat:0,[mode]:true};
+  b.hold();assert.equal(b.me.leapArmed,-1);
+  assert.ok(!b.ctx.active.get(1).portalJump);
+}
+console.log('Other cancellation, steering, lift and second-press controls completed');

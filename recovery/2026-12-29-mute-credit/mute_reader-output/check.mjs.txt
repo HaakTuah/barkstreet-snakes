@@ -1,0 +1,38 @@
+// Check Mute's fear when credit expires, including interrupted fades and skipped reads.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const fragment = readFileSync(0, 'utf8');
+assert.equal(fragment.trimEnd().split('\n').length, 55);
+const GRID = Number(readFileSync('tuning.js','utf8').match(/^  GRID: (\d+),/m)[1]);
+assert.equal(GRID, 24);
+const f = Object.freeze;
+const at = (id,x,y) => f({id, alive:true, body:f([f({x,y})]), memory:f({victimId:2})});
+const self = at(1,6,6), near = at(2,7,7), away = at(2,8,7);
+const death = (killerId, diedAt=10) => f({alive:false, id:3, killerId, killer:'boxed', diedAt});
+const ctx = {GRID, mix:(...args)=>args};
+const record = runInNewContext(fragment + '\n(s, now) => {updateMute(s, now); return [muteState.get(s).key,...muteShown.get(s)]}',ctx);
+const probes = {before:4, after:0}[process.argv[2]];
+assert.ok(Number.isInteger(probes));
+const scared='#ddd6fe', proud='#e879f9', closing='#86198f';
+function step(now,tick,dead,other,reduced,count,...expected) {
+  const holes = new Set();
+  let reads = 0;
+  ctx.game = f({tick, snakes:f([self,other,dead]),
+    holes:f({has(p){reads++; return holes.has(p)}})});
+  ctx.reduced = reduced;
+  assert.deepEqual([...record(self,now)],expected);
+  assert.equal(reads,count);
+}
+step(0,38,death(null),near,false,probes,'scared',scared,scared,1);
+step(10,39,death(1),near,false,0,'proud',scared,proud,0);
+step(110,39,death(1),near,false,0,'proud',scared,proud,2/6);
+step(110,40,death(1),near,false,probes,'scared',proud,scared,5/6);
+step(210,40,death(1),near,false,probes,'scared',proud,scared,1);
+step(220,40,death(1),away,false,4,'closing',scared,closing,0);
+step(420,40,death(1),near,true,probes,'scared',closing,scared,1);
+step(421,40,death(1),near,false,probes,'scared',closing,scared,0);
+step(500,41,death(1,12),near,true,0,"proud",scared,proud,1);
+step(510,42,death(1,12),near,true,probes,"scared",proud,scared,1);
+console.log(process.argv[2], 'passed 10 records with',probes,'near-only probes per selection');

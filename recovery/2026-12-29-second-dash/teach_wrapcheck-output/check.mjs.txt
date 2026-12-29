@@ -1,0 +1,291 @@
+// Guard first placement of local wrap information and preserve its live edge warning.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { voiceMemory } from '../teach_memory2-output/memory.js';
+
+const read = path => readFileSync(join(import.meta.dirname, '..', path), 'utf8');
+const TUNE = runInNewContext(read('teach_wrapcheck/tuning.js'), {window: {}});
+const me = {id: 1, alive: true, body: [{x: 1, y: 2}], wrapUntil: -1};
+const host = {...me, id: 0};
+let local = me, running = true, active, accepted = true;
+const game = {time: 0, events: []};
+const env = {TUNE, player: () => local, theGame: game, Chatter: {teach: hold}};
+const {collect, lines} = runInNewContext(
+  read('teach_truth-output/lines.js') + '\n' + read('teach_wrap-output/wrap.js') +
+  '\n({collect: wrapLesson, lines: {...ownLines, ...wrapLines}})', env);
+const memory = voiceMemory(lines);
+const candidate = () => collect(() => running);
+let state = memory.round(), selected, pending;
+const shown = [];
+function hold(snake, text, opts) {
+  assert.equal(snake, local);
+  assert.ok(text.length <= 32);
+  if (!accepted) return false;
+  if (active?.opts.key !== opts.key) active = {text, opts};
+  return true;
+}
+function place(fits = true) {
+  if (!running || !fits || !active?.opts.still()) return false;
+  if (!active.placed) {
+    active.placed = true;
+    shown.push(active.text);
+    active.opts.shown();
+  }
+  return true;
+}
+function tick(time, until) {
+  game.time = time;
+  game.events = [];
+  if (until !== undefined) {
+    me.wrapUntil = until;
+    game.events.push({type: 'eat', kind: 'goldcap', snake: me});
+  }
+  return candidate();
+}
+
+// A saved selection can go stale while its deadline remains current.
+tick(100, 12000);
+const raw = candidate();
+const first = memory.offer(state, raw);
+selected = first;
+raw.teach(() => { state = first.shown(state, local, selected); }, true);
+selected = null;
+assert.equal(first.ready(state, local, selected), false);
+assert.equal(active.opts.still(), true);
+assert.equal(place(), true);
+assert.deepEqual(state.seen, {});
+assert.equal(shown.length, 1);
+active = null;
+shown.length = 0;
+
+// Minimal bridge. In source put this condition on the options inside teach.
+// Keep the original candidate.still for memory.offer to avoid recursion.
+function guard(snake, text, options) {
+  const receipt = selected;
+  const live = options.still;
+  let placed = false;
+  options.still = () => placed ? live() : receipt.ready(state, local, selected);
+  const record = options.shown;
+  options.shown = () => {
+    if (placed || !options.still()) return;
+    record();
+    placed = true;
+  };
+  return hold(snake, text, options);
+}
+env.Chatter.teach = guard;
+function offer(c) {
+  if (!c) return false;
+  if (pending?.event === c.event && pending.key === c.key &&
+      selected?.ready(state, local, selected)) return true;
+  const receipt = memory.offer(state, c);
+  if (!receipt) return false;
+  const previous = selected;
+  selected = receipt;
+  const ok = c.teach(() => {
+    state = receipt.shown(state, local, selected);
+    if (selected === receipt) selected = pending = null;
+  }, true);
+  if (ok) pending = c;
+  else selected = previous;
+  return ok;
+}
+
+game.events = [{type: 'eat', snake: host, kind: 'goldcap'}];
+assert.equal(candidate(), null);
+const pickup = tick(100, 12000);
+assert.equal(pickup.player, me);
+accepted = false;
+assert.equal(offer(pickup), false);
+assert.equal(selected, null);
+accepted = true;
+assert.equal(tick(200), null);
+assert.equal(offer(pickup), true);
+assert.equal(place(false), false);
+const canceled = active;
+selected = null;
+assert.equal(place(), false);
+canceled.opts.shown();
+assert.deepEqual(state.seen, {});
+// Confirming the same chatter key before clearing it does not replace its callbacks.
+assert.ok(offer(pickup));
+assert.equal(place(), false);
+assert.equal(active, canceled);
+active = selected = pending = null;
+assert.ok(offer(pickup));
+running = false;
+assert.equal(candidate(), null);
+assert.equal(place(), false);
+active.opts.shown();
+assert.deepEqual(state.seen, {});
+running = true;
+assert.ok(place());
+assert.equal(state.seen.youGoldcap, pickup.event);
+assert.ok(active.opts.still());
+assert.equal(selected, null);
+assert.equal(offer(pickup), false);
+assert.equal(shown.length, 1);
+assert.match(shown[0], /12s/);
+const previous = active;
+const capped = tick(2000, 22000);
+assert.equal(previous.opts.still(), false);
+assert.ok(offer(capped));
+assert.equal(place(false), false);
+tick(4300);
+assert.ok(place());
+assert.match(shown[1], /20s/);
+assert.notEqual(capped.event, pickup.event);
+assert.equal(state.seen.youGoldcap, capped.event);
+assert.deepEqual(state.taught, {});
+
+assert.equal(tick(19999), null);
+const cappedKey = active.opts.key;
+const warning = tick(20000);
+assert.equal(warning.key, 'wrapEnding');
+assert.equal(active.opts.still(), false);
+assert.ok(offer(warning));
+const blocked = active, receipt = selected;
+assert.equal(place(false), false);
+assert.ok(offer(tick(20100)));
+assert.equal(selected, receipt);
+assert.equal(active, blocked);
+assert.equal(warning.event, capped.event);
+assert.notEqual(active.opts.key, cappedKey);
+assert.ok(place());
+assert.equal(state.seen.wrapEnding, warning.event);
+assert.equal(offer(candidate()), false);
+assert.ok(active.opts.still());
+running = false;
+assert.equal(place(), false);
+running = true;
+assert.ok(place());
+assert.equal(shown.length, 3);
+const extension = tick(20200, 34000);
+assert.equal(blocked.opts.still(), false);
+assert.ok(offer(extension));
+assert.match(active.text, /14s/);
+assert.equal(place(false), false);
+tick(27800);
+assert.ok(active.opts.still());
+tick(27801);
+assert.equal(place(), false);
+active.opts.shown();
+assert.equal(state.seen.youGoldcap, capped.event);
+
+// A fresh pickup may outlast the entire remaining warning. Compare two policies.
+function otherLine(key, event, text, still) {
+  return {key, event, player: me, subject: me, still,
+    teach: shown => guard(me, text, {key: event, still, shown})};
+}
+function overlap(protectWarning) {
+  active = pending = selected = null;
+  state = memory.round({youGoldcap: 2, wrapEnding: 2});
+  assert.ok(offer(tick(100, 12000)));
+  assert.ok(place());
+  const food = otherLine('youLeaf', 'leaf-1', lines.youLeaf(1), () => me.alive);
+  tick(9500);
+  const delayed = memory.offer(state, food);
+  const edge = tick(10000);
+  assert.ok(offer(edge));
+  assert.equal(place(false), false);
+  tick(10200);
+  if (!protectWarning) assert.ok(offer(food));
+  assert.ok(place());
+  assert.equal(delayed.ready(state, local, selected), false);
+  if (protectWarning) {
+    assert.equal(state.seen.wrapEnding, edge.event);
+    assert.equal(offer(edge), false);
+    // The active condition, not a new receipt, must protect the remaining warning.
+    assert.equal(edge.still(), true);
+    assert.ok(memory.offer(state, food));
+    assert.equal(active.opts.still(), true);
+    assert.equal(state.seen.youLeaf, undefined);
+  } else {
+    assert.equal(state.seen.wrapEnding, undefined);
+    assert.equal(state.seen.youLeaf, food.event);
+  }
+  const lastChance = tick(11999);
+  if (!protectWarning) assert.ok(memory.offer(state, lastChance));
+  assert.ok(place());
+  assert.equal(tick(12000), null);
+  if (protectWarning) {
+    assert.equal(place(), false);
+    assert.ok(offer(food));
+    assert.ok(place());
+    assert.equal(state.seen.youLeaf, food.event);
+  }
+}
+overlap(false);
+overlap(true);
+
+// Competing with a current last-life emergency is different from delayed inventory.
+function emergency(clearsAt) {
+  active = selected = pending = null;
+  state = memory.round();
+  const urgent = otherLine('youStarvingSmall', 'danger-1', lines.youStarvingSmall,
+    () => me.alive && game.time < clearsAt);
+  tick(100, 12000);
+  assert.ok(offer(tick(10000)));
+  assert.equal(place(false), false);
+  tick(10100);
+  assert.ok(offer(urgent));
+  assert.ok(place());
+  assert.equal(state.seen.youStarvingSmall, urgent.event);
+  assert.equal(state.seen.wrapEnding, undefined);
+  const retry = tick(clearsAt);
+  assert.equal(place(), false);
+  assert.equal(offer(retry), clearsAt < 12000);
+  assert.equal(place(), clearsAt < 12000);
+  assert.equal(state.seen.wrapEnding, retry?.event);
+}
+emergency(10600);
+emergency(12000);
+
+active = null;
+state = memory.round();
+const aboutToEnd = tick(12000, 24000);
+assert.ok(offer(aboutToEnd));
+assert.equal(place(false), false);
+assert.ok(offer(tick(22000)));
+const waitingWarning = active;
+const newDuration = tick(22100, 36000);
+assert.equal(waitingWarning.opts.still(), false);
+assert.ok(offer(newDuration));
+waitingWarning.opts.shown();
+assert.equal(state.seen.wrapEnding, undefined);
+assert.ok(place());
+assert.equal(state.seen.youGoldcap, newDuration.event);
+assert.equal(offer(tick(34000)), true);
+assert.equal(place(false), false);
+tick(36000);
+assert.equal(place(), false);
+active.opts.shown();
+assert.equal(state.seen.wrapEnding, undefined);
+active = pending = selected = null;
+state = memory.round();
+const next = tick(13000, 25000);
+assert.ok(offer(next));
+const stale = active;
+for (const who of [null, host, {...me}]) {
+  local = who;
+  assert.equal(place(), false);
+  assert.equal(candidate(), null);
+}
+local = me;
+me.alive = false;
+assert.equal(place(), false);
+assert.equal(candidate(), null);
+me.alive = true;
+me.autopilot = true;
+assert.equal(place(), false);
+assert.equal(candidate(), null);
+me.autopilot = false;
+state = memory.round(state.taught);
+assert.equal(stale.opts.still(), false);
+stale.opts.shown();
+assert.deepEqual(state.seen, {});
+env.theGame = {...game};
+assert.equal(next.still(), false);
+console.log('Reproduced stale placement and a missed warning. Guarded synthetic cases passed.');

@@ -1,0 +1,77 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index a861d20..a7da5d8 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -26,6 +26,8 @@ const Lessons = {
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
++    // A landing counts even if other news takes this move.
++    toast.refresh(me);
+     Lessons.news(dying);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+@@ -167,11 +169,19 @@ const Lessons = {
+     });
+   },
+
+-  // “Still wet” can start through the last slide move. Count from the
++  wetLanding(e, me) {
++    return e.type === 'spat' && e.snake === me && e.lx != null;
++  },
++
++  // “Still wet” can start through the last slide move of our latest
+   // landing, even if the mushroom moves or another snake takes it.
+-  wetSlide() {
+-    const game = theGame, landed = game.tick;
++  wetSlide(me) {
++    const game = theGame;
++    let landed = game.tick;
+     toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson', {
++      refresh: player => {
++        if (player === me && me.alive && game.events.some(e => Lessons.wetLanding(e, me))) landed = game.tick;
++      },
+       obsolete: () => game.tick - landed >= TUNE.OWN_SPIT_TICKS,
+     });
+   },
+@@ -327,7 +337,7 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
+-      if (e.type === 'spat' && e.lx != null && once('spitWet')) return Lessons.wetSlide();
++      if (Lessons.wetLanding(e, me) && once('spitWet')) return Lessons.wetSlide(me);
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if (Lessons.tiring(e) && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+diff --git a/game/toasts.js b/game/toasts.js
+index 636d873..5c04de3 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -150,6 +150,8 @@ function placeToast() {
+ // skipped, calling opts.skipped only if it has never been shown),
+ // { obsolete } (a waiting lesson can no longer start or hold a place,
+ // but a visible one can finish its reading),
++// { refresh } (until first shown, check this move for a fresh example
++// of the same rule without changing its place or age),
+ // { follows } (a lesson that goes with the banner just before it: it
+ // waits from when that one comes up), { phone } (its words on a phone
+ // held upright, one line), { short } (its fewest words there, for when
+@@ -180,7 +182,7 @@ function showToast(text, ms, kind, level, opts) {
+   const now = performance.now(), hold = kind === 'go' || level === 'asked' ? ms : readMs(text);
+   clearTimeout(toastTimer); clearTimeout(leaveTimer); leaveTimer = 0;
+   toastLevel = level; toastKind = kind; bannerText = text;
+-  toastOpts = opts.skipped ? { ...opts, skipped: null } : opts; // (a note or a nap can queue a shown banner again)
++  toastOpts = opts.skipped || opts.refresh ? { ...opts, skipped: null, refresh: null } : opts; // (a note or a nap can queue a shown banner again)
+   toastHold = now + hold;
+   freeAt = toastHold + TUNE.BANNER_FADE_MS + TUNE.BANNER_BREATHE_MS;
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
+@@ -212,6 +214,9 @@ function endToast() {
+   }
+   hideToast(true);
+ }
++toast.refresh = function (me) {
++  for (const w of waiting) w.opts.refresh?.(me);
++};
+ // A line that fails still() now might hold again by its turn, as hunger
+ // can after growth. A lesson behind its news gets a fresh start at showToast.
+ toast.lessonRoom = function () {

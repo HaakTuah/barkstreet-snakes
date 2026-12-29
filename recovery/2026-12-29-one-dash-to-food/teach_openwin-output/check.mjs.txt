@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+
+const before=process.argv[2]==='--before';
+assert.deepEqual(process.argv.slice(2),before?['--before']:[]);
+const source=readFileSync('../teach_swiperead-output/check.mjs','utf8');
+// Only the seed 4 setup and controls. End the shared helper after outside().
+const setupCode=source.slice(source.indexOf('const src='),source.indexOf('function approach('))
+  .replace('const tracks={\\n  full:', 'const urgent=')
+  .replaceAll('outside,urgent,D,E','outside,D,E');
+const {setup,move,route,active,ready,resume,E,D,guest,own,point,fruit,hunger,stamina,refusal}=runInNewContext(
+  setupCode+'\n({setup,move,route,active,ready,resume,E,D,guest,own,point,fruit,hunger,stamina,refusal})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,structuredClone,process,console});
+function play(u,i,dir,fatal=false){
+  move(u,i,dir,fatal);
+  u.q.toastFade(); // Standalone core calls this after Chatter.layout, even without bubbles.
+}
+function approach(touch,kind){
+  const seat=kind==='guest'?2:0;
+  const u=setup(touch,seat,!seat),{ctx,g,me,q}=u;
+  assert.equal(g.seed,4);
+  assert.equal(g.season,'normal');
+  const powers='Tap jumps. Swipe ahead dashes.';
+  assert.equal(active(ctx),touch?powers:'Slither!');
+  assert.deepEqual([...ctx.announcer.writes],!touch?['Go.']:before?[powers,'Go.']:['Go. '+powers]);
+  for(let i=1;i<=91;i++){
+    play(u,i,(seat?guest:route)[i]);
+    assert(!own(u).some(e=>e.type==='dash'));
+    assert.equal(me.eaten,0);
+  }
+  assert.equal(me.body.length,3);
+  assert.equal(active(ctx),touch?ready(u):hunger);
+  assert(q.bannerLog.some(e=>e.text===hunger&&e.fate===(touch?'stale':'shown')));
+  if(seat)ctx.act('pause');
+  else if(kind!=='none')resume(u,kind);
+  assert.equal(ctx.state,'running');
+  return u;
+}
+function last(touch,kind,save){
+  const u=approach(touch,kind),{ctx,g,host,me,q}=u;
+  for(let i=92;i<=101;i++)play(u,i);
+  const lost=before&&(kind==='twice'||kind==='quick');
+  const cue=touch?(lost?'':ready(u)):(lost?ready(u):hunger);
+  assert.equal(active(ctx),cue);
+  assert.equal(ctx.announcer.textContent,cue||'Awake.');
+  assert.equal(q.waiting.length,0);
+  assert.equal(!!g.told.flashKey,cue===ready(u));
+  assert.equal(ctx.flashedEver,false);
+  assert.equal(u.logEl.children.length,0);
+  assert.deepEqual(structuredClone(ctx.Records.kept.load('snake-taught',{})),{});
+  assert.deepEqual([...point(me)],[4,8]);
+  assert.equal(me.dir,D.left);
+  assert(me.alive&&me.body.length===3&&!me.eaten&&fruit(g));
+  assert(host.time>=host.snakes[me.id].nextStarve);
+  assert.equal(E.flashIn(g,me),0);
+  play(u,102,save?'left':null,!save);
+  for(const b of new Set([host,g])){
+    const s=b.snakes[me.id];
+    assert.equal(s.alive,save);
+    assert.equal(s.eaten,Number(save));
+    assert.equal(fruit(b),!save);
+    assert.deepEqual([...point(s)],[save?2:3,8]);
+    assert.deepEqual(Array.from(b.events.filter(e=>e.snake===s),e=>e.type),save?['dash','eat']:['death']);
+  }
+  if(!save)return assert.equal(host.snakes[me.id].fatal,'hunger');
+  assert.equal(host.snakes[me.id].ateTick,101);
+  assert(E.flashIn(g,me)>0);
+  assert.equal(ctx.flashedEver,!before);
+  if(!before)assert.equal(active(ctx),'');
+}
+function early(touch){
+  const u=approach(touch,'once'),{ctx,g,me,q}=u;
+  for(let i=92;i<=98;i++){
+    play(u,i,i===95||i===96?'left':null);
+    if(i===95)assert(own(u).some(e=>e.type==='dash'&&e.plain));
+    if(i===96)assert(own(u).some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'));
+  }
+  assert(me.alive&&E.flashIn(g,me)>0);
+  const line=touch?(before?ready(u):stamina):hunger;
+  assert.equal(active(ctx),line);
+  assert.equal(ctx.announcer.textContent,line);
+  assert.deepEqual(Array.from(q.waiting,w=>w.text),line===stamina?[refusal]:[stamina,refusal]);
+  assert.equal(ctx.flashedEver,!before);
+}
+for(const touch of [true,false]){
+  for(const kind of ['none','once','twice','quick','guest']){
+    last(touch,kind,true);
+    last(touch,kind,false);
+  }
+  early(touch);
+}
+console.log(before?'Main':'Proposal','seed 4, 10 saves, 10 starvation controls, two earlier first uses.');

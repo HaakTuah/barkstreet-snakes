@@ -1,0 +1,104 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index b04672e..7c00241 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -387,7 +387,7 @@ showBubble.voice = {
+
+   // Protect both the moving head and the tiles it will cross, including a turn
+   // waiting on this device. No input leaves this layout.
+-  reserve(s, cell, avoid, queue = s.queue) {
++  reserve(s, cell, avoid, queue = s.queue, apples = []) {
+     const mark = (x, y) => taken.push({ x, y, w: cell, h: cell });
+     const tile = p => mark(p.x * cell, p.y * cell);
+     mark(headAt.x - cell / 2, headAt.y - cell / 2);
+@@ -404,7 +404,9 @@ showBubble.voice = {
+     for (const c of avoid || []) tile(c);
+     for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
+     if (this.notice && !banner) taken.push(this.notice);
+-    return pathEnd;
++    const required = taken.length;
++    for (const apple of apples) tile(apple);
++    return { pathEnd, required };
+   },
+
+   // A guest's board copy omits the queue. Ask again at placement, since
+@@ -477,8 +479,13 @@ showBubble.voice = {
+     const me = b.snake;
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+-    const pathEnd = this.reserve(me, cell, b.options.avoid, this.turns(b));
+-    const box = this.fit(b, size, cell, gap);
++    const { pathEnd, required } = this.reserve(me, cell, b.options.avoid, this.turns(b), b.options.apples);
++    let box = this.fit(b, size, cell, gap);
++    // A distant apple mustn't silence the warning. Adjacent food stays protected.
++    if (!box && taken.length > required) {
++      taken.length = required;
++      box = this.fit(b, size, cell, gap);
++    }
+     // While the lesson shows, a rival must leave the same path clear.
+     // Its other constraints (subjects and other heads) are the lesson's alone.
+     taken.length = box ? pathEnd : count;
+diff --git a/game/lessons.js b/game/lessons.js
+index 5280d79..a43acff 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -64,6 +64,7 @@ const Lessons = {
+   speak(me, key, still, shown, urgent = false, { text = FLAVOR[key], control, subject } = {}) {
+     const game = theGame;
+     const ms = Lessons.readingMs(text);
++    const meal = key === 'youStarvingSmall' || key === 'youStarvingFull';
+     const live = () => !me.autopilot && still();
+     if (!live()) return;
+     // A new line can take the slot while the old lesson is still true.
+@@ -76,12 +77,15 @@ const Lessons = {
+         if (key === 'goldHeld' && move) game.goldPickup[move].offered = game.tick;
+         ownsSlot = held;
+         Lessons.voiceHeld = () => held() && key;
+-        if (key === 'youStarvingSmall') Lessons.foodHeld = held;
++        if (meal) Lessons.foodHeld = held;
+         if (urgent && ['youSnipped', 'youAtThree'].includes(key)) Lessons.lossHeld = held;
+         if (key === 'youRefill') game.appleLesson.held = held;
+         if (key === 'goldRisk') Lessons.dashHeld = held;
+         if (key === 'goldHeld') Lessons.countHeld = held;
+       },
++      get apples() {
++        return meal ? game.food?.filter(f => f.kind === 'food' || f.kind === 'golden') : undefined;
++      },
+       get avoid() {
+         const cells = Lessons.keepClear(game, me, subject, key);
+         if (key === 'ringRace') {
+@@ -385,6 +389,16 @@ const Lessons = {
+     return true;
+   },
+
++  hungryAtThree(me, warning, current) {
++    const game = theGame, full = !!me.cheek;
++    // Choose the words on first placement. Once spoken, the need to eat
++    // after spitting still holds, but “now” no longer fits a newly full mouth.
++    const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1 &&
++      (full ? warning.spoken || !!me.cheek : !me.cheek);
++    const key = full ? 'youStarvingFull' : 'youStarvingSmall';
++    return Lessons.speak(me, key, hungry, () => { warning.spoken = true; }, true);
++  },
++
+   lastLife(me, warning, cut = false) {
+     const game = theGame;
+     const { eaten, ateTick } = me;
+@@ -393,8 +407,7 @@ const Lessons = {
+       me.body.length <= TUNE.MIN_LENGTH && !Lessons.fireDanger(game, me);
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+-      const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      return Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
++      return Lessons.hungryAtThree(me, warning, current);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       Lessons.yieldReading(me);
+       // A busy voice can refuse this line. Only its first visible placement counts.
+@@ -1396,6 +1409,7 @@ const Lessons = {
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+         youHungry: 'I need a snack soon.',
+         youStarvingSmall: 'At\u00a03, I need food now.',
++        youStarvingFull: 'At\u00a03, I must eat once I’ve spat.',
+       }],
+     ]],
+     ['Food', [

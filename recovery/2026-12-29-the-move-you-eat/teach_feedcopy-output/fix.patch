@@ -1,0 +1,29 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index a43acff..9869668 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -40,10 +40,12 @@ const Lessons = {
+     Lessons.bridge(me, move);
+   },
+
+-  // Announcements follow the step's tick increment. In snow a full meal can
+-  // leave the warning in range even before the new segment reaches the tail.
++  // A guest sees the bite but not the pending growth. Give the pickup
++  // this move alone, even if the hunger warning is still in range.
++  guestMeals: new WeakMap(),
+   feeding(game, me) {
+-    return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
++    return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1) ||
++      Lessons.guestMeals.get(me) === game.tick;
+   },
+
+   readingMs(text) {
+@@ -1269,6 +1271,8 @@ const Lessons = {
+
+   prepareVoice(me, move) {
+     const game = theGame;
++    // Both the guest copy and local announcements follow the step's tick increment.
++    if (move.meal && guesting()) Lessons.guestMeals.set(me, game.tick);
+     Lessons.hunger(game, me);
+     const danger = me?.alive && !me.autopilot && Lessons.urgent(me, move);
+     const busy = Lessons.pickupVoice(me, danger, move);

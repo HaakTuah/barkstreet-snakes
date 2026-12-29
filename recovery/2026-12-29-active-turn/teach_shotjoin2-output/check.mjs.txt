@@ -1,0 +1,314 @@
+// Keep the escape and the waking turn usable while teaching the shot. Based on the independent challenge.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,D,T,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,D,T,board,seededWhile})',
+  {require:Object.assign(id=>req(id),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const slice=(file,a,z)=>{
+  const src=read(file), i=src.indexOf(a), j=src.indexOf(z,i);
+  assert(i>=0 && j>i);
+  return src.slice(i,j);
+};
+const talk=(a,z)=>slice('chatter/talk.js',a,z);
+const code=[
+  slice('game/core.js','const player =','const localName ='),
+  slice('game/input.js','function turn(name,','// A direction: steers'),
+  read('game/banners.js'),slice('game/toasts.js','let toastTimer','// (Pops only'), read('game/lessons.js'),
+  'const taken=[], headAt={}, chatGame=theGame;',
+  talk('const COMPACT_CHARS','// Mason'),
+  talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '\n}')+'\n}',
+  talk('showBubble.voice = {','showBubble.position = function'),
+  'const v=showBubble.voice; v.status={}; showBubble.position=()=>{};',
+  '({v,Lessons,swipeTo,taken,headAt,newsFree,toast})'
+].join('\n');
+const row=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const xy=s=>[s.body[0].x,s.body[0].y];
+const aim='youMushroomSpit',wet='youSpitWet',back='youSpatOn';
+function fixture(a,b,food,seat=0,device={}) {
+  const g=seededWhile(1,()=>board([a,b],{time:0,food:[...food,[4,18,'mushroom'],[2,22],[3,22]]}));
+  const [p,q]=g.snakes, me=g.snakes[seat], log=[],writes=[],news=[];
+  const env={theGame:g,online:{seat},DIRS:D,TUNE:T,Engine:E,inWords:String,FLAVOR:{weather:{}},
+    flashFrame(){}, Sound:{play(){}}, GRID_SIZE:T.GRID, inRingReach:()=>false,
+    setTimeout:()=>1,clearTimeout(){},boardPx:0,
+    params:{has:()=>true},document:{querySelector:()=>null},overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(t){news.push(t)}},
+    pick:arr=>arr[0], who:s=>s.name, touchFirst:false, flashedEver:true,
+    Records:{kept:{load:()=>({...device}),save:(k,d)=>{Object.assign(device,d);assert.equal(k,'snake-taught');writes.push({...d});}}},
+    performance:{now:()=>g.time}, chatBoardEl:{},showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(_,text)=>log.push(text),Chatter:{teach:(...args)=>f.v.teach(...args)}};
+  const f=runInNewContext(code,env), {v,Lessons,taken,headAt}=f;
+  function step(fatal=false){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    assert.equal(deaths.length,Number(fatal));
+    Lessons.announce(deaths);
+    return g.events;
+  }
+  function place(blocked=false){
+    const b=v.current(me,true,g.time);
+    if(!b)return null;
+    const [x,y]=xy(me);
+    Object.assign(headAt,{x:(x+.5)*15,y:(y+.5)*15});
+    taken.length=0;
+    if(blocked) taken.push({x:0,y:0,w:360,h:360});
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,182,40,360,15,17.25);
+    b.blocked=!box;
+    if(!box){v.hide(g.time);return null;}
+    v.display(b,box,g.time);
+    return box.side;
+  }
+  const swipe=(s,...dirs)=>dirs.forEach(d=>f.swipeTo(d,s));
+  return {g,p,q,v,step,place,swipe,log,writes,news,env,Lessons,words:env.FLAVOR,newsFree:f.newsFree,toast:f.toast};
+}
+
+const tired='youStamina', refused='fizzleFlash.resting', urgent='youStarvingSmall';
+// A shot already gone, a dash into open space, then a refused dash one turn before a hole.
+function afterShot(learned,turn,alreadyWarned=true) {
+  const {g,p,q,v,step,swipe,place,log,writes,news,words}=fixture(row(7,12,6),row(6,20,4),[[8,12,'mushroom']],0,learned?{[aim]:2}:{});
+  g.holes.add(20+12*T.GRID);
+  if(alreadyWarned)g.told={atThree:true};
+  while(g.tick<9){step();place();}
+  assert.equal(p.cheek.spitAt,g.tick);
+  assert.equal(p.body.length,3);
+  E.flash(g,p);
+  const fire=step();
+  assert(fire.some(e=>e.type==='spit')&&fire.some(e=>e.type==='dash'&&e.plain));
+  assert.equal(p.cheek,null);
+  assert.deepEqual(xy(p),[18,12]);
+  assert.equal(E.staminaStep(g,p),0);
+  assert(place());
+  assert.equal(v.lesson.options.key,alreadyWarned?tired:'youAtThree');
+  E.flash(g,p);
+  const reject=step();
+  assert(reject.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'));
+  assert(reject.some(e=>e.type==='spat'&&e.hit===-1&&e.lx==null));
+  assert.deepEqual(xy(p),[19,12]);
+  assert.equal(g.spits.length,0);
+  assert.equal(E.staminaStep(g,p),0);
+  assert(place());
+  assert.equal(v.lesson.options.key,alreadyWarned?refused:'youAtThree');
+  if(turn)swipe(p,'up');
+  else E.leap(g,p);
+  const result=step(!turn);
+  if(turn) assert.deepEqual(xy(p),[19,11]);
+  else {
+    assert(result.some(e=>e.type==='fizzle'&&!e.flash&&e.why==='resting'));
+    assert.equal(p.fatal,'tiny');
+  }
+  if(alreadyWarned){
+    assert(log.includes(words[tired]));
+    assert(log.includes(words.fizzleFlash.resting));
+  }else assert(log.includes(words.youAtThree));
+
+  if(!turn&&!learned)console.log('After launch',alreadyWarned,log,p.alive);
+}
+afterShot(false,true);
+afterShot(false,false);
+afterShot(true,true);
+afterShot(true,false);
+afterShot(false,false,false);
+afterShot(true,false,false);
+// The stored facing at a failed turn differs from the direction of actual movement.
+
+function wake(early,press='down') {
+  const rival=row(2,4,3);
+  rival[0].push([0,5],[0,6],[0,7],[0,8]);
+  const {p,q,g,v,swipe,step,place,log,writes,news,words}=fixture(row(8,0,8),rival,[[9,0,'mushroom']]);
+  while(g.tick<8){
+    if(g.tick===3)swipe(p,'up');
+    if(g.tick===7){
+      swipe(q,'down');
+      swipe(p,'right');
+      if(early)swipe(p,'down');
+    }
+    step();
+    if(g.tick<8)assert(!place(),'blocked tick '+g.tick);
+  }
+  assert.deepEqual(xy(p),[11,0]);
+  assert.deepEqual([p.body[1].x,p.body[1].y],[10,0]);
+  assert.equal(p.dir,D.up);
+  assert.equal(p.stunUntil,g.tick);
+  assert.equal(p.cheek.spitAt,g.tick+1);
+  assert.equal(p.queue.length,1);
+  assert.equal(p.queue[0],early?D.down:D.right);
+  assert.deepEqual(writes,[]);
+  if(!early){
+    place();
+    assert(!log.includes(words[aim]));
+  } else {
+    assert.equal(v.lesson.options.key,aim);
+    assert(v.lesson.options.still());
+    assert(!place()); // Down remains replaceable, but the turn itself occupies the last side.
+  }
+  assert.deepEqual(writes,[]);
+  swipe(q,'right');
+  if(!early&&press)swipe(p,press);
+  assert.equal(p.queue[0],early?D.down:D.right);
+  step();
+  assert.equal(p.cheek.spitAt,g.tick);
+  const launch=step().find(e=>e.type==='spit');
+  step();
+  assert.deepEqual([launch.x,launch.y,q.body.length],early?[11,1,3]:[12,0,7]);
+  if(press==='down') console.log('Wake',early,press,[launch.x,launch.y],q.body.length,log,writes);
+}
+{
+wake(true);
+for(const press of ['down','left',''])wake(false,press);
+}
+// The second player receives the shot on a rejected dash and must eat on the return launch.
+function rescue(kind,turn,blocked,hungry=true,side=true){
+  const first=row(7,12,8);
+  first[0].push([0,13],[0,14],[0,15]);
+  const rival=row(5,9,6);
+  rival[0].push([0,10]);
+  const {p,q,g,v,swipe,step,place,log,writes,news,words,toast}=fixture(first,rival,[[8,12,'mushroom'],[17,9],side?[21,11,kind]:[22,12,kind]],1);
+  g.time=9960;g.tick=84;
+  toast('Shared news',2800,'','round');
+  p.lastAte=g.time;p.nextStarve=g.time+T.HUNGER_MS;
+  if(!hungry){q.lastAte=g.time;q.nextStarve=g.time+T.HUNGER_MS;}
+  let pending;
+  for(let n=0;n<=18;n++) {
+    if(n===7||n===9)E.flash(g,q);
+    if(n===8)swipe(p,'up');
+    if(n===9)swipe(p,'right');
+    if(n===13)swipe(p,'down');
+    if(n===15)swipe(p,'right');
+    if(n===16)swipe(q,turn?'down':'up');
+    if(n===18&&turn&&side)swipe(q,'left');
+    if(n===18&&hungry)assert(g.time>=q.nextStarve&&g.time-E.tickMs(g)<q.nextStarve);
+    const events=step(n===18&&!turn&&hungry);
+    if(n===9){
+      assert.equal(events.find(e=>e.type==='spat').hit,q.id);
+      assert(events.some(e=>e.type==='fizzle'&&e.flash&&e.snake===q));
+      assert.equal(q.body.length,3);
+      pending=v.lesson.options;
+      assert.equal(pending.key,hungry?urgent:back);
+    }
+    if(n===17){
+      assert.deepEqual(xy(q),[22,turn?11:7]);
+      assert.equal(g.tick,q.cheek.spitAt);
+      assert(g.food.some(f=>f.x===17&&f.y===9));
+    }
+    if(n===18){
+      assert.equal(events.find(e=>e.type==='spit').power,5);
+      assert.equal(p.body.length,turn&&side?3:8);
+      if(turn){
+        assert(q.alive&&q.grow>0);
+        assert(events.some(e=>e.type==='eat'&&e.snake===q&&e.kind===kind));
+        assert.equal(E.leapIn(g,q)===0,kind==='golden');
+      } else if(hungry)assert.equal(q.fatal,'hunger');
+      assert(!pending.still()||!hungry&&!blocked);
+      pending.shown();
+    }
+    place(blocked&&n<18);
+  }
+  const expected=blocked?[]:hungry?[words.youHungry,words[urgent]]:[words[tired],words[back]];
+  if(turn&&kind==='golden')expected.push(words.youRefill);
+  assert.deepEqual(log,expected);
+  assert(!writes.some(w=>w[refused]||w[aim]||hungry&&w[back]));
+  if(blocked) assert.deepEqual(writes,turn&&kind==='golden'?[{youRefill:1}]:[]);
+  assert.deepEqual(news,['Shared news']);
+}
+{
+for(const kind of ['food','golden'])for(const blocked of [false,true])for(const turn of [true,false])rescue(kind,turn,blocked);
+rescue('golden',true,false,false);
+rescue('food',true,false,false);
+rescue('food',true,false,true,false);
+console.log('Saving turn, hunger, stale receipt, refusal, reply and refill passed.');
+}
+
+// The routine key becomes eligible on reaching x23, either at the bite or one tick later.
+function corner(action,hungry,earlier,later=false){
+  const rival=earlier?[[[22,1],[23,1],[23,2],[23,3],[23,4],[23,5]],'left']:
+    [[[21,1],[22,1],[23,1],[23,2],[23,3],[23,4]],'left'];
+  const start=earlier?21:22;
+  const food=[[start+1,0,'mushroom']];
+  if(later)food.push([23,earlier?8:9]);
+  const {p,q,g,v,swipe,step,place,log,writes,news,words,env,newsFree}=fixture(row(start,0,6),rival,food);
+  if(later)p.bank=4000; // Leave enough for a dash even after the escape jump.
+  g.time=earlier?5810:5930; g.tick=earlier?49:50; env.flashedEver=false;
+  if(!hungry){p.lastAte=g.time-1400;p.nextStarve=p.lastAte+T.HUNGER_MS;}
+  assert(newsFree());
+  step();
+  assert.equal(p.body.length,3);
+  assert(p.cheek);
+  if(earlier){
+    assert(g.time<6000);
+    assert(!place());
+    assert(!g.told?.flashKey);
+    step();
+  }
+  assert(g.time>=6000);
+  assert.deepEqual(xy(p),[23,0]);
+  assert.deepEqual(xy(q),[20,1]);
+  swipe(p,'down');
+  assert.equal(place(),null);
+  assert.equal(v.lesson.options.key,hungry?urgent:aim);
+  assert.deepEqual(writes,[]);
+  assert(!g.told?.flashKey);
+  assert.deepEqual(news,[]);
+  if(action==='dash')E.flash(g,p);
+  if(action==='jump')E.leap(g,p);
+  step(action!=='jump');
+  const next=!!g.told?.flashKey;
+  if(action==='jump'){
+    assert(p.flight);
+    step();
+    assert.deepEqual(xy(p),[23,2]);
+  } else assert.equal(p.fatal,'tiny');
+  assert(!next&&!g.told?.flashKey);
+  assert.deepEqual(news,[]);
+  if(later){
+    assert.equal(E.flashIn(g,p),0);
+    while(g.tick<p.cheek.spitAt){
+      place();
+      step();
+      assert(!g.told?.flashKey);
+    }
+    const events=step();
+    assert(events.some(e=>e.type==='spit') && events.some(e=>e.type==='eat'&&e.snake===p));
+    assert.deepEqual(news,[words.flashKey]);
+    assert(g.told.flashKey);
+    E.flash(g,p);
+    assert(step().some(e=>e.type==='dash'&&e.plain));
+    assert(p.alive);
+    assert.deepEqual(xy(p),[23,earlier?10:11]);
+  }
+}
+for(const earlier of [false,true])for(const hungry of [false,true])
+  for(const action of ['jump','dash','crawl'])corner(action,hungry,earlier);
+console.log('Both corner routes, both hunger states. Only jumping saves the player.');
+for(const earlier of [false,true])for(const hungry of [false,true])corner('jump',hungry,earlier,true);
+console.log('The key stayed unspent through landing, then a dash worked after launch and food.');
+// A known stamina rule cannot cut off the shot. A new refusal can.
+for(const learned of [true,false]){
+  const device={[tired]:2};
+  if(learned)device[refused]=2;
+  const {g,p,v,step,place,log,writes,swipe,words}=fixture(row(7,12,6),row(6,20,4),[[8,12,'mushroom']],0,device);
+  g.holes.add(20+12*T.GRID);
+  g.told={atThree:true};
+  while(g.tick<9){step();place();}
+  const shot=v.lesson;
+  E.flash(g,p);
+  assert(step().some(e=>e.type==='spit'));
+  assert.equal(E.staminaStep(g,p),0);
+  assert(place() && v.lesson===shot && shot.options.still());
+  E.flash(g,p);
+  assert(step().some(e=>e.type==='fizzle'&&e.why==='resting'));
+  assert(place());
+  assert.deepEqual(log,learned?[words[aim]]:[words[aim],words.fizzleFlash.resting]);
+  assert.equal(shot.options.still(),learned);
+  assert.equal(writes.length,learned?1:2);
+  swipe(p,'up');step();
+  assert.deepEqual(xy(p),[19,11]);
+}
+console.log('Only the new refusal interrupts a shot when tiredness is known.');

@@ -1,0 +1,141 @@
+// Run from a checkout with the local voice patches. Only isolated placement functions run.
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node,'24.22.3');
+const read = file => readFileSync(file,'utf8');
+const lines = (file,first,last) => read(file).split('\n').slice(first-1,last).join('\n')+'\n';
+const between = (text,start,end) => {
+  const a=text.indexOf(start), b=text.indexOf(end,a+1);
+  assert.ok(a>=0 && b>a);
+  return text.slice(a,b)+'\n';
+};
+const talk=read('chatter/talk.js');
+const speech=between(talk,'const SNAKE_GAP','// Mason')+
+  between(talk,'let chatBoardEl','try { enabled')+
+  between(talk,'const hasChinese','function chatInit')+
+  between(talk,'function reset(g)','function setEnabled')+
+  between(talk,'let bubbleListener','function replay')+
+  talk.slice(talk.indexOf('function bubble(s, text, reply)'));
+const hud=lines('game/hud.js',314,385).replace('function placeSteerHint() {','function placeSteerHint() { counts.hint++;');
+const core=read('game/core.js');
+const phase=between(core,'    birdSounds();',"    dirty = state === 'running'").slice('    birdSounds();'.length);
+const notices=between(read('game/toasts.js'),'function toastFade()','// The banner showing')
+  .replace('function toastFade() {','function toastFade() { counts.notice++;');
+const source=speech+hud+between(core,'const player =','const localName')+notices;
+const snake=(id,x,y=5)=>({id,alive:true,isPlayer:id===0,name:'Bud',color:'#112233',dir:{x:id?-1:1,y:0},
+  body:Array.from({length:4},(_,i)=>({x:x+(id?i:-i),y}))});
+const rec=()=>({style:{setProperty(){}},classList:{toggle(){},add(){},remove(){},contains(){return false}},
+  append(){},setAttribute(){},dataset:{},offsetWidth:94,offsetHeight:25});
+function setup(onBoard=false) {
+  const hint=Object.assign(rec(),{offsetWidth:104,offsetHeight:20});
+  const mutations=[], toast=Object.assign(rec(),{offsetWidth:180,offsetHeight:34,offsetLeft:180,offsetTop:12});
+  toast.classList.contains = key => !onBoard && key==='above';
+  toast.classList.toggle = (key,on)=>{if(key==='low'){toast.offsetTop=on?314:12;mutations.push(key);}};
+  const bubbles=[],board={appendChild(b){bubbles.push(b);b.remove=()=>bubbles.splice(bubbles.indexOf(b),1)},querySelectorAll:()=>bubbles};
+  const Render={showYou(){},headPx(s,a,px,out){return Object.assign(out,{x:(s.body[0].x+.5)*px/24,y:(s.body[0].y+.5)*px/24})}};
+  const game={time:600,snakes:[snake(0,8),snake(1,14)]};
+  const counts={hint:0,notice:0};
+  const ctx={boardEl:board,theGame:game,Render,window:{TUNING:{GRID:24},SnakeRender:Render},
+    performance:{now:()=>game.time},online:null,boardPx:360,GRID_SIZE:24,drawAlpha:1,state:'running',
+    $:()=>hint,FLAVOR:{steerHint:'Swipe to steer'},toastAbove:!onBoard,toastLevel:'round',toastEl:toast,
+    toastSlot:'',toastH:34,toastW:180,toastUnder:false,toastFresh:false,SLOTS:['','low'],reducedMQ:{matches:true},
+    counts,mutations,document:{createElement:rec},valid:true};
+  const f=runInNewContext(source+`
+    const Chatter={layout}; chatBoardEl=boardEl; logEl={prepend(){},children:[]};
+    bannerEl=toastEl; showBubble.voice.watcher={takeRecords:()=>mutations.splice(0)};
+    showBubble.voice.status={}; reset(theGame);
+    ({
+      mark:()=>markYou(true),
+      say:()=>bubble(theGame.snakes[1],'A short line.',false),
+      teach:()=>showBubble.voice.teach(player(),'Three.',{key:'three',still:()=>valid,ms:2400,shown(){}}),
+      layout:()=>{${phase}},
+      hasHint:()=>steerHintOn,
+      banner:()=>banner && {...banner},
+      pause:()=>clearBubbles(false,'pause')
+    })
+  `,ctx);
+  const frame=()=>{
+    counts.hint=counts.notice=0;
+    const wanted=Number(f.hasHint());
+    f.layout();
+    assert.equal(counts.hint,wanted,'one steering update if enabled on entry');
+    assert.equal(counts.notice,1,'one banner update');
+  };
+  return {...f,frame,game,ctx,bubbles,hint,toast};
+}
+function box(el) {
+  assert.ok(el && el.style.visibility!=='hidden');
+  const [x,y]=el.style.transform.match(/-?\d+/g).map(Number);
+  return {x,y,w:el.offsetWidth,h:el.offsetHeight};
+}
+function apart(...boxes) {
+  for(const [i,b] of boxes.entries())for(const a of boxes.slice(0,i))
+    assert.ok(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y,JSON.stringify([a,b]));
+}
+{
+  const f=setup();
+  f.mark(); f.frame(); f.say(); f.frame();
+  assert.deepEqual(box(f.bubbles[0]),{x:171,y:40,w:94,h:25});
+  assert.deepEqual(box(f.hint),{x:4,y:35,w:104,h:20});
+  apart(box(f.bubbles[0]),box(f.hint));
+  f.game.time+=16; f.frame(); assert.equal(box(f.hint).x,4);
+}
+{
+  const f=setup(true);
+  f.game.time=1200;
+  f.game.snakes[0].body.pop();
+  assert.ok(f.teach()); f.frame();
+  assert.equal(f.banner().y,12);
+  f.mark(); f.say(); f.frame();
+  assert.equal(f.toast.offsetTop,314);
+  assert.equal(f.banner().y,314);
+  assert.equal(f.bubbles.length,2);
+  apart(box(f.hint),...f.bubbles.map(box),f.banner());
+  f.pause(); f.ctx.state='paused'; f.frame();
+  assert.equal(f.bubbles[0].style.visibility,'hidden');
+  f.ctx.state='running'; f.frame();
+  apart(box(f.hint),box(f.bubbles[0]),f.banner());
+  f.ctx.valid=false; f.frame(); assert.equal(f.bubbles.length,0);
+}
+{
+  // With the hint already live, a new lesson and rival must clear it on their first frame.
+  const f=setup(true);
+  f.game.time=1200; f.game.snakes[0].body.pop();
+  f.mark(); assert.ok(f.teach()); f.say(); f.frame();
+  assert.equal(f.toast.offsetTop,314);
+  assert.equal(box(f.hint).x,147);
+  apart(box(f.hint),...f.bubbles.map(box),f.banner());
+  f.frame();
+  apart(box(f.hint),...f.bubbles.map(box),f.banner());
+}
+{
+  // A paused lesson left a transform at the hint's first spot.
+  const f=setup();
+  assert.ok(f.teach()); f.frame();
+  assert.equal(box(f.bubbles[0]).y,40);
+  f.pause(); f.ctx.state='paused'; f.mark(); f.frame();
+  assert.equal(box(f.hint).x,147);
+  f.ctx.state='running'; f.frame(); apart(box(f.hint),box(f.bubbles[0]));
+}
+{
+  const f=setup();
+  f.mark(); assert.ok(f.teach()); f.bubbles[0].offsetWidth=360;
+  f.say(); f.frame(); assert.equal(f.bubbles[0].style.visibility,'hidden');
+  apart(box(f.hint),box(f.bubbles[1]));
+}
+for (const exit of ['expired','invalid','paused']) {
+  const f=setup();
+  f.mark(); assert.ok(f.teach()); f.frame();
+  if(exit==='invalid') f.ctx.valid=false;
+  if(exit==='expired') f.game.time+=2400;
+  if(exit==='paused'){f.ctx.state='paused'; f.pause();}
+  f.say(); f.frame(); assert.equal(box(f.hint).x,4);
+  assert.equal(f.bubbles.length,exit==='paused'?2:1);
+}
+{
+  const f=setup();
+  f.frame(); f.mark(); f.frame(); f.ctx.boardPx=0; f.frame(); f.frame();
+  f.ctx.boardPx=360; f.mark(); f.say(); f.frame(); f.ctx.boardPx=0; f.frame();
+}
+console.log('Passed first contact, live lesson plus moved banner and rival, exit cases and once per frame checks.');

@@ -1,0 +1,229 @@
+// Inert recipients and ordinary board-copy adapter adapted from nextsquare.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+const commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const lessonText=read('game/lessons.js');
+const local=[
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  "({Lessons,player,toastFade})"
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const up=(x,y,n)=>[Array.from({length:n},(_,i)=>[x,y+i]),'up'];
+function observe(g,seat,touch,device={}) {
+  let me=g.snakes[seat];
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,addEventListener:(type,fn)=>(inputs[type]??=[]).push(fn),createElement:tag=>new Element(tag),querySelector:()=>null};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  api.setEnabled(false);api.onSpeak(()=>assert.fail("shared speech"));
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:seat?{seat,room:{send(){}}}:null,state:"running",Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>!!ctx.online,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  assert.equal(q.player(),me);
+  function press(dir){
+    const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+    if(touch) {
+      const finger=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+      const x=dir?D[dir].x*50:0,y=dir?D[dir].y*50:0;
+      finger('touchstart',0,0);
+      if(dir) finger('touchmove',x,y);
+      finger('touchend',x,y);
+    } else {
+      const key=dir?'Arrow'+dir[0].toUpperCase()+dir.slice(1):' ';
+      fire('keydown',{key,code:dir?key:'Space',repeat:false});
+      fire('keyup',{key,code:dir?key:'Space'});
+    }
+  }
+
+  function box(blocked=false) {
+    const unchanged = structuredClone(me);
+    api.layout(0,360,me,true,()=>{q.toastFade();return blocked?{x:0,y:0,w:360,h:360}:null});
+    assert.deepEqual(structuredClone(me),unchanged);
+    const bubble=boardEl.firstElementChild, text=ctx.FLAVOR.youStarvingSmall;
+    if (blocked) {
+      assert.equal(bubble.style.visibility,'hidden');
+      assert(!logEl.textContent.includes(text));
+      assert(!body.firstElementChild.textContent.includes(text));
+      return;
+    }
+    assert.equal(logEl.textContent.split(text).length-1,1);
+    assert.equal(body.firstElementChild.textContent,me.name+': '+text);
+    assert.equal(bubble.style.visibility,'');
+    assert.equal(bubble.textContent,text);
+    const [x,y]=bubble.style.transform.match(/-?\d+/g).map(Number);
+    const cell=360/T.GRID;
+    return (col,row)=> x<(col+1)*cell && y<(row+1)*cell &&
+      x+bubble.offsetWidth>col*cell && y+bubble.offsetHeight>row*cell;
+  }
+  function afterMeal() {
+    api.layout(0,360,me,true,()=>{ q.toastFade();return null; });
+    const text=ctx.FLAVOR.youStarvingSmall;
+    assert(!boardEl.textContent.includes(text));
+    assert(!body.firstElementChild.textContent.includes(text));
+    assert.equal(logEl.textContent.split(text).length-1,1);
+  }
+  return {press,box,afterMeal,announce:()=>q.Lessons.announce([])};
+}
+// Load only the game's ordinary board-copy helpers and their declarations.
+const source=read('online.js').split('\n');
+const section=(first,last)=>source.slice(first-1,last).join('\n');
+const Online=runInNewContext([section(102,102),section(108,116),section(142,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+function copy(g,guest) {
+  return Online.apply(guest,Online.tick(g,{holesFrom:guest.holes.size,tickLen:E.tickMs(g)}),D);
+}
+function setup(local,apple) {
+  const people=[up(20,20,4),[[[3,12],[2,12],[1,12],[0,12]],'right']];
+  const food=[apple,[20,6],...Array.from({length:T.MUSHROOMS},(_,i)=>[1+i,1,"mushroom"])];
+  const g=seededWhile(7,()=>board(local?people.toReversed():people,{time:T.HUNGER_MS,food}));
+  g.tick=100;
+  for(const f of g.food) f.expires=g.tick+T.APPLE_TICKS;
+  assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+  return g;
+}
+function run(touch,mode) {
+  const delayed=mode==='blocked', replace=mode==='replace', coast=mode==='straight';
+  const early=mode==='early';
+  const dir=coast||early?'right':replace?'down':'up';
+  // The left edge leaves only above and below clear. Once a pressed
+  // turn is replaced, its cells must be available again immediately.
+  const at=early?3:replace?4:15, row=early?13:12;
+  const path=n=>[at+n*D[dir].x,row+n*D[dir].y];
+  const apple=path(2);
+  const g=setup(false,apple), guest=setup(false,apple), solo=setup(true,apple);
+  const me=g.snakes[1], local=solo.snakes[0], copied=guest.snakes[1];
+  assert.equal(copy(g,guest).length,0);
+  const first=observe(solo,0,touch), second=observe(guest,1,touch);
+  const screens=[first,second];
+  const steer=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:g,TUNE:T,DIRS:D,performance:{now:()=>g.time}});
+  function step(x,y) {
+    assert.equal(E.step(g).length,0);
+    assert.equal(E.step(solo).length,0);
+    assert.equal(copy(g,guest).length,0);
+    for (const s of [me,copied,local]) {
+      assert(s.alive && !s.cheek);
+      assert.deepEqual([s.body[0].x,s.body[0].y],[x,y]);
+    }
+    assert(!g.events.some(e=>e.type==='crash'));
+    for (const screen of screens) screen.announce();
+  }
+  function press(name) {
+    first.press(name);
+    const before=structuredClone(copied);
+    second.press(name);
+    assert.deepEqual(structuredClone(copied),before);
+    steer(name,me);
+    assert.equal(me.queue.at(-1),D[name]);
+    assert.equal(local.queue.at(-1),D[name]);
+    assert.equal(copied.queue.length,0);
+  }
+  for (let x=4;x<=at;x++) {
+    step(x,12);
+    assert.equal(me.body.length,3);
+    for (const screen of screens) {
+      const hit=screen.box(delayed);
+      if (!delayed) for (let n=0;n<=3;n++) assert(!hit(x+n,12));
+    }
+  }
+  if (early) {
+    press('down');
+    press('right');
+    step(at,row);
+    assert.equal(me.queue[0],D.right);
+    assert.equal(me.body.length,3);
+  } else if (!coast) press('up');
+  if (delayed) for (const screen of screens) screen.box(true);
+  if (replace) {
+    for (const screen of screens) {
+      const hit=screen.box();
+      assert(!hit(at,10) && hit(at,14));
+    }
+    press('down');
+  }
+  for (const [i,screen] of screens.entries()) {
+    const hit=screen.box();
+    for (let n=0;n<=3;n++) assert(!hit(at+n*me.dir.x,row+n*me.dir.y));
+    assert(!hit(...apple),mode+' apple on seat '+(i+1));
+    for (let n=1;n<=3;n++) assert(!hit(...path(n)));
+    if (replace) assert(hit(at,10),'the abandoned turn is free');
+  }
+  step(...path(1));
+  if(!replace && !early) assert(g.time>=me.nextStarve && solo.time>=local.nextStarve);
+  for(const screen of screens) assert(!screen.box()(...apple));
+  step(...apple);
+  for(const screen of screens) screen.afterMeal();
+  for(const s of [me,local]) {
+    assert.equal(s.ateTick,g.tick-1);
+    assert.equal(s.eaten,1);
+    assert.equal(s.grow,1);
+  }
+}
+for(const touch of [false,true]) for(const mode of ['straight','up','blocked','replace','early']) run(touch,mode);
+console.log('Both controls found food straight, after Up, after delayed placement, after replacing Up with Down and after two early turns.');

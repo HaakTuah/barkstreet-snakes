@@ -1,0 +1,336 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 42574cfb040015d94c852b0f2a460036c96dfa07..01c29b91a0c8bcb876cdc132f87e75c5ccaf2111 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -26,12 +26,14 @@ const Lessons = {
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+-    const picked = me?.alive && theGame.events.some(e => e.type === 'eat' && e.kind === 'golden' && e.snake === me);
+-    Lessons.news(dying, me, picked);
++    if (me?.autopilot) theGame.bankedMeal = null;
++    const move = me?.alive && !me.autopilot ? Lessons.readPowers(me) : {};
++    Lessons.news(dying, me, move);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+-    Lessons.goldenApple(me, picked);
++    Lessons.goldenApple(me, move.apple);
++    Lessons.stamina(me, move);
+   },
+
+   // Announcements follow the step's tick increment. In snow a full meal can
+@@ -55,7 +57,7 @@ const Lessons = {
+     return cells;
+   },
+
+-  speak(me, key, still, shown, urgent = false, text = FLAVOR[key], control = null) {
++  speak(me, key, still, shown, urgent = false, { text = FLAVOR[key], control, subject } = {}) {
+     const game = theGame;
+     const ms = Lessons.readingMs(text);
+     const live = () => !me.autopilot && still();
+@@ -74,6 +76,7 @@ const Lessons = {
+         const head = me.body[0];
+         const food = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
+         if (key === 'goldRisk' || key === 'goldHeld' && me.dashes) food.push(...Lessons.dashHoles(game, me));
++        if (subject) food.push(subject);
+         return food;
+       },
+       shown: move => { if (live()) shown(move); },
+@@ -87,14 +90,45 @@ const Lessons = {
+   },
+
+   jumped: false,
++  // Read the whole move before announcing it. A refused dash can
++  // still crawl onto a leaf, or a plain dash can eat several meals.
+   readPowers(me) {
+-    let grabbed;
+-    for (const e of theGame.events) if (e.snake === me) {
+-      if (e.type === 'leap') Lessons.jumped = true;
+-      if (e.type === 'dash') flashedEver = true;
+-      if (Lessons.goldMeal(e)) (grabbed ||= {})[e.kind] = true;
++    const move = {};
++    for (const e of theGame.events) {
++      if (e.type === 'spat' && e.hit === me.id) move.hit = true;
++      if (e.snake !== me) continue;
++      if (e.type === 'eat') Lessons.pickup(move, e);
++      if (['crash', 'cut', 'alight', 'singe', 'starving'].includes(e.type)) move.hit = true;
++      if (e.type === 'fizzle') move.refused = true;
++      if (e.type === 'dash') {
++        flashedEver = true;
++        if (e.plain) move.spent = true;
++      }
++      if (e.type === 'leap') {
++        Lessons.jumped = true;
++        if (!e.gold) move.spent = true;
++      }
+     }
+-    return grabbed;
++    Lessons.noteStamina(me, move);
++    return move;
++  },
++
++  pickup(move, e) {
++    move.pickup = true;
++    if (Lessons.goldMeal(e)) (move.grab ||= {})[e.kind] = true;
++    if (e.kind === 'golden') move.apple = true;
++    if (e.kind !== 'mushroom') move.meal = true;
++    if (move.grab || e.kind === 'goldcap' || e.kind === 'mushroom') move.special = true;
++  },
++
++  // A refusal gives way to any pickup. A second ordinary meal that adds
++  // to the bank leaves the same rule true, so let its reading finish.
++  noteStamina(me, move) {
++    const game = theGame;
++    if (move.hit || move.pickup) game.lastPickupOrHit = game.tick;
++    if (move.hit || move.refused || move.special || move.apple || move.spent) game.lastStaminaInterruption = game.tick;
++    if (!me.bank || !me.alive) game.bankedMeal = null;
++    else if (move.meal) game.bankedMeal = me.id;
+   },
+
+   currentGold(game, p) {
+@@ -160,15 +194,15 @@ const Lessons = {
+     // A fresh count can take over a reminder, but let a warning or a
+     // mushroom picked up with these charges finish first.
+     const urgent = risk || !(p.goldRisk || Lessons.wrapStatus?.request);
+-    if (!Lessons.speak(me, key, still, shown, urgent, text, control)) p[key] = null;
++    if (!Lessons.speak(me, key, still, shown, urgent, { text, control })) p[key] = null;
+   },
+
+   // One dash can take several meals. Use the final holdings even at the cap.
+-  goldPickup(me) {
++  goldPickup(me, grab) {
+     const game = theGame;
+     if (!me?.alive || me.autopilot) { game.goldPickup = null; return; }
+     if (game.goldPickup?.me !== me) game.goldPickup = Lessons.dashHeld = Lessons.countHeld = null;
+-    const grab = game.goldPickup?.tick !== game.tick ? Lessons.readPowers(me) : null;
++    if (game.goldPickup?.tick === game.tick) grab = null;
+     if (!me.leaps && !me.dashes) { game.goldPickup = null; return; }
+     if (!grab && !game.goldPickup) return;
+     const p = game.goldPickup ||= { me };
+@@ -271,10 +305,10 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
++      return Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+-      Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
++      return Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+         () => { (game.told ||= {}).atThree = true; });
+     }
+   },
+@@ -318,7 +352,7 @@ const Lessons = {
+     const current = () => game === theGame && isMe(me) && me.alive && me.ateTick === ateTick &&
+       game.warnedHunger === warning && !warning.spoken && me.body.length > TUNE.MIN_LENGTH &&
+       Engine.hungerWarning(game, me) < 1;
+-    Lessons.speak(me, 'youHungry', current, () => {
++    return Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+       Lessons.remember('youHungry', 'hungry');
+     });
+@@ -331,8 +365,8 @@ const Lessons = {
+       game.warnedHunger = { id: me.id, spoken: false, ordinary: false };
+       Sound.play('hungerWarn');
+     }
+-    if (small) Lessons.lastLife(me, game.warnedHunger);
+-    else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
++    if (small) return Lessons.lastLife(me, game.warnedHunger);
++    else if (game.warnedHunger) return Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+
+   // A fresh drop to three leaves the voice to the last-life warning.
+@@ -348,17 +382,10 @@ const Lessons = {
+     const apple = game.appleLesson;
+     if (!apple) return;
+     if (!me?.alive || me.autopilot || apple.id !== me.id) { game.appleLesson = null; return; }
+-    // The first banked charge keeps its turn on later pickups. Even a single
+-    // golden apple can teach it once the more pressing refill made room.
+-    const chargedPickup = picked && game.told?.refill;
+     if (Lessons.holdsShield(game, me, apple)) Lessons.appleLines(game, me, apple, picked);
+-    else apple.until = null;
++    else game.appleLesson = null;
+     // Shared news and an untaught refill get first call on this banner.
+-    // If both leave it free, warn before explaining the bank.
+     if (picked && game.goldPickup) Lessons.dashWarning(game.goldPickup);
+-    if (!game.told?.charged && me.bank > 0) {
+-      if (chargedPickup || newsFree()) Lessons.charge(me);
+-    } else if (apple.until === null) game.appleLesson = null;
+   },
+
+   refillLesson(game, me, apple, picked, live) {
+@@ -386,10 +413,72 @@ const Lessons = {
+     }
+   },
+
+-  charge(me) {
+-    if (!(me.bank > 0) || theGame.told?.charged) return false;
+-    (theGame.told ||= {}).charged = true;
+-    toast(FLAVOR.youCharged, 3000, 'you', 'lesson');
++  // A first meal at the edge can leave no space to explain the bank.
++  // Hold the dash prompt until the explanation fits or the bank is spent.
++  bankPending(me) {
++    return theGame.bankedMeal === me.id && !theGame.told?.charged && Lessons.learning('youCharged');
++  },
++
++  // A meal can bank stamina and give a shield. Let the pickup teach first,
++  // but keep the bank lesson while the extra stamina lasts, even without the shield.
++  stamina(me, move) {
++    const game = theGame;
++    if (!me?.alive || me.autopilot || move.danger || move.hit || move.special || move.refused) return;
++    if (Lessons.pickupHeld()) return;
++    if (game.bankedMeal === me.id) {
++      if (Lessons.refillPending(me)) return;
++      if (game.appleLesson && !game.told?.shield && Lessons.learning('youShield')) return;
++      Lessons.staminaLine(me, 'youCharged', 'charged', () => me.bank > 0);
++    } else if (move.spent) {
++      Lessons.staminaLine(me, 'youStamina', 'stamina', () => game.told?.stamina || Engine.staminaStep(game, me) === 0);
++    }
++  },
++
++  staminaLine(me, key, round, applies) {
++    const game = theGame;
++    if (game.told?.[round] || !applies() || !Lessons.learning(key)) return;
++    const { lastStaminaInterruption, warnedHunger } = game;
++    const current = () => game === theGame && isMe(me) && me.alive &&
++      game.lastStaminaInterruption === lastStaminaInterruption && applies() &&
++      (!game.warnedHunger || game.warnedHunger === warnedHunger);
++    Lessons.speak(me, key, current, () => Lessons.remember(key, round));
++  },
++
++  refusalLine(e) {
++    // By now the snake may already have turned or regained enough stamina.
++    const power = e.flash ? 'fizzleFlash' : 'fizzle', key = power + '.' + e.why;
++    const text = FLAVOR[power][e.why];
++    if (typeof text === 'string' && !theGame.told?.[key] && Lessons.learning(key)) return { key, text };
++  },
++
++  refusal(me, e) {
++    const game = theGame;
++    if (!me.alive || me.autopilot || game.lastPickupOrHit === game.tick || Lessons.pickupHeld()) return;
++    const line = Lessons.refusalLine(e);
++    if (!line) return;
++    const { tick, warnedHunger, lastPickupOrHit } = game, length = me.body.length;
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive && me.body.length >= length &&
++      game.lastPickupOrHit === lastPickupOrHit && (!game.warnedHunger || game.warnedHunger === warnedHunger) &&
++      (shown || (game.tick === tick && game.events.includes(e)));
++    Lessons.speak(me, line.key, current, () => {
++      shown = true;
++      Lessons.remember(line.key, line.key);
++    }, false, { text: line.text, subject: { x: e.x, y: e.y } });
++  },
++
++  // A fresh warning or an unseen bank lesson gets this turn, even
++  // when its bubble cannot fit. Leave the ordinary key for later.
++  dashPrompt(me, move, plain, once) {
++    const game = theGame;
++    if (game.time < 6000 || game.told?.flashKey || flashedEver) return false;
++    if (move.danger || move.hit || move.refused || Lessons.bankPending(me) || Lessons.pickupHeld()) return false;
++    const { lastPickupOrHit } = game;
++    const still = () => game === theGame && plain() && !flashedEver && Engine.flashIn(game, me) === 0 &&
++      game.lastPickupOrHit === lastPickupOrHit && !Lessons.dashHoles(game, me, TUNE.FLASH_LENGTH).length;
++    if (!still()) return false;
++    once('flashKey');
++    toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still });
+     return true;
+   },
+
+@@ -496,8 +585,8 @@ const Lessons = {
+     return true;
+   },
+
+-  pickupVoice(me, danger) {
+-    const p = Lessons.goldPickup(me), wrap = Lessons.currentWrap(me);
++  pickupVoice(me, danger, grab) {
++    const p = Lessons.goldPickup(me, grab), wrap = Lessons.currentWrap(me);
+     if (danger) {
+       Lessons.interruptDash(p);
+       return false;
+@@ -517,7 +606,7 @@ const Lessons = {
+
+   // Urgent speech competes before a banner can end this tick's news.
+   // Ordinary hunger and the crash reminder keep their place after round news.
+-  prepareVoice(me) {
++  prepareVoice(me, move) {
+     const game = theGame;
+     const warned = me?.alive && Engine.hungerWarning(game, me) < 1;
+     if (!warned || game.warnedHunger?.id !== me.id) {
+@@ -526,16 +615,17 @@ const Lessons = {
+     }
+     const small = me?.alive && me.body.length <= TUNE.MIN_LENGTH;
+     const danger = Lessons.mealDanger(me, warned);
+-    const busy = Lessons.pickupVoice(me, danger);
++    const busy = Lessons.pickupVoice(me, danger, move.grab);
++    move.danger = danger || busy;
+     if (danger && !game.warnedHunger?.spoken) Lessons.hunger(me, small, warned);
+     return () => {
+       if (danger || small && busy) return;
+-      return Lessons.hunger(me, small, warned);
++      if (Lessons.hunger(me, small, warned)) move.danger = true;
+     };
+   },
+
+-  news(dying, me, picked) {
+-    const hunger = Lessons.prepareVoice(me);
++  news(dying, me, move) {
++    const hunger = Lessons.prepareVoice(me, move);
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -619,11 +709,8 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); continue; }
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+-      if (e.type === 'eat' && Lessons.charge(e.snake)) return;
+-      if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+-      const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+-      if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
++      if (e.type === 'fizzle' && !move.danger) Lessons.refusal(me, e);
+       if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+       if (e.type === 'cut' && e.by === me.id && once('youCutFirst')) return toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+       if (e.type === 'cut' && e.by === me.id) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+@@ -633,12 +720,12 @@ const Lessons = {
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
+-    const refill = picked || Lessons.refillPending(me);
++    const refill = move.apple || Lessons.refillPending(me);
+     const promptFree = () => !refill && newsFree();
+     if (!refill && Lessons.goldCue(me)) return; // A larger announcement or the other power took the earlier slot.
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+     const plain = () => me?.alive && isMe(me) && !me.autopilot && !me.dashes;
+-    if (plain() && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && promptFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still: () => plain() && !flashedEver });
++    if (plain() && promptFree() && Lessons.dashPrompt(me, move, plain, once)) return;
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+@@ -752,13 +839,13 @@ const Lessons = {
+         youBumped: 'Bumped in mid-air! Down you go.', // (round six B: your first bump in the air)
+         ringRace: 'A flier lands on its ring. Get there first and it’s out!', // (2y: the first time a flier's ring is in your reach before it comes down)
+         youRingRaced: 'A rival could get to your ring first. Steer away!', // (2y: the first time a rival could reach your ring before you're down)
+-        fizzle: { resting: 'Your jump needs a moment.', landing: 'Nowhere to land.' },
++        fizzle: { resting: 'I needed more stamina to jump.', landing: 'I had no room to land.' },
+       }],
+       ['flash', 'Dash', `${touchFirst ? 'A swipe the way you’re going' : 'E, Shift, a right-click on the log or the key you’re going'}: two cells in a blink, for ${share(TUNE.DASH_STAMINA_MS)} of your stamina.`, {
+         // Your flash, ready and never used yet: the key, once a round (until you've flashed).
+         flashKey: touchFirst ? 'Your dash is ready: swipe the way you’re going.' : 'Your dash is ready: E, Shift, or the key you’re going.', // (what it does is the Field guide's: a lesson is 60 characters at most)
+         // (A flash has nowhere to go only over a crash: straight back in, or blown up at the edge or a hole.)
+-        fizzleFlash: { resting: 'Your dash needs a moment.', landing: 'Nowhere to dash.' },
++        fizzleFlash: { resting: 'I needed more stamina to dash.', landing: 'I couldn’t dash that way.' },
+       }],
+       ['cut', 'Cuts', 'A dash cuts through a body one thick when there’s free log beyond it, and the part behind falls to beads. Leave fewer than 3 in front and that snake is out. You can cut your own body, to drop your tail and fit a pocket. A body along the edge, or against a hole or another body, can’t be cut from that side.', {
+         youCutFirst: 'A dash cuts through a thin body.', // (round six B: your first cut)
+@@ -772,8 +859,8 @@ const Lessons = {
+       }],
+       ['held', 'Golden powers', 'Gold round a snake: it holds golden powers. Sky dots are golden jumps, ember diamonds golden dashes.'],
+       ['rests', 'Stamina', `The stamina ring round your head: one stamina for jump and dash, full again ${secs(TUNE.STAMINA_MS)} s after it runs dry, sooner the more you eat. The sky notch is a jump’s worth, the ember one a dash’s. Spend it on one and it’s not there for the other. Eat past full and it banks, up to ${TUNE.STAMINA_BANK} bars. Every snake wears its own: grayer and heavy-eyed when it can’t afford either, bright-eyed when it’s full, glowing warm with some banked.`, {
+-        youStamina: 'One stamina: jump or dash, your choice.', // (2u: the first plain jump or dash that leaves you tired, the spec's words; the ring round your head is the bar, and the looks are on every snake: see render/stamina.js)
+-        youCharged: 'Meals top up stamina. Past full, it banks: you glow.', // (2u+: the first meal that banks some above the full bar, the glow on your snake while you read: see render/stamina.js)
++        youStamina: 'My jump and dash share stamina.',
++        youCharged: 'I save extra stamina from food.',
+       }],
+     ]],
+     ['The log', [

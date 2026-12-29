@@ -1,0 +1,46 @@
+// Challenge HUD placement and saved slot across side-count and row changes.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const inputs = [readFileSync('game/hud.js', 'utf8'), readFileSync(0, 'utf8')];
+assert.notEqual(inputs[0] === inputs[1], true);
+const runners = inputs.map(src => {
+  const start = src.indexOf('  const c = boardPx / GRID_SIZE', src.indexOf('function placeSteerHint()'));
+  assert.ok(start > 0);
+  const arithmetic = src.slice(start, src.indexOf('\n}', start));
+  return Function('hintAt','me','hintBox','hintSpot','bubbles', `
+    "use strict";
+    const boardPx = 240, GRID_SIZE = 24, steerHintEl = {style:{}}, bubbleBoxes = () => {};
+    ${arithmetic}
+    return [hintSpot,hintBox.x,hintBox.y,steerHintEl.style.transform];`);
+});
+const block = (x,y=85,w=5,h=5) => ({x,y,w,h});
+let count = 0;
+function turn([index,x,y], {u=120,v=120,d=0,w=60,b=[]}={}, saved=0) {
+  for (const run of runners)
+    assert.deepEqual(run({x:u,y:v},{dir:{y:d}},{w,h:20},saved,b),[index,x,y,`translate(${x}px, ${y}px)`]);
+  count++;
+  return index;
+}
+let saved = turn([1,90,85], {u:163,b:[block(176)]});
+saved = turn([1,90,135], {u:163.01},saved);
+turn([1,90,85], {u:163},saved);
+turn([0,90,85], {u:163.01},3);
+turn([1,4,85], {u:77},1);
+turn([1,90,135], {u:76.99},1);
+saved = turn([2,133,135], {b:[block(133),block(47)]});
+saved = turn([2,133,135], {},saved);
+turn([2,133,85], {d:1},saved);
+turn([0,133,85], {b:[block(0,0,240,240)]},3);
+turn([0,133,85], {b:[block(197),block(133,109),block(124),block(133,76)]});
+for (const near of [block(196.99),block(133,108.99),block(124.01),block(133,76.01)])
+  turn([1,47,85], {b:[near]});
+turn([0,134,86], {u:120.5,v:120.5,b:[block(197.5)]});
+turn([0,133,85], {u:120.49,v:120.49});
+turn([0,133,4], {v:26});
+turn([0,133,41], {v:25.99});
+turn([0,133,216], {v:214,d:1});
+turn([0,133,179], {v:214.01,d:1});
+turn([0,4,4], {v:26,w:232});
+turn([0,4,-9], {v:26,w:233},2);
+console.log(count, 'synthetic placements passed on both revisions');

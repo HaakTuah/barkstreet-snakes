@@ -1,0 +1,141 @@
+// Steering hint continuity, fit changes, flip, invalidation and size reads. Feed patched HUD on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+function fixture(source, w=110,h=20) {
+  const reads = { hint: 0, bubble: 0 }, head = {}, me = { alive: true, dir: { y: 0 } };
+  function el(type, width, height) {
+    return { style: {}, classList: {add(){}, remove(){}},
+      get offsetWidth(){ reads[type]++; return width; }, get offsetHeight(){ reads[type]++; return height; } };
+  }
+  const hint = el('hint', w, h), context = { boardPx:384, GRID_SIZE:24, drawAlpha:0, player:()=>me,
+    Render:{headPx:(_,a,b,out)=>Object.assign(out,head)}, $:()=>hint, FLAVOR:{steerHint:'x'}, boardEl:{querySelectorAll:()=>head.boxes} };
+  const hud = source.slice(source.indexOf('const steerHintEl ='), source.indexOf('\n}',source.indexOf('function bubbleBoxes()'))+2);
+  const api = runInNewContext(hud+'\n({showSteerHint,hideSteerHint,placeSteerHint,hintSpot,get on(){return steerHintOn}})',context);
+  function frame(x,y=56,boxes=[],dy=0,board=384) {
+    Object.assign(head,{x,y,boxes}); me.dir.y=dy; context.boardPx=board;
+    if (api.on) api.placeSteerHint(); else api.showSteerHint();
+    return api.on ? hint.style.transform.match(/-?\d+/g).map(Number) : null;
+  }
+  function box(x,y,width=96,height=25) {
+    const b=el('bubble',width,height);
+    b.at=(x,y)=>{ b.style.transform='translate('+x+'px, '+y+'px)'; return b; };
+    return b.at(x,y);
+  }
+  return { pick:api.hintSpot, frame, box, reads, me, hide:api.hideSteerHint, show:api.showSteerHint };
+}
+for (const [i,source] of [readFileSync('game/hud.js','utf8'),readFileSync(0,'utf8')].entries()) {
+  const make = w=>fixture(source,w), eq=assert.deepEqual;
+  {
+    const {frame:f,reads,show,hide}=make();
+    const trail=[296,250,249.2,248,135,134.81,134.79,134,133].map(x=>f(x,328));
+    const lastRow=278;
+    eq(trail,[[165,278],[119,278],i?[118,278]:[270,278],i?[117,278]:[269,278],
+      i?[4,278]:[156,278],i?[4,278]:[156,278],[156,lastRow],[155,lastRow],[154,lastRow]]);
+    console.log(i?"proposal":"base", "leftward path",JSON.stringify(trail));
+    show(); eq(reads.hint,2); hide(); eq(f(248),[269,6]); eq(reads.hint,4);
+    eq(f(250),[119,6]);
+  }
+  {
+    const {frame:f,box,reads,me}=make(), r=box(284,13);
+    eq(f(176,56,[r]),[45,6]); eq(f(248,56,[r.at(284,77)]),[117,6]);
+    eq(f(250,56,[r.at(284,79)]),i?[119,6]:[119,86]);
+    eq(f(250,56,[r]),i?[119,6]:[119,86]);
+    eq(reads,{hint:2,bubble:2});
+    me.alive=false; eq(f(248),null); me.alive=true; eq(f(248),[269,6]);
+    eq(f(248,56,[],0,0),null); eq(f(248),[269,6]); eq(reads.hint,6);
+  }
+  {
+    const {frame:f,box}=make(), b=box(210,6);
+    eq(f(248,56,[box(284,6)]),[117,6]); eq(f(250,56,[b]),[119,86]);
+    eq(f(250,56,[box(0,0,384,384)]),[119,6]); eq(f(248),[269,6]);
+    eq(f(248,41),[269,71]); eq(f(248,42),[269,4]); eq(f(248,42,[],1),[269,72]);
+  }
+  {
+    const {frame:f,box}=make(), b=box(170,6);
+    eq(f(134,56,[b]),[155,86]); eq(f(135,56,[b.at(170,86)]),i?[156,6]:[4,6]);
+    eq(f(135,56,[b.at(0,6)]),[156,6]); eq(f(135),[156,6]);
+  }
+  {
+    const {frame:f,box}=make(), a=box(210,6), b=box(284,86);
+    eq(f(248,56,[a,b]),[117,86]);
+    const flip=f(250,56,[a.at(234,6),b],1);
+    eq(flip,[119,86]);
+    console.log(i?'proposal':'base', 'simultaneous fallback + fit loss + flip',flip);
+  }
+  {
+    const {frame:f,box}=make();
+    eq(f(250,42,[box(120,4)]),[119,72]); eq(f(248,41),[117,71]);
+  }
+  eq(make(377).frame(190,42),[4,-8]);
+  eq(make(200).frame(190,42),[4,4]);
+  if (!i) continue;
+  // Independently enumerate both fixed rows for each fit regime. Letters stand for
+  // upper right, upper left, lower right and lower left, respectively.
+  const zones=[
+    {x:134,A:[155,6],C:[155,86]},
+    {x:192,A:[213,6],B:[61,6],C:[213,86],D:[61,86]},
+    {x:250,B:[119,6],D:[119,86]}
+  ];
+  {
+    const {frame:f,hide,box,pick}=make(), clear=pick.clear;
+    let visits=[],total=0;
+    pick.clear=function(x,y){ visits.push([x,y].join()); return clear.call(this,x,y); };
+    function probe(zone,dy,blocked,want){
+      visits=[];
+      const walls = blocked.map(key=>box(...zone[key],10,10));
+      eq(f(zone.x,56,walls,dy),zone[want]);
+      eq(visits.length,new Set(visits).size);
+      assert.ok(visits.length<=4);
+    }
+    for(const from of zones) for(const last of Object.keys(from).slice(1)) {
+      for(const to of zones) for(const dy of [0,1]){
+        const options=[...(dy?'CDAB':'ABCD')].filter(k=>to[k]);
+        for(let mask=0;mask<(1<<options.length);mask++){
+          hide();
+          probe(from,0,Object.keys(from).slice(1).filter(k=>k!==last),last);
+          const blocked=options.filter((k,j)=>mask&(1<<j)), allowed=options.filter(k=>!blocked.includes(k));
+          const row=(dy||'CD'.includes(last))?'CD':'AB';
+          const target=options.find(k=>row.includes(k)&&(options.length===2||'AC'.includes(k)==='AC'.includes(last)));
+          const want=allowed.includes(target)?target:allowed[0]??options[0];
+          probe(to,dy,blocked,want);
+          probe(to,dy,blocked,want);
+          probe(to,dy,[],want);
+          total++;
+        }
+      }
+    }
+    console.log('fit, blocker, release and re-use sequences',total);
+  }
+  {
+    const {frame:f,pick,reads,hide,show,box}=make(), clear=pick.clear, top=box(126,6), low=box(215,86);
+    let calls=0;
+    pick.clear=function(x,y){ calls++;return clear.call(this,x,y); };
+    eq(f(192,56,[top,low]),[61,86]);eq(calls,4);
+    calls=0; eq(f(192,56,[low.at(280,300)]),[61,86]); eq(calls,4);
+    show(); eq(reads,{hint:2,bubble:4});
+    hide(); eq(f(192),[213,6]);eq(reads.hint,4);
+    eq(f(192,56,[top,low.at(215,86)]),[61,86]);
+    eq(f(90,28,[],0,117),[4,6]); eq(f(192),[213,6]);
+    eq(f(192,56,[top,low]),[61,86]);eq(f(250),[119,86]);eq(f(248),[117,86]);
+    eq(f(250),[119,86]);eq(f(248),[117,86]);
+    hide(); eq(f(192,56,[box(0,0,384,384)]),[213,6]);eq(f(192),[213,6]);
+  }
+  // Degenerate height: both rows clamp to exactly the same coordinate.
+  {
+    const {frame:f,pick,box}=fixture(source,110,376), clear=pick.clear, unique=new Set();
+    let calls=0;
+    pick.clear=function(x,y){calls++;unique.add([x,y].join());return clear.call(this,x,y);};
+    eq(f(192,56,[box(0,0,384,384)]),[213,4]);eq([calls,unique.size],[4,2]);
+    console.log('degenerate height, clearance calls and unique coordinates',calls,unique.size);
+  }
+  {
+    const {frame:f,box,hide}=make();
+    for(const [x,y,dx,dy] of [[199,6,1,0],[327,6,-1,0],[213,-8,0,1],[213,30,0,-1]]) {
+      const wall=box(x,y,10,10);
+      hide();eq(f(192.2,56,[wall]),[213,6]);
+      eq(f(192.2,56,[wall.at(x+dx,y+dy)]),[61,6]);
+    }
+  }
+}

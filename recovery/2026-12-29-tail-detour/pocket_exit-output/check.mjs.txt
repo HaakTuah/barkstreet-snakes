@@ -1,0 +1,46 @@
+// A real detour can outlast a blocked crossing. A stationary wait cannot.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+assert.equal(process.versions.node, '24.22.3');
+const base = readFileSync(0, 'utf8').trimEnd().split('\n');
+const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8').trimEnd().split('\n');
+const hunk = omit => patch.slice(4).filter(l => l[0] !== omit).map(l => l.slice(1));
+const candidate = hunk('-');
+assert.deepEqual(hunk('+'), base);
+assert.equal(patch[3], '@@ -91,30 +91,' + candidate.length + ' @@');
+const hints = [base,candidate].map(lines => Function('GRID_SIZE','TUNE','SIDES4','theGame','s',
+  '"use strict";\n' + lines.join('\n') + '\nreturn tailToDrop(s);'));
+const coil = [[3,3],[2,3],[2,4],[3,4],[4,4],[4,3],[4,2],[4,1]];
+const bend = [...coil.slice(0,5),[5,4],[5,3],[5,2],[6,2],[7,2],[8,2]];
+const rim = [[2,1],[2,2],[3,0],[4,0],[5,1]];
+const longer = [...bend,[9,2]], late = [...longer,[10,2]];
+function check(name, expected, {body=bend, holes=rim, fire=[], food=[], other=[], grow=0, flip=false, grid=24}={}) {
+  const cell = ([x,y]) => ({x,y:flip ? grid-1-y : y});
+  const keys = points => new Set(points.map(cell).map(c => c.y*grid+c.x));
+  const s = {alive:true,body:body.map(cell),grow,dir:{x:1,y:0}};
+  const game = {snakes:[s,{alive:true,body:other.map(cell)}], holes:keys(holes), fires:keys(fire), food:food.map(cell)};
+  const result = hints.map(f => f(grid,{MIN_LENGTH:3,FLASH_LENGTH:2},[[1,0],[0,-1],[-1,0],[0,1]],game,s));
+  assert.deepEqual(result,expected,name);
+}
+const exits = [true,false], pocket = [true,true], quiet = [false,false];
+check('eleven steps including the late crossing', exits);
+check('mirror must allow either initial turn', exits, {flip:true});
+check('crossing opens exactly on step six', exits, {body:longer});
+check('crossing still occupied on step six', pocket, {body:late});
+check('hole removes the long route', pocket, {holes:[...rim,[4,1]]});
+check('burning detour', pocket, {fire:[[4,1]]});
+check('food might delay the tail', pocket, {food:[[4,1]]});
+check('growth pending', pocket, {grow:2});
+check('another body seals the bend', pocket, {other:[[4,1],[4,2],[3,2]]});
+check('tail already reachable by a shortest route', quiet, {body:bend.slice(0,-1)});
+check('fire on the approach', quiet, {fire:[[4,3]]});
+const close = {body:coil,holes:[[3,2]]};
+check('tail vacates on contact', quiet, {...close,body:coil.slice(0,6)});
+check('sealed, no step to take', pocket, {...close,body:coil.slice(0,7)});
+check('fire beyond cut', pocket, {...close,fire:[[5,3]]});
+check('hole beyond cut', quiet, {...close,holes:[[3,2],[5,3]]});
+check('body beyond cut', quiet, {...close,other:[[5,3],[6,3],[7,3]]});
+const walls = [...rim.slice(1),[1,2],[0,2]];
+check('ten cells in the initial flood', pocket, {grid:9,holes:[...walls,[0,0]]});
+check('eleven cells in the initial flood', quiet, {grid:9,holes:walls});
+console.log('18 paired outcomes matched');

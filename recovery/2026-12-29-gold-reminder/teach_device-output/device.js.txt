@@ -1,0 +1,44 @@
+// One controller per tab. Only the ordinary personal lessons have a device count.
+// Keep this storage format independent of event tokens, status, last life and the coach.
+export function voiceDevice(kept, memory) {
+  const key = 'snake-taught';
+  const rules = [
+    'youCrash', 'youHungry', 'youAlight', 'youBumped', 'youFlashFailed', 'youShield',
+    'youDig', 'youSquash', 'youMushroomSpit', 'youSpatOn', 'youSpitWet', 'youStamina',
+    'youCharged', 'youGoldFly', 'youDashFirst', 'fizzle.resting', 'fizzle.landing',
+    'fizzleFlash.resting', 'fizzleFlash.landing', 'leapNothing', 'leapEarly', 'youCutFirst',
+    'youDropTail', 'youPeckedUnder', 'youWatched', 'youWoodpecker', 'bridgeFirst',
+    'dropTail', 'ringRace', 'youRingRaced', 'leapNow', 'islandHop',
+  ];
+
+  function counts(data) {
+    const result = {};
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return result;
+    for (const rule of rules) {
+      if (!Object.hasOwn(data, rule)) continue;
+      const n = data[rule];
+      if (n === 1 || n === 2) result[rule] = n;
+    }
+    return result;
+  }
+
+  let initial;
+  try { initial = kept.load(key, {}); } catch { /* tab only */ }
+  let state = memory.round(counts(initial));
+
+  function shown(receipt, player, selected) {
+    const before = state;
+    state = receipt.shown(before, player, selected);
+    if (state.taught !== before.taught) {
+      try { kept.save(key, counts(state.taught)); } catch { /* the tab keeps state */ }
+    }
+    return state !== before;
+  }
+
+  return {
+    nextRound() { state = memory.round(state.taught); },
+    offer: candidate => memory.offer(state, candidate),
+    ready: (receipt, player, selected) => receipt.ready(state, player, selected),
+    shown,
+  };
+}

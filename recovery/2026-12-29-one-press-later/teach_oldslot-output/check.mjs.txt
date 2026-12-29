@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+
+// Borrow redline's listener harness. Pin the watcher, and advance only by nextToast.
+const red=readFileSync('../teach_redline-output/check.mjs','utf8');
+const fixture=red.slice(red.indexOf('assert.equal(process.version'),red.indexOf('const tracks={\n  full:'))
+  .replace('toastFade,bannerLog','toastFade,bannerLog,nextToast,waiting,toast')
+  .replace('for(const [fn, due] of timers)','for(const [fn, due] of [])')
+  .replace("season:'normal',seed:7","season:'normal',seed:7,acts:[1000,100000,120000]");
+const {setup,E,T,start,outside,press}=runInNewContext(fixture+'\n({setup,E,T,start,outside,press})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+function jump(u) {
+  const s=u.host.snakes[u.me.id];
+  if(u.ctx.touchFirst)u.finger();
+  else {u.key(' ','Space');u.fire('keyup',{key:' ',code:'Space'});}
+  if(u.ctx.online){E.leap(u.host,s);E.letGo(u.host,s);}
+  assert.equal(s.leapArmed,u.host.tick+T.LEAP_WINDOW);
+}
+const before=process.argv.includes('--before');
+function playMoves(touch,seat,show,end,dash=22) {
+  const u=setup(touch,seat,false), {g,q,me}=u, f=q.FLAVOR;
+  const keys={...start(seat),28:'up',36:'right',44:'down',52:'left',60:'up'};
+  const clock=[], fates=[], head=f.woodpecker[0], bird=f.youWatched;
+  const refusal=f.fizzleFlash.resting, hunger=f.youHungry[0], jumpLine=f.leapNothing;
+  const slots=()=>Array.from(q.waiting.filter(w=>w.level==='lesson'),w=>w.text);
+  u.status.writes=[];
+  u.ctx.announcer.writes=[];
+  for(let i=1;i<=end;i++){
+    const n=q.bannerLog.length;
+    outside(u,i);
+    if(keys[i])press(u,keys[i]);
+    if(i===dash)press(u,dash===13?(seat?'up':'down'):'left');
+    if(i===end-5)jump(u);
+    u.step();
+    u.place();
+    clock[i]=g.time;
+    if(i===2||i===show)q.nextToast();
+    assert.equal(g.events.some(e=>e.type==='woodpecker'),i===9);
+    assert.equal(g.events.some(e=>e.snake===me&&e.type==='fizzle'&&e.flash&&e.why==='resting'),i===dash);
+    assert(slots().length<=3);
+    if(i===end-1)assert.deepEqual(slots(),[bird,refusal,hunger]);
+    for(const e of q.bannerLog.slice(n))fates.push([i,e.text,e.fate]);
+  }
+  const when=(text,fate)=>fates.filter(([,t,k])=>t===text&&k===fate).map(([i])=>i);
+  for(const text of [bird,head])assert.deepEqual(when(text,'queued'),[9]);
+  assert.deepEqual(when(head,'shown'),show?[show]:[]);
+  assert.deepEqual(when(hunger,'queued'),[37]);
+  assert.equal(me.leapArmed,end-1);
+  assert.deepEqual(when(refusal,'queued'),[dash]);
+  return {u,clock,slots,when,fates,bird,head,hunger,refusal,jumpLine};
+}
+function expiredLine({clock,bird,refusal},show,end,dash) {
+  const birdOld=show===10&&end===61, dashOld=dash===13&&end===64;
+  assert.equal(clock[end]-clock[show||9]>T.LESSON_WAIT_MS,show?birdOld:true);
+  assert.equal(clock[end]-clock[dash]>T.LESSON_WAIT_MS,dashOld);
+  return birdOld?bird:dashOld?refusal:null;
+}
+function play(touch,seat,show,end,dash=22) {
+  const observed=playMoves(touch,seat,show,end,dash);
+  const {u,slots,when,fates,bird,head,hunger,refusal,jumpLine}=observed;
+  const old=expiredLine(observed,show,end,dash);
+  const admit=!before&&!!old;
+  assert.deepEqual(when(jumpLine,admit?'queued':'dropped'),[end]);
+  assert.deepEqual(fates.filter(([,t,k])=>k==='stale'),admit?[[end,old,'stale']]:[]);
+  const survivors=[bird,refusal,hunger].filter(text=>!admit||text!==old);
+  assert.deepEqual(slots(),admit?[...survivors,jumpLine]:survivors);
+  drain(u,[...(!show?[head]:[]),...[bird,refusal,hunger].filter(text=>text!==old),...(admit?[jumpLine]:[])]);
+}
+function drain(u,expected) {
+  const {q,g}=u, hunger=q.FLAVOR.youHungry[0];
+  // Supplement the adjacent real moves with an exact equality check on a detached copy.
+  const sample=q.waiting.find(w=>w.text===hunger);
+  assert.equal(q.toast.skip({...sample,at:g.time-T.LESSON_WAIT_MS}),false);
+  const n=q.bannerLog.length;
+  const writes=u.ctx.announcer.writes;
+  const count=writes.length;
+  while(q.waiting.length)q.nextToast();
+  const read=Array.from(q.bannerLog.slice(n).filter(e=>e.fate==='shown'),e=>e.text);
+  assert.deepEqual(read,expected);
+  assert.deepEqual(writes.slice(count),expected);
+  assert.equal(u.ctx.announcer.textContent,read.at(-1));
+  assert.equal(u.ctx.Records.kept.load('snake-taught',null),null);
+  assert.deepEqual(u.status.writes,[]);
+}
+for(const touch of [false,true])for(const seat of [0,2]) {
+  for(const r of [[10,60],[10,61],[0,61],[0,63,13],[0,64,13],[59,64]])play(touch,seat,...r);
+}
+console.log(before?'Reproduced':'Passed','24 paths with waiting or renewed news, dash refusal, hunger and jump.');

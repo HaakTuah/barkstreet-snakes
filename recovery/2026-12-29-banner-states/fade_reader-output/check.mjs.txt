@@ -1,0 +1,48 @@
+// Guard current vs predicted occupancy, short-circuit reads and fade transitions for toastFade.
+import {strict as assert} from 'node:assert';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('game/toasts.js','utf8'), start = text.indexOf('function toastFade() {');
+const src = text.slice(start, text.indexOf('\n}',start)+2);
+const log = [], step = (snakes, expected, extra={}) => {
+  Object.assign(s,{theGame:{snakes},toastFresh:true,toastSlot:'low',toastUnder:false,toastFaded:0,toastFadedAt:0},extra);
+  log.length=0;
+  assert.equal(s.toastFade(),undefined);
+  assert.deepEqual([s.toastSlot,s.toastUnder],[expected.startsWith('L')?'low':'',expected.endsWith('!')]);
+  return [...log];
+};
+const s={GRID_SIZE:24, boardPx:300, toastH:13, toastW:50, SLOTS:['','low'], SHIFT:1, steerHintOn:false,
+  toastLevel:'news', toastAbove:false, toastOpts:{get still(){assert.fail()}}, hideToast:v=>{log.push(v)},
+  toastEl:{hidden:false,classList:{contains:k=>s.leaving, toggle:(k,v)=>log.push(k,v)},
+    animate:(a,b)=>log.push(a,b.duration,b.easing)}, reducedMQ:{get matches(){log.push('motion');return s.reduce}},
+  performance:{now(){log.push('clock');return 650}}};
+runInNewContext(src,s);
+const head=(y,x=10)=>({alive:'yes',body:[{x,y}]}), t=head(1), l=head(22,13);
+const approach=(y,d)=>({...head(y),queue:[{x:0,y:d}],get dir(){assert.fail()}});
+const a=approach(3,-1), b=approach(20,1), dead={alive:0,get body(){assert.fail()}};
+for(const [snakes,fresh,top,foot] of [
+  [[], 'T','T','L'], [[a],'L','T','L'], [[b],'T','T','L'], [[a,b],'T','T','L'],
+  [[l,a],'T','T','T'], [[b,t],'L','L','L'], [[t,a,b],'L','L','L'], [[b,l,a],'T','T','T'],
+  [[approach(1,-1),approach(22,1)],'T!','T!','L!'],
+  [[a,t,b,l],'T!','T!','L!'], [[t,a,l,b],'T!','T!','L!'], [[dead,head(0,9),head(23,14)],'T','T','L']
+]){
+  assert(!step(snakes,fresh).includes('motion'));
+  step(snakes,top,{toastFresh:false,toastSlot:''});
+  step(snakes,foot,{toastFresh:false});
+}
+step([head(12)],'T!',{toastH:139});
+s.toastH=13;
+const faded={toastFresh:false,toastUnder:true,toastFadedAt:649,toastFaded:299};
+assert.deepEqual(step([l,t],'L!',faded),[]);
+assert.deepEqual(step([l],'T',faded),['clock','under',false,'low',false,'motion',1,140,'ease-out']);
+assert.equal(s.toastFaded,300);
+assert.deepEqual(step([l],'T',{...faded,reduce:true}),['clock','under',false,'low',false,'motion']);
+assert.deepEqual(step([],'L',{boardPx:0,toastFresh:false,theGame:{get snakes(){assert.fail()}}}),[]);
+s.toastLevel='lesson';s.toastOpts={get still(){log.push('get');return function(){assert.equal(this,s.toastOpts);log.push('call');return false}}};
+assert.deepEqual(step([],'L!',{...faded,toastAbove:true}),['get','get','call',true]);
+s.toastEl.hidden=true;
+assert.deepEqual(step([],'L!',faded),['get']);
+s.toastEl.hidden=false;s.leaving=true;
+assert.deepEqual(step([],'L!',faded),['get']);
+console.log('Independent toastFade cases passed');

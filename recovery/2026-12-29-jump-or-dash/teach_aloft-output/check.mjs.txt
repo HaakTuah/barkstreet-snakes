@@ -1,0 +1,255 @@
+// Design 30 and 40. Local voice starts only during a steerable golden jump. Fixed human inputs, inert receivers.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  part('game/banners.js','const landingOf =', '// The fliers'),
+  part('game/input.js','function turn(', '// A direction:'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,swipeTo,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+const fly = 'I can steer a held golden jump.';
+const bump = 'Ow! A midair bump drops me.';
+const cell = p => [p.x,p.y];
+function fixture(kept=device(), {collision=false, length=4, time=0, seat=1, touch=false}={}) {
+  const us = [Array.from({length},(_,i)=>[8-i,11]),'right'];
+  const them = collision ? [[[12,7],[12,6],[12,5],[12,4]],'down'] : [[[19,4],[19,3],[19,2],[19,1]],'down'];
+  const g=seededWhile(1,()=>board(seat ? [them,us] : [us,them],{time}));
+  const me=g.snakes[seat], other=g.snakes[1-seat];
+  for(const x of [9,10,14]) g.holes.add(11*T.GRID+x);
+  me.leaps=1;
+  const FLAVOR={}, announced=[], log=[], cues=[];
+  const ctx = { theGame:g, online:seat ? {seat}:null, DIRS:D,TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:touch, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(s,text)=>{assert.equal(s,me);log.push(text);}, Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>g.time>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>g.time}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f=runInNewContext(logic,ctx);
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    f.Lessons.announce(deaths);
+    return deaths;
+  };
+  const place=(size=360)=>{
+    const b=f.voice.current(f.player(),true,g.time);
+    if(!b) return false;
+    const unit=size/T.GRID;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x:(me.body[0].x+0.5)*unit,y:(me.body[0].y+0.5)*unit});
+    f.voice.reserve(me,unit,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,unit,unit*.75+6);
+    b.blocked=!box;
+    if(!box) return false;
+    for(const rect of f.taken) assert(box.x+box.w<=rect.x || rect.x+rect.w<=box.x ||
+      box.y+box.h<=rect.y || rect.y+rect.h<=box.y);
+    f.voice.display(b,box,g.time);
+    return true;
+  };
+  return {...f,me,other,g,place,step,log,announced,FLAVOR,ctx,cues,kept};
+}
+function crossing(kept, {turn,show,touch=false}) {
+  const f=fixture(kept,{touch,seat:touch?0:1});
+  const {me,g,place,step,voice,log,swipeTo}=f;
+  const before=kept.writes.length;
+  E.leap(g,me);
+  step();
+  assert.equal(me.flight.held,1);
+  assert.deepEqual(cell(me.flight.ring),[14,11]);
+  assert.deepEqual(f.announced,[]);
+  const b=voice.lesson;
+  if(show==='third') assert(!b);
+  else {
+    assert.equal(b.text,fly);
+    assert(b.options.ms===4200 && !b.options.urgent && b.options.still());
+    assert(!place(140));
+    assert(b.options.avoid.includes(me.flight.ring));
+  }
+  assert.equal(kept.writes.length,before);
+  step();
+  E.letGo(g,me);
+  assert(!me.jumpHeld && me.flight.held);
+  if(turn) swipeTo('up');
+  if(show==='read') {
+    assert(place() && place());
+    if(turn) assert(f.taken.some(r=>r.x===150 && r.y===150));
+    assert.equal(voice.status.textContent,me.name+': '+fly);
+  }
+  step();
+  assert.deepEqual(cell(me.flight.ring),turn?[10,7]:[14,11]);
+  if(b) assert(b.options.avoid.includes(me.flight.ring));
+  step(); step();
+  const deaths=step();
+  assert.equal(me.flew,T.GOLD_FLY);
+  assert.equal(me.alive,turn);
+  if(turn) assert.deepEqual(cell(me.body[0]),[10,7]);
+  else assert(deaths.includes(me) && me.fatal==='hole');
+  assert.equal(place(),turn && show==='read');
+  b?.options.shown();
+  assert.equal(kept.writes.length,before+Number(show==='read'));
+  assert.deepEqual(log,show==='read'?[fly]:[]);
+}
+const taught=device({youHungry:1});
+crossing(taught,{turn:true,show:'read'});
+crossing(taught,{turn:true,show:'blocked'});
+crossing(taught,{turn:false,show:'read',touch:true});
+crossing(taught,{turn:true,show:'third'});
+assert.deepEqual(taught.writes,[1,2].map(youGoldFly=>({youHungry:1,youGoldFly})));
+
+function quick(kind) {
+  const f=fixture();
+  const {g,me,step,place,swipeTo,voice}=f;
+  if(kind==='plain') me.leaps=0;
+  E.leap(g,me);
+  if(kind==='tap') E.letGo(g,me);
+  step();
+  const old=voice.lesson;
+  if(kind==='release') {
+    assert(old && !place(140));
+    E.letGo(g,me);
+    assert(!old.options.still());
+    old.options.shown();
+  } else assert(!old);
+  assert(!place());
+  assert.deepEqual(cell(me.flight.ring),[11,11]);
+  swipeTo('up');
+  step();step();
+  assert(me.alive && !me.flight && me.queue[0]===D.up);
+  assert.deepEqual(cell(me.body[0]),[11,11]);
+  step();
+  assert.deepEqual(cell(me.body[0]),[11,10]);
+  assert.deepEqual(f.kept.writes,[]);
+  assert.deepEqual(f.log,[]);
+  assert.deepEqual(f.announced,[]);
+}
+for(const mode of ['tap','plain','release']) quick(mode);
+
+function headOn(kept,mode) {
+  const first=mode==='first', urgent=mode==='urgent', blocked=mode==='blocked';
+  const f=fixture(kept,{length:first||urgent?4:7, collision:true, time:urgent?2900:1400});
+  const {me,other,g,step,place,voice,log,announced,FLAVOR}=f;
+  if(!first) g.told={crash:true};
+  E.leap(g,me);
+  step();
+  const old=voice.lesson;
+  if(old) assert(place());
+  E.leap(g,other); E.leap(g,other);
+  step();step();
+  const before=kept.writes.length;
+  assert.equal(step().length,0);
+  assert(g.events.some(e=>e.type==='crash' && e.snake===me && e.air));
+  assert(!me.flight && me.alive && me.stunUntil>g.tick);
+  if(old) assert(!old.options.still());
+  assert.deepEqual(announced,first?[FLAVOR.youCrashToThree]:[]);
+  const shown=mode==='shown';
+  assert.equal(place(blocked?140:360),shown||urgent);
+  assert.equal(kept.writes.length,before+Number(shown));
+  if(blocked) {
+    const pending=voice.lesson;
+    while(g.tick<me.stunUntil) step();
+    assert(!place() && !pending.options.still());
+    pending.options.shown();
+    assert.equal(kept.writes.length,before);
+  }
+  if(shown||urgent) {
+    assert(voice.lesson.options.urgent);
+    assert.equal(log.at(-1),urgent?FLAVOR.youStarvingSmall:bump);
+  }
+}
+const knocks=device();
+for(const mode of ['first','blocked','urgent','shown','shown','third']) headOn(knocks,mode);
+assert.deepEqual(knocks.writes,[{youGoldFly:1},{youGoldFly:2},{youGoldFly:2,youBumped:1},{youGoldFly:2,youBumped:2}]);
+
+function together() {
+  const {me,g,swipeTo,step,place,voice,announced,FLAVOR}=fixture();
+  E.leap(g,me);
+  step();
+  swipeTo('right');
+  swipeTo('up');
+  assert(place() && me.flashArmed===g.tick && me.queue[0]===D.up);
+  const old=voice.lesson;
+  for(let i=2;i<=6;i++) {
+    step();
+    assert(!g.events.some(e=>e.type==='dash'));
+    assert.equal(me.flashArmed,g.tick);
+  }
+  assert.deepEqual(cell(me.body[0]),[9,6]);
+  assert(g.events.some(e=>e.type==='eat' && e.snake===me));
+  assert.deepEqual(announced,[FLAVOR.youCharged]);
+  assert(!old.options.still() && !place());
+  step();
+  assert(g.events.some(e=>e.type==='dash' && e.snake===me && e.plain));
+  assert.deepEqual(cell(me.body[0]),[9,4]);
+}
+together();
+
+for(const mode of ['seat','round','auto','watch']) {
+  const {g,me,ctx,step,voice,place,kept}=fixture();
+  if(mode==='watch') ctx.online.seat=-1;
+  E.leap(g,me);
+  step();
+  const old=voice.lesson;
+  if(mode==='seat') ctx.online.seat=0;
+  if(mode==='round') ctx.theGame=fixture().g;
+  if(mode==='auto') me.autopilot=true;
+  if(mode==='watch') assert(!old);
+  else {
+    assert(!old.options.still());
+    old.options.shown();
+  }
+  assert(!place());
+  assert.deepEqual(kept.writes,[]);
+}
+
+
+function escalation() {
+  const kept=device({youHungry:2});
+  const {me,g,step,place,voice,log,FLAVOR}=fixture(kept,{time:T.HUNGER_MS-200});
+  E.leap(g,me);
+  step();
+  const old=voice.lesson;
+  assert.equal(old.text,fly);
+  assert(!place(140));
+  step(); step();
+  assert(me.flight && me.body.length===T.MIN_LENGTH && place());
+  assert.deepEqual(log,[FLAVOR.youStarvingSmall]);
+  assert(!old.options.still());
+  old.options.shown();
+  assert.deepEqual(kept.writes,[]);
+}
+escalation();
+console.log('Passed held and released jumps, landing and turn, voice placement and recurrence, crashes, hunger, seat and dash.');

@@ -1,0 +1,310 @@
+// Step 3. A gain, injury or refusal must reach the player before the next attempt.
+// Reuse the staged harness's setup and inert recorders, with a new board and real Chatter placement.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {}, banner = null, compact = false;',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,waiting,toast,free:()=>freeAt,voice})'
+].join('\n');
+function setup(x,{length=4,time=1600,food=[],saved={}}={}) {
+  const body=Array.from({length},(_,i)=>[x-i,11]);
+  const g=seededWhile(3,()=>board([[body,'right'],[[[3,6],[3,5],[3,4],[3,3]],'down']],{food,time}));
+  g.tick=14;
+  if (g.food[0]?.kind==='leaf') {
+    // After the first gust, with time for the snakes to approach a leaf.
+    g.time=T.WEATHER_FIRST_MS+7500;
+    g.tick=192;
+    Object.assign(g.weather,{kind:'wind',since:T.WEATHER_FIRST_MS,until:T.WEATHER_FIRST_MS+T.SPELL_MIN_MS,nextGust:g.time+3000});
+    g.food[0].expires=g.tick+T.LEAF_TICKS-63;
+    for(const s of g.snakes) { s.lastAte=g.time-2200; s.nextStarve=s.lastAte+T.HUNGER_MS; }
+  }
+  const me=g.snakes[0], FLAVOR={weather:{}}, announced=[], log=[], writes=[];
+  const kept={load:key=>{assert.equal(key,'snake-taught');return structuredClone(saved);},save:(key,val)=>{assert.equal(key,'snake-taught');Object.assign(saved,structuredClone(val));writes.push(structuredClone(val));}};
+  const ctx={theGame:g, online:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:false,
+    Sound:{play(){}}, Records:{kept}, chatBoardEl:{}, readBanner(){},
+    showBubble:()=>({style:{},dataset:{},offsetWidth:164,offsetHeight:40,remove(){}}),
+    addLog:(s,text)=>{assert.equal(s,me);log.push(text);}, Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>g.time>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>g.time}, setTimeout:()=>1, clearTimeout(){},
+    window:{SnakeRender:{headPx:(s,a,size,out)=>{for(const p of ['x','y'])out[p]=(s.body[0][p]+0.5)*size/T.GRID;}}}
+  };
+  const f=runInNewContext(logic,ctx);
+  function move(input='', size=960) {
+    assert(g.snakes.every(s=>s.alive && s.isPlayer && !s.autopilot));
+    if (input==='jump') { E.leap(g,me); E.letGo(g,me); }
+    else if (input==='dash') E.flash(g,me);
+    else if (input) me.queue.push(D[input]);
+    const dead=E.step(g);
+    f.Lessons.announce(dead);
+    const b=size ? f.voice.current(me,true,g.time) : null;
+    if(b) f.voice.place(b,1,size,g.time,size/T.GRID,40,null);
+    const events=Array.from(g.events).filter(e=>e.snake===me);
+    return {events,heard:b?.box?b.options.key:undefined,why:events.find(e=>e.type==='fizzle')?.why,
+            pickup:events.find(e=>e.type==='eat')?.kind};
+  }
+  return {...f,ctx,g,me,log,announced,writes,move,FLAVOR};
+}
+const rest='fizzleFlash.resting', tired='youStamina', bank='youCharged';
+const tiredWords='My jump and dash share stamina.', bankWords='I save extra stamina from food.';
+// A dash stops at x20. The next press fails but a crawl reaches a leaf on that tick or one later.
+for (const dx of [3,4]) for (const steer of [false,true]) {
+  const {me,g,move,log,announced,waiting,writes,FLAVOR,voice}=setup(18,{food:[[18+dx,11,'leaf']]});
+  const first=move('dash');
+  assert(first.events.some(e=>e.type==='dash' && e.plain));
+  assert(E.flashIn(g,me)>0 && E.leapIn(g,me)>0);
+  assert.equal(first.heard,tired);
+  assert.equal(voice.status.textContent,me.name+': '+tiredWords);
+  assert.deepEqual(announced,[]);
+  const early=move('dash');
+  assert.equal(early.why,'resting');
+  assert.equal(early.heard,dx===3?undefined:rest);
+  const got=dx===3 ? early : move();
+  assert.equal(got.pickup,'leaf');
+  assert.equal(got.heard,undefined);
+  assert.equal(voice.lesson,null);
+  assert.equal(me.dashes,2);
+  assert.equal(E.flashIn(g,me),0);
+  assert.deepEqual(log,dx===3?[tiredWords]:[tiredWords,FLAVOR.fizzleFlash.resting]);
+  assert.deepEqual(writes.at(-1),dx===3?{[tired]:1}:{[tired]:1,[rest]:1});
+  assert.deepEqual(announced,[FLAVOR.youLeaf(2)]);
+  assert.match(announced[0],/Never at edges or holes/);
+  assert.equal(waiting.length,0);
+  if(steer) move('up');
+  const retry=move('dash');
+  assert(retry.events.some(e=>e.type==='dash' && !e.plain));
+  assert.equal(me.alive,steer);
+  if(steer) assert(me.dashes===1 && me.dir===D.up);
+  else assert(me.boom);
+}
+// Identical jump request on the next move. Only the golden meal restores the jump in time.
+for (const kind of ['golden','food']) {
+  const {move,g,me,log,writes,voice,announced,FLAVOR}=setup(8,{food:[[11,11,kind]]});
+  g.holes.add(12+11*T.GRID);
+  assert.equal(move('dash',140).heard,undefined);
+  const stale=voice.lesson.options;
+  assert(voice.lesson.blocked && E.leapIn(g,me)>0);
+  const bite=move('dash');
+  assert.equal(bite.why,'resting');
+  assert.equal(bite.pickup,kind);
+  stale.shown();
+  assert(!stale.still() && !writes.some(w=>w[tired] || w[rest]));
+  assert.equal(E.leapIn(g,me)===0,kind==='golden');
+  const takeoff=move('jump');
+  if(kind==='golden') {
+    assert.deepEqual(announced,[FLAVOR.youRefill]);
+    assert.deepEqual(log,[FLAVOR.youShield]);
+    assert(takeoff.events.some(e=>e.type==='leap'&&!e.gold));
+    move();
+    assert(me.alive && !me.flight && me.shieldUntil>g.time);
+    assert.deepEqual([me.body[0].x,me.body[0].y],[13,11]);
+  } else {
+    assert(takeoff.events.some(e=>e.type==='crash'));
+    assert.equal(me.body[0].x,11);
+    assert.equal(me.bank,0);
+  }
+}
+// A real meal contributes its excess. Repeated meals in the same round count once.
+const saved={youHungry:1};
+for(let n=1;n<=3;n++) {
+  const {g,me,move,voice,log,announced}=setup(9,{food:[[10,11,'food'],[12,11,'food']],saved});
+  me.restedAt=g.time+1;
+  assert.equal(move('',140).heard,undefined);
+  assert.equal(me.bank,T.STAMINA_FOOD_MS-1);
+  assert.equal(saved[bank]||0,Math.min(n-1,2));
+  const line=move();
+  assert.equal(line.heard,n<=2?bank:undefined);
+  if(n<=2) assert.equal(voice.status.textContent,me.name+': '+bankWords);
+  move();
+  assert.equal(me.bank,T.STAMINA_FOOD_MS*2-1);
+  assert.equal(move('dash').heard,n<=2?tired:undefined);
+  assert.equal(move('dash').heard,n<=2?rest:undefined);
+  assert.deepEqual(log,n<=2?[bankWords,tiredWords,'I needed more stamina to dash.']:[]);
+  assert.deepEqual(announced,[]);
+  assert.deepEqual(saved,{youHungry:1,[tired]:Math.min(n,2),[rest]:Math.min(n,2),[bank]:Math.min(n,2)});
+}
+// A meal that only fills the bar and a mushroom over a pre-existing bank teach no excess.
+{
+  const {g,me,move,writes}=setup(8,{food:[[9,11,'food']]});
+  me.restedAt=g.time+T.STAMINA_FOOD_MS;
+  assert.equal(move().heard,undefined);
+  assert.equal(me.bank,0);
+  assert.deepEqual(writes,[]);
+}
+{
+  const {me,move,writes}=setup(10,{length:8,food:[[11,11,'mushroom']]});
+  me.bank=300;
+  assert.equal(move().heard,undefined);
+  assert.equal(move().heard,undefined);
+  assert.deepEqual(writes,[]);
+}
+// A real crash uses the shield while extra stamina remains.
+{
+  const {move,g,me,voice,log,writes,announced,FLAVOR}=setup(22,{food:[[23,11,'golden']]});
+  assert.equal(move('',140).pickup,'golden');
+  const shield=voice.lesson.options;
+  assert(voice.lesson.blocked && shield.key==='youShield');
+  const hit=move();
+  assert(hit.events.some(e=>e.type==='crash' && e.shield));
+  assert.equal(hit.heard,undefined);
+  assert.equal(me.shieldUntil,-1);
+  assert.equal(me.bank,T.GOLDEN_GROWTH*T.STAMINA_FOOD_MS);
+  shield.shown();
+  assert(!shield.still());
+  assert.equal(move().heard,bank);
+  assert.deepEqual(log,[bankWords]);
+  assert.deepEqual(announced,[FLAVOR.youRefill]);
+  assert.deepEqual(writes,[{youRefill:1},{youRefill:1,[bank]:1}]);
+}
+// A blocked bank explanation expires on spending. A jump can leave either side of the tired threshold.
+for (const offset of [0,1]) {
+  const {g,me,move,log,writes,voice}=setup(10,{food:[[11,11,'food']]});
+  g.holes.add(12+11*T.GRID);
+  move('',140);
+  const stale=voice.lesson.options;
+  assert.equal(move('jump').heard,undefined);
+  assert(me.flight && !me.bank);
+  assert(!stale.still());
+  stale.shown();
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(log,[]);
+  const f=setup(10);
+  f.g.holes.add(11+11*T.GRID);
+  f.me.restedAt=f.g.time+T.STAMINA_MS-2*T.JUMP_STAMINA_MS+E.tickMs(f.g)+offset;
+  const jump=f.move('jump');
+  assert(f.me.flight);
+  assert.equal(E.leapIn(f.g,f.me),offset);
+  assert.equal(jump.heard,offset?tired:undefined);
+}
+// Golden powers cost none of the bar, even if a last charge leaves no move ready.
+for(const power of ['jump','dash']){
+  const {move,g,me,log}=setup(10);
+  me.restedAt=g.time+T.STAMINA_MS;
+  if(power==='jump') { me.leaps=1; g.holes.add(11+11*T.GRID); }
+  else me.dashes=1;
+  const use=move(power);
+  assert(use.events.some(e=>power==='jump'?e.type==='leap'&&e.gold:e.type==='dash'&&!e.plain));
+  assert.equal(E.staminaStep(g,me),0);
+  assert.deepEqual(log,[]);
+}
+// Older gains no longer illuminate the board after the extra stamina has gone.
+{
+  const {g,me,move,log}=setup(10,{food:[[11,11,'food']]});
+  assert.equal(move().heard,bank);
+  assert.equal(move('dash').heard,tired);
+  assert(!me.bank && E.staminaStep(g,me)===0);
+  assert.deepEqual(log,[bankWords,tiredWords]);
+}
+// A blocked reading does not count when a new move, a hit or a new board intervenes.
+for(const size of [140,960]) {
+  const {move,voice,me,g,log,writes}=setup(20,{length:8});
+  move('dash',size);
+  const old=voice.lesson.options;
+  assert.equal(move('dash',size).why,'resting');
+  const next=voice.lesson.options;
+  assert.equal(next.key,rest);
+  assert(!old.still());
+  assert.equal(move('jump',0).why,'landing');
+  assert.equal(me.body.length,5);
+  assert(!next.still());
+  old.shown(); next.shown();
+  assert.equal(writes.length,size===140?0:2);
+  for(let i=0;i<T.STUN_TICKS;i++) move(i===1?'jump':'');
+  const retry=move();
+  assert.equal(retry.why,'resting');
+  assert.equal(retry.heard,'fizzle.resting');
+  assert(E.leapIn(g,me)>0 && me.dir.x===0);
+  assert.equal(log.at(-1),'I needed more stamina to jump.');
+}
+for(const power of ['jump','dash']) {
+  const {move,me,g,log,writes}=setup(T.GRID-1);
+  if(power==='jump') for(const y of [9,13]) g.holes.add(y*T.GRID+T.GRID-1);
+  assert(move().events.some(e=>e.type==='crash'));
+  for(let i=0;i<T.STUN_TICKS;i++) move(i===1?power:'');
+  const back=move();
+  assert.equal(back.why,'landing');
+  assert.equal(back.heard,power==='jump'?'fizzle.landing':'fizzleFlash.landing');
+  assert.equal(me.dir.x,0);
+  const again=move(power);
+  assert(again.events.some(e=>e.type===(power==='jump'?'leap':'dash')));
+  assert.equal(again.heard,back.heard);
+  assert(me.alive && log.length===1);
+  assert.deepEqual(writes,[{[back.heard]:1}]);
+}
+for(const stop of [f=>{f.ctx.online={seat:-1}}, f=>{f.me.autopilot=true}, f=>{f.ctx.theGame={...f.g}}]) {
+  for(const meal of [true,false]) {
+    const f=setup(8,{food:meal?[[9,11,'food']]:[]});
+    f.move(meal?'':'dash',140);
+    const old=f.voice.lesson.options;
+    stop(f);
+    assert(!old.still());
+    old.shown();
+    assert.deepEqual(f.writes,[]);
+  }
+}
+// A local refusal never competes with a new warning. Urgency remains available in every round.
+{
+  const {move,me,writes,log,FLAVOR}=setup(10,{time:3300,food:[[14,11,'mushroom']]});
+  move('dash');
+  assert.equal(move('dash').heard,rest);
+  const shrink=move();
+  assert.equal(shrink.pickup,'mushroom');
+  assert.equal(me.body.length,T.MIN_LENGTH);
+  assert.equal(shrink.heard,'youStarvingSmall');
+  assert.equal(move('dash').heard,'youStarvingSmall');
+  assert.deepEqual(log,[tiredWords,FLAVOR.fizzleFlash.resting,FLAVOR.youStarvingSmall]);
+  assert.deepEqual(writes.at(-1),{[tired]:1,[rest]:1});
+}
+const hunger={};
+for(let n=1;n<=3;n++) {
+  const f=setup(9,{time:7200,saved:hunger});
+  assert.equal(f.move('dash').heard,n<=2?'youHungry':tired);
+  assert.equal(hunger.youHungry,Math.min(2,n));
+  const tiny=setup(9,{length:3,time:5000,saved:hunger});
+  assert.equal(tiny.move('dash').heard,'youStarvingSmall');
+  assert.deepEqual(tiny.writes,[]);
+}
+// A shared banner is never replaced. An unrelated meal or attempted dash is not a local trigger.
+{
+  const {g,move,announced,waiting,toast,log}=setup(10,{food:[[3,8,'food']]});
+  toast('Shared news',2800,'','round');
+  assert.equal(move('dash').heard,tired);
+  assert.equal(move('dash').heard,rest);
+  assert(g.events.some(e=>e.type==='eat'&&e.snake===g.snakes[1]));
+  assert.deepEqual(log,[tiredWords,'I needed more stamina to dash.']);
+  assert.deepEqual(announced,['Shared news']);
+  assert.equal(waiting.length,0);
+}
+{
+  const {g,move,log}=setup(10);
+  E.flash(g,g.snakes[1]);
+  assert.equal(move().heard,undefined);
+  E.flash(g,g.snakes[1]);
+  move();
+  assert(g.events.some(e=>e.type==='fizzle'&&e.snake===g.snakes[1]));
+  assert.deepEqual(log,[]);
+}
+console.log('Passed stamina, banking, leaf decisions, refusal, changed landing, shield loss, interruption and round limits.');

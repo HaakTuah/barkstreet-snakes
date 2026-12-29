@@ -1,0 +1,246 @@
+// Teaching step 3. Only a placed explanation of a refused jump or dash counts.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,waiting,free:()=>freeAt,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(kept,{small=false,time=2000,seat=1,food=[]}={}) {
+  const one = [[[10,11],[9,11],[8,11],[7,11]].slice(0,small?3:4),'right'];
+  const two = [[[3,6],[3,5],[3,4],[3,3]],'down'];
+  const g = seededWhile(1,()=>board(seat?[two,one]:[one,two], {time,food}));
+  g.tick=10;
+  const me=g.snakes[seat], other=g.snakes[1-seat];
+  const FLAVOR = {}, announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:seat ? {seat}:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:true,
+    Sound:{play(){}}, Records:{kept}, chatBoardEl:{},
+    showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>now>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/T.GRID) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/T.GRID;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    now=g.time;
+    f.Lessons.announce(deaths);
+    return g.events.find(e=>e.type==='fizzle' && e.snake===me);
+  };
+  return {...f,ctx,me,other,g,step,place,log,announced,FLAVOR};
+}
+const jump='fizzle', dash='fizzleFlash';
+const words={
+  'fizzle.resting':'I needed more stamina to jump.',
+  'fizzle.landing':'I had no room to land.',
+  'fizzleFlash.resting':'I needed more stamina to dash.',
+  'fizzleFlash.landing':'I couldn’t dash that way.'
+};
+const press=(f,move)=> (move===jump?E.leap:E.flash)(f.g,f.me);
+const ready=(f,move)=> (move===jump?E.leapIn:E.flashIn)(f.g,f.me);
+function attempt(f,move,reason,shortfall=1) {
+  const {me,g}=f;
+  const need=move===jump?T.JUMP_STAMINA_MS:T.DASH_STAMINA_MS;
+  if(reason==='resting') me.restedAt=g.time+T.STAMINA_MS-need+shortfall;
+  // The first move out of a stun can turn away from a blocked request.
+  if (move===jump || reason==='landing') {
+    me.stunUntil=g.tick;
+    const gap=reason==='landing'?T.LEAP_REACH+1:1;
+    for(let x=11;x<11+gap;x++) g.holes.add(11*T.GRID+x);
+    if(move===jump) for (const y of [9,13]) g.holes.add(y*T.GRID+10);
+  }
+  press(f,move);
+  const e=f.step();
+  assert.equal(e?.why,reason);
+  assert.equal(Boolean(e.flash),move===dash);
+  assert.deepEqual([e.x,e.y],[11,11]);
+  assert(!g.events.some(e=>e.type==='crash'));
+  return e;
+}
+function round(kept,key,n) {
+  const [move,reason]=key.split('.');
+  const f=fixture(kept,{seat:n%2});
+  const {voice,me,g,place,announced,log}=f;
+  const before=kept.writes.length;
+  const e=attempt(f,move,reason);
+  assert.equal(ready(f,move),0);
+  const b=voice.lesson;
+  if(n===3) {
+    assert.equal(b,null);
+    assert.deepEqual(announced,[]);
+    assert.equal(kept.writes.length,before);
+    return;
+  }
+  assert.equal(b?.text,words[key]);
+  assert.equal(b.snake,me);
+  assert(b.text.length<32);
+  assert.deepEqual(announced,[]);
+  const o=b.options;
+  assert.equal(o.key,key);
+  assert.equal(f.waiting.length,0);
+  assert.equal(o.ms,Math.min(4200,1200+450*b.text.split(' ').length));
+  assert(o.still() && o.avoid.some(c=>c.x===e.x&&c.y===e.y));
+  assert(!place(140));
+  assert.deepEqual(log,[]);
+  assert.equal(kept.writes.length,before);
+  assert(place()&&place());
+  o.shown();
+  assert.deepEqual(log,[words[key]]);
+  assert.equal(voice.status.textContent,me.name+': '+b.text);
+  assert.equal(kept.writes.length,before+1);
+  assert.equal(kept.writes.at(-1)[key],n);
+  assert(f.taken.some(c=>c.x===e.x*900/T.GRID && c.y===e.y*900/T.GRID));
+  // A retry, now facing a single hurdle for the jump or open ground for the dash.
+  press(f,move);
+  assert.equal(f.step(),undefined);
+  assert(g.events.some(e=>e.snake===me&&(move===jump?e.type==='leap'&&!e.gold:e.type==='dash'&&e.plain)));
+  assert(me.alive && o.still());
+  assert.equal(kept.writes.length,before+1);
+}
+const kept=device({youHungry:1,youShield:2});
+for(const key of Object.keys(words)) for(const n of [1,2,3]) round(kept,key,n);
+assert.deepEqual(kept.writes.at(-1),{youHungry:1,youShield:2,...Object.fromEntries(Object.keys(words).map(k=>[k,2]))});
+
+// If the player still needs stamina, ordinary steering stays available.
+{
+  const saved=device(), f=fixture(saved,{food:[[11,10]]});
+  attempt(f,dash,'resting',T.DASH_STAMINA_MS);
+  assert(ready(f,dash)>0);
+  const {options}=f.voice.lesson;
+  assert(!f.place(140));
+  f.me.queue.push(D.up);
+  assert(options.avoid.some(c=>c.x===11&&c.y===10));
+  assert.equal(f.step(),undefined);
+  assert(f.g.events.some(e=>e.snake===f.me&&e.type==='eat'));
+  assert(!options.still() && !f.place());
+  options.shown();
+  assert.deepEqual(saved.writes,[]);
+  press(f,dash);
+  assert.equal(f.step().why,'resting');
+  assert(f.place());
+  f.voice.drop();
+  press(f,dash);
+  assert.equal(f.step().why,'resting');
+  assert(!f.place());
+  assert.deepEqual(saved.writes,[{'fizzleFlash.resting':1}]);
+}
+// An existing warning still waiting for space keeps the voice.
+for(const [small,time,warning] of [[true,2000,'youAtThree'],[true,5000,'youStarvingSmall'],[false,7200,'youHungry']]) {
+  const saved=device(), f=fixture(saved,{small,time});
+  f.step();
+  const old=f.voice.lesson;
+  assert.equal(old?.options.key,warning);
+  assert(!f.place(140));
+  press(f,dash);
+  f.me.restedAt=f.g.time+T.STAMINA_MS;
+  assert.equal(f.step().why,'resting');
+  assert.equal(f.voice.lesson,old);
+  assert.deepEqual(saved.writes,[]);
+  assert(f.place());
+  assert.deepEqual(f.log,[f.FLAVOR[warning]]);
+  assert.deepEqual(f.announced,[]);
+}
+for (const stop of [
+  f=>{f.ctx.online.seat=-1;}, f=>{f.ctx.online.seat=0;}, f=>{f.me.autopilot=true;},
+  f=>{f.me.alive=false;}, f=>{f.ctx.theGame=fixture(device()).g;},
+]) {
+  const saved=device(), f=fixture(saved);
+  attempt(f,dash,'resting');
+  const o=f.voice.lesson.options;
+  assert(!f.place(140));
+  stop(f);
+  o.shown();
+  assert(!o.still()&&!f.place());
+  assert.deepEqual(saved.writes,[]);
+}
+// A charged move at its threshold and another player's genuine refusal.
+for(const move of [jump,dash]) {
+  const saved=device(), f=fixture(saved), {me,other,g}=f;
+  me.restedAt=g.time+T.STAMINA_MS-(move===jump?T.JUMP_STAMINA_MS:T.DASH_STAMINA_MS);
+  if (move===jump) g.holes.add(11*T.GRID+11);
+  press(f,move);
+  other.restedAt=g.time+T.STAMINA_MS;
+  E.flash(g,other);
+  assert.equal(f.step(),undefined);
+  assert(g.events.some(e=>e.type==='fizzle'&&e.snake===other));
+  assert(g.events.some(e=>e.type===(move===jump?'leap':'dash')&&e.snake===me));
+  assert.equal(f.voice.lesson,null);
+  assert.deepEqual(saved.writes,[]);
+}
+// A warning starting on the following move can interrupt a reading.
+{
+  const saved=device(), f=fixture(saved,{time:5900});
+  f.g.time = T.HUNGER_MS-T.HUNGER_WARN_MS-E.tickMs(f.g)-1;
+  f.me.nextStarve=T.HUNGER_MS;
+  f.me.body.push({x:6,y:11});
+  attempt(f,dash,'resting');
+  const o=f.voice.lesson.options;
+  assert(f.place()&&o.still());
+  f.step();
+  assert(!o.still()&&f.place());
+  assert.deepEqual(f.log,[words['fizzleFlash.resting'],f.FLAVOR.youHungry]);
+  assert.deepEqual(saved.writes.at(-1),{'fizzleFlash.resting':1,youHungry:1});
+}
+// A second head can take the jump landing, leaving the held dash blocked too.
+{
+  const saved=device({'fizzle.landing':2}), f=fixture(saved);
+  const {g,me,other}=f;
+  other.body=other.body.map(({y})=>({x:12,y:y+4}));
+  me.stunUntil=g.tick;
+  g.holes.add(11*T.GRID+11);
+  press(f,jump);
+  press(f,dash);
+  f.step();
+  const requests=Array.from(g.events).filter(e=>e.type==='fizzle'&&e.snake===me);
+  assert.deepEqual(requests.map(e=>[Boolean(e.flash),e.why]),[[false,'landing'],[true,'landing']]);
+  assert(f.place());
+  assert.deepEqual(f.log,[words['fizzleFlash.landing']]);
+  assert.deepEqual(saved.writes,[{'fizzle.landing':2,'fizzleFlash.landing':1}]);
+}
+console.log('Passed four refusal explanations, next decisions, shown rounds, priority, placement, expiry, seat and threshold cases.');

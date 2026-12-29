@@ -1,0 +1,143 @@
+diff --git a/render/flags.js b/render/flags.js
+index 46fc58f6..2283ffd4 100644
+--- a/render/flags.js
++++ b/render/flags.js
+@@ -75,31 +75,34 @@ function prePlan(target) {
+     r.spare ||= { layer: null, glow: null, X: 0, Y: 0, any: false, shared: [], sharedAt: [], sharedTo: [], post: new Uint8Array(N2) };
+     const m = r.spare.post;
+     m.set(r.shown);
+-    for (const c of target) m[c] = 0;
+-    pre.specs.push(r); pre.post.push(m); pre.colors.push(r.color);
+-  }
+-  for (const r of fieldSpecs) {
+     let cut = false;
+-    for (const c of target) if (r.shown[c]) { cut = true; break; }
++    for (const c of target) {
++      if (r.shown[c]) cut = true;
++      m[c] = 0;
++    }
++    pre.specs.push(r); pre.post.push(m); pre.colors.push(r.color);
+     if (cut) pre.todo.push(r);
+   }
++  // Only a cut realm loses cells. Its neighbours don't spread the change further.
+   const cuts = pre.todo.length;
+-  for (const o of fieldSpecs) {
+-    if (pre.todo.includes(o)) continue;
+-    let beside = false;
+-    for (let j = 0; j < cuts && !beside; j++) {
+-      const r = pre.todo[j];
+-      for (const c of target) {
+-        if (!r.shown[c]) continue;
+-        const m = o.shown, x = c % GRID;
+-        if (m[c] || (x > 0 && m[c - 1]) || (x < GRID - 1 && m[c + 1]) || (c >= GRID && m[c - GRID]) || (c < N2 - GRID && m[c + GRID])) { beside = true; break; }
+-      }
+-    }
+-    if (beside) pre.todo.push(o);
++  for (const r of fieldSpecs) {
++    if (!pre.todo.includes(r) && besideCut(r.shown, target, cuts)) pre.todo.push(r);
+   }
+   pre.steps = pre.todo.length ? 1 + pre.todo.length * (1 + LAND_STEPS) : 0; // (none cut: nothing to make)
+   if (!pre.steps) pre.step = 1; // (and nothing to swap: it stays not ready)
+ }
++function besideCut(shown, target, cuts) {
++  for (let j = 0; j < cuts; j++) {
++    const land = pre.todo[j].shown;
++    for (const c of target) {
++      if (!land[c]) continue;
++      const x = c % GRID;
++      if ((x > 0 && shown[c - 1]) || (x < GRID - 1 && shown[c + 1]) ||
++          (c >= GRID && shown[c - GRID]) || (c < N2 - GRID && shown[c + GRID])) return true;
++    }
++  }
++  return false;
++}
+ const preBox = { bx0: 0, by0: 0, bx1: -1, by1: -1 };
+ function boxOf(m) {
+   preBox.bx0 = preBox.by0 = GRID; preBox.bx1 = preBox.by1 = -1;
+@@ -378,10 +381,17 @@ function stepOnto(s, i) {
+ // to the side its cloth flies as well, bending away from the body.
+ function bendOn(x, y, now) {
+   const key = y * GRID + x;
+-  let b = flagBends.get(key), who = null, at = -1;
++  let b = flagBends.get(key), who = b?.who;
+   const fresh = flagSeen(key, now) && !b;
+-  if (b && b.who && b.who.alive && (at = cellOn(b.who, x, y)) >= 0) who = b.who;
+-  else for (const s of game.snakes) if (s.alive && (at = cellOn(s, x, y)) >= 0) { who = s; break; }
++  let index = who?.alive ? cellOn(who, x, y) : -1;
++  if (index < 0) {
++    who = null;
++    for (const s of game.snakes) {
++      if (!s.alive) continue;
++      index = cellOn(s, x, y);
++      if (index >= 0) { who = s; break; }
++    }
++  }
+   if (!b) {
+     if (!who) return false;
+     flagBends.set(key, b = { who: null, at: now, on: false, seen: now, head: false, from: [0, 0, 1, 0, 0], to: [0, 0, 1, 0, 0] });
+@@ -391,18 +401,26 @@ function bendOn(x, y, now) {
+     flagLean(b, now);
+     for (let i = 0; i < 5; i++) b.from[i] = look[i];
+     b.at = now; b.who = who; b.on = !!who; b.head = false;
+-    if (who) {
+-      stepOnto(who, at);
+-      const l = Math.hypot(leanX, leanY) || 1, dx = leanX / l, dy = leanY / l;
+-      b.head = !dx && at === 0; // (head-on: knocked flat, see WRAP_MS)
+-      b.to[0] = b.head ? 0 : BEND * dx + BEND_SIDE * Math.abs(dy); b.to[1] = dy; b.to[2] = dx > 0 ? 1 - 2 * dx : 1; b.to[3] = 1; b.to[4] = b.head ? 1 : 0;
+-      if (fresh) { for (let i = 0; i < 5; i++) b.from[i] = b.to[i]; b.at = now - Math.max(BEND_IN_MS, WRAP_MS); } // (planted under it: bent already, no wrap)
+-    }
++    if (who) setFlagPush(b, index, fresh);
+   }
+   flagLean(b, now);
+   if (!b.on && now - b.at >= SPRING_MS) { flagBends.delete(key); return false; }
+   return look[3] !== 0;
+ }
++function setFlagPush(b, index, fresh) {
++  stepOnto(b.who, index);
++  const length = Math.hypot(leanX, leanY) || 1, dx = leanX / length, dy = leanY / length;
++  b.head = !dx && index === 0; // (head-on: knocked flat, see WRAP_MS)
++  b.to[0] = b.head ? 0 : BEND * dx + BEND_SIDE * Math.abs(dy);
++  b.to[1] = dy;
++  b.to[2] = dx > 0 ? 1 - 2 * dx : 1;
++  b.to[3] = 1;
++  b.to[4] = b.head ? 1 : 0;
++  if (fresh) { // (planted under it: bent already, no wrap)
++    for (let i = 0; i < 5; i++) b.from[i] = b.to[i];
++    b.at -= Math.max(BEND_IN_MS, WRAP_MS);
++  }
++}
+ // (Flags not drawn this frame, as one fallen in, hidden, or a banner
+ // moved off: forgotten, so none springs back later from a push long gone.)
+ function forgetBends(now) {
+@@ -787,12 +805,7 @@ function onShown(r, px, py) {
+ // of what its keyline costs: see tools/bench.js --land.)
+ function bodyFillsOn(a, grow, r, soft) {
+   const p = a.pts, c = a.cor, rad = a.rad, n = a.n;
+-  for (let i = n - 2; i >= 0; i--) {
+-    if (!onShown(r, p[2 * i], p[2 * i + 1]) && !onShown(r, p[2 * i + 2], p[2 * i + 3])) continue;
+-    const h = (soft ? rad[i + 1] : bandR(a, i)) + grow, x1 = p[2 * i], y1 = p[2 * i + 1], qx = c[2 * i], qy = c[2 * i + 1], x2 = p[2 * i + 2], y2 = p[2 * i + 3];
+-    if ((near(x1, qx) && near(qx, x2)) || (near(y1, qy) && near(qy, y2))) rectPiece(x1, y1, x2, y2, h);
+-    else { rectPiece(x1, y1, qx, qy, h); rectPiece(qx, qy, x2, y2, h); }
+-  }
++  fieldBandsOn(a, grow, r, soft);
+   for (let i = n - 1; i >= 0; i--) {
+     if (!onShown(r, p[2 * i], p[2 * i + 1])) continue;
+     if (i < n - 1 && bends(a, i)) circle(c[2 * i], c[2 * i + 1], (soft ? rad[i + 1] : bandR(a, i)) + grow);
+@@ -800,6 +813,17 @@ function bodyFillsOn(a, grow, r, soft) {
+     else if (!soft || !straightAt(a, i)) circle(p[2 * i], p[2 * i + 1], rad[i] + grow);
+   }
+ }
++// All the bands come first so the rectangular fills can batch together.
++function fieldBandsOn(a, grow, r, soft) {
++  const p = a.pts, c = a.cor;
++  for (let i = a.n - 2; i >= 0; i--) {
++    const x1 = p[2 * i], y1 = p[2 * i + 1], x2 = p[2 * i + 2], y2 = p[2 * i + 3];
++    if (!onShown(r, x1, y1) && !onShown(r, x2, y2)) continue;
++    const h = (soft ? a.rad[i + 1] : bandR(a, i)) + grow, qx = c[2 * i], qy = c[2 * i + 1];
++    if ((near(x1, qx) && near(qx, x2)) || (near(y1, qy) && near(qy, y2))) rectPiece(x1, y1, x2, y2, h);
++    else { rectPiece(x1, y1, qx, qy, h); rectPiece(qx, qy, x2, y2, h); }
++  }
++}
+ // Does the body run straight through segment i's centre, along the grid
+ // (not at either end)? In from the corner behind it (or the segment before,
+ // if that corner's where it is), out to the corner ahead (or the next).

@@ -1,0 +1,210 @@
+// Design 30, Lessons and Waiting. Does the ordinary hunger notice reach the banner once per warning?
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version,'v24.22.3');
+const source = file => readFileSync(file,'utf8');
+function section(file, start, end) {
+  const code = source(file);
+  const from = code.indexOf(start), to = code.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, file);
+  return code.slice(from,to);
+}
+
+const notes = [
+  source('tuning.js'), 'const T = window.TUNING, TUNE = T;',
+  section('engine/core.js','const hungerRate =','// Mark every living body'),
+  'const Engine = { hungerWarning, suddenDeath:()=>false, seasonApples:()=>1, flashIn:()=>1, leapIn:()=>1 };',
+  section('game/core.js','const player = () =>','const localName ='),
+  source('game/toasts.js'), source('game/lessons.js'),
+  section('game/round.js','function beat()','function youDied()'),
+  '({Lessons,toast,hideToast,toastFade,waiting,bannerLog,readMs,T,hungerWarning,mealLasts,pause,resume,go,askStartOver})'
+].join('\n');
+
+function board(length=5, weather='sun') {
+  const start = weather === 'snow' ? 51000 : 6100;
+  const me = {id:0,isPlayer:true,alive:true,body:Array(length).fill({x:7,y:7}),
+    grow:0,eaten:0,ateTick:-1,lastAte:start-6100,nextStarve:start+5900,wrapUntil:0};
+  const game = {time:start,tick:501,snakes:[me],weather:{kind:weather},season:'lean',
+    went:true,food:[],events:[]};
+  const timers = new Map(), classes = new Set(), writes=[], cues=[], proposals=[];
+  let now=0, serial=0, hidden=true, selection=1;
+  const toastEl = {hidden:true,dataset:{},style:{removeProperty(){}},addEventListener(){},
+    classList:{contains:k=>classes.has(k),add:k=>classes.add(k),remove:(...keys)=>keys.forEach(k=>classes.delete(k))}};
+  const context = {
+    window:{}, theGame:game, online:null, boardPx:0, params:{has:()=>true},
+    document:{querySelector:()=>null}, toastEl, overlay:{classList:{contains:()=>hidden},querySelector:()=>({focus(){}})},
+    announcer:{set textContent(text){ writes.push([now,text]); }},
+    performance:{now:()=>now},setTimeout(fn,delay){timers.set(++serial,{fn,at:now+delay});return serial;},
+    clearTimeout:id=>timers.delete(id),Sound:{play(key){if(key==='hungerWarn') cues.push(now);}},
+    Chatter:{teach(s,text,opts){proposals.push(opts);return false;},clearBubbles(){}},
+    pick:choices=>choices===context.FLAVOR.youHungry ? choices[selection--] : choices[0],
+    FLAVOR:{pause:['Pause'],awake:'Awake',wakeBeat:'Ready',startOverText:()=>'Restart',weather:{}},
+    inWords:String, touchFirst:false, flashedEver:true, newsFree:()=>false, landLost:()=>[],
+    state:'running', pendingCard:null,waking:false,napOver:null,lastFrame:0,beatTimer:0,beatsLeft:0,
+    hosting:()=>false,updateControls(){},showCard(){hidden=false;api.hideToast();},hideCard(){hidden=true;}
+  };
+  const api = runInNewContext(notes,context);
+  function advance(t) {
+    assert.ok(t>=now);
+    for (;;) {
+      const next=[...timers].sort((a,b)=>a[1].at-b[1].at)[0];
+      if (!next || next[1].at>t) break;
+      timers.delete(next[0]); now=next[1].at; next[1].fn();
+    }
+    now=t;
+  }
+  function tick(t, change=()=>{}, dying=[]) {
+    advance(t);
+    if (game.weather.kind==='snow') {
+      const extra=(api.T.SNOW_HUNGER-1)*(start+t-game.time);
+      me.lastAte-=extra; me.nextStarve-=extra;
+    }
+    game.time=start+t;
+    game.tick++;
+    game.events=[];
+    change();
+    api.Lessons.announce(dying);
+    api.toastFade();
+  }
+  function meal() {
+    const duration=api.mealLasts(game);
+    assert.equal(duration,8400);
+    Object.assign(me,{ateTick:game.tick-1,eaten:me.eaten+1,grow:1,
+      lastAte:game.time+duration-api.T.HUNGER_MS,nextStarve:game.time+duration});
+  }
+  function growth() {
+    assert.equal(me.grow,1);
+    me.grow=0;
+    me.body.push({x:8,y:7});
+  }
+  const ordinary=context.FLAVOR.youHungry;
+  return {...api,me,game,context,advance,tick,meal,growth,proposals,classes,cues,writes,toastEl,ordinary,
+    heard:()=>writes.filter(([,text])=>ordinary.includes(text)),ratio:()=>api.hungerWarning(game,me),
+    busy:()=>api.toast('One two three four five',0,'','round')};
+}
+
+const cases = {
+  recurrence() {
+    const b=board();
+    b.busy(); b.tick(0); b.tick(200,b.meal); b.tick(400,b.growth);
+    b.tick(2600); assert.equal(b.ratio(),1);
+    b.tick(2700); assert.ok(b.ratio()<1); b.tick(3700); b.advance(3740);
+    b.tick(7400); b.advance(7500);
+    assert.deepEqual(b.cues,[0,2700]);
+    assert.deepEqual(b.heard(),[[3740,b.ordinary[0]]]);
+    assert.ok(b.bannerLog.some(e=>e.fate==='skipped'&&e.text===b.ordinary[1]));
+  },
+  wrapPriority() {
+    const b=board();
+    b.busy(); b.tick(0);
+    b.tick(200,()=>{b.meal();b.me.wrapUntil=b.game.time+100;});
+    b.tick(2700,b.growth); b.advance(3740);
+    assert.deepEqual(b.cues,[0,2700]); assert.deepEqual(b.heard(),[[3740,b.ordinary[0]]]);
+  },
+  visibleRecovery() {
+    const b=board();
+    b.tick(0); b.tick(200,b.meal);
+    assert.ok(b.classes.has('leaving')); b.advance(439); assert.ok(!b.toastEl.hidden);
+    b.advance(440); assert.ok(b.toastEl.hidden);
+    assert.deepEqual(b.writes,[[0,b.ordinary[1]]]);
+  },
+  pauseThenMeal() {
+    const b=board();
+    b.tick(0); b.pause(); b.resume(); b.advance(350); b.go();
+    b.tick(550,b.meal); b.tick(750,b.growth); b.advance(1090);
+    assert.deepEqual(b.heard(),[[0,b.ordinary[1]]]);
+    assert.ok(b.bannerLog.some(e=>e.fate==='skipped'));
+  },
+  pauseWhileHungry() {
+    const b=board();
+    b.tick(0); b.pause(); b.resume(); b.advance(350); b.go(); b.advance(1090);
+    assert.deepEqual(b.heard(),[[0,b.ordinary[1]],[1090,b.ordinary[1]]]);
+    assert.deepEqual(b.cues,[0]);
+  },
+  askedThenMeal() {
+    const b=board();
+    b.tick(0); b.toast('Note',3500,'note','asked');
+    b.tick(200,b.meal); b.tick(400,b.growth); b.advance(4240);
+    assert.deepEqual(b.heard(),[[0,b.ordinary[1]]]);
+    assert.ok(b.bannerLog.some(e=>e.fate==='skipped'));
+  },
+  activeThenDeath() {
+    const b=board();
+    b.tick(0); b.tick(200,()=>{b.me.alive=false;},[b.me]); b.advance(440);
+    assert.ok(b.toastEl.hidden); assert.deepEqual(b.heard(),[[0,b.ordinary[1]]]);
+  },
+  mushroomAboveThree() {
+    const b=board(8);
+    b.busy(); b.tick(0); b.tick(200,()=>{b.me.body.length-=b.T.SHRINK;});
+    assert.ok(b.ratio()<1); b.advance(3740);
+    assert.deepEqual(b.heard(),[[3740,b.ordinary[1]]]);
+  },
+  seat() {
+    const b=board();
+    b.busy(); b.tick(0); b.tick(200,()=>{b.me.isPlayer=false;});
+    b.tick(400,()=>{b.me.isPlayer=true;}); b.advance(3740);
+    assert.deepEqual(b.cues,[0,400]); assert.deepEqual(b.heard(),[[3740,b.ordinary[0]]]);
+  },
+  shrink() {
+    const b=board(4);
+    b.busy(); b.tick(0); b.tick(200,()=>b.me.body.pop()); b.advance(3740);
+    assert.equal(b.proposals.at(-1).key,'youStarvingSmall');
+    assert.deepEqual(b.heard(),[]); assert.deepEqual(b.cues,[0]);
+  },
+  continuousSnow() {
+    const b=board(5,'snow');
+    b.busy(); b.tick(0); b.tick(200,b.meal); assert.ok(b.ratio()<1);
+    b.tick(400,b.growth); assert.ok(b.ratio()<1);
+    b.tick(3700); b.advance(3740);
+    assert.deepEqual(b.cues,[0]); assert.deepEqual(b.heard().map(([time])=>time),[3740]);
+  },
+  blockedThreeToFour() {
+    const b=board(3,'snow');
+    b.busy(); b.tick(0); assert.equal(b.proposals[0].key,'youStarvingSmall');
+    b.tick(200,b.meal); assert.ok(b.ratio()<1);
+    b.tick(400,b.growth); assert.ok(b.ratio()<1); assert.ok(!b.proposals[0].still());
+    b.tick(3700); b.advance(3740);
+    assert.deepEqual(b.cues,[0]); assert.equal(b.heard().length,1,'no ordinary line for the unshown warning');
+  },
+  visibleContinuousSnow() {
+    const b=board(5,'snow');
+    b.tick(0); b.tick(200,b.meal); b.tick(400,b.growth); b.advance(440);
+    assert.ok(b.ratio()<1); assert.deepEqual(b.cues,[0]);
+    assert.ok(!b.toastEl.hidden && !b.classes.has('leaving'),'still-hungry warning faded');
+  },
+  blockedThreeToFourClear() {
+    const b=board(3);
+    b.busy(); b.tick(0); b.tick(200,b.meal); assert.ok(b.ratio()<1);
+    b.tick(400,b.growth); assert.ok(b.ratio()>=1);
+    b.tick(1200); assert.ok(b.ratio()<1); b.advance(3740);
+    assert.deepEqual(b.cues,[0,1200]); assert.equal(b.heard().length,1);
+  },
+  expired() {
+    const b=board();
+    b.busy(); b.busy(); b.tick(0); b.tick(3700);
+    b.tick(5900,()=>{b.me.body.pop();b.me.nextStarve+=b.T.STARVE_EVERY_MS;});
+    b.tick(7300); b.advance(7480);
+    assert.deepEqual(b.heard(),[]); assert.ok(b.bannerLog.some(e=>e.fate==='stale'));
+  },
+  full() {
+    const b=board();
+    b.busy();
+    for (const word of ['a','b','c']) b.toast(word,0,'','lesson');
+    b.tick(0); assert.equal(b.waiting.length,3);
+    assert.ok(b.bannerLog.some(e=>e.fate==='dropped' && b.ordinary.includes(e.text)));
+  },
+  deathLatch() {
+    const b=board();
+    b.busy(); b.tick(0); b.tick(200,()=>{b.me.alive=false;},[b.me]);
+    assert.ok(!b.waiting[0].opts.still());
+    b.tick(400,()=>{b.me.alive=true;}); b.advance(3740);
+    assert.deepEqual(b.cues,[0,400]);
+  },
+};
+let passed=0;
+for (const [name,run] of Object.entries(cases)) {
+  try {run(); passed++; console.log('PASS',name);}
+  catch (e) {console.error('FAIL',name,e.message);process.exitCode=1;}
+}
+console.log({passed,failed:Object.keys(cases).length-passed,notRun:0});

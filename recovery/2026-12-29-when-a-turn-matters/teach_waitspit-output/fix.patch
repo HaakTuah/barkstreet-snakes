@@ -1,0 +1,32 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 9d13631..8ae8949 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -42,8 +42,8 @@ const Lessons = {
+   atThree: () => playerAlive() && player().body.length <= TUNE.MIN_LENGTH,
+   hungry: () => playerAlive() && Engine.hungerWarning(theGame, player()) < 1,
+   hungerLine(text = '') {
+-    if (Lessons.atThree()) return FLAVOR.youStarvingSmall;
+-    return text && text !== FLAVOR.youStarvingSmall ? text : pick(FLAVOR.youHungry);
++    if (Lessons.atThree()) return player().cheek ? FLAVOR.youStarvingFull : FLAVOR.youStarvingSmall;
++    return FLAVOR.youHungry.includes(text) ? text : pick(FLAVOR.youHungry);
+   },
+
+   // An old warning must release its place before this tick's news, even
+@@ -62,6 +62,8 @@ const Lessons = {
+     if (toastOpts.still !== Lessons.hungry || toastEl.hidden || toastEl.classList.contains('leaving')) return;
+     if (!theGame.warnedHunger) return hideToast(true);
+     const text = Lessons.hungerLine(bannerText);
++    // Once seen, the advice still holds on the spit. Let it finish its turn.
++    if (bannerText === FLAVOR.youStarvingFull && text === FLAVOR.youStarvingSmall) return;
+     if (text !== bannerText) showToast(text, 2800, toastKind, toastLevel, toastOpts);
+   },
+
+@@ -219,6 +221,7 @@ const Lessons = {
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+         youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
+         youStarvingSmall: 'Starving at\u00a03, with nothing to spare. Eat now.',
++        youStarvingFull: 'Starving at\u00a03. Eat as soon as the mushroom’s popped out.',
+       }],
+     ]],
+     ['Food', [

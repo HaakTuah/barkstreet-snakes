@@ -1,0 +1,38 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 4c192e7..19f4dc4 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -702,6 +702,25 @@ const Lessons = {
+       (f.kind === 'leaf' || f.kind === 'spill' && f.dashes > 0));
+   },
+
++  // A hit leaves no room to eat the charge. Match the fixed jump to
++  // each shot already in flight, without counting on a blocker. At
++  // each cell the head can catch a hanging shot on arrival or be hit
++  // before moving on. A shot out of range no longer hangs.
++  shotAcrossJump(me, shot) {
++    if (shot.by === me.id) return false;
++    const { dir, left } = shot;
++    if (!me.flight.over || !dir) return true;
++    return [me.body[0], ...me.flight.over].some((cell, i) => {
++      const dx = cell.x - shot.x, dy = cell.y - shot.y;
++      if (dir.x ? dy : dx) return false;
++      let distance = dir.x ? dx * dir.x : dy * dir.y;
++      if (shot.wrap && distance < 0) distance += TUNE.GRID;
++      const passed = i * TUNE.SPIT_SPEED;
++      return passed < left && distance > 0 && distance >= passed &&
++        distance <= Math.min(left, passed + TUNE.SPIT_SPEED);
++    });
++  },
++
+   tailCrossing(me, x, y, n) {
+     const j = me.body.findIndex(c => c.x === x && c.y === y);
+     return j >= TUNE.MIN_LENGTH && j + n < me.body.length;
+@@ -712,6 +731,7 @@ const Lessons = {
+   dashLane(me, { own, ring, pickup } = {}) {
+     const quiet = !ring && !pickup;
+     const gold = ring ? Lessons.dashOnRing(ring) : me.dashes > 0;
++    if (ring && gold && theGame.spits?.some(shot => Lessons.shotAcrossJump(me, shot))) return false;
+     const n = gold ? TUNE.DASH_LENGTH : TUNE.FLASH_LENGTH;
+     const thick = gold && !own ? TUNE.DASH_THICK : TUNE.FLASH_THICK;
+     return Lessons.dashStretch(me, ring || me.body[0], { n, thick, own, quiet });

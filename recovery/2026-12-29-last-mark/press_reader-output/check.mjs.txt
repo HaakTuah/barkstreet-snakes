@@ -1,0 +1,42 @@
+// Compare only two pinned declarations with inert helpers and invented records.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+assert.equal(process.versions.node,'24.22.3');
+const read = path => readFileSync(new URL(path,import.meta.url),'utf8').split('\n');
+const before = read('../press_reader/render/marks.js').slice(249,299);
+const patch = read('../press_tip-output/fix.patch');
+const pin = lines => createHash('sha256').update(lines.join('\n')).digest('hex');
+assert.equal(pin([...before,'']),'4be43b0a7823cf97fc715bd8bdd197ed2eeca0c1ee59cc00f113a9413be36099');
+assert.equal(pin(patch),'7b03a23d8ebccb757a455180398750e632ba7f6d266641a1c55f49813a784df0');
+const side = sign => patch.slice(3,-1).filter(x=>!x.startsWith(sign)).map(x=>x.slice(1));
+assert.deepEqual(side('+'),before.slice(4,34));
+const after = [...before.slice(0,4),...side('-'),...before.slice(34)];
+const near = (x,y) => assert(Math.abs(x-y)<1e-12);
+const crossing = Math.asin(.25/.34)/Math.PI;
+for (const phase of [crossing,1-crossing,.5]) {
+  const y = .5 - .34*Math.sin(Math.PI*phase);
+  near(y,phase===.5?.16:.25);
+  near(y-.2-.085,phase===.5?-.125:-.035);
+  near(y-.2-.045,phase===.5?-.085:.005);
+  near(y-.15-.085,phase===.5?-.075:.015);
+}
+function trace(lines, record) {
+  const [q,j,f,canHop,y,stars,alive=true,until=6,n=1] = record, events=[];
+  const s={alive,stunUntil:until,leapArmed:j,flashArmed:f,body:[{}],leaps:1,dashes:0};
+  const ctx=new Proxy({}, {set(_,k,v){events.push([k,v]);return true},get:(_,k)=>(...args)=>events.push([k,...args])});
+  const env={viewerId:1,game:{time:100,tick:5},findById:()=>s,anim:{get:()=>({n,pts:[5.5,y]})},
+    queuedOf:()=>q,starsOff:()=>{events.push('stars');return stars},hops:(_s,_h,_d,t)=>{events.push(['hop',t]);return canHop},
+    timeAt:0,timeFrom:0,T:{START_TICK:120},CELL:1,SIZE:24,SIDES2:[-1,1],ctx,INK:0,GLINT:1,HONEY:2,EMBER:3,SKY:4};
+  Function(...Object.keys(env),'"use strict";\n'+lines.join('\n')+'\ndrawPress()')(...Object.values(env));
+  return events;
+}
+const r={x:1,y:0},u={x:0,y:-1},d={x:0,y:1};
+const records=[[r,0,0,false,.25,.72],[u,6,0,false,.5,-.72],[d,0,6,false,23.5,.72],
+ [r,6,6,true,.16,.72],[r,6,6,false,.25,.72],[r,5,5,false,1,.72,true,5],
+ [null],[r,0,0,false,1,1,false],[r,0,0,false,1,1,true,4],[r,0,0,false,1,1,true,6,0]];
+for (const record of records) assert.deepEqual(trace(after,record),trace(before,record));
+for (const record of records.slice(6)) assert.deepEqual(trace(after,record),[]);
+assert.deepEqual(trace(after,records[3]).slice(0,2),[['hop',220],'stars']);
+assert.deepEqual(trace(after,records[5])[0],['hop',100]);
+console.log('Ten fixed traces agree. Quarter crossings and peak bounds passed.');

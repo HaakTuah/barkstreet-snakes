@@ -1,0 +1,184 @@
+// A local wrap line is true at first placement, retires on expiry or renewal and costs nothing unseen.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { voiceMemory } from '../teach_memory-output/memory.js';
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const tune = runInNewContext(read('../teach_wrap/tuning.js'), { window: {} });
+const snake = id => ({ id, alive: true, wrapUntil: -1, body: [{ x: 22, y: 3 }] });
+const eat = snake => ({ type: 'eat', kind: 'goldcap', snake });
+const game = { time: 100, events: [] }, me = snake(1), other = snake(0);
+let local = me, running = true, accept = true, held;
+const calls = [];
+const context = {
+  TUNE: tune, theGame: game, player: () => local,
+  Chatter: { teach(s, text, opts) {
+    calls.push(text);
+    if (accept) held = { s, text, opts };
+    return accept;
+  } },
+};
+const { collect, lines } = runInNewContext(
+  read('../teach_truth-output/lines.js') + '\n' + read('wrap.js') +
+  '\n({collect: wrapLesson, lines: {...ownLines, ...wrapLines}})', context);
+const memory = voiceMemory(lines);
+let state = memory.round();
+const candidate = () => collect(() => running);
+function send(c, urgent = true) {
+  const offer = memory.offer(state, c);
+  return !!offer && c.teach(() => { state = offer.shown(state, local, c.still()); }, urgent);
+}
+function words(expected, ms) {
+  assert.equal(held.s, local);
+  assert.equal(held.text, expected);
+  assert.ok(held.text.length <= 32);
+  assert.equal(held.opts.ms, ms);
+}
+assert.equal(candidate(), null);
+me.wrapUntil = 12000;
+game.events = [eat(other), { type: 'spawn', kind: 'goldcap' }, { ...eat(me), kind: 'mushroom' }];
+assert.equal(candidate(), null);
+game.events.push(eat(me));
+local = null;
+assert.equal(candidate(), null);
+local = me;
+running = false;
+assert.equal(candidate(), null);
+running = true;
+
+// A coincident last-life line can win. Rejection and an accepted but obstructed bubble spend nothing.
+const pickup = candidate();
+assert.equal(calls.length, 0);
+accept = false;
+assert.equal(send(pickup), false);
+accept = true;
+assert.ok(send(pickup));
+words('My wrap at pickup was about 12s.', 4200);
+assert.equal(held.opts.urgent, true);
+assert.deepEqual(state.taught, {});
+const first = held.opts;
+assert.deepEqual(structuredClone(first.avoid), [{x:0,y:3},{x:23,y:3},{x:22,y:0},{x:22,y:23}]);
+me.body[0] = { x: 1, y: 23 };
+assert.deepEqual(structuredClone(first.avoid), [{x:0,y:23},{x:23,y:23},{x:1,y:0},{x:1,y:23}]);
+game.events = [];
+game.time = 1400;
+assert.equal(candidate(), null);
+running = false;
+first.shown();
+assert.deepEqual(state.taught, {});
+running = true;
+first.shown();
+first.shown();
+assert.deepEqual(state.taught, { youGoldcap: 1 });
+assert.ok(first.still());
+assert.equal(send(pickup), false);
+
+// Another mushroom hits the cap. The announced total stays tied to the pickup through a delayed fit.
+game.time = 2000;
+me.wrapUntil = game.time + tune.WRAP_MAX_MS;
+game.events = [eat(me)];
+assert.equal(first.still(), false);
+const capped = candidate();
+assert.ok(send(capped));
+words('My wrap at pickup was about 20s.', 4200);
+assert.notEqual(first.key, held.opts.key);
+game.events = [];
+game.time = 3500;
+held.opts.shown();
+assert.equal(state.seen.youGoldcap, capped.event);
+assert.equal(state.taught.youGoldcap, 1);
+game.time = me.wrapUntil - tune.WRAP_WARN_MS - 1;
+assert.ok(held.opts.still());
+assert.equal(candidate(), null);
+game.time++;
+assert.equal(held.opts.still(), false);
+const warn = candidate();
+assert.ok(send(warn, false));
+words('My wrap’s ending.', 2550);
+assert.equal(held.opts.urgent, false);
+const old = held.opts;
+assert.equal(candidate().event, warn.event);
+
+// A pickup one tick later invalidates the waiting warning before another announcement.
+game.time += 100;
+me.wrapUntil += tune.WRAP_MS;
+game.events = [eat(me)];
+assert.equal(old.still(), false);
+assert.ok(send(candidate()));
+old.shown();
+assert.equal(state.taught.wrapEnding, undefined);
+words('My wrap at pickup was about 14s.', 4200);
+const delayed = held.opts;
+game.events = [];
+game.time = me.wrapUntil - tune.WRAP_WARN_MS - delayed.ms;
+assert.ok(delayed.still());
+game.time++;
+assert.equal(delayed.still(), false);
+delayed.shown();
+assert.equal(state.seen.youGoldcap, capped.event);
+
+game.time = me.wrapUntil - 1700;
+const next = candidate();
+assert.notEqual(next.event, warn.event);
+assert.ok(send(next));
+assert.notEqual(held.opts.key, old.key);
+held.opts.shown();
+assert.equal(send(candidate()), false);
+assert.equal(state.taught.wrapEnding, 1);
+assert.ok(held.opts.still());
+game.time = me.wrapUntil - 1;
+assert.ok(held.opts.still());
+game.time++;
+assert.equal(held.opts.still(), false);
+assert.equal(candidate(), null);
+
+// No intervening tick outside both warnings is needed to rearm. An already visible warning retires too.
+me.wrapUntil = game.time + 1500;
+assert.ok(send(candidate()));
+held.opts.shown();
+assert.equal(state.taught.wrapEnding, 1);
+me.wrapUntil += tune.WRAP_MS;
+assert.equal(held.opts.still(), false);
+game.events = [eat(me)];
+assert.ok(send(candidate()));
+const stale = held.opts;
+const before = state;
+local = other;
+other.wrapUntil = me.wrapUntil;
+assert.equal(candidate(), null);
+assert.equal(stale.still(), false);
+stale.shown();
+assert.equal(state, before);
+local = me;
+me.autopilot = true;
+assert.equal(candidate(), null);
+assert.equal(stale.still(), false);
+me.autopilot = false;
+me.alive = false;
+assert.equal(candidate(), null);
+assert.equal(stale.still(), false);
+me.alive = true;
+context.theGame = { ...game };
+assert.equal(stale.still(), false);
+// Each rule counts once per round in memory. An old callback cannot land in a new round.
+state = memory.round(state.taught);
+const previous = state;
+stale.shown();
+assert.equal(state, previous);
+assert.ok(send(candidate()));
+held.opts.shown();
+assert.equal(state.taught.youGoldcap, 2);
+context.theGame.events = [];
+context.theGame.time = me.wrapUntil - 1000;
+assert.ok(send(candidate()));
+held.opts.shown();
+assert.equal(state.taught.wrapEnding, 2);
+state = memory.round(state.taught);
+context.theGame.time = 100;
+context.theGame.events = [eat(me)];
+me.wrapUntil = 12000;
+assert.equal(send(candidate()), false);
+context.theGame.time = me.wrapUntil - 500;
+assert.equal(send(candidate()), false);
+console.log('Wrap candidate, delivery callbacks and memory checks passed.');

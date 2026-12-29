@@ -1,0 +1,61 @@
+diff --git a/game/input.js b/game/input.js
+index bb8809f..55da4b2 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -108,7 +108,11 @@ function steerTo(name, swipe = false) {
+ function power(kind) {
+   if (!(state === 'running' || (kind === 'letgo' && state === 'paused')) || !playerAlive()) return; // (a jump let go while napping counts: it isn't held when you wake)
+   if (kind === 'flash') flashedEver = true;
+-  if (guesting()) return online.room.send({ t: 'pow', k: kind });
++  if (guesting()) {
++    const sent = online.room.send({ t: 'pow', k: kind });
++    if (kind === 'leap') Lessons.heardJump();
++    return sent;
++  }
+   if (hosting()) return hostPress(me => powerOf(me, kind), kind === 'letgo');
+   powerOf(player(), kind);
+ }
+diff --git a/game/lessons.js b/game/lessons.js
+index 2037235..f033cd2 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -20,6 +20,7 @@ const Lessons = {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+     const me = player();
+     Lessons.followTurn(theGame, me);
++    Lessons.followJump(theGame, me);
+     if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       if (!me.autopilot) Lessons.readPowers(me); // A fatal swipe still used the control.
+       Lessons.wrapStatus = Lessons.foodHeld = Lessons.dashHeld = Lessons.countHeld = theGame.goldPickup = null;
+@@ -832,6 +833,23 @@ const Lessons = {
+     return false;
+   },
+
++  // The guest may have pressed once before the board shows it. Wait
++  // for a change in the copied jump or for the usual window to pass.
++  // Lifting the key or finger leaves a jump waiting.
++  guestJumps: new WeakMap(),
++  heardJump() {
++    const me = player();
++    Lessons.guestJumps.set(me, { tick: theGame.tick, armed: me.leapArmed });
++  },
++
++  followJump(game, me) {
++    const press = Lessons.guestJumps.get(me);
++    if (!press || press.tick === game.tick) return;
++    const observed = me.leapArmed > press.armed || me.flight ||
++      game.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'fizzle' && !e.flash));
++    if (observed || game.tick - press.tick > TUNE.LEAP_WINDOW || me.autopilot || !guesting()) Lessons.guestJumps.delete(me);
++  },
++
+   // A guest sees the move but not their own remaining queue. Apply the
+   // ordinary turn rules only to a private copy of the presses we heard.
+   guestTurns: new WeakMap(),
+@@ -858,6 +876,7 @@ const Lessons = {
+   },
+
+   jumpReady(game, me) {
++    if (Lessons.guestJumps.has(me)) return false;
+     if (Lessons.guestTurns.has(me)) return false;
+     if (me.queue?.length || me.heldReverse?.tick === game.tick || me.flight || me.leaps) return false;
+     if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;

@@ -1,0 +1,17 @@
+--- a/style/base.css
++++ b/style/base.css
+@@ -388,7 +388,13 @@
+   .scoreboard .chip b { display: none; }
+   .scoreboard .chip { padding-inline: 3px; }
+   .scoreboard .pow { flex-shrink: 0; min-width: min-content; }
+-  .scoreboard .chip:not(.wrap) ~ .chip.wrap { display: none; } /* (with other powers, the wrap gives way: it shows on the board, as the gold shimmer) */
++  .scoreboard .chip:not(.wrap) ~ .chip.wrap { display: none; }
++  /* Your three icons need 37 px. Borrow 1 px after You and let the jump
++     shake into another 3 px there. Keep its tip above a shaking flash. */
++  .scoreboard .pow:has(> .wrap.mine) { margin-inline-start: -4px; padding-inline-start: 3px; isolation: isolate; }
++  .scoreboard .pow:has(> .wrap.mine) > .chip.mine { display: inline-flex; padding-inline: 0; }
++  .scoreboard .pow:has(> .wrap.mine) > .jump { z-index: 1; }
++
+   .scoreboard li.leader .len::before { display: none; } /* (the leader's gold ring says it) */
+   .scoreboard .name { font-size: 0.86rem; }
+ }

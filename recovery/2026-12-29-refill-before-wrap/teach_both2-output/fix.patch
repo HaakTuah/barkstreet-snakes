@@ -1,0 +1,54 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 78f4587cb288ef188797bf7ab03aa2ac4e80d204..d706ae367e54119218841be19911e3f7aec3deeb 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -68,6 +68,7 @@ const Lessons = {
+       onHold(held, move) {
+         if (move) game.goldPickup[move].offered = game.tick;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
++        if (key === 'youRefill') game.appleLesson.held = held;
+         if (key === 'goldRisk') Lessons.dashHeld = held;
+         if (key === 'goldHeld') Lessons.countHeld = held;
+       },
+@@ -711,8 +712,11 @@ const Lessons = {
+       wrap.request = null;
+       return null;
+     }
+-    if (game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
+-      wrap.seconds = Math.ceil((until - game.time) / 1000);
++    if (wrap.seconds || game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
++      // An unheard duration can wait through a shot, a burn and a refill.
++      const seconds = Math.ceil((until - game.time) / 1000);
++      if (!wrap.spoken && wrap.request?.key === 'youGoldcap' && wrap.seconds !== seconds) wrap.request = null;
++      wrap.seconds = seconds;
+     }
+     return wrap;
+   },
+@@ -760,18 +764,20 @@ const Lessons = {
+       Lessons.goldLine(p, true);
+       return true;
+     }
+-    if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
+-    return Lessons.pickupCount(p, move);
++    return Lessons.pickupCount(p, move, wrap);
+   },
+
+-  pickupCount(p, move) {
+-    if (!p?.unread) return false;
+-    // With news on the banner, leave the voice to a fresh refill before
+-    // repeating an older count. A leaf from this same move still warns first.
+-    if (move.apple && !move.grab && !newsFree() && Lessons.refillDue(theGame)) {
++  pickupCount(p, move, wrap) {
++    // News can leave the voice as the only way to explain a refill.
++    // Older counts wait through the reading, a fresh power keeps its turn.
++    const refill = move.apple && !newsFree() && Lessons.refillDue(theGame);
++    if (!move.special && (refill || theGame.appleLesson?.held?.())) {
++      if (wrap) wrap.request = null;
+       Lessons.interruptDash(p);
+       return false;
+     }
++    if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
++    if (!p?.unread) return false;
+     Lessons.goldLine(p, false);
+     return true;
+   },

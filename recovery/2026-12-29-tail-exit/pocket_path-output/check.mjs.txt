@@ -1,0 +1,49 @@
+// A ready human can leave the flagged coil without sacrificing any length.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const toolDir = process.cwd() + '/tools', require = createRequire(toolDir + '/rules-test.js');
+require.main = {path: toolDir};
+const setup = readFileSync('tools/rules/00-setup.js', 'utf8') + '\n;({board,E,T,D})';
+const [lesson,...source] = readFileSync(0,'utf8').trimEnd().split('\n');
+assert.equal(source.length,30);
+const patch = readFileSync('../pocket_tip-output/fix.patch','utf8').trimEnd().split('\n').slice(4);
+const hunk = omit => patch.filter(line => !line.startsWith(omit)).map(line => line.slice(1));
+assert.deepEqual(source.slice(5,23),hunk('+'));
+const body = [[3,3],[2,3],[2,4],[3,4],[4,4],[5,4],[5,3],[5,2],[6,2],[7,2],[8,2]];
+function ready() {
+  const {board,E,T,D} = vm.runInNewContext(setup,{require,console,process:{argv:[]}});
+  const g = board([[[...body.slice(1),[9,2]],'up']]), me = g.snakes[0];
+  assert.deepEqual([T.GRID,g.snakes.length,me.isPlayer,!!me.autopilot],[24,1,true,false]);
+  for (const [x,y] of [[2,1],[2,2],[3,0],[4,0],[5,1]]) g.holes.add(y*T.GRID+x);
+  me.queue.push(D.right); E.step(g);
+  assert.deepEqual(me.body.map(({x,y})=>[x,y]),body);
+  assert.deepEqual([g.tick,me.grow,me.dashes,E.flashIn(g,me),g.holes.size],[1,0,0,0,5]);
+  return {g,me,E,T,D};
+}
+const {g,me,E,T,D} = ready();
+for (const lines of [source,source.toSpliced(5,18,...hunk('-'))]) {
+  const context = {theGame:g,me,Engine:E,GRID_SIZE:T.GRID,TUNE:T,SIDES4:Object.values(D).map(d=>[d.x,d.y]),
+    FLAVOR:{dropTail:'sentinel'},toast:x=>x,newsFree:()=>true,once:key=>key==='dropTail'};
+  const result = vm.runInNewContext(lines.join('\n') + '\n;[tailToDrop(me),(()=>{'+lesson+'})()]',context);
+  assert.deepEqual([...result],[true,'sentinel']);
+  const quieter = vm.runInNewContext(lines.join('\n') + '\n;(()=>{'+lesson+'})()', {...context, newsFree:()=>false});
+  assert.equal(quieter, undefined);
+}
+for (const [turn,x,y] of [['up',3,2],[null,3,1],['right',4,1],['down',4,2],[null,4,3],['right',5,3],[null,6,3]]) {
+  if (turn) me.queue.push(D[turn]);
+  E.step(g);
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.alive,me.body.length,me.grow,g.events.length],[x,y,true,11,0,0]);
+  if (x===4 && y===3) assert(!me.body.some(c=>c.x===5 && c.y===3));
+}
+const f=ready();
+f.E.flash(f.g,f.me); f.E.step(f.g);
+const cut = f.g.events.find(e=>e.type==='cut'), dash = f.g.events.find(e=>e.type==='dash');
+assert.equal(cut.by, f.me.id); assert.equal(cut.snake,f.me);
+assert.deepEqual([dash.plain,dash.n,cut.x,cut.y,cut.lost,f.me.alive,f.me.body.length],[1,2,5,3,4,true,7]);
+assert.deepEqual([f.me.body[0].x,f.me.body[0].y],[5,3]);
+f.E.step(f.g);
+assert.deepEqual([f.me.body[0].x,f.me.body[0].y,f.me.alive,f.me.body.length],[6,3,true,7]);
+console.log('Both predicates and conditional gates true. Crawl 11, flash 7.');

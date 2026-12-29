@@ -1,0 +1,41 @@
+// Stun jump at row 1, through human rules calls only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+assert.equal(process.version,'v24.22.3');
+const req = createRequire(resolve('tools/game-files.js'));
+req.main = {path:resolve('tools')};
+const setup = readFileSync('tools/rules/00-setup.js','utf8');
+const {E,D,board} = Function('require',setup+'\nreturn {E,D,board}')(req);
+const g = board([
+  [[[10,2],[10,3],[10,4],[10,5]], 'up'],
+  [[[9,0],[8,0],[7,0],[6,0],[5,0],[4,0],[3,0]], 'right']
+]);
+const [s,other] = g.snakes;
+const head = () => [s.body[0].x,s.body[0].y];
+const event = type => g.events.find(e => e.snake===s && e.type===type);
+E.step(g);
+assert.deepEqual(head(),[10,1]);
+E.step(g);
+const crash = event('crash');
+assert.deepEqual([crash.x,crash.y,crash.killerId,crash.lost],[10,0,other.id,1]);
+assert.equal(s.stunUntil,6);
+for (let i=0; i<4; i++) E.step(g);
+assert.equal(g.tick,s.stunUntil);
+assert.ok(s.isPlayer && s.alive && s.dir===D.up && !s.queue.length);
+assert.deepEqual(head(),[10,1]);
+assert.ok(other.body.some(c => c.x===10 && c.y===0));
+assert.equal(E.leapIn(g,s),0);
+assert.equal(s.leaps+s.dashes,0);
+E.leap(g,s);
+E.letGo(g,s);
+assert.ok(s.leapArmed>=s.stunUntil && s.flashArmed<s.stunUntil && !s.queue.length);
+console.log('Stunned',g.tick,'north',head(),'jump armed through',s.leapArmed);
+E.step(g);
+const no = event('fizzle');
+assert.deepEqual([no.why,no.x,no.y],['landing',10,0]);
+assert.ok(!event('leap') && !s.flight && s.alive && s.leapArmed===-1);
+assert.equal(s.dir,D.right);
+assert.deepEqual(head(),[11,1]);
+console.log('Recovered',g.tick,no.why,'auto-turn east',head());

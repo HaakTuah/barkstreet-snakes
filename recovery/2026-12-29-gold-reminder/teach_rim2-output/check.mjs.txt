@@ -1,0 +1,426 @@
+// Golden mushroom speech must track the current deadline and defer to hunger at three.
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const lessons = read('game/lessons.js');
+const TUNE = runInNewContext(read('tuning.js'), { window: {} });
+const talk = read('chatter/talk.js');
+const section = (s, from, to) => {
+  const i = s.indexOf(from), j = s.indexOf(to, i);
+  assert.ok(i >= 0 && j > i);
+  return s.slice(i, j);
+};
+const priority = section(talk, 'showBubble.voice = {', '  // Protect both') + '}; showBubble.voice';
+const compact = section(talk, 'const COMPACT_CHARS', ';');
+const eat = snake => ({ type: 'eat', kind: 'goldcap', snake });
+const warning = 'My edges are coming back.';
+const pickup = seconds => 'I wrap edge to edge, up to ' + seconds + 's.';
+
+function setup() {
+  const me = { id: 1, alive: true, ateTick: -1, eaten: 0, grow: 0, wrapUntil: -1,
+    body: [{ x: 1, y: 22 }, {}, {}, {}] };
+  const game = { snakes: [me], tick: 1, time: 0, events: [] };
+  const toasts = [], flashes = [], log = [], sounds = [];
+  const ui = { now: 0, local: me, hungry: false, me, game, toasts, flashes, log, sounds };
+  const context = { TUNE, FLAVOR: {}, theGame: game, state: 'running', touchFirst: false,
+    player: () => ui.local, isMe: s => s === ui.local, playerAlive: () => !!ui.local?.alive,
+    inWords: String, flashedEver: true, newsFree: () => game.events.some(e => e.type === 'spawn'), landLost: () => [],
+    lineFor: key => key, pick: lines => lines[0],
+    Engine: { flashIn: () => 1, seasonApples: () => 1, suddenDeath: () => false, hungerWarning: () => ui.hungry ? 0 : 1 },
+    toast: text => toasts.push(text), flashFrame: (...args) => flashes.push(args),
+    Sound: {play: key => sounds.push(key)},
+    chatBoardEl: true, performance: { now: () => ui.now },
+    showBubble: () => ({ style: {}, remove() {} }),
+  };
+  const voice = runInNewContext(compact + ';\n' + priority, context);
+  context.Chatter = voice;
+  const Lessons = runInNewContext(lessons + '\nLessons', context);
+  function tick(time, events = [], dying = []) {
+    game.time = time;
+    game.events = events;
+    Lessons.announce(dying);
+    return voice.lesson;
+  }
+  function meal(until, time = 0, events = []) {
+    me.wrapUntil = until;
+    return tick(time, [...events, eat(me)]);
+  }
+  function place(fits = true) {
+    const line = voice.lesson;
+    if (!line || context.state !== 'running' || !line.options.still()) return false;
+    line.blocked = !fits;
+    if (!fits) return false;
+    if (!line.side) {
+      assert.ok(line.text.length <= 32);
+      line.side = 'left';
+      line.since = ui.now;
+      log.push(line.text);
+      line.options.shown();
+    }
+    return true;
+  }
+  function inventory() {
+    if (Lessons.wrapReserved()) return false;
+    return voice.teach(me, 'I have a golden dash.', {key:'leaf', urgent:false,
+      ms: 3450, still: () => true, shown: () => {}});
+  }
+  return Object.assign(ui, { Lessons, context, tick, meal, place, voice, inventory });
+}
+
+{
+  const { me, context, tick, meal, place, voice, log, toasts, flashes } = setup();
+  me.wrapUntil = 12000;
+  tick(10, [eat({...me}), {type:'spawn', kind:'goldcap'}]);
+  assert.equal(voice.lesson, null);
+  assert.deepEqual(toasts, ['goldcap']);
+  context.chatBoardEl = false;
+  assert.equal(meal(12000, 170), null);
+  context.chatBoardEl = true;
+  const first = tick(250);
+  assert.equal(first?.text, pickup(12));
+  assert.equal(first.options.ms, 4200);
+  assert.deepEqual(flashes, [['gold'], ['gold', true]]);
+  assert.equal(place(false), false);
+  context.state = 'paused';
+  assert.equal(first.options.still(), false);
+  first.options.shown();
+  context.state = 'countdown';
+  assert.equal(first.options.still(), false);
+  context.state = 'running';
+  assert.equal(tick(600), first);
+  me.body[0] = {x: 7, y: 2};
+  assert.deepEqual(structuredClone(first.options.avoid),
+    [{x:0,y:2},{x:23,y:2},{x:7,y:0},{x:7,y:23}]);
+  assert.ok(place());
+  assert.ok(place());
+  const next = meal(22000, 2170);
+  assert.equal(next.text, pickup(20));
+  assert.equal(first.options.still(), false);
+  assert.ok(place());
+  voice.drop();
+  assert.equal(tick(19999), null);
+  const almost = tick(20000);
+  assert.equal(almost.text, warning);
+  assert.equal(almost.options.ms, 3450);
+  assert.ok(place());
+  const renewed = meal(33600, 20170);
+  assert.equal(renewed.text, pickup(14));
+  assert.equal(almost.options.still(), false);
+  assert.ok(place());
+  assert.deepEqual(log, [pickup(12), pickup(20), warning, pickup(14)]);
+  assert.deepEqual(toasts, ['goldcap']);
+}
+
+{
+  const { meal, tick, place, log, inventory } = setup();
+  const pending = meal(12000);
+  assert.equal(place(false), false);
+  assert.equal(tick(5800), pending);
+  assert.ok(pending.options.still());
+  tick(5801);
+  assert.equal(pending.options.still(), false);
+  pending.options.shown();
+  assert.ok(inventory());
+  const line = tick(10000);
+  assert.equal(line.text, warning);
+  assert.equal(place(false), false);
+  assert.equal(inventory(), false);
+  assert.equal(tick(11999), line);
+  assert.ok(place());
+  assert.equal(inventory(), false);
+  tick(12000);
+  assert.equal(line.options.still(), false);
+  assert.ok(inventory());
+  assert.deepEqual(log, [warning]);
+}
+
+for (const firstFit of [false, true]) {
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  const old = u.tick(10000);
+  assert.equal(u.place(firstFit), firstFit);
+  u.me.body.pop();
+  u.hungry = true;
+  u.context.chatBoardEl = false;
+  assert.equal(u.tick(10050), old);
+  assert.ok(old.options.still());
+  u.context.chatBoardEl = true;
+  const emergency = u.tick(10100, [{type:'woodpecker'}]);
+  assert.equal(emergency.options.key, 'youStarvingSmall');
+  assert.equal(old.options.still(), false);
+  old.options.shown();
+  assert.equal(u.place(false), false);
+  assert.equal(u.inventory(), false);
+  assert.ok(u.place());
+  assert.equal(u.tick(10200), emergency);
+  assert.equal(u.inventory(), false);
+  u.hungry = false;
+  const next = u.tick(10800);
+  if (!firstFit) {
+    assert.equal(next.text, warning);
+    assert.notEqual(next, old);
+    assert.equal(old.options.still(), false);
+    assert.ok(u.place());
+  }
+  assert.equal(u.log.filter(s => s === warning).length, 1);
+  assert.equal(u.toasts[0], 'woodpecker');
+  assert.deepEqual(u.sounds, ['hungerWarn']);
+}
+
+{
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  u.hungry = true;
+  const first = u.tick(10000);
+  assert.ok(u.toasts.includes(u.context.FLAVOR.youHungry[0]));
+  assert.equal(first.text, warning);
+  u.me.body.pop();
+  assert.equal(u.tick(10100).options.key, 'youStarvingSmall');
+  assert.ok(u.place());
+  u.tick(12000);
+  assert.equal(first.options.still(), false);
+  assert.equal(u.log.length, 1);
+}
+
+{
+  const u = setup();
+  u.me.body.pop();
+  u.hungry = true;
+  u.me.ateTick = 0;
+  assert.equal(u.meal(12000, 170, [{type:'woodpecker'}]).text, pickup(12));
+  assert.ok(u.place());
+  assert.equal(u.toasts[0], 'woodpecker');
+  assert.deepEqual(u.sounds, []);
+}
+
+{
+  const u = setup();
+  u.me.body.pop();
+  const first = u.meal(12000, 1200);
+  assert.equal(u.place(false), false);
+  assert.equal(u.tick(1600), first);
+  assert.equal(u.place(), true);
+  u.voice.drop();
+  assert.equal(u.tick(7000).options.key, 'youAtThree');
+  assert.equal(u.tick(10000).text, warning);
+  assert.equal(u.place(false), false);
+  const renewed = u.meal(24000, 10170);
+  assert.equal(renewed.text, pickup(14));
+  assert.ok(u.place());
+  assert.equal(u.tick(22000).text, warning);
+  assert.ok(u.place());
+  assert.deepEqual(u.log, [pickup(11), pickup(14), warning]);
+}
+
+for (const fit of [false, true]) {
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  const old = u.tick(10000);
+  assert.equal(u.place(fit), fit);
+  u.me.autopilot = true;
+  u.tick(10200);
+  assert.equal(old.options.still(), false);
+  u.voice.drop();
+  u.me.autopilot = false;
+  u.tick(10500);
+  assert.equal(old.options.still(), false);
+  assert.equal(u.place(), !fit);
+  assert.deepEqual(u.log, [warning]);
+}
+
+for (const reason of ['seat', 'autopilot', 'death', 'restart', 'expired', 'renewed', 'watcher', 'over']) {
+  const u = setup();
+  const old = u.meal(12000);
+  if (reason === 'seat') u.local = {...u.me};
+  if (reason === 'autopilot') u.me.autopilot = true;
+  if (reason === 'death') u.me.alive = false;
+  if (reason === 'restart') u.context.theGame = {...u.game};
+  if (reason === 'expired') u.game.time = 12000;
+  if (reason === 'renewed') u.me.wrapUntil = 20000;
+  if (reason === 'watcher') u.local = null;
+  if (reason === 'over') u.context.state = 'over';
+  assert.equal(old.options.still(), false, reason);
+  old.options.shown();
+  assert.equal(u.place(), false, reason);
+  assert.deepEqual(u.log, []);
+}
+console.log('Golden mushroom and live edge speech checks passed.');
+
+// An unseen, visible or hidden food warning gets first refusal. Its last
+// millisecond ends that reservation even if hunger is still active.
+for (const reminded of [true,false]) {
+  const u = setup();
+  u.me.body.pop();
+  u.hungry = true;
+  u.me.wrapUntil = 12000;
+  u.game.told = { atThree: reminded };
+  const food = u.tick(4001);
+  assert.equal(food.options.key, 'youStarvingSmall');
+  assert.equal(u.place(false), false);
+  assert.ok(u.Lessons.wrapReserved());
+  assert.equal(u.tick(10000), food);
+  assert.ok(u.place());
+  u.now = food.options.ms - 1;
+  assert.equal(u.tick(10100), food);
+  assert.ok(u.Lessons.wrapReserved());
+  u.voice.hide(u.now);
+  u.now += 5000;
+  assert.equal(u.tick(10200), food);
+  food.since = u.now;
+  u.now++;
+  const edge = u.tick(10300);
+  assert.equal(edge.options.key, 'wrapEnding');
+  assert.equal(u.place(false), false);
+  assert.equal(u.inventory(), false);
+  assert.equal(u.tick(11300), edge);
+  assert.ok(u.place());
+  assert.equal(u.tick(11999), edge);
+  assert.equal(u.log.length, 2);
+  const next = u.tick(12000);
+  assert.equal(edge.options.still(), false);
+  assert.equal(u.Lessons.wrapReserved(), false);
+  if (!reminded) assert.equal(next.options.key, 'youAtThree');
+}
+
+const tool = createRequire(resolve('tools/game-files.js'));
+const {board,E,T,D,seededWhile} = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,T,D,seededWhile})', {
+  require: Object.assign(name => tool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+const source = read('game/lessons.js') + '\nLessons';
+function boardSetup(until, {length = 4, time = 0, food = [], other = false} = {}) {
+  const bodies = [[[[22,8],[21,8],[20,8],[19,8]].slice(0,length),'right']];
+  if (other) bodies.push([[[23,2],[22,2],[21,2]],'right']);
+  const g = board(bodies,{time,food}), me = g.snakes[0];
+  assert.ok(g.snakes.every(s => s.isPlayer && !s.autopilot));
+  me.wrapUntil = until;
+  const offers = [], banners = [], flashes = [];
+  const L = runInNewContext(source, {Engine:E,TUNE:T,theGame:g,player:()=>me,isMe:s=>s===me,
+    state:'running',inWords:String,touchFirst:false,FLAVOR:{},flashedEver:true,
+    newsFree:()=>false,landLost:()=>[],pick:a=>a[0],firstOut:()=>['first out',{}],
+    toast:(text,ms,color,level,o)=>banners.push({text,level,o}), flashFrame:k=>flashes.push(k),
+    Sound:{play(){}},Chatter:{teach:(s,text,o)=>{
+      assert.equal(s,me);
+      assert.ok(text.length<=32 && o.still());
+      offers.push({text,o});
+      return true;
+    }}});
+  return {g,me,L,offers,banners,flashes,move:()=>L.announce(E.step(g))};
+}
+for (const [before,until,ceiling] of [[-1,12000,12],[1600,13600,14],[2000,14000,14],[11000,20000,20]]) {
+  const {g,me,L,offers,flashes,banners,move} = boardSetup(before, {food:[[23,8,'goldcap']]});
+  L.news([]);
+  const previous = offers[0]?.o;
+  if (before===1600) previous.shown();
+  move();
+  assert.ok(g.events.some(e=>e.type==='eat' && e.kind==='goldcap' && e.snake===me));
+  assert.equal(me.wrapUntil,until);
+  assert.equal(g.time,170);
+  assert.deepEqual(flashes,['gold']);
+  assert.equal(banners.length,0);
+  if (previous) {assert.equal(previous.still(),false); previous.shown();}
+  const {text,o} = offers.at(-1);
+  assert.equal(text,`I wrap edge to edge, up to ${ceiling}s.`);
+  assert.equal(o.ms,4200);
+  assert.ok(o.still() && L.wrapReserved());
+  me.queue.push(D.up);
+  move();
+  assert.equal(offers.at(-1).o,o);
+  assert.ok(o.avoid.some(c=>c.x===0 && c.y===7));
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,7]);
+  o.shown();
+  const calls = offers.length;
+  L.news([]);
+  assert.equal(offers.length,calls);
+  assert.ok(!L.wrapReserved() && o.still());
+}
+for (const [left,warn,turn,expected] of [
+  [2001,false], [2000,true], [1,true,false,[0,8,4]],
+  [0,false,false,[23,8,3]], [-1,false,false,[23,8,3]], [0,false,true,[23,7,4]]
+]) {
+  const {g,me,offers,move} = boardSetup(170+left);
+  move();
+  assert.equal(me.wrapUntil-g.time,left);
+  assert.equal(offers.length,Number(warn));
+  if (warn) {
+    assert.equal(offers[0].text,'My edges are coming back.');
+    assert.equal(offers[0].o.ms,3450);
+    offers[0].o.shown();
+  }
+  if (!expected) continue;
+  assert.equal(g.portals.length,0);
+  if (turn) me.queue.push(D.up);
+  move();
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.body.length],expected);
+  assert.equal(g.events.some(e=>e.type==='crash' && e.snake===me),expected[2]===3);
+  if (warn) assert.equal(offers[0].o.still(),false);
+}
+for (const food of [[],[[23,8,'goldcap']]]) {
+  const {move,banners,offers}=boardSetup(2170,{food,other:true});
+  move();
+  assert.equal(offers[0].o.key,food.length?'youGoldcap':'wrapEnding');
+  assert.deepEqual(banners.map(b=>b.level),['round']);
+}
+console.log('Passed pickups, renewal, stale callbacks, retries, edge steps, shared first out.');
+// Start from a post-meal state. The first call records any prior food warning,
+// the next call examines the free voice at the start of the edge window.
+function approach(fed,spoken,reminded) {
+  const trial=seededWhile(1,()=>boardSetup(12000,{time:4000,length:3,food:[[4,4],[4,5],[5,4,'mushroom'],[5,5,'mushroom']]}));
+  const {g,me,L,offers}=trial;
+  me.lastAte=fed?9500:1000;
+  me.nextStarve=me.lastAte+T.HUNGER_MS;
+  if(reminded) g.told={atThree:true};
+  if(spoken) {
+    assert.equal(E.hungerWarning(g,me),1);
+    g.time=4001;
+    assert.ok(E.hungerWarning(g,me)<1);
+    L.news([]);
+    const earlier=offers.shift().o;
+    assert.equal(earlier.key,'youStarvingSmall');
+    assert.ok(earlier.ms<10020-g.time);
+    earlier.shown();
+    assert.ok(g.warnedHunger.spoken);
+  }
+  g.time=10020;
+  assert.equal(me.wrapUntil-g.time,1980);
+  L.news([]);
+  return trial;
+}
+for (const [fed,spoken,reminded,first] of [
+  [true,false,false,'wrapEnding'],[false,false,false,'youStarvingSmall'],
+  [false,true,false,'wrapEnding'],[false,true,true,'wrapEnding']
+]) {
+  const {offers}=approach(fed,spoken,reminded);
+  assert.equal(offers[0]?.o.key,first);
+}
+// The same warning gets a turn with or without previous hunger speech.
+for (const [fed,turn] of [[true,true],[false,true],[false,false]]) {
+  const {g,me,offers,move,banners}=approach(fed,!fed,true);
+  assert.equal(offers[0].o.key,'wrapEnding');
+  offers[0].o.shown();
+  move();
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,8]);
+  me.queue.push(D.down);
+  for(let y=9;y<=23;y++) {
+    assert.ok(me.wrapUntil>g.time);
+    assert.equal(E.hungerWarning(g,me)<1,!fed,JSON.stringify([fed,turn,y,me.lastAte,g.events.map(e=>e.kind)]));
+    move();
+    assert.deepEqual([me.body[0].x,me.body[0].y,me.body.length],[23,y,3]);
+  }
+  assert.equal(Math.round(g.time),12004);
+  assert.ok(g.time>=me.wrapUntil && g.time<me.nextStarve);
+  assert.equal(g.portals.length,0);
+  assert.equal(offers.length,1);
+  assert.equal(offers[0].o.still(),false);
+  assert.deepEqual(banners,[]);
+  if(turn) me.queue.push(D.left);
+  move();
+  assert.equal(me.alive,turn);
+  if(turn) assert.deepEqual([me.body[0].x,me.body[0].y],[22,23]);
+  else assert.equal(me.cause,'hit the edge');
+}
+console.log('Passed returning edges after prior hunger speech. Straight dies, queued left lives.');

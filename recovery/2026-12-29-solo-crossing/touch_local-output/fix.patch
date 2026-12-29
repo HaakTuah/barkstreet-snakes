@@ -1,0 +1,63 @@
+diff --git a/game/core.js b/game/core.js
+index 34d2c92f..a064cca7 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -439,7 +439,10 @@ function tick() {
+   const wasAlive = playerAlive();
+   for (const s of theGame.snakes) rememberPrev(s);
+   if (hosting()) checkAway();
++  let finishHold;
++  if (!online) for (const sw of swipes.values()) finishHold = sw.portalJump?.() || finishHold;
+   const dying = Engine.step(theGame);
++  finishHold?.();
+   tickLen = Engine.tickMs(theGame) / (spectating() && !online ? speed : 1);
+   if (hosting()) {
+     online.room.broadcast(Online.tick(theGame, { holesFrom: online.holesSent, tickLen }));
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..cfe1a39a 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -309,9 +309,40 @@ function tapped(sw) {
+ function held(sw) {
+   sw.timer = 0;
+   const me = player();
+-  if (!sw.tap || !me?.alive || !(hurdleAhead(me, TUNE.LEAP_WINDOW + 1, true) || me.leapArmed >= theGame.tick)) return; // (or a second touch while a jump waits: leap now, held as long as the finger stays)
+-  tapped(sw);
+-  sw.held = performance.now();
++  if (!sw.tap || !me?.alive) return;
++  if (hurdleAhead(me, TUNE.LEAP_WINDOW + 1, true) || me.leapArmed >= theGame.tick) {
++    tapped(sw); // (also a second touch while a jump waits: leap now)
++    sw.held = performance.now();
++    return;
++  }
++
++  // Alone, right at an open entry. A dash or a shrinking tail can clear
++  // the exit before jumps go. Try just this move, so another tap never
++  // counts a resting thumb as its first press. A lift still taps as usual.
++  function atExit() {
++    const h = me.body[0], d = me.queue[0] || me.dir, tick = theGame.tick;
++    const exit = theGame.portals?.find(p => p.x === h.x && p.y === h.y && p.dx === d.x && p.dy === d.y);
++    if (!exit || me.wrapUntil > theGame.time || me.stunUntil > tick || me.flight || Engine.leapIn(theGame, me) > 0) return false;
++    const here = c => c?.x === exit.tx && c.y === exit.ty;
++    if (here(me.body[1])) return false;
++    const k = exit.ty * GRID_SIZE + exit.tx, fire = theGame.fires?.get(k);
++    if (theGame.holes.has(k) || (fire && fire.from <= tick && tick < fire.until)) return true;
++    return theGame.snakes.some(o => o.alive && !o.flight && o.body.some((c, i) =>
++      here(c) && (i + 1 < o.body.length || o.grow || o.stunUntil > tick)));
++  }
++  if (online || state !== 'running' || !atExit()) return;
++  sw.portalJump = () => {
++    sw.portalJump = null;
++    if (!sw.tap || me !== player() || me.leapArmed >= theGame.tick || !atExit()) return;
++    tapped(sw);
++    return () => {
++      if (me.leapArmed < theGame.tick) return; // (it jumped or was refused)
++      unleap(theGame, me);
++      Engine.letGo(theGame, me);
++      sw.jumped = false;
++      sw.tap = true;
++    };
++  };
+ }
+ // A swipe registered: a jump asked for by a finger held still, not gone
+ // yet, is taken back if that finger is the one swiping, or is still

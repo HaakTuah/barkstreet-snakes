@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+
+// Keep the established human listeners, board harness, Chatter and inert recipients.
+// Observe bannerLog and queue callbacks independently of placed lessons.
+const src=readFileSync('../teach_snowmeal-output/check.mjs','utf8');
+const fixture=src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('function setup('))
+  .replace("const read = file => readFileSync(file, 'utf8');",'')
+  .replace('ctx.FLAVOR[k]===bubble?.textContent','bubble && ctx.FLAVOR[k]===bubble.textContent')
+  .replace('Lessons,player,toastFade','Lessons,player,toastFade,bannerLog,toast,nextToast')
+  .replace("'youHungry','youCharged','youStamina','youShield','youRefill'","'youAtThree','youStarvingSmall','youStarvingFull'")
+  .replace('return {press, announce, place,','return {q,announcer,press, announce, place,')
+  .replace('api.layout(0,360,me,true,','if(base){q.toastFade();api.layout(0,360);}else api.layout(0,360,me,true,');
+function adapter(base) {
+  const names=['game/core.js','game/toasts.js','game/lessons.js','game/input.js','chatter/talk.js','chatter/moments.js'];
+  const input=base?readFileSync(0,'utf8').split('\0'):[];
+  if(base)assert.equal(input.length,names.length);
+  const files=new Map(base?names.map((name,i)=>[name,input[i]]):[]);
+  const read=file=>files.get(file)??readFileSync(file,'utf8');
+  base ||= process.argv.includes('--main');
+  return runInNewContext(fixture+'\n({E,T,D,board,up,seededWhile,copy,observe,part})',
+    {assert,process,read,base,runInNewContext,resolve,createRequire,structuredClone,console});
+}
+function play(env,season,kind,touch,route,known=true) {
+  const {E,T,D,board,up,seededWhile,copy,observe,part}=env;
+  const dash=route==='dash'||route==='fast';
+  const early=route==='first'||route==='fast', center=route==='seen', skip=route==='skip', wait=skip||route==='wait';
+  const y=center?10:0, x=center?10:5;
+  const bite=early?1:wait?3:2;
+  function build(local) {
+    const food=[[x,early?y:y+1,kind],[1,1],[1,2,'mushroom'],[1,3,'mushroom']];
+    if(kind==='food' && season==='lean')food.splice(1,1);
+    if(kind==='golden' && season==='normal')food.push([2,1]);
+    const tracks=[up(19,18,4),up(x-(wait?2:1),y,early||wait?4:3)];
+    if(dash){
+      tracks[1]=[Array.from({length:early?4:3},(_,i)=>[4-i,0]),'right'];
+      if(!early){food[0]=[6,0,kind];food[food.findIndex(f=>f[2]==='mushroom')]=[5,1,'mushroom'];}
+    }
+    const game=seededWhile(7,()=>board(local?tracks.toReversed():tracks,{time:58000,season,food}));
+    game.tick=520;
+    game.weather={kind:'clear',since:game.time-T.CLEAR_MAX_MS,until:game.time};
+    game.weatherBag=['snow','wind','rain','storm'];
+    for(const f of game.food) f.expires=game.tick+(f.kind==='mushroom'?T.MUSHROOM_TICKS:f.kind==='golden'?T.GOLDEN_TICKS:T.APPLE_TICKS)-10;
+    for(const s of game.snakes) {
+      assert(s.isPlayer&&!s.autopilot);
+      s.mealMs=T.SEASONS[season].meal*T.HUNGER_MS;
+      s.nextStarve=game.time+(wait&&s.body[0].x===x-2?110:s.mealMs-500);
+      s.lastAte=s.nextStarve-T.HUNGER_MS;
+      s.eaten=5;
+    }
+    game.told={flashKey:true,charged:known,shield:known};
+    return game;
+  }
+  const g=build(false),guest=build(false),solo=build(true);
+  const p=g.snakes[1],r=solo.snakes[0],s=guest.snakes[1];
+  assert.equal(copy(g,guest).length,0);
+  const swipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:g,TUNE:T,DIRS:D,performance:{now:()=>g.time}});
+  const views=[observe(solo,0,touch,{}),observe(guest,1,touch,{})];
+  if(early)assert(E.hungerWarning(g,p)>=1);
+  if(wait)for(const v of views)v.q.toast(v.flavor.weather.snow[0],2800,'snow');
+  const result=views.map(()=>({events:[],alarm:[],voice:[],out:[],credit:[]}));
+  for(let i=1;i<=10;i++) {
+    const turn=dash?(i===bite+1?'right':i===bite+2?'down':null):i===1?'right':i===(early?2:bite)?'down':null;
+    if(turn){
+      const before=structuredClone(s);
+      for(const v of views)v.press(turn);
+      assert.deepEqual(structuredClone(s),before);
+      swipe(turn,p);
+    }
+    assert.equal(E.step(g).length,0);
+    assert.equal(E.step(solo).length,0);
+    assert.equal(copy(g,guest).length,0);
+    const state=m=>[m.alive,m.eaten,m.lastAte,m.nextStarve,m.mealMs,m.bank,...m.body.flatMap(c=>[c.x,c.y])];
+    assert.deepEqual(state(p),state(s));
+    assert.deepEqual(state(p),state(r));
+    const growth=kind==='food'?1:T.GOLDEN_GROWTH;
+    assert.equal(p.grow,i<bite?0:Math.max(0,growth+bite-i-Number(dash&&i>bite)));
+    assert.equal(s.grow,0);
+    for(const [game,m] of [[g,p],[guest,s],[solo,r]]) {
+      assert.equal(game.weather.kind,'snow');
+      assert.equal(m.body.length,(early||wait&&i===1?4:3)+Math.min(growth,Math.max(i-bite+Number(dash&&i>bite),0)));
+      if(dash&&i===bite+1){
+        assert(game.events.some(e=>e.type==='dash'&&e.snake===m&&e.plain),[game===g?'host':game===guest?'guest':'solo',...game.events.map(e=>[e.type,e.plain]),m.bank].join(' '));
+        assert.equal(E.staminaStep(game,m),0);
+        assert.equal(m.bank,0);
+      }
+      const eats=game.events.filter(e=>e.type==='eat');
+      assert.equal(eats.length,Number(i===bite));
+      if(i===bite){
+        assert.equal(eats[0].snake,m);
+        assert.deepEqual([eats[0].kind,m.eaten,m.bank],[kind,5+growth,growth*T.STAMINA_FOOD_MS]);
+      }
+    }
+    for(const [j,v] of views.entries()){
+      const o=result[j], game=j?guest:solo, me=j?s:r;
+      const before=v.q.bannerLog.length;
+      v.announce();
+      const placement=v.place(false);
+      if(placement.key)o.voice.push([i,placement.key]);
+      if(game.told.atThree)o.credit.push(i);
+      if(placement.alarms>o.alarm.length)o.alarm.push(i);
+      if(E.hungerWarning(game,me)>=1)o.out.push(i);
+      if(wait&&(i===(skip?2:4)||i===6)||route==='fast'&&i===10)v.q.nextToast();
+      o.stamina=!!game.told.stamina;
+      for(const e of v.q.bannerLog.slice(before)){
+        const key=Object.keys(v.flavor).find(k=>v.flavor[k]===e.text || v.flavor[k]?.[0]===e.text);
+        o.events.push([i,key??'weather',e.fate]);
+        if(e.fate==='shown')assert.equal(v.announcer.textContent,e.text);
+      }
+      o.log=Array.from(placement.history);
+    }
+  }
+  return result;
+}
+
+// For a baseline checkout use --main. In a patched checkout --base takes the
+// six originals in adapter's order on stdin, separated by NULs, using git show.
+const base=process.argv.includes('--base'), main=base||process.argv.includes('--main');
+const fixed=process.argv.includes('--fixed');
+const env=adapter(base);
+const count=(o,key,fate)=>o.events.filter(row=>row[1]===key&&row[2]===fate).length;
+let pairs=0, lost=0;
+for(const touch of [false,true])for(const season of ['normal','lean'])for(const kind of ['food','golden']){
+  const gold=kind==='golden', release=gold&&season==='normal';
+  for(const route of ['fast','dash','first','edge','seen','wait','skip']){
+    const pair=play(env,season,kind,touch,route,route!=='fast');
+    const [local,guest]=pair;
+    const label=[season,kind,route,touch?'touch':'keys'].join(' ');
+    pairs++;
+    if(main){
+      assert.deepEqual(local,guest,label);
+      if(route==='fast'){
+        assert.equal(local.stamina,true,label);
+        assert.equal(count(local,'youStamina','queued'),1,label);
+        assert.equal(count(local,'youStamina','shown'),1,label);
+      }
+      continue;
+    }
+    for(const [seat,o] of pair.entries()){
+      const id=label+(seat?' guest':' local');
+      assert.deepEqual(o.credit,[],id);
+      assert.deepEqual(o.voice,route==='seen'?[[1,'youStarvingSmall']]:[],id);
+      assert.deepEqual(o.log,route==='seen'?['At\u00a03, I need food now.']:[],id);
+      if(!release){
+        assert.deepEqual(o.out,[],id);
+        assert.equal(o.alarm.length,1,id);
+      }
+      if(route==='fast'){
+        assert.equal(count(o,gold?'youShield':'youCharged','shown'),1,id);
+        const missing=!fixed&&(!gold||season==='lean'&&seat===1);
+        assert.equal(o.stamina,!missing,id+' dash 522 should teach stamina');
+        for(const fate of ['queued','shown'])assert.equal(count(o,'youStamina',fate),Number(!missing),id);
+        if(!o.stamina)lost++;
+      }
+      if(route==='dash'&&gold){
+        const first=o.events[0];
+        assert.deepEqual(first,[3,seat&&!fixed?'youHungry':'youStamina','shown'],id);
+      }
+      if(route==='seen'&&!release)assert.deepEqual(o.events,[],id);
+      if(route==='edge'&&!gold)assert.deepEqual(o.events,[[3,'youHungry','shown']],id);
+      if(route==='edge'&&gold){
+        assert.equal(o.events[0][0],seat&&!fixed?3:release?6:5,id);
+        assert.deepEqual(o.alarm,release?[1,6]:[1],id);
+      }
+      if(route==='first'&&release)assert.deepEqual(o.alarm,seat&&!fixed?[2,9]:[9],id);
+      if(!gold&&['wait','skip'].includes(route)){
+        const fates=route==='skip'?['queued','skipped','queued','shown']:['queued','shown'];
+        assert.deepEqual(o.events.map(e=>e[2]),fates,id);
+      }
+    }
+    if(!gold||fixed)assert.deepEqual(local,guest,label);
+  }
+}
+console.log(main?'main':fixed?'fixed':'proposal',pairs,'paired snow paths,',lost,'missing first tired dash lessons.');

@@ -1,0 +1,80 @@
+diff --git a/game/input.js b/game/input.js
+index 55da4b2..18d79dd 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -331,7 +331,7 @@ function swiped(by) {
+   }
+   if (!heldAt || now - heldAt > (TUNE.LEAP_WINDOW + 1) * tickLen) return;
+   if (state !== 'running' || !playerAlive()) return;
+-  if (guesting()) online.room.send({ t: 'pow', k: 'unleap' });
++  if (guesting()) { online.room.send({ t: 'pow', k: 'unleap' }); Lessons.withdrewJump(); }
+   else if (hosting()) hostPress(s => unleap(theGame, s));
+   else unleap(theGame, player());
+ }
+diff --git a/game/lessons.js b/game/lessons.js
+index 3576ab2..0591d0a 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -865,16 +865,38 @@ const Lessons = {
+   // Lifting the key or finger leaves a jump waiting.
+   guestJumps: new WeakMap(),
+   heardJump() {
+-    const me = player();
+-    Lessons.guestJumps.set(me, { tick: theGame.tick, armed: me.leapArmed });
++    const me = player(), previous = Lessons.guestJumps.get(me);
++    const armed = me.leapArmed, tick = theGame.tick;
++    // Two fresh presses can both precede the first board that shows either.
++    // A press in flight is ignored, even on the move that lands.
++    const pair = previous?.pending && !previous.discard;
++    const first = previous?.discard ? -1 : armed;
++    Lessons.guestJumps.set(me, { tick, armed, pending: true, first, pair, discard: !!me.flight });
++  },
++
++  withdrewJump() {
++    const press = Lessons.guestJumps.get(player());
++    if (press) press.discard = true;
+   },
+
+   followJump(game, me) {
+     const press = Lessons.guestJumps.get(me);
+     if (!press || press.tick === game.tick) return;
+-    const observed = me.leapArmed > press.armed || me.flight ||
+-      game.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'fizzle' && !e.flash));
+-    if (observed || game.tick - press.tick > TUNE.LEAP_WINDOW || me.autopilot || !guesting()) Lessons.guestJumps.delete(me);
++    if (me.autopilot || !guesting() || me.flight ||
++        game.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'fizzle' && !e.flash))) {
++      return Lessons.guestJumps.delete(me);
++    }
++    const armed = me.leapArmed;
++    if (armed > press.armed) return Lessons.jumpArmed(me, press, armed);
++    const expired = press.pending ? game.tick - press.tick > TUNE.LEAP_WINDOW : game.tick > armed + 1;
++    if (expired) Lessons.guestJumps.delete(me);
++  },
++
++  // The board gives the end of the wait, not leapNow. A fresh arm
++  // starting past the old one's last move is a single again.
++  jumpArmed(me, press, armed) {
++    const twice = !press.discard && (press.pair || armed - TUNE.LEAP_WINDOW <= press.first);
++    Lessons.guestJumps.set(me, { armed, first: armed, doubleUntil: twice ? armed : null });
+   },
+
+   // A guest sees the move but not their own remaining queue. Apply the
+@@ -913,7 +935,7 @@ const Lessons = {
+   },
+
+   jumpReady(game, me) {
+-    if (Lessons.guestJumps.has(me)) return false;
++    if (Lessons.guestJumps.get(me)?.pending) return false;
+     if (Lessons.guestTurns.has(me)) return false;
+     if (me.queue?.length || me.heldReverse?.tick === game.tick || me.flight || me.leaps) return false;
+     if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
+@@ -925,7 +947,8 @@ const Lessons = {
+     if (Lessons.bankPending(me) || Lessons.refillPending(me) || Lessons.pickupHeld()) return;
+     if (Lessons.crossing(game, me)) return;
+     const armed = me.leapArmed;
+-    if (armed >= 0 && armed === game.tick - 1 && !me.leapNow && !move.dash) Lessons.takeoff(game, me);
++    if (me.leapNow || Lessons.guestJumps.get(me)?.doubleUntil === armed) return;
++    if (armed >= 0 && armed === game.tick - 1 && !move.dash) Lessons.takeoff(game, me);
+   },
+
+   crossing(game, me) {

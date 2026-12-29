@@ -1,0 +1,86 @@
+// First-turn marker. Preserve edge witnesses, including the stroke and the arrow's back.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('render/you.js', 'utf8');
+const fragment = source.slice(source.indexOf('let youOn'), source.indexOf('// A jump or a flash'));
+const near = (a,b) => assert.ok(Math.abs(a-b)<1e-6, `${a} differs from ${b}`);
+const peak = 100 * Math.PI;
+function probe(y, dy, {mine=true, reduced=false, now=peak, top=11, bottom=9, remembered}={}) {
+  const s = {alive:true, id:1, name:'Fern', dir:{x:dy ? 0 : 1, y:dy}};
+  const a = {n:1, pts:Float32Array.of(384,y), youSgn:remembered};
+  const line = [];
+  let label, back, measured=0, text;
+  const ctx = {
+    beginPath(){line.length=0}, arc(){}, moveTo(){}, closePath(){}, stroke(){},
+    lineTo(x,y){line.push(y)}, fill(){back=line[2] + a.youSgn*this.lineWidth/2},
+    measureText(name){
+      measured++; assert.equal(this.textBaseline,'middle');
+      return {width:60, actualBoundingBoxAscent:top, actualBoundingBoxDescent:bottom};
+    },
+    strokeText(name,x,y){label = {name,x,y,r:this.lineWidth/2}}, fillText(name,x,y){text = [name,x,y]}
+  };
+  runInNewContext(fragment+'\nshowYou(true); drawYou(now)', {
+    game:{snakes:[s]}, CELL:32, SIZE:768, INK:'ink', TAU:2*Math.PI, anim:new Map([[s,a]]),
+    viewerId:mine ? 1 : 2, colorOf:()=> 'green', frameDt:16, reduced, now, ctx
+  });
+  assert.equal(measured,1);
+  assert.deepEqual(text,[mine ? 'YOU' : 'Fern',384,label.y]);
+  const side = a.youSgn, center = side<0 ? label.y : 768-label.y;
+  const margin = center - (side<0 ? top : bottom) - label.r;
+  const gap = side*(label.y-back) - (side<0 ? bottom : top) - label.r;
+  return {side, center, margin, gap};
+}
+// The HUD's first choice before side availability and bubble avoidance.
+const hud = readFileSync('game/hud.js','utf8');
+const preference = hud.slice(hud.indexOf('let sgn = me.dir.y'),hud.indexOf('const right = hintAt.x'));
+function hint(y,dy,boardPx) {
+  return runInNewContext(preference+'\nsgn', {
+    me:{dir:{y:dy}}, hintAt:{y:Math.fround(y)*boardPx/768}, c:boardPx/24, boardPx
+  });
+}
+// The two adjacent positive Float32 values straddling an inexact threshold.
+function adjacent(x) {
+  const f = Float32Array.of(x), bits = new Uint32Array(f.buffer);
+  assert.notEqual(f[0],x);
+  const a = f[0];
+  bits[0] += a<x ? 1 : -1;
+  return [Math.min(a,f[0]),Math.max(a,f[0])];
+}
+for(const dy of [-1,1]){
+  const y = d => dy<0 ? d : 768-d;
+  const toward = threshold => {
+    const pair = adjacent(y(threshold));
+    return dy<0 ? pair : pair.reverse();
+  };
+  const [inside, outside] = toward(83.2);
+  assert.equal(probe(inside,dy).side,-dy);
+  assert.equal(probe(outside,dy).side,dy);
+  for(const n of [inside,outside,y(84),y(96)]) {
+    assert.equal(probe(n,dy).side,hint(n,dy,320));
+    assert.equal(probe(n,dy).side,hint(n,dy,384));
+  }
+  const peakCase=probe(y(84),dy);
+  near(peakCase.center,-2.4);
+  assert.ok(peakCase.gap>0);
+  near(peakCase.gap+peakCase.margin,-9.44);
+  const [before, after] = toward(86.4);
+  assert.ok(probe(before,dy).center<0);
+  assert.ok(probe(after,dy).center>0 && probe(after,dy).margin<0);
+  const threshold = 86.4+(dy<0 ? 11 : 9)+2.56;
+  const [short,clear] = toward(threshold);
+  assert.ok(probe(short,dy).margin<0);
+  assert.ok(probe(clear,dy).margin>0);
+  const still=probe(y(84),dy,{reduced:true});
+  assert.deepEqual(still,probe(y(84),dy,{now:0}));
+  near(still.center,3.36);
+  assert.ok(still.margin<0);
+  assert.ok(probe(y(84),dy,{mine:false,top:8,bottom:7}).margin<0);
+  assert.ok(probe(y(112),dy).margin>0);
+  assert.equal(probe(y(112),0,{remembered:dy}).side,dy);
+  assert.ok(probe(y(112),dy,{top:16,bottom:16}).gap<0);
+}
+assert.ok(probe(84.035,-1,{now:1570}).center < -2);
+assert.ok(probe(768-2.635*32,1,{now:2827}).center < -2);
+console.log('Recorded peak, still, friend, tall text and mirrored cutoff witnesses.');

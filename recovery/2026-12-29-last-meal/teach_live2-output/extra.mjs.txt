@@ -1,0 +1,88 @@
+// A blocked, interrupted or stale warning must not become a duplicate delivery.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve,dirname} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+// Reuse the original fixture without editing the test or game scripts.
+const source = readFileSync(resolve(dirname(process.argv[1]),'check.mjs'),'utf8');
+const start = source.indexOf('const read ='), end = source.indexOf('function openTurn');
+assert(start>=0 && end>start);
+let env;
+const {stage,urgent,ordinary,D,E} = runInNewContext(source.slice(start,end)+'\n({stage,urgent,ordinary,D,E})',{
+  readFileSync,createRequire,resolve,assert,console,
+  runInNewContext(code,context) {
+    if(context.theGame) env = context;
+    return runInNewContext(code,context);
+  },
+});
+const covered = {x:0,y:0,w:360,h:360};
+{
+  const f = stage({time:3100,tick:26});
+  f.step(); f.layout();
+  const el = f.visible(urgent);
+  env.window.SnakeChatter.clearBubbles(false,'pause');
+  assert.equal(el.style.visibility,'hidden');
+  env.performance.now = ()=>f.g.time+5000;
+  f.layout();
+  assert.equal(f.visible(urgent),el);
+  f.me.queue.push(D.up);
+  f.step(); f.layout(); f.clear(urgent);
+  assert.equal(f.me.eaten,1);
+  assert(!f.attempts[0].opts.still());
+}
+for(const death of [true,false]) {
+  const f = stage();
+  f.step(); f.layout(covered); f.history();
+  const old = f.g.warnedHunger;
+  assert.equal(old.spoken,false);
+  assert.equal(f.surface.children[0].style.visibility,'hidden');
+  if(death) {
+    assert(f.step().includes(f.me));
+    assert.equal(f.me.cause,'starved');
+  } else {
+    const original = env;
+    const fresh = stage({time:0,tick:0});
+    original.theGame = fresh.g;
+    original.window.SnakeChatter.reset(fresh.g);
+  }
+  f.layout(); f.clear();
+  assert(!f.attempts[0].opts.still());
+  f.attempts[0].opts.shown();
+  assert.equal(old.spoken,false);
+}
+{
+  const f = stage({time:50000,tick:429});
+  Object.assign(f.g.weather,{kind:'snow',since:49500,until:57000});
+  Object.assign(f.me,{lastAte:39000,nextStarve:51000});
+  f.step(); f.layout(covered); f.history();
+  const old = f.g.warnedHunger;
+  f.me.queue.push(D.up);
+  f.step(); f.layout(); f.clear();
+  assert(f.me.eaten===1 && f.me.grow>0 && E.hungerWarning(f.g,f.me)<1);
+  assert(!f.attempts[0].opts.still());
+  f.step(); f.layout(); f.clear();
+  assert.equal(f.me.body.length,4);
+  assert.equal(old,f.g.warnedHunger);
+  assert.equal(old.spoken,false);
+  const banners = ()=>f.toasts.filter(t=>t.text===f.flavor.youHungry[0]);
+  assert.equal(banners().length,1);
+  assert(banners()[0].still());
+  f.step(); f.layout(); f.clear();
+  assert.equal(banners().length,1);
+  assert.equal(f.count(),1);
+}
+{
+  const f = stage({time:3100,tick:26});
+  f.step(); f.layout(); f.visible(urgent);
+  f.layout(covered);
+  // Stage relief of the hunger band while length stays three.
+  Object.assign(f.me,{lastAte:f.g.time,nextStarve:f.g.time+12000});
+  f.step(); f.layout(); f.visible(urgent,ordinary);
+  assert.equal(f.g.warnedHunger,null);
+  assert(!f.attempts[0].opts.still());
+  f.step(); f.layout(); f.visible(urgent,ordinary);
+  assert.equal(f.count(),1);
+}
+console.log('Resume, pending death and reset, unseen snow warning, stale urgent replacement passed.');

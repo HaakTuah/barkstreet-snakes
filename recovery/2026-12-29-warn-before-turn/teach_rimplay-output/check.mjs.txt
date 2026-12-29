@@ -1,0 +1,147 @@
+// Run from the patched checkout. A speech offer does not count as a placement.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const tool = createRequire(resolve('tools/game-files.js'));
+const {board,E,T,D,seededWhile} = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,T,D,seededWhile})', {
+  require: Object.assign(name => tool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+const source = read('game/lessons.js') + '\nLessons';
+function setup(until, {length = 4, time = 0, food = [], other = false} = {}) {
+  const bodies = [[[[22,8],[21,8],[20,8],[19,8]].slice(0,length),'right']];
+  if (other) bodies.push([[[23,2],[22,2],[21,2]],'right']);
+  const g = board(bodies,{time,food}), me = g.snakes[0];
+  assert.ok(g.snakes.every(s => s.isPlayer && !s.autopilot));
+  me.wrapUntil = until;
+  const offers = [], banners = [], flashes = [];
+  const L = runInNewContext(source, {Engine:E,TUNE:T,theGame:g,player:()=>me,isMe:s=>s===me,
+    state:'running',inWords:String,touchFirst:false,FLAVOR:{},flashedEver:true,
+    newsFree:()=>false,landLost:()=>[],pick:a=>a[0],firstOut:()=>['first out',{}],
+    toast:(text,ms,color,level,o)=>banners.push({text,level,o}), flashFrame:k=>flashes.push(k),
+    Sound:{play(){}},Chatter:{teach:(s,text,o)=>{
+      assert.equal(s,me);
+      assert.ok(text.length<=32 && o.still());
+      offers.push({text,o});
+      return true;
+    }}});
+  return {g,me,L,offers,banners,flashes,move:()=>L.announce(E.step(g))};
+}
+for (const [before,until,ceiling] of [[-1,12000,12],[1600,13600,14],[2000,14000,14],[11000,20000,20]]) {
+  const {g,me,L,offers,flashes,banners,move} = setup(before, {food:[[23,8,'goldcap']]});
+  L.news([]);
+  const previous = offers[0]?.o;
+  if (before===1600) previous.shown();
+  move();
+  assert.ok(g.events.some(e=>e.type==='eat' && e.kind==='goldcap' && e.snake===me));
+  assert.equal(me.wrapUntil,until);
+  assert.equal(g.time,170);
+  assert.deepEqual(flashes,['gold']);
+  assert.equal(banners.length,0);
+  if (previous) {assert.equal(previous.still(),false); previous.shown();}
+  const {text,o} = offers.at(-1);
+  assert.equal(text,`I wrap edge to edge, up to ${ceiling}s.`);
+  assert.equal(o.ms,4200);
+  assert.ok(o.still() && L.wrapReserved());
+  me.queue.push(D.up);
+  move();
+  assert.equal(offers.at(-1).o,o);
+  assert.ok(o.avoid.some(c=>c.x===0 && c.y===7));
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,7]);
+  o.shown();
+  const calls = offers.length;
+  L.news([]);
+  assert.equal(offers.length,calls);
+  assert.ok(!L.wrapReserved() && o.still());
+}
+for (const [left,warn,turn,expected] of [
+  [2001,false], [2000,true], [1,true,false,[0,8,4]],
+  [0,false,false,[23,8,3]], [-1,false,false,[23,8,3]], [0,false,true,[23,7,4]]
+]) {
+  const {g,me,offers,move} = setup(170+left);
+  move();
+  assert.equal(me.wrapUntil-g.time,left);
+  assert.equal(offers.length,Number(warn));
+  if (warn) {
+    assert.equal(offers[0].text,'My edges are coming back.');
+    assert.equal(offers[0].o.ms,3450);
+    offers[0].o.shown();
+  }
+  if (!expected) continue;
+  assert.equal(g.portals.length,0);
+  if (turn) me.queue.push(D.up);
+  move();
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.body.length],expected);
+  assert.equal(g.events.some(e=>e.type==='crash' && e.snake===me),expected[2]===3);
+  if (warn) assert.equal(offers[0].o.still(),false);
+}
+for (const food of [[],[[23,8,'goldcap']]]) {
+  const {move,banners,offers}=setup(2170,{food,other:true});
+  move();
+  assert.equal(offers[0].o.key,food.length?'youGoldcap':'wrapEnding');
+  assert.deepEqual(banners.map(b=>b.level),['round']);
+}
+console.log('Passed pickups, renewal, stale callbacks, retries, edge steps, shared first out.');
+// Start from a post-meal state. The first call records any prior food warning,
+// the next call examines the free voice at the start of the edge window.
+function approach(fed,spoken,reminded) {
+  const trial=seededWhile(1,()=>setup(12000,{time:4000,length:3,food:[[4,4],[4,5],[5,4,'mushroom'],[5,5,'mushroom']]}));
+  const {g,me,L,offers}=trial;
+  me.lastAte=fed?9500:1000;
+  me.nextStarve=me.lastAte+T.HUNGER_MS;
+  if(reminded) g.told={atThree:true};
+  if(spoken) {
+    assert.equal(E.hungerWarning(g,me),1);
+    g.time=4001;
+    assert.ok(E.hungerWarning(g,me)<1);
+    L.news([]);
+    const earlier=offers.shift().o;
+    assert.equal(earlier.key,'youStarvingSmall');
+    assert.ok(earlier.ms<10020-g.time);
+    earlier.shown();
+    assert.ok(g.warnedHunger.spoken);
+  }
+  g.time=10020;
+  assert.equal(me.wrapUntil-g.time,1980);
+  L.news([]);
+  return trial;
+}
+for (const [fed,spoken,reminded,first] of [
+  [true,false,false,'wrapEnding'],[false,false,false,'youStarvingSmall'],
+  [false,true,false,'youAtThree'],[false,true,true,undefined]
+]) {
+  const {offers}=approach(fed,spoken,reminded);
+  assert.equal(offers[0]?.o.key,first);
+}
+// Same route with and without a previous food warning. Once the ordinary
+// reminder has been spent there is no other call for the free voice.
+for (const [fed,turn] of [[true,true],[false,true],[false,false]]) {
+  const {g,me,offers,move,banners}=approach(fed,!fed,true);
+  if(fed) {
+    assert.equal(offers[0].o.key,'wrapEnding');
+    offers[0].o.shown();
+  }
+  move();
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,8]);
+  me.queue.push(D.down);
+  for(let y=9;y<=23;y++) {
+    assert.ok(me.wrapUntil>g.time);
+    assert.equal(E.hungerWarning(g,me)<1,!fed,JSON.stringify([fed,turn,y,me.lastAte,g.events.map(e=>e.kind)]));
+    move();
+    assert.deepEqual([me.body[0].x,me.body[0].y,me.body.length],[23,y,3]);
+  }
+  assert.equal(Math.round(g.time),12004);
+  assert.ok(g.time>=me.wrapUntil && g.time<me.nextStarve);
+  assert.equal(g.portals.length,0);
+  assert.equal(offers.length,Number(fed));
+  assert.deepEqual(banners,[]);
+  if(turn) me.queue.push(D.left);
+  move();
+  assert.equal(me.alive,turn);
+  if(turn) assert.deepEqual([me.body[0].x,me.body[0].y],[22,23]);
+  else assert.equal(me.cause,'hit the edge');
+}
+console.log('Reproduced missed warning after prior hunger speech. Straight dies, queued left lives.');

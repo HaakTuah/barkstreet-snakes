@@ -1,0 +1,65 @@
+// Design 30. Only ordinary lessons visibly placed in two distinct rounds spend the device allowance.
+import assert from 'node:assert/strict';
+import { voiceMemory } from '../teach_memory2-output/memory.js';
+import { voiceDevice } from './device.js';
+
+const lines = {
+  youShield: '', youHungry: '', youAtThree: '', youStarvingSmall: '', youLeaf: '',
+  fizzle: { landing: '', resting: '' },
+};
+const me = { alive: true };
+const open = kept => voiceDevice(kept, voiceMemory(lines));
+const ask = (device, key, why) => device.offer({
+  key, why, subject: me, player: me, event: Symbol(), still: () => true,
+});
+function place(device, key, why) {
+  const r = ask(device, key, why);
+  assert.ok(r && device.ready(r, me, r), key);
+  assert.ok(device.shown(r, me, r));
+  assert.equal(device.shown(r, me, r), false);
+}
+
+let value = null;
+const reads = [], writes = [];
+const kept = {
+  load(key, fallback) { reads.push(key); return value ?? fallback; },
+  save(key, data) { writes.push([key, structuredClone(data)]); value = data; },
+};
+const first = open(kept);
+const missed = ask(first, 'youShield');
+assert.equal(first.shown(missed, me, null), false);
+first.nextRound();
+assert.equal(first.shown(missed, me, missed), false);
+assert.deepEqual(writes, []);
+place(first, 'youShield');
+assert.equal(ask(first, 'youShield'), null);
+assert.deepEqual(writes, [['snake-taught', { youShield: 1 }]]);
+const second = open(kept);
+place(second, 'youShield');
+assert.deepEqual(writes[1], ['snake-taught', { youShield: 2 }]);
+const third = open(kept);
+assert.deepEqual(reads, ['snake-taught', 'snake-taught', 'snake-taught']);
+assert.equal(ask(third, 'youShield'), null);
+place(third, 'youAtThree');
+place(third, 'youStarvingSmall');
+place(third, 'youLeaf');
+assert.equal(writes.length, 2);
+place(third, 'youHungry');
+place(third, 'youHungry');
+assert.equal(writes.length, 3);
+place(third, 'fizzle', 'landing');
+assert.deepEqual(value, { youShield: 2, youHungry: 1, 'fizzle.landing': 1 });
+
+value = { youShield: 1, youAtThree: 1, youLeaf: 2, powersFirst: 1, youHungry: 3 };
+place(open(kept), 'youShield');
+assert.deepEqual(value, { youShield: 2 });
+const blocked = () => { throw new Error('Storage unavailable'); };
+const tab = open({ load: blocked, save: blocked });
+for (let round = 1; round <= 3; round++) {
+  if (round < 3) place(tab, 'youShield');
+  else assert.equal(ask(tab, 'youShield'), null);
+  place(tab, 'youAtThree');
+  place(tab, 'youLeaf');
+  tab.nextRound();
+}
+console.log('Device lesson checks passed.');

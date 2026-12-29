@@ -1,0 +1,56 @@
+// Verify how the current HUD handles a change in which sides fit before steering.
+// Run from the pinned checkout. Synthetic CSS dimensions and drawn positions only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const hud = readFileSync('game/hud.js', 'utf8').split('\n').slice(317, 371).join('\n');
+assert(hud.startsWith('const steerHintEl ='));
+assert(hud.trimEnd().endsWith('}'));
+
+function opening(row) {
+  const label = { offsetWidth: 110, offsetHeight: 20, classList: { add() {} }, style: {} };
+  const actor = { alive: true, dir: { y: 0 } };
+  const point = { y: (row + 0.5) * 16 };
+  const rival = { offsetWidth: 96, offsetHeight: 25, style: {} };
+  const nodes = [];
+  const record = runInNewContext(hud + `
+    () => {
+      if (steerHintOn) placeSteerHint(); else showSteerHint();
+      return steerHintEl.style.transform;
+    }`, {
+    $: () => label, FLAVOR: { steerHint: '' }, player: () => actor,
+    GRID_SIZE: 24, boardPx: 384, drawAlpha: 0,
+    Render: { headPx(_actor, _alpha, _width, out) { Object.assign(out, point); } },
+    boardEl: { querySelectorAll: () => nodes },
+  });
+  return (x, bubbleTop) => {
+    point.x = x;
+    if (bubbleTop !== undefined) {
+      rival.style.transform = 'translate(284px, ' + bubbleTop + 'px)';
+      nodes[0] = rival;
+    }
+    return record();
+  };
+}
+
+const third = opening(20);
+assert.equal(third(296), 'translate(165px, 278px)');
+assert.equal(third(250), 'translate(119px, 278px)');
+assert.equal(third(249.2), 'translate(270px, 278px)');
+assert.equal(third(248), 'translate(269px, 278px)');
+
+const solo = opening(3);
+assert.equal(solo(88), 'translate(109px, 6px)');
+assert.equal(solo(248), 'translate(269px, 6px)');
+assert.equal(solo(249.2), 'translate(270px, 6px)');
+assert.equal(solo(250), 'translate(119px, 6px)');
+
+const speech = opening(3);
+assert.equal(speech(88), 'translate(109px, 6px)');
+assert.equal(speech(176, 13), 'translate(45px, 6px)');
+assert.equal(speech(248, 77), 'translate(117px, 6px)');
+assert.equal(speech(249.2, 78), 'translate(118px, 6px)');
+assert.equal(speech(250, 79), 'translate(119px, 86px)');
+console.log('HUD assertions passed for third seat, solo and synthetic rival speech.');

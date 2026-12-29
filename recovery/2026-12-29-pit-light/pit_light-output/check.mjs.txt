@@ -1,0 +1,100 @@
+// Pit light stays inside the rim and clears its marks for the next span.
+// From the source root, isolate only these declarations with hand-built inputs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('render/shadows.js', 'utf8');
+const start = text.indexOf('const pitPend =');
+const end = text.indexOf('// (What\'s well over a pit and the bands', start);
+assert(start > 0 && end > start);
+const grid = 24, key = (x, y) => grid * y + x;
+const holeMask = new Uint8Array(grid * grid), pitNear = new Uint8Array(grid * grid);
+const pitCells = [], pitAreas = new Float32Array(4 * grid * grid);
+const pitRuns = new Float32Array(10), live = [], trace = [];
+const data = {
+  GRID: grid, CELL: 32, PIT_RIM: 3, holeMask, pitNear, pitCells, pitAreas, pitRuns,
+  live, anim: { get(a) { return a; } }, HANG_DRY: .5, DEEP_DX: 6.4, DEEP_DY: 8.96,
+  PIT_REACH: 35.28, PIT_LIT: 'light', PIT_STEP: .3, PIT_GLOW: [16, 12, 8, 4],
+  shadowShape(a, deep) { trace.push(['move', a.id, deep]); },
+  gatherRuns(a) { trace.push(['runs', a.id]); api.setRuns(2); },
+  unshadow(a) { trace.push(['restore', a.id]); },
+  ctx: {
+    set fillStyle(style) { trace.push(style); },
+    set globalAlpha(alpha) { trace.push(alpha); },
+    fillRect(...values) { trace.push(values); }
+  }
+};
+const api = Function(...Object.keys(data), `
+  'use strict';
+  let pitAreaN = 0, pitRunN = 0;
+  ${text.slice(start, end)}
+  return {
+    areas: pitCellAreas, light: pitLight,
+    result: () => Array.from(pitAreas.subarray(0, pitAreaN * 4)),
+    pending: () => pitPend.runs ?? pitPend,
+    setRuns(n) { pitRunN = n; }
+  };`)(...Object.values(data));
+const storage = api.pending();
+assert(storage instanceof Float32Array);
+function cleared() {
+  assert(pitNear.every(value => value === 0));
+  assert.equal(api.pending(), storage);
+}
+function check(marked, rects, others = []) {
+  holeMask.fill(0);
+  pitCells.length = 0;
+  for (const k of marked) {
+    pitCells.push(k);
+    pitNear[k] = holeMask[k] = 1;
+  }
+  for (const k of others) holeMask[k] = 1;
+  api.areas();
+  assert.deepEqual(api.result(), rects.flat());
+  cleared();
+}
+const a = key(1, 1), b = key(2, 1), c = key(3, 1), d = key(1, 2), e = key(2, 2);
+check([a], [[34, 32, 58, 56]]);
+check([a], [[30, 28, 62, 60]], [key(1, 0), key(0, 1), b, d]);
+check([e, b, d, a], [[34, 32, 90, 88]]);
+check([a, b, c, e], [[34, 32, 62, 56], [62, 32, 94, 60], [94, 32, 122, 56], [66, 60, 90, 88]]);
+check([a, c, e, key(3, 2)], [[34, 32, 58, 56], [98, 32, 122, 60], [66, 64, 94, 88], [94, 60, 122, 88]]);
+check([a, b, e, key(3, 2)], [[34, 32, 62, 56], [62, 32, 90, 60], [66, 60, 94, 88], [94, 64, 122, 88]]);
+check([a, c, key(3, 2), key(3, 3)], [[34, 32, 58, 56], [98, 32, 122, 120]]);
+check([0, 23, 24, 575], [[738, 0, 762, 24], [2, 0, 26, 56], [738, 736, 762, 760]]);
+check([], []);
+
+const span = { id: 1, bridging: true, n: 2, hang: [.499, .499], pts: [40, 35, 40, 35] };
+live.push({ bridging: false }, { bridging: true, offs: true }, span);
+holeMask[a] = 1;
+api.light();
+assert.deepEqual(trace, []);
+span.hang.fill(.5);
+// The second footprint only touches the edge at the widest light step.
+pitRuns.set([46, 44, 46, 44, 2, 76, 44, 76, 44, 2]);
+api.light();
+assert.deepEqual(pitCells, [a]);
+assert.deepEqual(trace, [
+  ['move', 1, true], ['runs', 1], ['restore', 1], 'light', .3,
+  [34, 32, 24, 24], [34, 32, 24, 24], [36, 34, 20, 20], [40, 38, 12, 12], 1
+]);
+cleared();
+trace.length = 0;
+holeMask[a] = 0;
+api.light();
+assert.deepEqual(trace, []);
+assert.deepEqual(pitCells, []);
+cleared();
+// A span near the board corner must not light a pit on the other side.
+// One footprint only touches vertically. The other clips on the lower rim.
+holeMask[575] = holeMask[0] = 1;
+span.pts = [744, 740, 744, 740];
+pitRuns.set([750, 748, 750, 748, 2, 750, 778, 750, 778, 2]);
+api.light();
+assert.deepEqual(pitCells, [575]);
+assert.deepEqual(trace, [
+  ['move', 1, true], ['runs', 1], ['restore', 1], 'light', .3,
+  [738, 736, 24, 24], [738, 736, 24, 24], [740, 738, 20, 20], [744, 742, 12, 12], 1
+]);
+cleared();
+console.log('9 hand-built area cases and 4 light traces passed');

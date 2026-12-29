@@ -1,0 +1,39 @@
+// Independent synthetic geometry only. No product imports or renderer invocation.
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node,'24.22.3');
+const near = (a,b) => assert.ok(Math.abs(a-b) < 1e-9);
+// CSS lengths for grid 24. Horizontal capacity includes two gaps and the outline.
+for (const g of [1.3,1.7,1.7*1.6]) {
+  const unit = 480/24*.85*g;
+  near(4*unit*(.65*1.3/g)+3,60.46);
+  assert.ok((65-3)/(4*unit) >= .65*1.3/g);
+  assert.ok((10-3)/(4*unit) < .65*1.3/g);
+}
+const oldUnit=17*1.3, unit=17*1.7;
+assert.ok(6.2*oldUnit+3 < 150 && 6.2*unit+3 > 150);
+near(5.75*oldUnit,127.075);
+near(5.75*(65-3)/4,89.125);
+// Two synthetic open edges on a landscape phone. The nearer one fits the whole bird.
+const wide=320/24*.85*1.7*1.6, cut=(39-1.5)/(2.45*wide);
+assert.ok(.999*(135-3) > 2.45*wide && 4*wide+3 < 135);
+assert.ok(cut<1 && cut>36/(4*wide) && cut*wide*5.75 > 30);
+// Upright full bird. Reconstruct only the two contacts and the fallback.
+const sc=360/768, u=32*.85*(1.7*1.6), e=.1*u+1.5/sc;
+const a=-2.65*u-e, b=1.15*u+e, tx=8.5*32, start=tx+1.6*u;
+assert.ok(6.2*u*sc+3 < 240 && (b-a)*sc>100);
+const css = x => 15+x*sc;
+assert.ok(css(start+a)<162 && css(start+b)>100 && start>tx);
+for (const end of [162,163,164]) {
+  const r=(end-15)/sc, x=r-a;
+  assert.ok(x>tx && css(x+b)<390 && x+1e-7+a>r);
+  assert.equal(x+a<r,end===163);
+  console.log('word end, contact error in board units',end,x+a-r);
+}
+// Nearest obstacle contacts retain the first at epsilon. Rim ties retain exact first.
+const change = d => Math.abs(d)<20-1e-6;
+assert.ok(!change(-20) && !change(20-1e-6) && change(20-2e-6));
+const grip = css(start)-.95*sc*u;
+near((grip-15)/sc+.95*u,start);
+assert.ok((start-tx)>0 && css(start+a)<163); // aligned rim would still cover this word
+console.log('Far edge fraction and nominal CSS height',cut,cut*wide*5.75);
+console.log('Fallback CSS interval',css(start+a),css(start+b));

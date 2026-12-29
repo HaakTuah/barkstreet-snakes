@@ -1,0 +1,97 @@
+// Keep an ordinary apple clear while a starving player can still choose the turn.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const read = name => readFileSync(name, 'utf8');
+function part(name, start, end) {
+  const src = read(name), a = src.indexOf(start), b = src.indexOf(end, a);
+  assert(a >= 0 && b > a);
+  return src.slice(a, b);
+}
+const api = read('chatter/moments.js').split('\n').slice(369).find(line => line.startsWith('window.SnakeChatter = '));
+assert(api);
+const code = [read('tuning.js'), 'const T = window.TUNING, TUNE = T;',
+  part('engine/core.js','const hungerRate =','const mealLasts ='),
+  'const Engine = {hungerWarning, seasonApples:()=>1, suddenDeath:()=>false};',
+  read('chatter/talk.js'), api, 'const Chatter = window.SnakeChatter;',
+  part('game/core.js','const player =','const localName ='),
+  read('game/lessons.js'), '({Lessons,Chatter,player,T})'].join('\n');
+const point = (x,y) => ({x,y});
+function element() {
+  return {children:[], style:{setProperty(){}}, dataset:{}, offsetWidth:124, offsetHeight:36,
+    append(...children){ this.children.push(...children); }, appendChild(child){ this.append(child); },
+    prepend(child){ this.children.unshift(child); }, setAttribute(){}, closest:()=>null, querySelector:()=>null};
+}
+function stage(size, mode, x=9, y=10, distance=1,other=null) {
+  const apple = {...point(x,y-distance),kind:'apple'};
+  const me = {id:0,name:'Mint',color:'#358833',isPlayer:true,alive:true,body:[point(x,y),point(x-1,y),point(x-2,y)],
+    dir:point(1,0),queue:[],eaten:0,grow:0,ateTick:-1,lastAte:0,nextStarve:12000,wrapUntil:0};
+  const game = {time:distance===1 ? 12000 : 11700,tick:100,events:[],weather:{kind:'clear'},food:other ? [apple,other] : [apple],snakes:[me]};
+  const board = element(), log = element();
+  const world = {theGame:game,online:null,landLost:()=>[],newsFree:()=>false,FLAVOR:{},touchFirst:false,flashedEver:true,inWords:String,
+    ZH:{}, update(){}, document:{body:element(),createElement:element},addEventListener(){},
+    ResizeObserver:class {observe(){}},performance:{now:()=>1},Sound:{play(){}},
+    window:{SnakeRender:{headPx(s,alpha,px,out) {
+      const p = s.body[0], cell = px / world.window.TUNING.GRID;
+      return Object.assign(out,point((p.x+0.5)*cell,(p.y+0.5)*cell));
+    }}}};
+  const {Lessons, Chatter, player,T} = runInNewContext(code,world);
+  Chatter.init({boardEl:board,logEl:log});
+  Chatter.reset(game);
+  const teach = Chatter.teach;
+  if(mode !== 'actual') Chatter.teach = (s,text,opts) => teach(s,text,{...opts,avoid:mode==='empty'?[]:mode==='all'?game.food:[apple]});
+  Lessons.announce([]);
+  function layout(px=size) {
+    const cell = px/T.GRID;
+    Chatter.layout(1,px,player());
+    assert.equal(board.children.length,1);
+    const [el] = board.children;
+    if(el.style.visibility === 'hidden') return {side:'hidden'};
+    const [,x,y] = /^translate\((\d+)px, (\d+)px\)$/.exec(el.style.transform).map(Number);
+    const right = x+el.offsetWidth, bottom = y+el.offsetHeight;
+    const overlap = (lo, hi, i) => Math.max(0,Math.min(hi,(i+1)*cell)-Math.max(lo,i*cell));
+    return {side:el.dataset.side,x,y,right,bottom,area:overlap(x,right,apple.x)*overlap(y,bottom,apple.y)};
+  }
+  return {layout,me,game,log};
+}
+const findings=[];
+for(const [size,x,y,distance] of [[360,9,10,1],[720,9,10,1],[360,9,10,2],[360,8,21,1]]) {
+  for(const mode of ['actual','empty','target']) {
+    const {layout,me,game,log} = stage(size,mode,x,y,distance);
+    const before = layout();
+    if(before.side === 'hidden') {
+      assert(!game.told?.youStarvingSmall);
+      assert.equal(log.children.length,0);
+    }
+    me.queue.push(point(0,-1));
+    const after = layout();
+    console.log(size,x,y,distance,mode,JSON.stringify(before),JSON.stringify(after));
+    if(mode==='empty') assert(before.area>0);
+    if(mode==='target') assert(before.area===0 || before.side==='hidden');
+    if(after.side!=='hidden') assert.equal(after.area,0);
+    if(mode==='actual' && distance===1 && before.area>0) findings.push([size,x,y,distance,before.area]);
+    if(x===9) {
+      assert.notEqual(before.side,'hidden');
+      assert.notEqual(after.side,'hidden');
+      assert.equal(log.children.length,1);
+    }
+  }
+}
+// At the edge a second, less urgent reservation can take the only free side.
+for (const mode of ['actual','target','all']) {
+  const f = stage(360,mode,9,21,1,{kind:'apple',x:8,y:20});
+  const box = f.layout();
+  console.log('two apples', mode, JSON.stringify(box));
+  if(mode==='all') assert.equal(box.side,'hidden');
+  if(mode==='target') assert.equal(box.area,0);
+}
+// A pending cue should fit again if a side clears.
+{
+  const f = stage(360,'target',8,21);
+  assert.equal(f.layout().side,'hidden');
+  const clear = f.layout(720);
+  assert.equal(clear.area,0);
+  assert.equal(f.log.children.length,1);
+  console.log('freed side',JSON.stringify(clear));
+}
+assert.deepEqual(findings,[],'Hunger bubble covers an ordinary apple before the turn');

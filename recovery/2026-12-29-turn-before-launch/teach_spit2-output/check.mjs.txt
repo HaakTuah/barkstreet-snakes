@@ -1,0 +1,388 @@
+// Run from the staged checkout. Count only simulated game ticks on fixed two-person boards.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,D,T,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,D,T,board,seededWhile})',
+  {require:Object.assign(id=>req(id),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const slice=(file,a,z)=>{
+  const src=read(file), i=src.indexOf(a), j=src.indexOf(z,i);
+  assert(i>=0 && j>i);
+  return src.slice(i,j);
+};
+const talk=(a,z)=>slice('chatter/talk.js',a,z);
+const code=[
+  slice('game/core.js','const player =','const localName ='),
+  slice('game/input.js','function turn(name,','// A direction: steers'),
+  read('game/lessons.js'),
+  'const taken=[], headAt={}, chatGame=theGame;',
+  talk('const COMPACT_CHARS','// Mason'),
+  talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '\n}')+'\n}',
+  talk('showBubble.voice = {','showBubble.position = function'),
+  'const v=showBubble.voice; v.status={}; showBubble.position=()=>{};',
+  '({v,Lessons,swipeTo,taken,headAt})'
+].join('\n');
+const row=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const xy=s=>[s.body[0].x,s.body[0].y];
+const aim='youMushroomSpit',wet='youSpitWet',back='youSpatOn';
+function fixture(a,b,food,seat=0,device={}) {
+  const g=seededWhile(1,()=>board([a,b],{time:0,food:[...food,[4,18,'mushroom'],[2,22],[3,22]]}));
+  const [p,q]=g.snakes, me=g.snakes[seat], log=[],writes=[],news=[];
+  const env={theGame:g,online:{seat},DIRS:D,TUNE:T,Engine:E,inWords:String,FLAVOR:{weather:{}},
+    flashFrame(){}, Sound:{play(){}}, toast:text=>news.push(text), landLost:()=>[],newsFree:()=>false,
+    pick:arr=>arr[0], who:s=>s.name, touchFirst:false, flashedEver:true,
+    Records:{kept:{load:()=>({...device}),save:(k,d)=>{Object.assign(device,d);assert.equal(k,'snake-taught');writes.push({...d});}}},
+    performance:{now:()=>g.time}, chatBoardEl:{},showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(_,text)=>log.push(text),Chatter:{teach:(...args)=>f.v.teach(...args)}};
+  const f=runInNewContext(code,env), {v,Lessons,taken,headAt}=f;
+  function step(){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    assert.equal(deaths.length,0);
+    Lessons.announce(deaths);
+    return g.events;
+  }
+  function place(blocked=false){
+    const b=v.current(me,true,g.time);
+    if(!b)return null;
+    const [x,y]=xy(me);
+    Object.assign(headAt,{x:(x+.5)*15,y:(y+.5)*15});
+    taken.length=0;
+    if(blocked) taken.push({x:0,y:0,w:360,h:360});
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,182,40,360,15,17.25);
+    b.blocked=!box;
+    if(!box){v.hide(g.time);return null;}
+    v.display(b,box,g.time);
+    return box.side;
+  }
+  const swipe=(s,...dirs)=>dirs.forEach(d=>f.swipeTo(d,s));
+  return {g,p,q,v,step,place,swipe,log,writes,news,env,Lessons,words:env.FLAVOR};
+}
+
+// Tight against the top edge. The other head blocks below. No fabricated occupied rectangles.
+function topBoard(extra=[]) {
+  const rival=row(4,4,5);
+  rival[0].push([0,5],[0,6]);
+  return fixture(row(6,2,6),rival,[[7,2,'mushroom'],...extra]);
+}
+function lastTurn(two,correct) {
+  const {g,p,q,v,step,place,swipe,writes}=topBoard();
+  for(let n=0;n<7;n++){
+    if(n===6)swipe(p,'up');
+    step();
+    assert.equal(v.lesson.options.key,aim);
+    assert.equal(place(),null);
+  }
+  assert.deepEqual(xy(p),[12,1]);
+  swipe(p,'right','up');
+  if(two)swipe(p,'right');
+  assert.equal(place(),null);
+  step();
+  assert.equal(g.tick,8);
+  assert.deepEqual(xy(p),[13,1]);
+  assert.deepEqual(xy(q),[12,4]);
+  assert.equal(p.cheek.spitAt,9);
+  assert.equal(p.queue.length,two?2:1);
+  assert.deepEqual(writes,[]);
+  assert.equal(place(),'left');
+  assert.equal(v.lesson.options.key,two?'youAtThree':aim);
+  assert.deepEqual(writes,two?[]:[{[aim]:1}]);
+  if(correct)swipe(p,'down');
+  assert.equal(p.queue[0],correct&&!two?D.down:D.up);
+  const old=v.lesson;
+  step();
+  if(!two) assert(old.options.still());
+  assert.equal(p.body.length,3);
+  assert.equal(g.tick,9);
+  if(!two)swipe(p,'right');
+  const events=step(),fire=events.find(e=>e.type==='spit'),stop=events.find(e=>e.type==='spat');
+  assert.equal(fire.power,4);
+  assert.deepEqual([fire.x,fire.y,stop.hit,q.body.length],
+    correct&&!two?[13,2,1,3]:[13,0,-1,7]);
+  return [fire.x,fire.y,stop.hit,q.body.length];
+}
+console.log('Two queued, no correction and Down',lastTurn(true,false),lastTurn(true,true));
+console.log('One queued, no correction and Down',lastTurn(false,false),lastTurn(false,true));
+
+// A hit on the turn the second person jumps. On landing they can still aim it back.
+function reply(jump, steered) {
+  const first=row(7,12,8);
+  first[0].push([0,13],[0,14],[0,15]);
+  const {g,p,q,v,step,swipe,log,writes,place,words}=fixture(first,row(6,9,7),[[8,12,'mushroom']],1);
+  for(let n=0;n<19;n++){
+    if(n===8)swipe(p,'up');
+    if(n===9){
+      swipe(p,'right');
+      if(jump){E.leap(g,q);E.leap(g,q);}
+    }
+    if(n===13)swipe(p,'down');
+    if(n===15)swipe(p,'right');
+    if(n===16)swipe(q,steered?'down':'up');
+    const events=step();
+    place();
+    if(n===9){
+      assert.equal(events.find(e=>e.type==='spat').hit,q.id);
+      assert.equal(q.cheek.spitAt,18);
+      assert.equal(q.body.length,3);
+      assert.equal(!!q.flight,jump);
+      assert.equal(log.includes(words[back]),!jump);
+    }
+    if(n===12){
+      assert(!q.flight);
+      assert.equal(q.cheek.spitAt-g.tick,5);
+      assert.deepEqual(log,[words[back]]);
+    }
+    if(n===17){
+      assert.deepEqual(xy(p),[22,13]);
+      assert.equal(p.body.length,8);
+      assert.deepEqual(xy(q),[22,steered?11:7]);
+    }
+    if(n===18){
+      assert.equal(events.find(e=>e.type==='spit').power,5);
+      assert.equal(events.find(e=>e.type==='spat')?.hit,steered?p.id:undefined);
+      assert.equal(p.body.length,steered?3:8);
+    }
+  }
+  assert.deepEqual(log,[words[back]]);
+  assert.deepEqual(writes,[{[back]:1}]);
+  return [jump,steered,log,p.body.length];
+}
+console.log('Reply control, jump and turn, jump and miss',reply(false,true),reply(true,true),reply(true,false));
+
+function edge(wrap) {
+  const {g,p,q,v,step,swipe}=fixture(row(14,12,8),[[[1,21],[1,22],[1,23],[2,23],[3,23],[4,23],[5,23]],'up'],[[15,12,'mushroom']]);
+  if(wrap)p.wrapUntil=g.time+T.WRAP_MS;
+  for(let i=0;i<8;i++)step();
+  assert.deepEqual(xy(p),[22,12]);
+  const protectedLine=Array.from(v.lesson.options.avoid.filter(c=>c.y===12),c=>c.x);
+  step();
+  assert.equal(g.tick,p.cheek.spitAt);
+  assert.deepEqual(xy(p),[23,12]);
+  swipe(p,'up');
+  const stop=step().find(e=>e.type==='spat');
+  assert.deepEqual([stop.x,stop.y,stop.hit,q.body.length],wrap?[1,12,1,3]:[24,12,-1,7]);
+  assert.deepEqual(protectedLine,wrap?[23,0,1,2,3]:[23]);
+  return [protectedLine,stop.x,stop.hit];
+}
+console.log('Edge, wrapped then bare',edge(true),edge(false));
+
+function crash(start) {
+  const {p,g,v,step,swipe,place,log,words}=fixture(row(start,12,9),row(9,20,4),[[start+1,12,'mushroom']]);
+  step();
+  const b=v.lesson;
+  while(p.stunUntil<0)step();
+  assert.equal(p.body.length,3);
+  assert.equal(p.cheek.spitAt,9);
+  assert.equal(p.stunUntil,28-start);
+  swipe(p,'up');
+  assert.equal(b.options.still(),p.stunUntil<9);
+  place();
+  while(g.tick<9)step();
+  const fire=step().find(e=>e.type==='spit');
+  assert.equal(log.includes(words[aim]),start===20);
+  assert.deepEqual([fire.x,fire.y],start===20?[23,11]:[23,12]);
+  return [p.stunUntil,fire.x,fire.y];
+}
+console.log('Wake before launch, at launch',crash(20),crash(19));
+
+function landing(obstructed) {
+  const food=[[8,12,'mushroom']];
+  if(obstructed)food.push([17,12]);
+  const {p,g,v,step,swipe,place,log,writes,words}=fixture(row(7,12,6),row(6,20,4),food);
+  step();
+  const b=v.lesson;
+  assert.equal(b.options.key,aim);
+  assert.equal(b.options.ms,4200);
+  assert(place());
+  while(g.tick<9){
+    assert(b.options.still());
+    step();
+    place();
+  }
+  assert(b.options.still());
+  assert.equal(v.lesson,b);
+  if(obstructed)swipe(p,'up');
+  while(g.tick<(obstructed?10:12)){step();place();}
+  const drop=g.events.find(e=>e.type==='spat');
+  assert.equal(drop.hit,-1);
+  const f=g.food.find(c=>c.spitBy===p.id);
+  assert.deepEqual([f.x,f.y],[drop.lx,drop.ly]);
+  assert.equal(f.slideUntil,g.tick+5);
+  assert.equal(v.lesson,b);
+  assert(b.options.avoid.includes(f));
+  if(obstructed){
+    assert.equal(drop.x,17);
+    assert.equal(drop.y,12);
+    assert.notEqual(f.y,12);
+  }else{
+    while(g.tick<14)step();
+    assert.deepEqual(xy(p),[f.x,f.y]);
+    assert.equal(p.cheek,null);
+    assert.equal(p.body.length,3);
+    swipe(p,'down');
+  }
+  while(g.tick<f.slideUntil){assert(b.options.still()); step(); place();}
+  assert.equal(v.lesson,b);
+  assert(g.food.includes(f));
+  assert.deepEqual(writes,[{[aim]:1}]);
+  assert.deepEqual(log,[words[aim]]);
+  const expiry=g.time+v.left(b,g.time);
+  assert.equal(v.current(p,true,expiry-1),b);
+  assert.equal(v.current(p,true,expiry),undefined);
+  return [f.x,f.y,f.slideUntil,b.options.ms];
+}
+console.log('Wet, unobstructed then apple deflection',landing(false),landing(true));
+
+// Late in the same mouthful, a hunger warning can start just as the wrap warning arrives.
+function safety(wrap) {
+  const {g,p,v,step,place,swipe,writes,words,news,log}=topBoard([[8,2],[14,2]]);
+  g.tick=85; g.time=10200;
+  p.lastAte=g.time+9900-T.HUNGER_MS;
+  p.nextStarve=p.lastAte+T.HUNGER_MS;
+  if(wrap)p.wrapUntil=g.time+T.WRAP_WARN_MS+900;
+  for(let i=0;i<7;i++){
+    if(i===6)swipe(p,'up');
+    step();
+    assert(E.hungerWarning(g,p)>=1);
+    assert.equal(place(),null);
+  }
+  const old=v.lesson;
+  assert.equal(old.options.key,aim);
+  swipe(p,'right','up');
+  step();
+  assert(E.hungerWarning(g,p)<1);
+  assert.equal(p.body.length,3);
+  assert(g.food.some(f=>f.x===8&&f.y===2));
+  assert.equal(v.lesson.options.key,'youStarvingSmall');
+  assert(!old.options.still());
+  assert.equal(place(),'left');
+  if(wrap)assert.equal(news[0],words.wrapEnding(2)[0]);
+  swipe(p,'down');
+  step();
+  assert.equal(v.lesson.options.key,'youStarvingSmall');
+  assert(place());
+  assert.equal(log.at(-1),words.youStarvingSmall);
+  swipe(p,'right');
+  step();
+  assert(g.events.some(e=>e.type==='eat'&&e.snake===p&&e.x===14));
+  assert.equal(p.grow,1);
+  assert.deepEqual(writes,[]);
+  return log;
+}
+console.log('Hunger crossing, alone then wrap warning',safety(false),safety(true));
+
+// A fresh wet landing gets its own rounds when the aiming lesson is done.
+// On the first two rounds the shot is still being explained when it lands.
+const open=(device={},length=8)=>fixture(row(7,12,length),row(6,20,4),[[8,12,'mushroom']],0,device);
+const saved={youHungry:1};
+for(const key of [aim,aim,wet,wet,null]) {
+  const {g,p,v,step,place,log,writes,words,swipe}=open(saved);
+  for(let n=0;n<12;n++){step();place();}
+  assert.equal(g.tick,12);
+  assert.equal(v.lesson?.options.key??null,key);
+  const f=g.food.find(c=>c.spitBy===p.id);
+  assert.equal(f.slideUntil,17);
+  if(key)assert(v.lesson.options.avoid.includes(f));
+  while(g.tick<17){if(g.tick===14)swipe(p,'down');step(); place();}
+  if(key) {
+    const b=v.lesson;
+    assert.equal(b.options.key,key);
+    assert.equal(b.options.ms,key===wet?3900:4200);
+    const expiry=b.since+b.remaining;
+    assert(v.current(p,true,expiry-1));
+    assert(!v.current(p,true,expiry));
+  }
+  assert.deepEqual(log,key?[words[key]]:[]);
+  assert.equal(writes.length,key?1:0);
+}
+assert.deepEqual(saved,{youHungry:1,[aim]:2,[wet]:2});
+const blocked=open({[aim]:2});
+while(blocked.g.tick<17){if(blocked.g.tick===14)blocked.swipe(blocked.p,'down'); blocked.step();blocked.place(true);}
+assert(!blocked.place());
+assert.deepEqual(blocked.writes,[]);
+const taken=open({[aim]:2});
+while(taken.g.tick<12)taken.step();
+const pending=taken.v.lesson.options;
+taken.g.food=taken.g.food.filter(f=>f.spitBy!==taken.p.id);
+pending.shown();
+assert(!taken.place());
+assert.deepEqual(taken.writes,[]);
+
+// A visible length-three warning also retains its reading turn on a wet landing.
+const small=open({[aim]:2},6);
+while(small.g.tick<12){small.step();small.place();}
+assert.deepEqual(small.log,[small.words.youAtThree]);
+assert.deepEqual(small.writes,[]);
+const urgent=open({},6);
+urgent.p.lastAte=(urgent.p.nextStarve=9900)-T.HUNGER_MS;
+urgent.step();
+assert(urgent.place());
+assert.equal(urgent.v.lesson.options.key,aim);
+while(urgent.g.tick<9){urgent.step(); urgent.place();}
+assert.equal(urgent.v.lesson.options.key,'youStarvingSmall');
+
+// Last-turn lock after the last announcement, before first placement.
+const lock=open();
+while(lock.g.tick<8)lock.step();
+const shot=lock.v.lesson.options;
+lock.swipe(lock.p,'up');
+assert(shot.still());
+lock.swipe(lock.p,'right');
+assert(!shot.still());
+shot.shown();
+assert.deepEqual(lock.writes,[]);
+
+for(const cancel of [f=>f.env.online.seat=-1,f=>f.p.alive=false,f=>f.p.autopilot=true,
+  f=>f.env.theGame=open().g,f=>f.p.cheek.spitAt++,f=>f.p.stunUntil=f.p.cheek.spitAt]) {
+  const f=open();
+  f.step();
+  const opts=f.v.lesson.options;
+  cancel(f);
+  opts.shown();
+  assert(!opts.still()&&!f.place());
+  assert.deepEqual(f.writes,[]);
+}
+const busy=open();
+busy.Lessons.speak(busy.p,'youHungry',()=>true,()=>{});
+assert(busy.place());
+busy.step();
+assert(busy.place());
+assert.equal(busy.v.lesson.options.key,aim);
+console.log('Passed full holds, round counts, blocked and removed wet food, delayed urgency, fresh priorities and guards.');
+
+const received={};
+for(const expected of [0,1,2,2]){
+  const {p,q,g,step,swipe,place,v,words,log}=fixture(row(7,12,8),row(6,9,7),[[8,12,'mushroom']],1,received);
+  for(let i=0;i<18;i++){
+    if(i===8)swipe(p,'up');
+    if(i===9)swipe(p,'right');
+    if(i===13)swipe(p,'down');
+    if(i===15)swipe(p,'right');
+    if(i===16)swipe(q,'down');
+    step();
+    place(!expected);
+  }
+  assert.equal(g.tick,18);
+  assert.equal(received[back]||0,expected);
+  assert.equal(received[aim],undefined);
+  if(expected===1){
+    assert.equal(v.lesson.options.key,back);
+    assert.equal(log.filter(t=>t===words[back]).length,1);
+    assert.equal(v.lesson.options.ms,4200);
+    assert(v.current(q,true,v.lesson.since+4199));
+  }
+}
+const gold=fixture(row(7,12,6),row(6,9,7),[[8,12,'goldcap']]);
+gold.step();
+assert.equal(gold.p.cheek,null);
+assert.equal(gold.v.lesson,null);
+assert(gold.news[0].includes('golden mushroom'));
+for(const key of [aim,back,wet])assert(gold.words[key].length<=32);
+console.log('Passed victim-only counts, reply hold and gold exclusion.');

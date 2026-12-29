@@ -1,0 +1,164 @@
+// A queued turn must hold at a false bridge, including when the jumper is above bark.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+assert.equal(process.versions.node,'24.22.3');
+const mode = process.argv[2];
+assert.ok(['base','candidate'].includes(mode));
+const candidate = mode === 'candidate';
+const root = process.cwd(), require = createRequire(root + '/tools/game-files.js');
+const files = require('./game-files.js'), seeded = require('./seeded.js');
+const read = file => readFileSync(file,'utf8');
+const math = Object.create(Math);
+math.random = seeded(1);
+const ctx = vm.createContext({window:{}, Math:math, console});
+for (const file of files(root)) vm.runInContext(read(file),ctx,{filename:file});
+const {SnakeEngine:E,TUNING:T} = ctx.window;
+const north = Object.values(E.DIRS).find(d => d.x === 0 && d.y === -1);
+const east = Object.values(E.DIRS).find(d => d.x === 1 && d.y === 0);
+const key = ({x,y}) => y*T.GRID+x;
+const coords = ({x,y}) => [x,y];
+const column = (x,y) => Array.from({length:4},(_,i)=>({x,y:y+i}));
+const lead = read('render/lead.js').split('\n');
+function unique(start) {
+  const i = lead.findIndex(s=>s.startsWith(start));
+  assert.ok(i>=0 && !lead.slice(i+1).some(s=>s.startsWith(start)),start);
+  return i;
+}
+const line = start=>lead[unique(start)];
+function fn(name) {
+  const i = unique('function '+name+'(');
+  const end = lead.indexOf('}',i);
+  assert.ok(end>i && !lead.slice(i+1,end).some(s=>s.startsWith('function ')),name);
+  return lead.slice(i,end+1).join('\n');
+}
+assert.equal(T.DRAW_LEAD_MAX,0.5);
+// Isolate only arithmetic used here. No frame, UI, clock or renderer.
+const probe = Function('game','rider','GRID','cap',[
+  '"use strict";',
+  ...(lead.some(l=>l.startsWith('function plainStaysUp(')) ? [fn('plainStaysUp')] : []),
+  ...['const stays = ','let staysTick = ','const offBoard = ','const wrapX = ','let stepX = ',
+      'const asksJump = ','const asksFlash = ','const snakeAt = ','const wd = ','let offX = '].map(line),
+  ...['syncStays','stepOn','intoNeck','wayOf','predict','bridgeFor','meetings','drawnOff'].map(fn),
+  `const live = game.snakes, anim = new Map(live.map(s=>[s,{}]));
+   const viewerId = rider.id, pressSeen = {stun:-1,dir:null};
+   syncStays();
+   for (const s of live) predict(s,anim.get(s));
+   meetings();
+   const a = anim.get(rider);
+   return [a.mx,a.my,a.mv,...[0,cap/2,cap].map(f=>{
+     drawnOff(rider,a,0,f,false);
+     return [offX,offY];
+   })];`
+].join('\n'));
+
+const cases = [
+  // name, pit rows, hooked tail, reach, candidate advance, rider outcome
+  ['settled',[3],false,1,1,'cross'],
+  ['flying over pit',[3,2,1],false,3,0,'hole'],
+  ['landing from pit',[3,2],false,2,0,'body'],
+  ['landing from bark',[3],true,2,1,'cross'],
+  ['flying over bark',[3,1],true,3,0,'hole']
+];
+function check(seat,[name,rows,hook,reach,nextMv,result]) {
+  math.random = seeded(1);
+  const g = E.createGame({humans:[{name:'P0'},{name:'P1'}],personas:[],season:'normal',acts:[70000,100000,120000]});
+  g.snakes = g.snakes.slice(0,2);
+  const j = g.snakes[seat], r = g.snakes[1-seat];
+  j.body = hook ? [[10,4],[10,5],[11,5],[11,4],[11,3],[11,2],[10,2],[9,2]].map(([x,y])=>({x,y})) : column(10,4);
+  r.body = column(9,5);
+  g.food = [];
+  g.given = new Set();
+  for (const y of rows) g.holes.add(key({x:10,y}));
+  assert.equal(g.holes.size,rows.length);
+  const occupied = new Set();
+  for (const s of g.snakes) {
+    s.dir = north;
+    assert.ok(s.isPlayer && !s.autopilot && s.alive && !s.flight && !s.grow && !s.leaps && !s.queue.length);
+    for (const [i,c] of s.body.entries()) {
+      assert.ok(!g.holes.has(key(c)) && !occupied.has(key(c)));
+      occupied.add(key(c));
+      if (i) assert.equal(Math.abs(c.x-s.body[i-1].x)+Math.abs(c.y-s.body[i-1].y),1);
+    }
+  }
+  E.leap(g,j);
+  assert.equal(j.leapNow,0);
+  assert.equal(E.step(g).length,0);
+  const jump = g.events.find(e=>e.type==='leap');
+  assert.ok(jump && jump.snake===j && !jump.gold && !jump.now);
+  assert.equal(jump.reach,reach);
+  assert.deepEqual(coords(j.body[0]),[10,3]);
+  assert.deepEqual(coords(r.body[0]),[9,4]);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(coords(j.body[0]),[10,2]);
+  assert.deepEqual(coords(j.body[1]),[10,3]);
+  assert.deepEqual(coords(r.body[0]),[9,3]);
+  assert.equal(Boolean(j.flight),reach>1);
+  if (j.flight) {
+    assert.equal(j.flight.over.length,reach-2);
+    assert.deepEqual(coords(j.flight.land),[10,3-reach]);
+  }
+  r.queue.push(east);
+  const mv = candidate ? nextMv : 1;
+  assert.deepEqual(probe(g,r,T.GRID,T.DRAW_LEAD_MAX),[10,3,mv,[0,0],[mv/4,0],[mv/2,0]],name);
+  assert.equal(r.queue.length,1);
+  assert.equal(E.step(g).length,0);
+  assert.ok(r.alive && j.alive);
+  assert.equal(r.dir,east);
+  assert.equal(r.queue.length,0);
+  assert.deepEqual(coords(j.body[0]),[10,1]);
+  assert.deepEqual(coords(j.body[2]),[10,3]);
+  assert.equal(Boolean(j.flight),reach===3);
+  assert.equal(Boolean(j.landing),reach===2);
+  const crashes = g.events.filter(e=>e.type==='crash');
+  assert.equal(crashes.length,Number(result!=='cross'));
+  assert.deepEqual(coords(r.body[0]),result==='cross'?[10,3]:[9,3]);
+  if (crashes.length) {
+    const c = crashes[0];
+    assert.equal(c.snake,r);
+    assert.deepEqual(coords(c),[10,3]);
+    if (result==='hole') assert.equal(c.cause,'hit a woodpecker hole');
+    else assert.equal(c.killerId,j.id);
+    assert.equal(c.lost,1);
+    assert.ok(r.stunUntil>g.tick);
+  }
+  console.log(mode,seat,name,mv,crashes[0]?.cause ?? 'crossed');
+}
+for (const seat of [0,1]) for (const board of cases) check(seat,board);
+
+// Isolated bridge arithmetic. No engine steps or additional replays.
+const bridge = Function('game','GRID',[
+  '"use strict";',
+  ...['const stays = ','let staysTick = ','const snakeAt = ','const wd = '].map(line),
+  ...['syncStays','bridgeFor'].map(fn),
+  ...(lead.some(l=>l.startsWith('function plainStaysUp(')) ? [fn('plainStaysUp')] : []),
+  'syncStays(); return bridgeFor(game.snakes[0],10,3);'
+].join('\n'));
+const cell = (x,y) => ({x,y});
+const body = (x,y) => ({body:column(x,y),grow:0,alive:true,stunUntil:0});
+const next = cell(10,1), old = cell(10,3);
+const flight = {gold:0,held:0,path:[key(old),key(cell(10,2))],over:[next]};
+const flying = {...body(10,2),flight};
+const under = {...body(11,3),body:[cell(11,3),old,cell(10,4),cell(10,5)]};
+function hint(label,others,advance=true) {
+  const snakes = [body(9,3),...others].map((s,id)=>({...s,id}));
+  const game = {tick:8,snakes,holes:new Set([key(old)])}, copy = structuredClone(game);
+  assert.equal(bridge(game,T.GRID),!candidate || advance,label);
+  assert.deepEqual(game,copy);
+  console.log(mode,label,advance || !candidate ? 'advance':'hold');
+}
+hint('grounded segment',[{...flying,flight:{...flight,path:[key(cell(10,2))]}}],false);
+hint('distant third',[flying,body(15,4)],false);
+hint('adjacent third',[flying,body(9,1)]);
+const rim = {...body(10,1),wrapUntil:1,flight:{gold:0,path:[key(cell(10,2)),key(cell(10,1))],over:[cell(10,0)]}};
+hint('wrapped neighbour',[rim,{...body(10,0),wrapUntil:1,body:[10,9,8,7].map(x=>cell(x,T.GRID-1))}]);
+hint('another flight',[flying,{...body(15,4),flight:{gold:0,path:[key(cell(15,4))],over:[cell(15,3)]}}]);
+hint('second support',[flying,under]);
+hint('second support first',[under,flying]);
+hint('held gold',[{...flying,flight:{...flight,gold:1,held:1}}]);
+hint('held gold with empty over',[{...flying,flight:{...flight,gold:1,held:1,over:[]}}]);
+hint('released gold',[{...flying,flight:{...flight,gold:1}}]);
+hint('unknown gold',[{...flying,flight:{...flight,gold:undefined}}]);
+hint('unknown next cell',[{...flying,flight:{...flight,over:[{}]}}]);
+hint('queued turn waits',[{...flying,queue:[cell(1,0)]}],false);

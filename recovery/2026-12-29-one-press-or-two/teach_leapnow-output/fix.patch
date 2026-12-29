@@ -1,0 +1,93 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 244e08b..c4ff727 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -142,4 +142,6 @@ who never double-presses.
+   timed escape with a price, not a way to be safe.
+-- *The lesson:* the first time a flier comes down just ahead of you (you could have cut it off), "Press twice to jump
+-  now, anywhere."
++- *The lesson:* when a flier will land across your path just as you get there, your jump is ready and there's
++  clear log beyond, your snake says “Two presses let me jump at once.” On a phone, “Two taps let me jump at once.”
++  One press would wait for a hurdle. Two put you above the crossing as the flier lands. The line goes with the
++  opportunity, including when you turn or press once.
+ - *The rivals* use it through the same engine call, only out of a trap, when every crawl crashes, at each style's price
+diff --git a/game/banners.js b/game/banners.js
+index cc1779d..be458ed 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -75,6 +75,11 @@ const SIDES4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+-// A rival in the air coming down on the line ahead of you, within LEAP_REACH + 1 cells: a leap now could meet it (see leapNow).
++// A fixed landing across our path on the very move we'd crawl there.
++// One press waits on open ground. With two we'd still be in the air.
+ function fliersAhead(me) {
+   const h = me.body[0], d = me.dir;
+-  return theGame.snakes.some(o => o !== me && o.alive && o.flight && [1, 2, 3, 4].slice(0, TUNE.LEAP_REACH + 1).some(n => landingOf(o).x === h.x + d.x * n && landingOf(o).y === h.y + d.y * n));
++  return theGame.snakes.find(o => {
++    if (!o.alive || !o.flight || o.flight.gold || o.dir.x === d.x || o.dir.y === d.y) return false;
++    const { x, y, n } = landingOf(o);
++    return n >= 1 && n <= TUNE.LEAP_REACH && x === h.x + d.x * n && y === h.y + d.y * n;
++  });
+ }
+diff --git a/game/lessons.js b/game/lessons.js
+index 814c22f..1e8187b 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -65,6 +65,6 @@ const Lessons = {
+     const accepted = Chatter.teach(me, text, {
+-      key, ms, urgent, still: live, touch: touchFirst, descriptive: true,
++      key, ms, urgent, still: live, touch: touchFirst, descriptive: key === 'goldHeld',
+       get cue() { return control?.(); },
+       onHold(held, move) {
+-        if (move) game.goldPickup[move].offered = game.tick;
++        if (key === 'goldHeld' && move) game.goldPickup[move].offered = game.tick;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
+@@ -747,2 +747,37 @@ const Lessons = {
+
++  // Keep the full jump clear. A third snake close enough to reach
++  // the crossing or the landing makes a poor first example.
++  jumpCrossing(game, me) {
++    const flier = fliersAhead(me);
++    if (!flier || me.wrapUntil > game.time) return false;
++    const n = TUNE.LEAP_REACH + 1;
++    if (!Lessons.dashStretch(me, me.body[0], { n, thick: 0 })) return false;
++    return game.snakes.every(o => {
++      if (o === me || o === flier || !o.alive) return true;
++      const { x, y } = o.body[0];
++      const dx = Math.abs(x - me.body[0].x - n * me.dir.x);
++      const dy = Math.abs(y - me.body[0].y - n * me.dir.y);
++      return Math.min(dx, GRID_SIZE - dx) + Math.min(dy, GRID_SIZE - dy) > n;
++    });
++  },
++
++  jumpReady(game, me) {
++    if (me.flight || me.queue?.length || me.heldReverse?.tick === game.tick || me.stunUntil >= game.tick) return false;
++    if (me.leapArmed >= game.tick || me.flashArmed >= game.tick || Lessons.controlWaits(game, me)) return false;
++    return !game.warnedHunger && Engine.leapIn(game, me) === 0 && Lessons.jumpCrossing(game, me);
++  },
++
++  leapNow(me, move) {
++    const game = theGame, { tick, lastPickupOrHit } = game;
++    if (move.danger || move.hurt || move.pickup || move.refused || Lessons.pickupHeld()) return;
++    if (game.told?.leapNow || Lessons.bankPending(me) || !Lessons.learning('leapNow')) return;
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive &&
++      (shown || game.tick === tick && newsFree()) && game.lastPickupOrHit === lastPickupOrHit && Lessons.jumpReady(game, me);
++    Lessons.speak(me, 'leapNow', current, () => {
++      shown = true;
++      Lessons.remember('leapNow');
++    }, false, { control: () => Lessons.jumped ? null : 'jump' });
++  },
++
+   // A collected charge has its own cue and deadline. Don't duplicate
+@@ -1061,4 +1096,3 @@ const Lessons = {
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+-    // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 3 && promptFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
++    if (me?.alive && theGame.tick % 4 === 3 && promptFree()) Lessons.leapNow(me, move);
+     // Boxed in, with a gap you could hop to an island and your jump ready: the island hop, once.
+@@ -1159,3 +1193,3 @@ const Lessons = {
+         leapEarly: `Too early: a jump waits ${TUNE.LEAP_WINDOW} moves, then gives up.`,
+-        leapNow: 'Press twice to jump now, anywhere.', // (the first time a flier comes down just ahead of you: you could have cut it off)
++        leapNow: touchFirst ? 'Two taps let me jump at once.' : 'Two presses let me jump at once.',
+         youBumped: 'Bumped in mid-air! Down you go.', // (round six B: your first bump in the air)

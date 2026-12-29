@@ -1,0 +1,100 @@
+// Candidate checkout, Node 24.22.3. Reuse only the in-memory listener and board helpers.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const raw=readFileSync('../teach_recharge-output/check.mjs','utf8');
+const part=(a,b)=>{const i=raw.indexOf(a),j=raw.indexOf(b,i);assert(i>=0&&j>i);return raw.slice(i,j)};
+const source=part('const read =','   const dying=E.step(host);')+`
+   const dying=E.step(host);
+   assert.equal(dying.length,0);
+   const hits=host.events.filter(e=>e.type==='crash'||e.type==='cut');
+   assert.equal(hits.length,Number(host.tick===14));
+   if(hits.length)assert(hits[0].type==='crash'&&hits[0].snake===who);
+`+part('   return seat?copy():dying;', 'const otherRoutes=')+part('function act(', 'function opening(');
+const {E,fixture,device,act,board,seededWhile,count}=runInNewContext(
+ source+'\n({E,fixture,device,act,board,seededWhile,count})',
+ {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+function test(touch,seat,presses,kind='tap'){
+ const route=[[[9,16],[8,16],[7,16],[6,16]],'right'];
+ const rail=y=>[[[3,y],[2,y],[1,y],[0,y]],'right'];
+ const people=[rail(2),rail(5),rail(8)];
+ people.splice(seat,0,route);
+ const host=seededWhile(7,()=>board(people,{food:[[12,16],[16,16],[20,16]]}));
+ const u=fixture(touch,seat,device(),host);
+ const finger=(type,y=120)=>u.fire(type,{changedTouches:[{identifier:7,clientX:120,clientY:y}]});
+ const withdraw=kind==='withdraw',hold=withdraw||kind==='lift'||kind==='cancel';
+ const retry=presses.includes(20);
+ for(let i=1;i<=(retry?25:24);i++){
+   const d={10:'down',12:'left',21:'up',23:'right'}[i];
+   if(d)for(const s of host.snakes)if(s!==u.who)u.q.turn(d,s);
+   if(i===1)u.input('dash');
+   if(i===15&&!withdraw)u.input('up');
+   if(kind==='repeat'){
+     if(i===15)u.key(' ','Space');
+     if(i===17)u.key(' ','Space',true);
+     if(i===18)u.fire('keyup',{key:' ',code:'Space'});
+   }
+   if(hold&&i===16){
+     assert.equal(u.me.leapArmed,23);
+     u.ctx.tickLen=E.tickMs(u.g);
+     finger('touchstart');
+   }
+   if(hold&&i===17){
+     assert(u.who.leapNow&&u.who.jumpHeld);
+     if(withdraw)finger('touchmove',90);
+     finger(kind==='cancel'?'touchcancel':'touchend',withdraw?90:120);
+     assert.equal(u.who.leapArmed,withdraw?-1:23);
+     assert(!u.who.jumpHeld);
+   }
+   for(const n of presses)if(i===n){
+     const before=u.me.leapArmed;
+     u.input('jump');
+     if(seat)assert.equal(u.me.leapArmed,before);
+   }
+   const ev=act(u,i);
+   assert.equal(u.who.leapArmed,u.me.leapArmed);
+   if(i===1)assert(ev.some(e=>e.type==='dash'&&e.plain));
+   if(i===14){
+     assert.equal(u.me.stunUntil,18);
+     assert.equal(u.me.eaten,3);
+     assert.equal(u.me.body.length,4);
+   }
+   if(i===19)assert.equal(u.me.body[0].y,15);
+   assert(!ev.some(e=>e.type==='fizzle'));
+   assert.equal(ev.some(e=>e.type==='leap'&&e.now),i===25);
+   if(i===23)assert(E.leapIn(u.g,u.me)>0);
+   if(i<24)assert.equal(count(u,'leapNothing'),0);
+   if(i===24){
+     assert.equal(E.leapIn(u.g,u.me),0);
+     assert.equal(u.who.leapArmed,retry?24:23);
+     assert.equal(!!u.who.leapNow,withdraw?presses.length===3:kind==='repeat'?false:hold||presses.length>1);
+   }
+ }
+ const pair=!!u.who.leapNow||retry;
+ const line=touch?'I need two taps on bare bark. Tap':'I need two presses on bare bark. Space or click';
+ const credit=count(u,'leapNothing');
+ for(let j=0;j<2;j++){
+   u.place();
+   assert.equal(count(u,'leapNothing'),credit);
+   assert.equal(!!u.g.told?.leapNothing,!!credit);
+   assert.equal(u.logEl.children.filter(e=>e.textContent===u.me.name+' '+line).length,credit);
+   assert.equal(u.status.textContent===u.me.name+': '+line,!!credit);
+   assert.equal(u.bubble?.style.visibility===''&&u.bubble.textContent===line,!!credit);
+ }
+ assert.equal(!!u.q.Lessons.jumped,retry);
+ if(!seat||!pair||retry)assert.equal(credit,Number(!pair));
+ return credit===Number(!pair)?null:[touch?'touch':'key',kind,presses.join('+')].join(' ');
+}
+const results=[];
+for(const touch of [false,true])for(const seat of [0,2]){
+ for(const presses of [[15],[18],[19],[15,15],[15,17],[18,19],[15,17,18],[15,20]])results.push(test(touch,seat,presses));
+ if(touch){
+   for(const kind of ['lift','cancel'])results.push(test(touch,seat,[15],kind));
+   for(const presses of [[15,17],[15,18],[15,17,17],[15,18,18]])results.push(test(touch,seat,presses,'withdraw'));
+ }else results.push(test(touch,seat,[],'repeat'));
+}
+const misses=results.filter(Boolean);
+console.log(results.length,'routes.',misses.length,'guest double charges',misses);
+assert.deepEqual(misses,[]);

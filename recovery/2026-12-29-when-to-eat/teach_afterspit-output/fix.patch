@@ -1,0 +1,47 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 8dfc687..1f5e77f 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -75,7 +75,7 @@ const Lessons = {
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++      key, ms, urgent: key === 'youStarvingSmall' || key === 'youStarvingFull', still: live,
+       get turns() { return me.queue?.length ? me.queue : Lessons.guestTurns.get(me)?.queue; },
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+@@ -86,6 +86,15 @@ const Lessons = {
+     });
+   },
+
++  hungryAtThree(me, warning, current) {
++    const game = theGame, full = !!me.cheek;
++    // Pick the words for the first visible move. Once read, the need to eat
++    // after spitting still holds, but “now” no longer fits a newly full mouth.
++    const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1 &&
++      (full ? warning.spoken || !!me.cheek : !me.cheek);
++    Lessons.atThree(me, full ? 'youStarvingFull' : 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++  },
++
+   lastLife(me, warning) {
+     const game = theGame;
+     const { eaten, ateTick } = me;
+@@ -94,8 +103,7 @@ const Lessons = {
+       me.body.length <= TUNE.MIN_LENGTH;
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+-      const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.atThree(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.hungryAtThree(me, warning, current);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+       Lessons.atThree(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+@@ -275,6 +283,7 @@ const Lessons = {
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+         youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
+         youStarvingSmall: 'At\u00a03, I need food now.',
++        youStarvingFull: 'At\u00a03, I must eat once I’ve spat.',
+       }],
+     ]],
+     ['Food', [

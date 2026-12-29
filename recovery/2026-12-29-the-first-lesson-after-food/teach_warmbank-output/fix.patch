@@ -1,0 +1,74 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 5db4f7e..f1b2ba4 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -81,6 +81,9 @@ const Lessons = {
+     const meal = key === 'youStarvingSmall' || key === 'youStarvingFull';
+     const live = () => !me.autopilot && still();
+     if (!live()) return;
++    // After spending, the bank rule can finish in a quiet slot. A fresh
++    // lesson (including a newly useful control) gets first call on it.
++    if (!me.bank && game.told?.charged) game.lastBankInterruption = game.tick;
+     // A new line can take the slot while the old lesson is still true.
+     let ownsSlot;
+     const accepted = Chatter.teach(me, text, {
+@@ -156,6 +159,8 @@ const Lessons = {
+       if (e.snake !== me) continue;
+       Lessons.personalEvent(move, e);
+     }
++    // The final bite interrupts speech too, but leaves no fire to wait out.
++    move.hurt = move.hit || move.singe;
+     Lessons.noteStamina(me, move);
+     return move;
+   },
+@@ -220,11 +225,11 @@ const Lessons = {
+   // to the bank leaves the same rule true, so let its reading finish.
+   noteStamina(me, move) {
+     const game = theGame;
+-    // The final bite interrupts speech too, but leaves no fire to wait out.
+-    move.hurt = move.hit || move.singe;
+     if (move.hurt || move.pickup) game.lastPickupOrHit = game.tick;
+     // A cut can follow a golden dash before its general lesson finishes.
+-    if (move.hurt || move.cut || move.refused || move.special || move.apple || move.spent) game.lastStaminaInterruption = game.tick;
++    const interrupt = move.hurt || move.cut || move.refused || move.special || move.apple;
++    if (interrupt || move.spent) game.lastStaminaInterruption = game.tick;
++    if (interrupt || move.pickup && !me.bank) game.lastBankInterruption = game.tick;
+     if (!me.bank || !me.alive) game.bankedMeal = null;
+     else if (move.meal) game.bankedMeal = me.id;
+   },
+@@ -586,9 +591,9 @@ const Lessons = {
+
+   fireLine(game, me, small, bite) {
+     const early = small && Lessons.canEatBefore(game, me, bite);
+-    const { burnFrom, ateTick } = me;
++    const { burnFrom, eaten, ateTick } = me;
+     const current = () => game === theGame && isMe(me) && me.alive && me.burnFrom === burnFrom &&
+-      me.ateTick === ateTick && (me.body.length <= TUNE.MIN_LENGTH) === small &&
++      me.eaten === eaten && me.ateTick === ateTick && (me.body.length <= TUNE.MIN_LENGTH) === small &&
+       (small || game.fireInterrupted !== burnFrom) && Lessons.fireBite(game, me) !== null &&
+       (!early || Lessons.canEatBefore(game, me, bite));
+     return Lessons.speak(me, early ? 'youAlightSmall' : 'youAlight', current,
+@@ -653,7 +658,7 @@ const Lessons = {
+   },
+
+   // A meal can bank stamina and give a shield. Let the pickup teach first,
+-  // but keep the bank lesson while the extra stamina lasts, even without the shield.
++  // then start the bank lesson if there's still extra stamina, even without the shield.
+   stamina(me, move) {
+     const game = theGame;
+     if (!me?.alive || me.autopilot || move.danger || move.hurt || move.special || move.refused) return;
+@@ -671,9 +676,11 @@ const Lessons = {
+     const game = theGame;
+     if (game.told?.[round] || !applies() || !Lessons.learning(key)) return;
+     if (key === 'youStamina') Lessons.yieldReading(me);
+-    const { lastStaminaInterruption, warnedHunger } = game;
+-    const current = () => game === theGame && isMe(me) && me.alive &&
+-      game.lastStaminaInterruption === lastStaminaInterruption && applies() &&
++    const { lastStaminaInterruption, lastBankInterruption, warnedHunger } = game;
++    const relevant = () => key === 'youCharged' && game.told?.charged
++      ? game.lastBankInterruption === lastBankInterruption
++      : game.lastStaminaInterruption === lastStaminaInterruption && applies();
++    const current = () => game === theGame && isMe(me) && me.alive && relevant() &&
+       (!game.warnedHunger || game.warnedHunger === warnedHunger);
+     Lessons.speak(me, key, current, () => Lessons.remember(key, round));
+   },

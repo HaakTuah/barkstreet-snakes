@@ -1,0 +1,77 @@
+// Run from the checkout root. Only drawBody executes, with inert callees.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('render/bodies.js', 'utf8');
+const body = source.match(/^function drawBody\(s, a, now, dead\) \{[\s\S]*?^\}/m)?.[0];
+assert.ok(body, 'drawBody definition missing');
+const TAU = 2 * Math.PI;
+const traces = [];
+function check(name, options, expected) {
+  const { dead = false, player = false, viewer = false, star = false, stun = 6,
+    leaps = 0, dashes = 0, wrapped = false, reduced = false, change = -1, pit = false } = options;
+  const calls = [];
+  const s = { id: viewer ? 1 : 2, personaKey: star ? 'star' : '', stunUntil: stun, leaps, dashes };
+  const a = {
+    n: 3, pts: [96, 64, 64, 64, 32, 64], rad: [15, 12, 10], fills: ['h', 'm', 't'],
+    isPlayer: player, star, bridging: pit, color: '#7dd3fc', look: 'test', growl: true,
+    nextBlink: 900, blinkUntil: 0, hc: 1, hs: 0, gx: 1, gy: 0, face: 0.2, turn: 0,
+    bump: 0, swell: 0.1, squash: 0.2, offs: wrapped
+  };
+  const log = (key, ...args) => calls.push([key, ...args.map(v => v === s ? 's' : v === a ? 'a' : v)]);
+  const spy = (key, value) => (...args) => { log(key, ...args); return value; };
+  const ctx = new Proxy({}, {
+    get: (_, key) => spy(key),
+    set: (_, key, value) => { log(key, value); return true; }
+  });
+  const env = {
+    ctx, TAU, CELL: 32, STAR_TIP: 1.3, MARKS: { '#7dd3fc': 'dots' },
+    game: dead && !viewer ? null : { tick: 7 }, viewerId: 1, reduced,
+    headCos: 0, headSin: 0, gazeX: 0, gazeY: 0, deadNow: false,
+    bandR: () => 9, bends: () => false, coatOf: () => '',
+    queuedOf: spy('queue', 1), leanOf: spy('lean', 0.1),
+    costumeChange: spy('change', change), starFace: spy('starFace', a.face),
+    starsOff: spy('starsOff', -26)
+  };
+  for (const key of ['band', 'circle', 'shadeBands', 'shadeUnder', 'shedTwinkle', 'updateGaze',
+    'drawStarHead', 'staminaFace', 'drawPlayerFace', 'drawFace', 'drawChange', 'drawGrowl',
+    'drawPips', 'drawRests', 'drawShield', 'star']) env[key] = spy(key);
+  runInNewContext('"use strict"; (' + body + ')', env)(s, a, 480, dead);
+  const names = calls.map(([key]) => key);
+  assert.equal(names.filter(key => !['fillStyle', 'lineWidth', 'strokeStyle'].includes(key)).join(' '), expected, name);
+  assert.equal(env.deadNow, dead, name);
+  const face = calls.find(([key]) => ['drawPlayerFace', 'drawChange', 'drawFace'].includes(key));
+  assert.equal(face[face[0] === 'drawChange' ? 5 : 4], dead, name);
+  const pip = calls.find(([key]) => key === 'drawPips');
+  if (pip) assert.deepEqual(pip.slice(1), [96, 64, Math.PI, star ? 19.5 : 15, 0.1, leaps, dashes, !wrapped], name);
+  if (reduced) assert.deepEqual(calls.find(([key]) => key === 'star'), ['star', 96 + 32 * 0.55, 38, 32 * 0.22], name);
+  traces.push([name, calls, env.headCos, env.headSin, env.gazeX, env.gazeY, env.deadNow]);
+}
+
+const normal = 'band band circle circle circle circle circle circle';
+const player = normal + ' circle circle';
+const star = 'band band circle circle circle circle';
+const pit = 'band band shadeBands circle circle circle shadeUnder circle circle circle';
+const live = ' updateGaze queue lean';
+const head = ' save translate rotate scale';
+const stun = ' starsOff star stroke star stroke star stroke';
+
+check('viewer at stun boundary', { player: true, viewer: true, leaps: 1, dashes: 2, stun: 7 },
+  player + live + head + ' change staminaFace drawPlayerFace drawGrowl restore drawPips drawRests drawShield' + stun);
+check('dead viewer with charges', { dead: true, player: true, viewer: true, leaps: 1, dashes: 2, stun: 7, pit: true },
+  player + head + ' staminaFace drawPlayerFace restore');
+check('friend without charges', { player: true },
+  player + live + head + ' change staminaFace drawPlayerFace drawGrowl restore drawShield');
+check('viewer without charges', { player: true, viewer: true },
+  player + live + head + ' change staminaFace drawPlayerFace drawGrowl restore drawRests drawShield');
+check('wrapped Star with reduced motion', { star: true, dashes: 1, wrapped: true, stun: 8, reduced: true },
+  star + ' shedTwinkle' + live + ' starFace drawStarHead' + head + ' change staminaFace drawFace drawGrowl restore drawPips drawShield' + stun);
+check('dead Star', { dead: true, star: true, dashes: 1, wrapped: true, stun: 8 },
+  star + ' starFace drawStarHead' + head + ' staminaFace drawFace restore');
+check('costume change above a pit', { change: 0.5, leaps: 1, pit: true },
+  pit + live + head + ' change staminaFace drawChange drawGrowl restore drawPips drawShield');
+check('dead rival', { dead: true, change: 0.5, leaps: 1, pit: true },
+  normal + head + ' staminaFace drawFace restore');
+console.log(process.argv.includes('--trace') ? JSON.stringify(traces) : traces.length + ' hand fixtures passed');

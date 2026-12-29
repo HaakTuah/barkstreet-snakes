@@ -1,0 +1,105 @@
+diff --git a/render/bird.js b/render/bird.js
+index 33c81fa6..9a472dbc 100644
+--- a/render/bird.js
++++ b/render/bird.js
+@@ -57,36 +57,72 @@ function drumTable(strike) {
+ // as the board stands that tick. Then it's kept.
+ const plan = { strikeAt: -1, spot: -1, prev: -1, pecks: -1, layout: -1, ms: 0, aim: 0, lively: true,
+   tx: 0, ty: 0, from: null, hop: null, drum: null, times: [], D: 0, F: 0, H: 0, H0: 0, aimMs: 0, depart: 0, chose: -1 };
+-function aimPlan(w, ms, to = Infinity) {
+-  const A = plan, spot = spotIn(w.target), prev = w.last.length ? spotIn(w.last) : w.gaze >= 0 ? w.gaze : ARRIVAL_SPOT, pecks = w.pecks || 0, lively = !reduced;
+-  if (A.strikeAt === w.strikeAt && A.spot === spot && A.prev === prev && A.pecks === pecks && A.layout === birdLayout && A.ms === ms && A.aim === T.PECK_AIM_TICKS && A.lively === lively) {
+-    if (A.chose !== game.tick && A.aimMs - to >= A.H && to > A.depart + B_TAKEOFF) { // (still on its perch: look again)
+-      A.chose = game.tick;
+-      const d = drumChoice(w, spot, A.from.flip);
+-      if (d !== A.drum) {
+-        const F = flightMs(Math.hypot(d.x - A.from.x, d.y - A.from.y)), k = Math.max(0.4, Math.min(1, (A.aimMs - B_LOOK - B_TAKEOFF - B_SETTLE - A.D) / (F + A.H0)));
+-        if (to > A.D + B_SETTLE + F * k + B_TAKEOFF) { A.drum = d; A.F = F * k; A.depart = A.D + B_SETTLE + A.F; } // (its hop kept as it was)
+-      }
++var aimPlan = (() => {
++  const A = plan;
++  function flightTo(drum) {
++    return flightMs(Math.hypot(drum.x - A.from.x, drum.y - A.from.y));
++  }
++  function flightScale(flight, hop) {
++    const available = A.aimMs - B_LOOK - B_TAKEOFF - B_SETTLE - A.D;
++    return Math.max(0.4, Math.min(1, available / (flight + hop)));
++  }
++
++  function reconsiderDrum(w, spot, to) {
++    A.chose = game.tick;
++    const drum = drumChoice(w, spot, A.from.flip);
++    if (drum === A.drum) return;
++
++    // The hop is over. Budget with its original length but never retime it.
++    const flight = flightTo(drum), scale = flightScale(flight, A.H0);
++    if (to > A.D + B_SETTLE + flight * scale + B_TAKEOFF) {
++      A.drum = drum;
++      A.F = flight * scale;
++      A.depart = A.D + B_SETTLE + A.F;
+     }
+-    return A;
+   }
+-  A.strikeAt = w.strikeAt; A.spot = spot; A.prev = prev; A.pecks = pecks; A.layout = birdLayout; A.ms = ms; A.aim = T.PECK_AIM_TICKS; A.lively = lively;
+-  A.tx = (spot % GRID) * CELL + CELL / 2; A.ty = Math.floor(spot / GRID) * CELL + CELL / 2;
+-  const was = perchAt(prev), at = perchAt(spot), beside = k => k === 'left' || k === 'right';
+-  A.from = beside(was.side) && beside(at.side) && was.side !== at.side ? was : at;
+-  A.hop = A.from === at && Math.hypot(at.x - was.x, at.y - was.y) > 1 ? was : null;
+-  A.drum = drumChoice(w, spot, A.from.flip); A.chose = game.tick;
+-  const blows = drumTable(pecks), n = blows.length;
+-  A.D = blows[n - 1];
+-  A.times.length = 0;
+-  for (let i = 0; i < n; i++) if (lively || (n - 1 - i) % 3 === 0) A.times.push(blows[i] - A.D);
+-  A.aimMs = T.PECK_AIM_TICKS * ms;
+-  const F = flightMs(Math.hypot(A.drum.x - A.from.x, A.drum.y - A.from.y)), H = A.hop ? hopMs(Math.hypot(at.x - was.x, at.y - was.y)) : 0;
+-  const k = Math.max(0.4, Math.min(1, (A.aimMs - B_LOOK - B_TAKEOFF - B_SETTLE - A.D) / (F + H)));
+-  A.F = F * k; A.depart = A.D + B_SETTLE + A.F;
+-  A.H0 = H; A.H = Math.min(H * k, Math.max(0, A.aimMs - A.depart - 60));
+-  return A;
+-}
++
++  function startAim(w) {
++    const { spot, prev, pecks, lively, ms } = A;
++    A.tx = (spot % GRID) * CELL + CELL / 2;
++    A.ty = Math.floor(spot / GRID) * CELL + CELL / 2;
++    const was = perchAt(prev), at = perchAt(spot), beside = k => k === 'left' || k === 'right';
++    const oppositeSides = beside(was.side) && beside(at.side) && was.side !== at.side;
++    A.from = oppositeSides ? was : at;
++    A.hop = A.from === at && Math.hypot(at.x - was.x, at.y - was.y) > 1 ? was : null;
++    A.drum = drumChoice(w, spot, A.from.flip);
++    A.chose = game.tick;
++
++    const blows = drumTable(pecks), n = blows.length;
++    A.D = blows[n - 1];
++    A.times.length = 0;
++    for (let i = 0; i < n; i++) {
++      if (lively || (n - 1 - i) % 3 === 0) A.times.push(blows[i] - A.D);
++    }
++
++    A.aimMs = T.PECK_AIM_TICKS * ms;
++    const flight = flightTo(A.drum), hop = A.hop ? hopMs(Math.hypot(at.x - was.x, at.y - was.y)) : 0;
++    const scale = flightScale(flight, hop);
++    A.F = flight * scale;
++    A.depart = A.D + B_SETTLE + A.F;
++    A.H0 = hop;
++    A.H = Math.min(hop * scale, Math.max(0, A.aimMs - A.depart - 60));
++  }
++
++  return function aimPlan(w, ms, to = Infinity) {
++    const spot = spotIn(w.target);
++    const prev = w.last.length ? spotIn(w.last) : w.gaze >= 0 ? w.gaze : ARRIVAL_SPOT;
++    const pecks = w.pecks || 0, lively = !reduced;
++    if (A.strikeAt === w.strikeAt && A.spot === spot && A.prev === prev && A.pecks === pecks &&
++        A.layout === birdLayout && A.ms === ms && A.aim === T.PECK_AIM_TICKS && A.lively === lively) {
++      if (A.chose !== game.tick && A.aimMs - to >= A.H && to > A.depart + B_TAKEOFF) reconsiderDrum(w, spot, to);
++      return A;
++    }
++    A.strikeAt = w.strikeAt; A.spot = spot; A.prev = prev; A.pecks = pecks;
++    A.layout = birdLayout; A.ms = ms; A.aim = T.PECK_AIM_TICKS; A.lively = lively;
++    startAim(w);
++    return A;
++  };
++})();
+ // ...and after the strike: a moment at the hole, the flight back to the
+ // perch for the spot it struck, and settling there (its "kik!": the game
+ // asks birdHome when), all within its rest.

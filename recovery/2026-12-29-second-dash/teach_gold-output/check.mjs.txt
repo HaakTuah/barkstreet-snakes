@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+const words = source('../teach_truth-output/lines.js');
+const lesson = process.argv[2] === 'words' ? '' : source('gold.js');
+const {goldVoice, ownLines, ownLineMs} = runInNewContext(words + '\n' + lesson +
+  '\n({goldVoice: typeof goldVoice === "function" ? goldVoice : null, ownLines, ownLineMs})');
+
+function hazard(lines) {
+  const text = lines.join(' ');
+  assert.match(text, /dash/i);
+  assert.match(text, /holes/i);
+  assert.match(text, /edges/i);
+  assert.match(text, /can kill/i);
+}
+if (!goldVoice) hazard([ownLines.youLeaf(2)]);
+
+function fixture() {
+  const me = {alive: true, leaps: 0, dashes: 0};
+  const game = {tick: 0, events: []};
+  const f = {me, game, current: game, local: me, requests: [], cells: [], accept: true, warnings: 0, learn: true};
+  const Chatter = {
+    teach(s, text, options) {
+      assert.equal(s, me);
+      assert.ok(text.length <= 32, text);
+      assert.match(text, /\b(I|My)\b/);
+      assert.ok(!/tap|swipe|press|click|space/i.test(text));
+      assert.equal(options.ms, Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length)));
+      assert.equal(options.still(), true);
+      assert.equal(typeof Object.getOwnPropertyDescriptor(options, 'avoid').get, 'function');
+      f.requests.push({text, options});
+      return f.accept;
+    }
+  };
+  f.voice = goldVoice({game: () => f.current, player: () => f.local, Chatter, avoid: () => f.cells,
+    allowWarning: () => f.learn, warningShown: () => f.warnings++});
+  f.tick = (events, busy = false) => {
+    game.tick++;
+    game.events = events.map(e => typeof e === 'string' ?
+      {type: 'eat', snake: me, kind: e, gold: e === 'beetle' ? 1 : 0} : e);
+    return f.voice.update(busy);
+  };
+  f.last = () => f.requests.at(-1);
+  return f;
+}
+
+// The drop and the grab are different events. Only the local eater counts.
+{
+  const f = fixture(), snake = {...f.me};
+  f.me.leaps = 2;
+  f.tick([{type: 'spill', snake: f.me}, {type: 'eat', snake: f.me, kind: 'beetle', gold: 0},
+    {type: 'eat', kind: 'leaf', snake, by: 0}, {type: 'spawn', kind: 'beetle', gold: 1},
+    'goldcap', 'golden', 'apple']);
+  assert.equal(f.requests.length, 0);
+  f.tick(['beetle']);
+  assert.equal(f.last().text, 'I’ve got 2 free golden jumps.');
+}
+for (const [leaps, dashes] of [[0,0],[1,0],[2,0],[3,0],[0,1],[0,2],[0,3],[1,1],[1,2],[1,3],
+  [2,1],[2,2],[2,3],[3,1],[3,2],[3,3]]) {
+  const f = fixture();
+  Object.assign(f.me, {leaps, dashes});
+  f.tick(['spill']);
+  if (!leaps && !dashes) { assert.equal(f.requests.length, 0); continue; }
+  const {text, options} = f.last();
+  if (leaps) assert.match(text, /gold/);
+  else assert.equal(text, 'My ' + dashes + (dashes === 1 ? ' dash.' : ' dashes.') + ' Mind holes & edges.');
+  assert.equal(options.urgent, true);
+  assert.deepEqual(text.match(/\d/g), [leaps, dashes].filter(Boolean).map(String));
+  if (leaps) assert.match(text, leaps === 1 ? / jump[ .]/ : / jumps[ .]/);
+  if (dashes) assert.match(text, dashes === 1 ? / dash[ .]/ : / dashes[ .]/);
+  options.shown();
+  assert.equal(options.still(), true);
+  f.tick([]);
+  if (!dashes || !leaps) { assert.equal(f.requests.length, 1); continue; }
+  hazard(f.requests.map(r => r.text));
+  const warning = f.last().options;
+  assert.equal(warning.urgent, false);
+  assert.equal(f.warnings, 0);
+  warning.shown();
+  warning.shown();
+  assert.equal(f.warnings, 1);
+  assert.equal(warning.still(), true);
+  f.me.dashes = 0;
+  assert.equal(warning.still(), false);
+}
+
+// A single action can spend one, grab several meals and finish already full.
+{
+  const f = fixture();
+  Object.assign(f.me, {leaps: 3, dashes: 3});
+  f.tick([{type: 'dash', snake: f.me}, 'leaf', 'beetle', 'spill'], true);
+  assert.equal(f.requests.length, 0);
+  f.accept = false;
+  assert.equal(f.tick([]), false);
+  assert.equal(f.last().text, 'My gold — 3 jumps and 3 dashes.');
+  f.accept = true;
+  assert.equal(f.tick([]), true);
+  const first = f.last().options;
+  f.cells = [{x: 1, y: 1}];
+  assert.equal(first.avoid, f.cells);
+  f.cells = [{x: 3, y: 1}];
+  assert.equal(first.avoid, f.cells);
+  f.tick(['leaf']);
+  const next = f.last().options;
+  assert.equal(first.still(), false);
+  first.shown();
+  f.tick([]);
+  assert.equal(f.last().options.key, next.key);
+  next.shown();
+  f.tick([]);
+  const risk = f.last().options;
+  assert.equal(risk.urgent, false);
+  f.tick(['beetle']);
+  assert.equal(risk.still(), false);
+  risk.shown();
+  assert.equal(f.warnings, 0);
+  assert.equal(f.last().options.urgent, true);
+}
+{
+  const f = fixture();
+  f.me.dashes = 2;
+  f.tick(['leaf']);
+  const before = f.last().options;
+  f.me.dashes--;
+  assert.equal(before.still(), false);
+  before.shown();
+  f.tick([{type: 'dash', snake: f.me}]);
+  assert.equal(f.last().text, 'My 1 dash. Mind holes & edges.');
+  f.me.dashes--;
+  f.tick([]);
+  assert.equal(f.last().options.still(), false);
+  assert.equal(f.requests.length, 2);
+  f.me.dashes = 2;
+  f.tick(['leaf']);
+  assert.equal(before.still(), false);
+  f.last().options.shown();
+  f.tick([]);
+  assert.equal(f.last().text, 'My 2 dashes. Mind holes & edges.');
+  assert.equal(f.requests.length, 3);
+  f.tick(['leaf']);
+  f.last().options.shown();
+  f.tick([]);
+  assert.equal(f.requests.length, 4);
+}
+{
+  const f = fixture();
+  f.learn = false;
+  f.me.dashes = 3;
+  f.tick(['leaf']);
+  f.last().options.shown();
+  f.voice.update();
+  assert.equal(f.requests.length, 1);
+  f.tick(['leaf']);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.last().text, 'My 3 dashes. Mind holes & edges.');
+}
+for (const change of [f => f.local = null, f => f.local = {...f.me},
+  f => f.me.alive = false, f => f.me.autopilot = true, f => f.current = {...f.game, events: []},
+  f => f.voice.reset()]) {
+  const f = fixture();
+  f.me.leaps = 2;
+  f.tick(['beetle']);
+  const old = f.last().options;
+  change(f);
+  assert.equal(old.still(), false);
+  old.shown();
+  f.voice.update();
+  assert.equal(f.requests.length, 1);
+}
+
+// The same total on the next unobserved step is no proof of freshness.
+{
+  const f = fixture();
+  Object.assign(f.me, {leaps: 2, dashes: 2});
+  f.tick(['beetle', 'leaf']);
+  const old = f.last().options;
+  f.game.tick++;
+  f.game.events = [{type: 'eat', kind: 'leaf', snake: f.me}];
+  assert.equal(old.still(), false);
+  f.voice.update(true);
+  old.shown();
+  f.me.leaps = 1;
+  f.tick([{type: 'leap', snake: f.me, gold: 1}]);
+  assert.equal(f.last().text, 'My gold — 1 jump and 2 dashes.');
+  f.last().options.shown();
+  f.accept = false;
+  assert.equal(f.tick([]), false);
+  assert.equal(f.warnings, 0);
+  f.accept = true;
+  assert.equal(f.tick([]), true);
+  f.last().options.shown();
+  assert.equal(f.warnings, 1);
+  f.current = {...f.game, tick: 1, events: [{type: 'eat', kind: 'leaf', snake: f.me}]};
+  assert.equal(f.voice.update(), true);
+  f.last().options.shown();
+  assert.equal(f.voice.update(), true);
+  assert.equal(f.last().options.key, 'goldRisk');
+}
+
+// Spending the last jump after a mixed report leaves the dash danger.
+{
+  const f = fixture();
+  Object.assign(f.me, {leaps: 1, dashes: 3});
+  f.tick(['leaf']);
+  f.last().options.shown();
+  f.me.leaps = 0;
+  f.tick([{type: 'leap', snake: f.me, gold: 1}]);
+  assert.equal(f.last().options.key, 'goldRisk');
+  f.me.dashes = 0;
+  assert.equal(f.last().options.still(), false);
+}
+console.log('Gold pickup records passed.');

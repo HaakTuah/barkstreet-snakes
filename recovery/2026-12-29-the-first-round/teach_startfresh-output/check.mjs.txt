@@ -1,0 +1,244 @@
+// First device from Go, inert recipients adapted from routes2.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+const commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  go:', '  pause:')+part('game/core.js','  season:', '  seasonMark:')+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,turn,say,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+function setup(touch) {
+  const device = {};
+  const humans = ['Green','Pear','Orange','Peach'].map(name => ({name}));
+  const g = E.createGame({humans,personas:[],season:'normal',seed:7});
+  const [me] = g.snakes;
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={SnakeEngine:E,TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,Math:Object.assign(Object.create(Math),{random:req('./seeded.js')(7)}),ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  assert(api.isEnabled());
+  api.onSpeak(()=>assert.fail("A local lesson must stay local"));
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,powersTold:false,helpEl:{getClientRects:()=>[]},FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:true,youHideAt:T.YOU_MS,hintBox:{x:0,y:0,w:0,h:0},hideSteerHint(){ctx.steerHintOn=false;},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=()=>{
+    const h=me.body[0];
+    Object.assign(ctx.hintBox,{x:Math.min(200,Math.max(0,h.x*15-70)),y:h.y*15+40,w:160,h:22});
+    api.layout(0,360,me,true,()=>{ q.toastFade(); return ctx.steerHintOn && ctx.hintBox; });
+  };
+  g.went=true;
+  q.Lessons.atGo();
+  q.say('Go.');
+  place();
+  const step=(fatal=false)=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const dying=E.step(g);
+    assert.equal(dying.length, Number(fatal));
+    if(q.hold() && g.time>=q.hold()) q.endToast();
+    if(q.fade() && g.time>=q.free()-T.BANNER_BREATHE_MS) q.fade()();
+    api.update();
+    q.Lessons.announce(dying);
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  return {device,g,me,ctx,fire,api,step,place,key,finger,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function jump(u){
+ if(u.ctx.touchFirst)u.finger();else{u.key(' ','Space');u.fire('keyup',{key:' ',code:'Space'});}
+}
+function banner(u,text) {
+  return !u.toastEl.hidden && !u.toastEl.classList.contains('leaving') && u.toastEl.textContent===text;
+}
+const at=(s,x,y)=>s.alive && s.body[0].x===x && s.body[0].y===y;
+const event=({g,me},type)=>g.events.find(e=>e.snake===me&&e.type===type);
+
+
+
+function spoken(u, expected){
+  assert.equal(u.bubble.style.visibility,'');
+  assert.equal(u.bubble.textContent,expected);
+  assert.equal(u.status.textContent,'Green: '+expected);
+  assert.equal(u.logEl.firstElementChild.textContent,'Green '+expected);
+}
+
+const shot='My turns aim my spit at heads.';
+function opening(u,go) {
+  const {me,g,ctx,device,q}=u;
+  assert.equal(g.tick,0);
+  assert(g.time===0 && g.snakes.length===4 && g.snakes.every(s=>s.body.length===4));
+  assert(at(me,5,3) && at(g.snakes[2],18,20));
+  assert(g.food.some(f=>f.kind==='mushroom'&&f.x===11&&f.y===12));
+  assert(!g.told && !q.Lessons.jumped && !ctx.flashedEver && banner(u,go));
+  assert.deepEqual(device,{});
+}
+function beforeStep(u,i,presses) {
+  const {ctx,me,g,q,status}=u;
+  if(i===7){
+    if(ctx.touchFirst)u.finger(0,24); else u.key('ArrowDown','ArrowDown');
+    jump(u);
+    u.place();
+    assert(!u.bubble && !status.textContent && !ctx.steerHintOn);
+  }
+  if(i===11)q.turn('up',g.snakes[2]);
+  if(i===16)q.turn('right',g.snakes[2]);
+  if(i===13 && presses>=1){
+    jump(u);u.place();
+    assert(!me.leapNow && !u.bubble && !status.textContent);
+  }
+  if(i===14 && presses===2){jump(u);assert(me.leapNow);}
+}
+function firstLine(u,i,bare,go){
+  const {q,ctx,g,logEl,status,device}=u;
+  assert(!q.Lessons.jumped && !ctx.flashedEver);
+  assert(!g.told?.leapNothing && !logEl.children.length && !status.textContent);
+  assert.deepEqual(device,{});
+  u.place();
+  spoken(u,bare);
+  assert.equal(u.label.textContent,ctx.touchFirst?' Tap':' Space or click');
+  assert(g.told.leapNothing && !g.told.flashKey);
+  if(ctx.touchFirst||i===6)assert(banner(u,go));
+  u.place();spoken(u,bare);
+  assert.deepEqual(device,{'snake-taught':{leapNothing:1}});
+}
+function result(u,saved,bare,go){
+  const {me,ctx,q,g,logEl,device}=u, orange=g.snakes[2];
+  const hit=event(u,saved?'crash':'death');
+  assert(hit && me.alive===saved && orange.alive && me.body.length===3);
+  const expected=saved?[bare]:[shot,bare];
+  assert.deepEqual(logEl.children.map(e=>e.textContent),expected.map(line=>'Green '+line));
+  const receipts={'snake-taught':{leapNothing:1}};
+  if(saved){
+    assert(hit.x===11 && hit.y===15 && hit.killerId===orange.id && hit.lost===1);
+    assert(g.told.crash && g.told.atThree);
+    const crash=ctx.FLAVOR.youCrashToThree;
+    if(ctx.touchFirst)assert(banner(u,go) && q.waiting[0]?.text===crash);
+    else assert(banner(u,crash));
+  }else{
+    assert.equal(me.fatal,'tiny');
+    assert.equal(me.killerId,orange.id);
+    receipts['snake-taught'].youMushroomSpit=1;
+  }
+  assert.deepEqual(device,receipts);
+}
+function crossing(u,i,saved) {
+  const {me,g,q}=u;
+  if(i===14)assert.equal(!!event(u,'leap')?.now,saved);
+  if(i===15){
+    assert(at(me,11,12));
+    if(saved)assert(me.flight && !me.cheek && !event(u,'eat'));
+    else{
+      assert(event(u,'eat')?.kind==='mushroom' && me.cheek);
+      spoken(u,shot);
+    }
+  }
+  if(i===17){
+    assert(at(me,11,14) && !me.flight && at(g.snakes[2],10,15));
+    assert.equal(me.body.length,saved?4:3);
+    assert.equal(q.Lessons.jumped,saved);
+  }
+}
+function fork(touch, presses, firstAtGo=false){
+  const u=setup(touch), {me,g,logEl,status}=u;
+  const bare=touch?'I need two taps on bare bark. Tap':'I need two presses on bare bark. Space or click';
+  const go=touch?'Tap jumps. Swipe ahead dashes.':'Slither!';
+  const saved=presses===2;
+  const first=firstAtGo?6:12;
+  opening(u,go);
+  if(firstAtGo)jump(u);
+  for(let i=1;i<=18;i++){
+    beforeStep(u,i,presses);
+    u.step(i===18 && !saved);
+    if(i===first)firstLine(u,i,bare,go);
+    else u.place();
+    if(i<first)assert(!u.bubble && !logEl.children.length && !status.textContent);
+    if(i===11)assert(me.leapArmed===g.tick && !me.flight);
+    if(i===12){
+      assert(at(me,11,9) && me.leapArmed===g.tick-1);
+      if(firstAtGo)assert(!u.bubble && !status.textContent);
+    }
+    crossing(u,i,saved);
+  }
+  result(u,saved,bare,go);
+}
+for(const touch of [false,true]){
+  for(const presses of [0,1,2])fork(touch,presses);
+  fork(touch,2,true);
+}
+console.log('First round on keyboard and touch passed. Two presses preserved the fourth segment. Zero and one lost the crash. A second expiry did not duplicate the cue.');

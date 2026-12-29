@@ -1,0 +1,129 @@
+// Compact solo results. Separate the winner, personal food and rank, including reset before a redraw.
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const file = path => readFileSync(path, 'utf8');
+const lines = path => {
+  const text = file(path).split('\n');
+  return (a,b=a) => text.slice(a-1,b).join('\n');
+};
+const core = lines('game/core.js'), round = lines('game/round.js'), scores = lines('scores-screen.js');
+const css = lines('style/small-boards.css');
+const limit = (line, rule) => {
+  assert.ok(css(line+1).includes(rule+' { display: none; }'));
+  return Number(css(line).match(/max-height: (\d+)px/)[1]);
+};
+const selector = ':has(.name-row:not([hidden])) .badge';
+const ended = limit(118,'.card.ended'+selector);
+const normal = limit(121,'.card'+selector);
+// Only closed notes. Match these two rules on the supplied DOM state, without layout.
+const visible = (env,height) => !env.badgeEl.hidden && (env.nameRow.hidden ||
+  height > (env.cardEl.classes.has('ended') ? ended : normal));
+const source = [
+  file('records.js'), 'const Records = window.SnakeRecords;',
+  scores(8),scores(10),'Object.assign(Records,{ordinal,clock});',
+  core(242,247),core(190,193),core(197,209),
+  'const FLAVOR = {',core(96),core(117,118),core(140),'};',
+  lines('game/cards.js')(7,100),lines('game/screen.js')(383,399),lines('game/toasts.js')(243),
+  lines('game/input.js')(500,506),lines('game/book.js')(133,140),
+  round(222,237), round(249,255),round(291,313),round(317,328),
+  // Only the state and text assignments. No game start, tick, effects or device APIs.
+  'function endText(){',round(258),round(260,265),round(268,284),'}',
+  'function header(force=true){',lines('game/hud.js')(150,157),'}',
+].join('\n');
+function example({prior=17,living=1,won=false,named=false,watch=false}={}) {
+  let clock=1000;
+  const me = {isPlayer:true, alive:won, eaten:18, cause:'starved', fatal:'hunger', killer:'hunger'};
+  const rival = (alive,name) => ({name,alive,eaten:3,persona:{win:['Rival quip.']}});
+  const snakes = [watch ? rival(false,'A') : me,rival(!won && living>0,'B'),rival(living===2,'C'),rival(false,'D')];
+  const theGame = {snakes,time:161000,withPlayer:!watch};
+  const reward = {celebrated:true}; // isolate the words, leave effect functions unavailable
+  const noop=()=>{}, env={window:{},theGame,reward,newGame:{rounds:new Map([[theGame,reward]])},
+    Date:{now:()=>clock++},Math:Object.assign(Object.create(Math),{random:()=>0.5}),
+    document:{activeElement:null,createElement:element},pick:xs=>xs[0],
+    online:null,state:'running',best:prior,lastFrame:0,TUNE:{ROUND_END_PAUSE:600},
+    firstCard:false,touchFirst:false,hideToast:noop,renderLobby:noop,updateControls:noop,closeNote:noop,
+    $:x=>x,click:(_,cb)=>{env.reset=cb},confirm:()=>true,renderRecords:noop};
+  function element(){
+    const classes=new Set();
+    return {classes,style:{},parts:[],classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),
+      toggle:(x,on)=>on?classes.add(x):classes.delete(x)},setAttribute:noop,
+      addEventListener(type,fn){this[type]=fn},focus(){env.document.activeElement=this},
+      append(...args){this.parts.push(...args)}};
+  }
+  for(const key of 'cardEl cardTitle cardText overlay flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn cardLinks tagsEl badgeEl nameRow nameInput nameRank scoreEl bestEl announcer'.split(' ')) env[key]=element();
+  env.overlay.querySelector=()=>env.cardEl;
+  runInNewContext(source,env,{timeout:500});
+  const records=env.window.SnakeRecords;
+  if(prior>0) records.addScore({place:4,eaten:prior,survived:12});
+  if(named) records.setName('Twig');
+  records.setBest(prior);
+  env.header();
+  for(const s of snakes) if(!s.alive || living<2) env.finishSnake(s,{place:s.alive?1:living+1,won:s.alive,draw:!living});
+  if(living===2) env.youDied(); else env.endText();
+  env.showCard(env.pendingCard);
+  return env;
+}
+const loss=example();
+assert.equal(loss.cardTitle.textContent,'B wins');
+assert.equal(loss.cardText.parts.at(-1).className,'whole');
+assert.equal(loss.cardText.parts.at(-1).parts[0],'score 18');
+assert.match(loss.announcer.textContent,/Rival quip\. New best: 18! Hall of Fame #2\. Tab to carve/);
+assert.equal(loss.document.activeElement,loss.cardEl);
+assert.equal(loss.nameRow.hidden,false);
+for(const height of [340,341,382,390,391]) {
+  assert.equal(visible(loss,height),height>390);
+  assert.equal(visible(example({won:true}),height),height>340);
+}
+for(const prior of [0,18,19]){
+  const c=example({prior});
+  assert.equal(c.reward.newBest,false);
+  assert.equal(c.nameRank.textContent,loss.nameRank.textContent);
+  assert.equal(c.bestEl.textContent,Math.max(prior,18));
+  assert.equal(c.pendingCard.text,loss.pendingCard.text);
+}
+const named=example({named:true});
+assert.match(named.nameRank.textContent,/as Twig/);
+assert.equal(visible(named,382),false);
+named.nameInput.value='Leaf';
+named.nameInput.change();
+assert.equal(named.nameRank.textContent,'Carved: Leaf.');
+assert.equal(visible(named,382),false);
+const draw=example({living:0});
+assert.equal(draw.cardTitle.textContent,'Draw');
+assert.match(draw.pendingCard.text,/shared 1st/);
+assert.equal(visible(draw,382),false);
+const watched=example({watch:true});
+assert.equal(watched.cardTitle.textContent,'B wins');
+assert.equal(watched.cardText.hidden,true);
+assert.equal(watched.badgeEl.hidden,true);
+assert.equal(watched.scoreEl.textContent,0);
+assert.equal(watched.bestEl.textContent,17);
+const early=example({living:2});
+assert.equal(visible(early,382),true);
+const old=early.announcer.textContent;
+early.reset();
+assert.equal(early.best,0);
+assert.equal(early.nameRow.hidden,true);
+assert.equal(early.badgeEl.textContent,'New best: 18!');
+early.showCard({...early.pendingCard,quiet:true});
+assert.equal(early.reward.result.eaten,18);
+assert.equal(early.announcer.textContent,old);
+assert.equal(early.badgeEl.textContent,'New best: 0!');
+assert.equal(visible(early,382),true);
+console.log('Checked rank, tie, first score, lower score, saved and edited names, win, loss, draw, spectator and compact cutoffs.');
+console.log('After a synthetic reset and quiet card redraw, the round still has 18 and the badge now uses 0.');
+const [ ,winner,out] = early.theGame.snakes;
+out.alive=false;
+early.theGame.time+=2000;
+early.finishSnake(out,{place:2});
+early.finishSnake(winner,{place:1,won:true});
+early.header();
+early.endText();
+early.showCard(early.pendingCard);
+assert.equal(early.bestEl.textContent,18);
+assert.equal(early.best,0);
+assert.match(early.announcer.textContent,/score 18\. Rival quip\. New best: 0!/);
+assert.equal(visible(early,382),true);
+console.log('Next result text has score 18 and badge 0 despite the live header showing 18.');

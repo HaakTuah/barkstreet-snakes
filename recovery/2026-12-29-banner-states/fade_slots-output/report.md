@@ -1,0 +1,23 @@
+# Banner placement when heads or hazards approach
+
+Local preservation candidate for #843 on 626653aed2edf3842c4e19ae5f5fdf1189582b7c. The patch touches only the body of game/toasts.js's toastFade. No new script binding or change to the declaration. No gameplay defect identified.
+
+## Reading and decision
+
+The frame calls toastFade after placing the steering hint. showToast measures the new banner once, resets credit and marks it fresh before calling toastFade. Announcements and queue bookkeeping follow. placeToast and the resize path own header placement. The lesson validity test must precede the above-board guard. endToast consumes both completed and ongoing faded intervals.
+
+The proposed local markObstacles scan owns geometry, live heads, the first queued direction or fallback for two cells, the steering hint, woodpecker targets and future strikes. A slot has three effective states. A current obstruction always wins over a prediction in either traversal order. Empty slots rank before predictions, with SLOTS order resolving ties. An occupied pair offers no slot. Testing explicitly for undefined matters because the top slot is the empty string. A clear incumbent stays even with a prediction. A blocked pair keeps the incumbent, or starts a fresh banner at the top. All guards and everything from the move decision through class, credit and animation updates are unchanged.
+
+This removes the transient filtered list and two parallel truth tables. The cost is two precedence checks and a local function object per visible pass in place of one map. At source level the two maps become one map and one function, the existing cell callback remains, and selection uses at most two callbacks without a new list. No new per-snake or per-cell closure or data object. No extra explicit allocation count on a steady frame. This is not proof of allocation cost or speed in a browser. If introducing any new closure site is outside the allocation constraint, leave the candidate unadopted. I kept global helpers and function properties out of the design.
+
+## Evidence
+
+From the isolated clone, run node ../fade_slots-output/check.mjs with Node 24.22.3. The checker extracts only toastFade, endToast, hideToast and nextToast. It uses synthetic values, a supplied clock, inert timer and class recorders and a showToast call recorder. No page, layout, rendering, running game or real timers. The first unedited run caught 16 deliberate mistakes. With the final assertions the unedited function caught 25 and the candidate caught 27. The targeted mistakes differ by implementation in the slot selector. Each shared behavioral assertion passed on both. The isolated patch was reversed, the final original probes run, then reapplied and verified byte for byte against the saved diff.
+
+Cases cover strict width and row boundaries, fractional height and overlapping bands, off-board cells, live and dead heads, queued direction and fallback, both prediction lengths, prediction ties, warnings at the strike boundary, steering hint contact and overlap, absent game or board, old flags and classes, repeat frames, and fresh placement over a stale slot. The trace checks the under toggle and credit before low, then the updated slot and exact animation arguments. It covers reduced motion and absent animation support. Two intervals of 200 and 100 give 300 once. Separate cases exercise 299, 300, the reading cap, Go and asked exclusions, hidden and leaving guards, an invalid lesson above the board with a waiting successor, the 6000 and 6001 queue boundary, and a stale or skipped lesson ahead of a valid one. The harness does not run actual announcement, fitting, browser or rendering code. Announcement order rests on the untouched caller.
+
+## Readings taken
+
+AGENTS.md and its imports, core/tools/other-builders.md, SECURITY.md, core/tasks guidance on tools, bugs, cleaning, code shape, tests and test writing. DESIGN.md and the active banner section of docs/design/30-teaching-by-showing.md. Targeted passages of docs/developing.md, tools/input-test.js, tools/input/04-banner-places-and-squashing.js, tools/input/06-flags-and-banners-in-turn.js, tools/layout-test.js and tools/ui-test.js. game/toasts.js and relevant references in game/core.js, game/screen.js, game/round.js, game/input.js, game/lessons.js, game/hud.js, engine/core.js and tuning.js. Existing toastFade and script binding entries in checks/shape-baseline.json only. The baseline is untouched.
+
+This is a local candidate only. The project suites, browser checks, simulation, shape and other gates, integration and publication remain held. No dependency, commit, review or host write.

@@ -1,0 +1,95 @@
+// Beside ownLines and ownLineMs. Selection changes retire hidden delivery attempts.
+function goldVoice({game, player, Chatter, avoid, allowWarning, warningShown,
+                    selection = () => null, ready = () => true}) {
+  let round, tick, held, warned, pending, visible;
+
+  function begin(g, step) {
+    round = g;
+    tick = step;
+    held = pending = visible = null;
+    warned = false;
+  }
+
+  function pickup(e, me) {
+    return e.type === 'eat' && e.snake === me &&
+      (e.kind === 'leaf' || e.kind === 'spill' || (e.kind === 'beetle' && e.gold));
+  }
+
+  function describe({leaps, dashes}) {
+    if (!dashes) return ownLines.youGoldBeetle(leaps);
+    if (leaps) return ownLines.youSpill({leaps, dashes});
+    return `My ${dashes} dash${dashes === 1 ? '' : 'es'}. Mind holes & edges.`;
+  }
+
+  function unchanged(p) {
+    return p.me.leaps === p.leaps && p.me.dashes === p.dashes;
+  }
+
+  // After each step, including steps taken by higher priority speech. One dash
+  // can grab several meals and the final total can equal the old one.
+  function observe(g, me) {
+    if (round !== g) begin(g);
+    const fresh = g && tick !== g.tick;
+    tick = g?.tick;
+    if (held?.me !== me) held = pending = visible = null;
+    if (!g || !me?.alive || me.autopilot || (!me.leaps && !me.dashes)) {
+      held = pending = visible = null;
+      return;
+    }
+    const grab = fresh && g.events.some(e => pickup(e, me));
+    if (!grab && (!held || unchanged(held))) return;
+    held = {me, leaps: me.leaps, dashes: me.dashes, read: !grab && held.read};
+    pending = null;
+    if (!me.dashes || !visible?.risk) visible = null;
+  }
+
+  function live(a) {
+    const {p} = a;
+    return game() === round && round.tick === tick && player() === p.me &&
+      p.me.alive && !p.me.autopilot && held === p && unchanged(p);
+  }
+
+  function valid(a) {
+    if (a === visible && a.risk) {
+      // The warning already on screen stays true through another meal or use.
+      const me = a.p.me;
+      return game() === round && round.tick === tick && player() === me &&
+        me.alive && !me.autopilot && me.dashes > 0;
+    }
+    if (!live(a)) return false;
+    if (a === visible) return true;
+    return pending === a && selection() === a.token && ready(a.token) && (!a.risk || allowWarning());
+  }
+
+  function deliver(a) {
+    const {p, risk, token} = a;
+    const text = risk ? 'My dash. Holes & edges can kill.' : describe(p);
+    const accepted = Chatter.teach(p.me, text, {
+      key: risk ? 'goldRisk' : 'goldHeld', ms: ownLineMs(text),
+      urgent: risk || !visible?.risk, still: () => valid(a),
+      get avoid() { return avoid(p.me); },
+      shown() {
+        if (pending !== a || !valid(a)) return;
+        pending = null;
+        visible = a;
+        if (risk) { warned = true; warningShown(token); }
+        else p.read = true;
+      },
+    });
+    if (!accepted && pending === a) pending = null;
+    return accepted;
+  }
+
+  function update(higher = false) {
+    observe(game(), player());
+    if (higher) { pending = visible = null; return false; }
+    if (!held || held.read) return false;
+    const risk = !!(held.leaps && held.dashes && !warned && allowWarning());
+    if (pending && (pending.risk !== risk || !valid(pending))) pending = null;
+    if (!pending) pending = {p: held, risk, token: selection()};
+    if (!valid(pending)) { pending = null; return false; }
+    return deliver(pending);
+  }
+
+  return {update, reset() { const g = game(); begin(g, g?.tick); }};
+}

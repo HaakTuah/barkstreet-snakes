@@ -1,0 +1,79 @@
+// Design 03. Synthetic compact local tag, clip clearance and opposed refusals.
+// Run from the clean source root. No game code or page is executed.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const close = (a,b) => assert(Math.abs(a-b) < 1e-5);
+const read = f => readFileSync(f,'utf8');
+const css = read('style/base.css');
+const [src,dst,hunk,...body] = read(new URL('fix.patch', import.meta.url)).trimEnd().split('\n');
+assert.equal(src,'--- a/style/base.css');
+assert.equal(dst,'+++ b/style/base.css');
+assert.equal(hunk,'@@ -388,7 +388,14 @@');
+const side = sign => body.filter(l => l.startsWith(sign) || l.startsWith(' ')).map(l => l.slice(1));
+assert.deepEqual(css.split('\n').slice(387,394),side('-'));
+assert.equal(side('+').length,14);
+assert(css.includes('@container tag (max-width: 175px) {'));
+const group = side('+').join('\n');
+const strip = '.scoreboard .pow:has(> .wrap.mine)';
+const child = strip+' > .chip.mine';
+assert(group.includes('.chip:not(.wrap) ~ .chip.wrap { display: none; }'));
+assert(group.includes(child+' { display: inline-flex; padding-inline: 1px; }'));
+assert(group.includes(strip+' > .flash { order: 1; }'));
+assert(group.includes(child+' svg { width: 9px; }'));
+assert(group.includes(strip+' { margin-inline-start: -4px; padding-inline: 2.25px 1.75px; gap: 1.5px; }'));
+assert(css.includes('width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8;'));
+// Synthetic offsets from the independent 100 ms stagger control, rounded.
+const jump = 2.263, flash = -2.441, shake = 3;
+const cap = .9; // half of the round 1.8-unit stroke
+// Positive depth is inside the closest rounded edge, measured at the stroke center.
+function chip(svg,pad) {
+  const w = svg+2*pad, h=13, r=Math.min(6,w/2), scale=svg/12;
+  const x = n => pad+n*scale, y = n => h/2+(n-6)*scale;
+  const depth = (u,v) => r-Math.hypot(Math.max(0,Math.abs(u-w/2)-w/2+r),Math.max(0,Math.abs(v-h/2)-h/2+r));
+  return { w, scale, x, y, depth };
+}
+function model(label,n,svg,pad,gap,start,end,margin,centerLoop) {
+  const {w,scale,x,y,depth}=chip(svg,pad);
+  const span = n*w+(n-1)*gap;
+  const cost = span+start+end+margin;
+  const left = start+x(1.5-cap)-shake;
+  const trailing = n===3 && !centerLoop ? w+gap : 0;
+  const right = end+trailing+w-x(10+cap)-shake;
+  const hop = depth(x(1.5),y(10.5));
+  const distance = gap+(centerLoop ? w+gap : 0);
+  const shift = w + distance + flash - jump;
+  const underFlash = depth(x(11.3)-shift,y(7.3));
+  const underJump = depth(x(2)+shift,y(2.5));
+  const leading = 4+margin+start;
+  const jumpCenter = leading+w/2, flashCenter = jumpCenter+w+distance;
+  assert.equal(cost,36);
+  console.log(label, 'outer cap',left.toFixed(3),right.toFixed(3),'hop depth',hop.toFixed(3),
+    'tip in flash',underFlash.toFixed(3),'chevron in jump',underJump.toFixed(3));
+  return {left,right,hop,underFlash,underJump,distance,jumpCenter,flashCenter,w,x,scale};
+}
+const main = model('main',2,11,3,2,0,0,0,false);
+const small = model('10 + gutter',3,10,1,1,2,0,-4,false);
+const bare = model('11 + gutter',3,11,0,2,3,0,-4,false);
+const middle = model('9 + middle loop',3,9,1,1.5,2.25,1.75,-4,true);
+assert(main.underFlash < 0 && main.underJump < 0);
+assert(small.underFlash > 2 && small.underJump > 0);
+assert(bare.underJump > 0 && bare.hop < 1);
+close(small.left,.5);
+close(middle.left,.70);
+close(middle.right,.575);
+assert(middle.hop > 1 && middle.hop - cap*middle.scale < 1);
+assert(middle.underFlash < 0 && middle.underJump < 0);
+assert.equal(middle.distance-2*shake,8);
+close(middle.jumpCenter-main.jumpCenter,-4.75);
+close(middle.flashCenter-main.flashCenter,1.25);
+// Wrap arc (radius 4) begins at (10,6.5), chord (-1.4,-3), left center.
+const chord=Math.hypot(1.4,3);
+const cx=9.3-3*Math.sqrt(16-chord*chord/4)/chord;
+const fromLeft=middle.x(cx-4-cap);
+const fromRight=middle.w-middle.x(cx+4+cap);
+const clearance=Math.min(fromLeft,fromRight)-(shake-1.5);
+assert(clearance>.32);
+console.log('Minimum ideal moving box to loop ink',clearance.toFixed(4));
+// A crowded tag inherits this deficit even with identical outer cost.
+close(2.2*.86*16-((244-4)/2-14-11-3*4-36-30),13.272);

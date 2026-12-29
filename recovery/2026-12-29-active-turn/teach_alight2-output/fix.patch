@@ -1,0 +1,119 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..164076f 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -40,7 +40,7 @@ const Lessons = {
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++      key, ms, urgent: key === 'youStarvingSmall' || key === 'youAlight' || key === 'youAlightSmall', still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+@@ -93,13 +93,72 @@ const Lessons = {
+     });
+   },
+
+-  hunger(me, small, warned) {
++  // Rain can leave a few ticks of flame with no more bites.
++  fireBite(game, me) {
++    const elapsed = (game.tick - me.burnFrom) % TUNE.BURN_EVERY;
++    return game.tick + TUNE.BURN_EVERY - 1 - elapsed;
++  },
++
++  // The landing ring counts the turns already committed. A meal on the bite
++  // itself is too late: growth first reaches the tail on the next move.
++  canEatBefore(game, me, bite) {
++    const committed = me.flight ? me.flight.ring?.n ?? Infinity : 0;
++    return game.tick + committed < bite && !me.cheek && me.stunUntil <= game.tick;
++  },
++
++  fireShown(game, small, bite, early) {
++    const told = game.told ||= {};
++    if (small) {
++      told.fireAt = bite;
++      // The food warning covers this hunger episode, even if a lean meal
++      // leaves the bar in warning range. It spends no ordinary lesson.
++      if (early && game.warnedHunger) game.warnedHunger.spoken = true;
++    } else if (!told.alight) {
++      told.alight = true;
++      const taught = Lessons.taught;
++      taught.youAlight = (taught.youAlight || 0) + 1;
++      Records.kept.save(Lessons.taughtKey, taught);
++    }
++  },
++
++  alight(me, small) {
++    const game = theGame;
++    const bite = Lessons.fireBite(game, me);
++    if (me.autopilot || bite >= me.burnUntil) return false;
++    if (small && game.told?.fireAt === bite) return true;
++    if (!small) {
++      const taught = Lessons.taught ||= Lessons.readTaught();
++      if (game.told?.alight || taught.youAlight === 2) return false;
++    }
++    Lessons.fireLine(me, small, bite);
++    return true;
++  },
++
++  fireLine(me, small, bite) {
++    const game = theGame, { burnFrom, ateTick } = me;
++    const early = small && Lessons.canEatBefore(game, me, bite);
++    const current = () => game === theGame && isMe(me) && me.alive && me.burnFrom === burnFrom &&
++      Lessons.fireBite(game, me) < me.burnUntil && me.ateTick === ateTick &&
++      (me.body.length <= TUNE.MIN_LENGTH) === small && (!early || Lessons.canEatBefore(game, me, bite));
++    Lessons.speak(me, early ? 'youAlightSmall' : 'youAlight', current,
++      () => Lessons.fireShown(game, small, bite, early));
++  },
++
++  canTeachDash(me) {
++    if (!me?.alive || flashedEver || theGame.time < 6000) return false;
++    // Even a warning that cannot fit must not give way to a dash prompt.
++    if (me.body.length <= TUNE.MIN_LENGTH && me.burnUntil > theGame.tick) return false;
++    return Engine.flashIn(theGame, me) === 0;
++  },
++
++  warnings(me, small, warned) {
+     const game = theGame;
+     if (Lessons.feeding(game, me)) return;
+     if (warned && !game.warnedHunger) {
+       game.warnedHunger = { id: me.id, spoken: false, ordinary: false };
+       Sound.play('hungerWarn');
+     }
++    if (me.burnUntil > game.tick && Lessons.alight(me, small)) return;
+     if (small) Lessons.lastLife(me, game.warnedHunger);
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+@@ -153,7 +212,7 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      Lessons.hunger(me, small, warned);
++      Lessons.warnings(me, small, warned);
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -210,10 +269,10 @@ const Lessons = {
+       if (e.type === 'leap' && e.gold && isMe(e.snake) && once('youGoldFly')) return toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+       if (e.type === 'crash' && e.failed && once('youFlashFailed')) return toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+-      if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
++      if (e.type === 'alight') flashFrame('kill');
+     }
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    if (Lessons.canTeachDash(me) && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+@@ -341,7 +400,8 @@ const Lessons = {
+     ['The log', [
+       [['weather', 'rainbow'], 'Weather', `Weather comes in spells, the first about ${secs(TUNE.WEATHER_FIRST_MS)} s in. Sun: golden apples ${TUNE.SUN_GOLDEN} times as likely. Wind: a gust every ${TUNE.GUST_EVERY_MS / 1000} s drops an apple, up to ${inWords(TUNE.WINDFALL_MAX)} more than usual. Rain: ${inWords(TUNE.RAIN_MUSHROOMS)} more mushrooms come up. Storm, from ${secs(TUNE.STORM_FROM_MS)} s in: lightning every ${TUNE.STRIKE_MIN_MS / 1000} to ${TUNE.STRIKE_MAX_MS / 1000} s, never within ${inWords(TUNE.STRIKE_CLEARANCE)} cells of a head. The spot crackles for a second before it strikes. Snow, from ${secs(TUNE.SNOW_FROM_MS)} s in: ${inWords(Engine.seasonApples('normal', true))} apple at a time (${inWords(Engine.seasonApples('plentiful', true))} in a plentiful season), rotting twice as fast, and no new mushrooms or golden apples. Hunger comes ${TUNE.SNOW_HUNGER} times as fast. Rain and snow put fires out. Rain often follows a storm, and a rainbow sometimes follows rain, with a golden apple at its foot. In sudden death the sky clears for good.`],
+       ['fire', 'Fire', 'Lightning lights it, and rain or snow puts it out. Crawl in and it takes 3 bites of tail.', {
+-        youAlight: ['On fire: 3 bites of tail, and at\u00a03 it ends you. Rain helps.', 'Burning, and losing bits of you. At\u00a03 it ends you.'],
++        youAlight: 'Fire bites my tail. Fatal at\u00a03.',
++        youAlightSmall: 'At\u00a03, a burn ends me. Eat early!',
+       }],
+       ['knock', 'Woodpecker', 'It comes in three acts. From about 1:00 it watches the log, a pale pool where it looks: where it looks last, it starts cutting. Then it cuts a piece out a few cells a peck, along a nicked line; the piece inside is faintly shaded while it cuts (whether it falls or stays: Islands). In its frenzy (sudden death) it cuts faster, down to the room the snakes need, then pecks at you: a head in its red strike ring crashes. It won’t shut you in if it can help it. Food in its mark flies to the ring it shows; a beetle still in it gets eaten.', {
+         youWatched: 'The woodpecker’s watching… Mind where it looks.', // (entry 6: as it comes, its gaze a tell: its first cut starts where it looked last)

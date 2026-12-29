@@ -1,0 +1,428 @@
+// A pickup control cannot renew its deadline or first appear beside a lethal hole or rim.
+// Inert speech recipients. One fixed human press at a time, no play loop.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const local=[
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  read('game/toasts.js'), read('game/banners.js'), read('game/lessons.js'),
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+function setup(kind,touch,start=10) {
+  const cells=[0,1,2,3].map(i=>[start-i,9]);
+  const g=seededWhile(7,()=>board([[cells,'right'],[[[6,4],[5,4],[4,4],[3,4]],'right']],{food:[[start+1,9,kind]]}));
+  const [me,other]=g.snakes;
+  g.food[0].expires=90;
+  if(kind==='beetle') g.food[0].gold=1;
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    q.Lessons.announce(E.step(g));
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+for(const action of ['Space','Tap','click','KeyE','swipe','right-click']){
+  const jump=['Space','Tap','click'].includes(action);
+  const u=setup(jump?'beetle':'leaf',['swipe','Tap'].includes(action));
+  u.step(); u.place();
+  const armed=()=>u.me[jump?'leapArmed':'flashArmed']>=u.g.tick;
+  assert.match(u.label.textContent,jump?/Jump control/:/Dash control/);
+  assert.equal(u.q.bannerLog.length,0);
+  if(action==='Space'||action==='KeyE'){
+    const key=jump?' ':'e';
+    u.key(key,action,true); assert(!armed()); u.place(); assert(u.label);
+    u.key(key,action);
+  } else if(action==='Tap') u.finger();
+  else if(action==='swipe') u.finger(20,0);
+  else u.click(jump?0:2);
+  assert(armed());
+  u.place();assert(!u.label && !u.status.textContent.includes('control'));
+  u.step();u.place();
+  if(!jump){
+    assert.equal(u.me.dashes,1);
+    assert.equal(u.me.body[0].x,14);
+    assert(u.ctx.flashedEver);
+  }
+  assert(!u.q.bannerLog.some(b=>/swipe ahead|E or right-click|long jump/.test(b.text)));
+}
+console.log('Six bindings armed, withdrawn at layout. Held key repeats ignored. Clear dash landed.');
+{
+  const u=setup('leaf',true);
+  u.step();u.place();
+  u.finger(-24,0);u.finger(0,-24);
+  u.place();
+  assert.equal(u.me.queue[0],D.up);
+  assert.equal(u.me.queue[1],D.left);
+  assert(!u.label && !u.status.textContent.includes('control'));
+  u.finger(-24,0);
+  assert(u.me.flashArmed>=u.g.tick);
+  u.place();assert(!u.label);
+  u.step();u.place();
+  assert.equal(u.me.body[0].x,11);assert.equal(u.me.body[0].y,6);
+  console.log('Reverse-first U-turn. Fresh LEFT swipe still sent dash UP, now unmarked.');
+}
+for(const take of [false,true]){
+  const u=setup('leaf',true);
+  u.me.body.pop();
+  u.other.dir=D.down;
+  u.other.body=[4,3,2,1].map(y=>({x:11,y}));
+  u.step();u.place();
+  u.finger(-24,0);u.finger(0,-24);
+  u.place();
+  assert(!u.label && !u.status.textContent.includes('control'));
+  if(take)u.finger(-24,0);
+  u.step();u.place();
+  assert(u.me.alive); assert.equal(u.me.body[0].y,take?7:8); assert.equal(u.g.events.some(e=>e.type==="crash"&&e.snake===u.me),take);
+}
+console.log('Last swipe still crashed into the rival. Omitting the last swipe stayed clear.');
+function dashLog(u) {
+  return u.q.bannerLog.filter(b=>b.text.includes('swipe ahead')).map(b=>b.fate).join('/');
+}
+for(const reverse of [true,false]){
+  const u=setup('leaf',true);
+  u.step();
+  if(reverse)u.finger(-24,0);
+  u.finger(0,-24);u.place();
+  for(let i=1;i<=3;i++){
+    u.step();u.place();
+    assert(!u.label); assert.equal(dashLog(u),i<3?'':'shown');
+  }
+  assert(u.g.goldPickup.dash&&!u.g.goldPickup.dash.pending);
+  assert.equal(u.me.dir,reverse?D.left:D.up);
+  const before=u.me.body[0];
+  if(reverse)u.finger(-24,0);else u.finger(0,-24);
+  assert(u.me.flashArmed>=u.g.tick);
+  u.step();u.place();
+  assert.equal(u.me.body[0].x,before.x-(reverse?3:0));
+  assert.equal(u.me.body[0].y,before.y-(reverse?0:3));
+  assert.equal(dashLog(u),'shown');
+  assert.equal(u.me.dashes,1);
+}
+console.log('Unseen prompt comes back as one usable banner on a clear path after either turn.');
+function advanceQueue(u,at){
+  const q=u.q;
+  assert(q.hold()>=u.g.time);
+  u.g.time=q.hold();
+  q.endToast();
+  u.g.time+=T.BANNER_FADE_MS;
+  q.fade()();
+  assert(!q.newsFree());
+  u.g.time=at??q.free();
+  assert(u.g.time>=q.free());
+  if(q.waiting.length)assert(!q.newsFree());
+  q.nextToast();
+}
+// The clock starts at the meal even when layout or news prevents an offer that tick.
+for(const kind of ['leaf','beetle']) for(const age of [5999,6000,6001]){
+  const u=setup(kind,true);
+  u.q.toast('Round news.',3000,'kill','round');
+  u.step();u.place(blocked);
+  const start=u.g.time;
+  u.step();u.place();
+  const entries=()=>u.q.bannerLog.filter(b=>/swipe ahead|long jump/.test(b.text));
+  assert.equal(entries().at(-1).fate,'queued');
+  assert(u.q.waiting[0].at>start);
+  advanceQueue(u,start+age);
+  assert.equal(entries().at(-1).fate,age<=6000?'shown':'skipped');
+  u.g.time=start+6002; u.place();
+  if(age<=6000) assert(!u.toastEl.classList.contains('leaving'));
+  u.step();u.place();
+  assert.equal(entries().length,2);assert(!u.label);
+}
+console.log('Both bindings checked at 5999, 6000 and 6001 ms since pickup. Timely display keeps its hold.');
+// Keep the old queued item past its own lifetime behind two ordinary round notices.
+// An ordinary meal, hunger or simply seeing the banner free must not revive it.
+for (const change of ['none','food','leaf','used','beetle','capped']){
+  const u=setup('leaf',true);
+  if(change==='capped')u.me.dashes=1;
+  const q=u.q;
+  q.toast('First round notice takes a full hold to read.',2800,'kill','round');
+  q.toast('Second round notice.',2800,'kill','round');
+  u.step();u.place(blocked);u.step();u.place();
+  assert.equal(dashLog(u),'queued');
+  const start=q.waiting.at(-1).at;
+  advanceQueue(u);
+  if(change==='food'){
+    (u.g.told??={}).charged=true;
+    u.g.food.push({x:13,y:9,kind:'food'});
+    u.step();u.place();
+    assert(u.g.events.some(e=>e.snake===u.me&&e.type==='eat'&&e.kind==='food'));
+  }
+  advanceQueue(u);
+  assert(q.newsFree() && u.g.time-start>T.LESSON_WAIT_MS);
+  assert.equal(dashLog(u),'queued/stale');
+  if(['leaf','capped','beetle'].includes(change))
+    u.g.food.push({x:13,y:9,kind:change==='beetle'?'beetle':'leaf',gold:change==='beetle'?1:0,expires:90});
+  if(change==='used')u.finger(24,0);
+  u.step();u.place();u.step();u.place();
+  assert.equal(dashLog(u),'queued/stale', change);
+  if(['leaf','capped'].includes(change)){
+    assert.equal(u.me.dashes,3);assert.match(u.label.textContent,/Dash control/);
+    assert.match(u.status.textContent,/3 dashes/);
+  }else{
+    assert(!u.label);
+    if(change==='used') assert(u.ctx.flashedEver && u.me.dashes===1);
+    else assert.equal(u.me.dashes,2);
+    if(change==='beetle')assert.equal(u.me.leaps,2);
+  }
+}
+console.log('Two notices exhaust the deadline. Ordinary food, hunger and a different power do not restart it. A fresh leaf does, even at cap.');
+for (const touch of [true,false]) for (const danger of ['hole','rim','wrap']) for(const take of [true,false]){
+  const u=setup('leaf',touch,danger==='hole'?10:20);
+  if(danger==='hole') u.g.holes.add(9*T.GRID+14);
+  if(danger==='wrap'){ u.me.wrapUntil=1800; u.g.holes.add(9*T.GRID); }
+  u.step();u.place(blocked);
+  assert(!u.label);
+  assert.match(u.announcer.textContent,/2 golden dashes.*[Hh]oles.*edges/);
+  assert.doesNotMatch(u.announcer.textContent,/swipe|click|\bE\b/i);
+  assert.equal(u.q.bannerLog.length,1);
+  if(take)touch?u.finger(24,0):u.key('e','KeyE');
+  else touch?u.finger(0,-24):u.key('ArrowUp','ArrowUp');
+  u.step();u.place();
+  assert.equal(u.me.fatal==='boom',take);
+  if(take) assert(u.ctx.flashedEver);
+  else {
+    assert.equal(u.me.body[0].y,8); assert(u.me.alive);
+    assert.equal(u.me.dashes,2);assert(!u.label);
+    assert.match(u.status.textContent,/holes/i);
+  }
+}
+console.log('Holes, rim and wrapped hole. No first control under blocked speech. Actual swipe or E blows up, ordinary turn survives.');
+// A queued touch lesson skipped just before a turn can be offered again,
+// but its second request does not extend the pickup's original deadline.
+for(const age of [5999,6000,6001]){
+  const u=setup('leaf',true);
+  u.q.toast('News.',2000,'kill','round');
+  u.step();u.place(blocked);
+  const start=u.g.time;
+  u.step();u.place();
+  u.finger(-24,0);
+  u.finger(0,-24);
+  advanceQueue(u);
+  assert.equal(dashLog(u),'queued/skipped');
+  u.step();u.place();assert(u.q.newsFree());
+  u.q.toast('News.',2000,'kill','round');
+  for(let i=0;i<3;i++){u.step();u.place();}
+  assert.equal(dashLog(u),'queued/skipped/queued');
+  assert.equal(u.q.waiting.length,1);
+  advanceQueue(u,start+age);
+  const suffix=age>T.LESSON_WAIT_MS?'skipped':'shown';
+  assert.equal(dashLog(u),'queued/skipped/queued/'+suffix);
+  u.step();u.place();
+  assert.equal(dashLog(u),'queued/skipped/queued/'+suffix);
+}
+console.log('Turn before dequeue and second queue behind news preserve the original deadline.');
+// The banner is queued on a clear board. A subsequent move brings a hole into range.
+for(const touch of [false,true]) {
+  const u=setup('leaf',touch);
+  u.g.holes.add(9*T.GRID+17);
+  u.q.toast('Fresh round news.',2000,'kill','round');
+  u.step();u.place(blocked);
+  u.step();u.place(blocked);
+  assert.equal(dashLog(u),touch?'queued':'');
+  u.step();u.place(blocked);
+  assert.equal(u.me.body[0].x,13);
+  advanceQueue(u);
+  assert.equal(u.q.bannerLog.at(-1).fate,'skipped');
+  u.step();u.place(blocked);
+  assert.doesNotMatch(u.announcer.textContent,/swipe|click/i);
+  assert.match(u.announcer.textContent,/2 golden dashes.*holes/i);
+  assert(!u.label);
+  if(touch)u.finger(24,0); else u.key('e','KeyE');
+  u.step();u.place();
+  assert.equal(u.me.fatal,'boom');
+}
+console.log('Queued fallback withdrawn when a hole approaches. Blocked speech leaves a warning in the first free slot.');
+// Late first layout with no intervening move. The count is still true.
+// When world news wins the meal tick it must not set a later start for the binding.
+for(const age of [6000,6001]){
+  const u=setup('leaf',true);
+  u.step();u.place(blocked);
+  u.g.time+=age;u.place();
+  assert.equal(!!u.label,age===6000);
+  assert.match(u.status.textContent,/2 dashes/);
+}
+for(const mode of ['urgent','news']){
+  const u=setup('leaf',true);
+  if(mode==='urgent') u.me.wrapUntil=1900;
+  const dying=E.step(u.g);
+  assert(u.g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+  if(mode==='news') {
+    u.g.events.push({type:'aim'});
+    u.ctx.FLAVOR.woodpeckerPecks=['Heads up.'];
+  }
+  u.q.Lessons.announce(dying);u.place(blocked);
+  assert(!u.label || u.bubble.style.visibility==='hidden');
+  if(mode==='news')assert.match(u.announcer.textContent,/Heads up/);
+  else assert.match(u.announcer.textContent,/holes/i);
+  u.g.time+=6001;
+  u.step();u.place();
+  assert(!u.label && !dashLog(u));
+  assert.match(u.status.textContent,/2 dashes.*holes/i);
+}
+console.log('Blocked first placement, wrap handoff and priority news keep the meal deadline while preserving the count.');
+// Collect both kinds on consecutive moves while the first layout is blocked.
+// Neither mixed warning nor returning-edge handoff may suggest a dash.
+for (const kind of ['leaf','beetle'])for(const wrap of [false,true])for(const take of [false,true]){
+  const u=setup(kind,true);
+  if(wrap)u.me.wrapUntil=1900;
+  u.g.holes.add(9*T.GRID+15);
+  u.step();u.place(blocked);
+  u.g.food.push({x:12,y:9,kind:kind==='leaf'?'beetle':'leaf',gold:kind==='leaf',expires:90});
+  u.step();u.place();
+  assert.equal(u.me.leaps,2);assert.equal(u.me.dashes,2);
+  assert(!u.label);assert.match(u.status.textContent,wrap?/wrap ends.*holes/:/Holes.*edges/);
+  assert(!u.q.bannerLog.some(b=>/click|swipe|Tap|Space/i.test(b.text)));
+  if(take)u.finger(24,0);else u.finger(0,-24);
+  u.step();u.place();
+  assert.equal(u.me.fatal==='boom',take);
+  if(!take)assert.equal(u.me.body[0].y,8);
+}
+console.log('Mixed power orders with or without returning edges warn before the choice. A forward swipe blows up, an up turn survives.');
+// Guard clears into a lethal or survivable dash. Neither warrants a first label.
+for(const reach of [6,7])for(const take of [false,true]){
+  const u=setup('leaf',true);
+  u.g.holes.add((9-reach)*T.GRID+11);
+  u.step();u.finger(0,-24);u.place(blocked);
+  for(let i=0;i<3;i++){
+    u.step();u.place();
+    assert(!u.label);assert.match(u.status.textContent,/Mind holes & edges/);
+    assert.equal(dashLog(u),'');
+  }
+  assert.equal(u.me.body[0].y,6);
+  if(take)u.finger(0,-24);else u.finger(24,0);
+  u.step();u.place();
+  assert.equal(u.me.fatal==='boom',take && reach===6);
+  if(!take)assert.equal(u.me.body[0].x,12);
+}
+console.log('First clear swipe after a turn has no command by the hole. Lethal at three cells, surviving at four on these boards.');
+// After a blocked danger warning there is still time for an actual clear opening.
+{
+  const u=setup('leaf',true);
+  u.g.holes.add(9*T.GRID+14);
+  u.step();u.place(blocked);
+  assert.match(u.announcer.textContent,/2 golden dashes.*holes/i);
+  const start=u.g.time;
+  u.finger(0,-24);
+  for(let i=0;i<3;i++){u.step();u.place();}
+  assert.equal(dashLog(u),'queued');
+  advanceQueue(u);
+  assert(u.g.time-start<=T.LESSON_WAIT_MS);
+  assert.equal(dashLog(u),'queued/shown');
+  u.finger(0,-24);u.step();u.place();
+  assert.equal(u.me.body[0].y,3);
+  assert(u.me.alive && u.me.dashes===1);
+}
+console.log('Warning did not spend the control. A later clear turn taught one usable dash.');
+// Three waiting lessons refuse a fourth. Test both sides of a free slot.
+for(const released of [true,false]) {
+  const u=setup('leaf',true);
+  u.q.toast('News.',2000,'kill','round');
+  for(let i=0;i<3;i++)u.q.toast('Earlier lesson.',2000,'gold','lesson',{still:()=>false});
+  u.step();u.place(blocked);
+  const start=u.g.time;
+  u.step();u.place();
+  assert.equal(dashLog(u),'dropped');
+  advanceQueue(u,released?undefined:start+6001);
+  assert(u.q.newsFree());
+  u.step();u.place();u.step();u.place();
+  assert.equal(dashLog(u),released?'dropped/shown':'dropped');
+}
+for(const kind of ['leaf','beetle']){
+  const u=setup(kind,true);
+  u.q.toast('News.',2000,'kill','round');
+  u.step();u.place(blocked);u.step();u.place();
+  if(kind==='leaf')u.finger(24,0); else u.finger();
+  assert(u.me[kind==='leaf'?'flashArmed':'leapArmed']>=u.g.tick);
+  advanceQueue(u);
+  assert.equal(u.q.bannerLog.at(-1).fate,'skipped');
+  u.step();u.place();
+  if(kind==='leaf')assert(u.ctx.flashedEver);
+  assert(!u.label);
+}
+console.log('A dropped request recovers only before the deadline. Neither armed touch control appears before the next move.');

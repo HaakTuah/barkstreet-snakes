@@ -1,0 +1,33 @@
+--- a/tools/rules/17-bridges.js
++++ b/tools/rules/17-bridges.js
+@@ -60,6 +60,30 @@
+   check('cutting the bridge drops a head on the part cut off', !!cut && !r.alive && /hole/.test(r.cause), JSON.stringify({ cut: !!cut, alive: r.alive, cause: r.cause, head: r.body[0], seen2 }));
+ }
+
++seededWhile(1, () => { // A failed flash costs five. A second body over the same pit can still hold the rider.
++  const spans = s => s.body.some(c => c.x === 10 && c.y === 3);
++  const bounce = { action: 'bounces', x: 9, length: 3 }, cross = { action: 'crosses', x: 10, length: 4 };
++  const cases = [[8, 'flash', 0, bounce], [8, 'flash', 1, bounce], [9, 'flash', 0, cross], [8, 'walk', 0, cross]];
++  for (const [length, move, seat, expected] of cases) {
++    const north = [Array.from({ length }, (_, i) => [10, 1 + i]), 'up'];
++    const east = [[[12, 3], [11, 3], [10, 3], [10, 4]], 'right'];
++    const rider = [line(9, 3, 4), 'right'];
++    const g = board(seat === 0 ? [north, east, rider] : [east, north, rider]);
++    const n = g.snakes[seat], e = g.snakes[1 - seat], r = g.snakes[2];
++    g.holes.add(K(10, 3)); g.holes.add(K(10, 4));
++    E.flash(g, n);
++    if (move === 'flash') E.flash(g, e);
++    feed(g); quiet(g);
++    const label = `north length ${length} in seat ${seat}, east ${move}`;
++    const crash = g.events.find(a => a.type === 'crash' && a.snake === n);
++    check(`a failed flash leaves only the retained body across the pit (${label})`,
++      crash?.failed && crash.lost === 5 && n.alive && e.alive && spans(n) === (length === 9) && spans(e) === (move === 'walk'));
++    check(`the rider ${expected.action} after the failed flash (${label})`,
++      r.alive && r.body[0].y === 3 && r.body[0].x === expected.x && r.body.length === expected.length,
++      JSON.stringify({ alive: r.alive, head: r.body[0], length: r.body.length }));
++  }
++});
++
+ { // A jump comes down on a bridge only with no free cell within reach, and only where the bridge will still be there.
+   const g = board([[[[11, 7], [11, 6], [11, 5], [11, 4], [11, 3]], 'down'], [across(12), 'right']]);
+   for (let x = 10; x <= 12; x++) for (let y = 8; y <= 14; y++) if (y !== 10) g.holes.add(K(x, y)); // (pits on both sides of the bridge, too deep to clear)

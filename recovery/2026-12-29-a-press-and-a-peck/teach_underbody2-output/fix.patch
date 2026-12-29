@@ -1,0 +1,15 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index cbc3683..3576ab2 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -1020,7 +1020,8 @@ const Lessons = {
+       game.lastStaminaInterruption === lastStaminaInterruption;
+     const under = Lessons.peckedUnder(game, me);
+     if (!under) return Lessons.nearbyBridge(game, me, current);
+-    Lessons.speak(me, 'youPeckedUnder', () => current() && under.across(),
++    // Placement marks the round. The rule still holds after the tail passes.
++    Lessons.speak(me, 'youPeckedUnder', () => current() && (game.told?.peckedUnder || under.across()),
+       () => Lessons.remember('youPeckedUnder', 'peckedUnder'), false, under);
+   },
+
+# End of patch.

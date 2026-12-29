@@ -1,0 +1,46 @@
+// Steering cue priority and cancellation, from isolated declarations supplied on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const E = {x:1,y:0}, N = {x:0,y:-1}, S = {x:0,y:1}, W = {x:-1,y:0};
+const s = {id:1, alive:true, dir:E, body:[{x:4,y:4},{x:3,y:4}], queue:[], stunUntil:0};
+const context = {viewerId:1, game:{tick:5}, findById:() => s, wrapX:(_, x) => x};
+const {queuedOf, pressed} = runInNewContext(readFileSync(0, 'utf8') + '\n({queuedOf, pressed})', context);
+let count = 0;
+function cue(label, expected, snake = s, drawn = E) {
+  assert.equal(queuedOf(snake, {tdx:drawn.x, tdy:drawn.y}), expected, label);
+  count++;
+}
+const forbidden = () => assert.fail('unneeded read');
+cue('someone else', null, {id:2, get stunUntil(){return forbidden()}});
+context.game = null;
+cue('missing game', null, {id:1, get stunUntil(){return forbidden()}});
+context.game = {tick:5};
+pressed(N);
+cue('heard', N);
+cue('already drawn', null, s, N);
+cue('missing queue', N, {...s, queue:undefined}, E);
+s.queue = [E]; cue('drawn queue wins over heard', null);
+s.queue = [E,W,S]; cue('first differing into neck stops here', null);
+s.queue = [E,S,W]; cue('first differing accepted', S);
+s.queue = []; context.game.tick = 8; cue('age three', N);
+context.game.tick = 9; cue('age four', null);
+pressed(S);
+s.stunUntil = 13; cue('crash forgets moving press', null);
+pressed(E); cue('ahead alone', null);
+s.queue = [N]; cue('stunned queue', N, {...s, get leapArmed(){return forbidden()}});
+pressed(S); pressed(W);
+cue('local turn, neck rejected', S, {...s, get queue(){return forbidden()}, get leapArmed(){return forbidden()}});
+pressed(E);
+cue('ahead cancels despite stale queue', null, {...s, get queue(){return forbidden()}});
+s.leapArmed = 13;
+cue('jump through recovery', E, {...s, get flashArmed(){return forbidden()}});
+s.leapArmed = 12; cue('jump ends too soon', null);
+s.flashArmed = 13; cue('flash through recovery', E);
+context.game.tick = 13; cue('recovery tick inclusive', E);
+pressed(S); cue('turn beats power on same tick', S);
+s.stunUntil = 17; cue('different stun ignores old press', N);
+s.queue = []; s.flashArmed = 17; cue('power without local press', E);
+context.game.tick = 18; cue('after stun', null);
+console.log(count, 'steering assertions passed');

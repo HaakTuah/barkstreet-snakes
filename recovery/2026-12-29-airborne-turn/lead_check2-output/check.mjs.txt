@@ -1,0 +1,80 @@
+// A sole flier over a pit cannot support the next step. Landing over bark and overlapping support must stay possible.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+assert.equal(process.versions.node, '24.22.3');
+const lines = readFileSync('render/lead.js', 'utf8').split('\n');
+const span = (a,b) => lines.slice(a-1,b).join('\n');
+const hunk = readFileSync(new URL('./fix.patch', import.meta.url), 'utf8').trimEnd().split('\n').slice(4);
+const side = omit => hunk.filter(s => !s.startsWith(omit)).map(s => s.slice(1)).join('\n');
+assert.equal(span(102,110), side('+'));
+
+// Compile only the isolated arithmetic, with the candidate substituted from its patch.
+function calc(bridge) {
+  return Function('game', 'rider', 'jump', [
+    '"use strict";',
+    'let landX, landY; const GRID=24, T={LEAP_REACH:3}, viewerId=rider.id;',
+    span(17,101), bridge, span(136,157), span(189,189), span(201,210), span(223,223), span(285,295),
+    `syncStays();
+     if (jump) {
+       return hopsTo(rider, rider.body[0], rider.dir);
+     }
+     const live = game.snakes, anim = new Map(live.map(s => [s, {}]));
+     for (const s of live) predict(s, anim.get(s));
+     meetings();
+     const a = anim.get(rider);
+     drawnOff(rider, a, 0, 0.25, false);
+     return [a.mx,a.my,a.mv,offX,offY];`
+  ].join('\n'));
+}
+const before = calc(side('+')), after = calc(side('-'));
+const c = (x,y) => ({x,y}), key = p => 24*p.y+p.x;
+const north = c(0,-1), east = c(1,0);
+const col = (x,y,n=4) => Array.from({length:n},(_,i) => c(x,y+i));
+const snake = (body, dir=north) => ({body, dir, alive:true, grow:0, stunUntil:0, isPlayer:true, queue:[]});
+const flight = (path,over,land) => ({
+  dir:north, path:path.map(y=>key(c(10,y))), over:over.map(y=>c(10,y)),
+  land:c(10,land), flown:path.length, gold:0, held:0
+});
+const landed = snake(col(10,2));
+const more = {...landed, flight:flight([3,2],[1],0)};
+const down = {...landed, flight:flight([3,2],[],1)};
+const now = {...landed, flight:flight([4,3,2],[],1)};
+const under = snake([c(11,3),c(10,3),c(10,4),c(10,5),c(10,6),c(10,7)],east);
+
+function check(name, rows, others, oldMv, newMv) {
+  for (const first of [false,true]) {
+    const rider = {...snake(col(9,3)), queue:[east]};
+    const snakes = first ? [rider,...others] : [...others,rider];
+    snakes.forEach((s,id)=>s.id=id);
+    const game = {snakes,tick:8,time:0,holes:new Set(rows.map(y=>key(c(10,y))))};
+    const copy = structuredClone(game);
+    for (const [probe,expected] of [[before,oldMv],[after,newMv]]) {
+      assert.deepEqual(probe(game,rider,false), [10,3,expected,expected/4,0], name);
+      assert.deepEqual(game,copy);
+    }
+  }
+  console.log(name,oldMv,'->',newMv);
+}
+
+check('one hole, landed',[3],[landed],1,1);
+check('three holes, still flying',[3,2,1],[more],1,0);
+check('landing from over pit',[3,2],[down],1,0);
+check('landing from over bark',[3],[now],1,1);
+check('overlap, flight first',[3,2,1],[more,under],1,1);
+check('overlap, ground first',[3,2,1],[under,more],1,1);
+check('moving tip',[3],[snake(col(10,1,3))],0,0);
+check('uncovered',[3],[],0,0);
+// Known limit. Head over bark, residual flight still excludes it under the rule.
+check('continuing above bark',[3],[more],1,1);
+check("held gold extends with empty over",[3],[{...now, flight:{...now.flight,gold:1,held:1}}],1,1);
+
+// The other caller combines this hint with a longer-term occupancy test.
+for (const [others,expected] of [[[more],false],[[more,under],true]]) {
+  const rider = snake(col(8,3),east);
+  const snakes = [rider,...others];
+  snakes.forEach((s,id)=>s.id=id);
+  const game = {snakes,tick:8,time:0,fires:new Map(),holes:new Set([c(9,3),c(10,3),c(11,3),c(12,3),c(10,2),c(10,1)].map(key))};
+  if (others.includes(under)) game.holes.delete(key(under.body[0])); // The head itself is a hurdle, on bark.
+  for (const probe of [before,after]) assert.equal(probe(game,rider,true), expected);
+}
+console.log('future landing unchanged in both controls');

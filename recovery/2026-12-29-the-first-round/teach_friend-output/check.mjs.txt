@@ -1,0 +1,160 @@
+// Inert recipients and normal rules adapter adapted from routes2.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+const commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const lessonText=read('game/lessons.js');
+const local=[
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  "({Lessons,player,toastFade})"
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const up=(x,y,n)=>[Array.from({length:n},(_,i)=>[x,y+i]),'up'];
+function observe(g,seat,touch,device={}) {
+  const me=g.snakes[seat];
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  api.setEnabled(false);api.onSpeak(()=>assert.fail("shared speech"));
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:seat?{seat}:null,state:"running",Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>!!seat,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  assert.equal(q.player(),me);
+  function announce(dying) {
+    assert.equal(dying.length,0);
+    q.Lessons.announce(dying);
+    api.layout(0,360,me,true,()=>{q.toastFade();return null;});
+    const bubble=boardEl.firstElementChild, text=ctx.FLAVOR.leapNow;
+    assert.equal(text,touch?"Two taps let me jump at once.":"Two presses let me jump at once.");
+    const visible=bubble?.style.visibility==='' && bubble.textContent.includes(text);
+    assert.equal(body.firstElementChild.textContent.includes(text),!!visible);
+    if(!visible)assert(!bubble?.textContent.includes("Space")&&!bubble?.textContent.includes("Tap"));
+    if(visible){
+      assert.equal(body.firstElementChild.textContent,me.name+': '+text+(touch?' Tap':' Space or click'));
+      assert.equal(logEl.firstElementChild.firstElementChild.textContent,me.name);
+      assert.match(bubble.textContent,touch?/Tap/:/Space/);
+    }
+    const recorded=device['snake-taught']?.leapNow||0;
+    assert.equal(logEl.textContent.split(text).length-1,recorded);
+    assert.equal(!!g.told?.leapNow,!!recorded);
+    return [!!visible,recorded,q.Lessons.jumped];
+  }
+  return {announce};
+}
+// Load only the game's ordinary board-copy helpers and their declarations.
+const source=read('online.js').split('\n');
+const section=(first,last)=>source.slice(first-1,last).join('\n');
+const Online=runInNewContext([section(102,102),section(108,116),section(142,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+const fixed=process.argv.includes('--fixed');
+function make(local){
+  const people=[up(13,13,4),up(9,9,4)];
+  const g=seededWhile(7,()=>board(local?people.reverse():people,{time:3200}));
+  g.tick=40;
+  assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+  return g;
+}
+function play(touch,queued){
+  const g=make(false), solo=make(true), guest=make(false);
+  const copy=()=>Online.apply(guest,Online.tick(g,{holesFrom:guest.holes.size,tickLen:E.tickMs(g)}),D);
+  copy();
+  const left=observe(solo,0,touch), right=observe(guest,1,touch);
+  const turnCode=part('game/input.js','function turn(','// A direction: steers')+'\nturn';
+  const acts=queued?[['right','down'],[],[]]:[['right'],['jump','jump'],[],[],[]];
+  function replay(game,seat,moves){
+    const turn=runInNewContext(turnCode,{theGame:game,TUNE:T,DIRS:D,performance:{now:()=>game.time}});
+    function jump(s){E.leap(game,s);E.letGo(game,s);}
+    if(game.tick===40){jump(game.snakes[1-seat]);jump(game.snakes[1-seat]);}
+    for(const m of moves)m==='jump'?jump(game.snakes[seat]):turn(m,game.snakes[seat]);
+    return E.step(game);
+  }
+  for(const [i,moves] of acts.entries()){
+    const a=left.announce(replay(solo,0,moves));
+    assert.equal(replay(g,1,moves).length,0);
+    const b=right.announce(copy()), me=g.snakes[1];
+    for(const s of [solo.snakes[0],guest.snakes[1]]){
+      assert.equal(s.body[0].x,me.body[0].x);
+      assert.equal(s.body[0].y,me.body[0].y);
+      assert(s.alive);
+    }
+    if(i===0){
+      assert.equal(me.body[0].x,10);
+      assert.equal(me.body[0].y,9);
+      assert.equal(g.snakes[0].flight.ring.n,3);
+      assert.equal(g.snakes[0].flight.ring.x,13);
+      assert.equal(g.snakes[0].flight.ring.y,9);
+      assert.equal(me.queue[0],queued?D.down:undefined);
+      console.log(touch?'Tap':'Space',queued?'Right then Down':'Right',g.tick,'local',a,'guest',b);
+    }
+    if(i===1&&queued)assert.equal(me.body[0].y,10);
+    if(i===1&&!queued)assert(g.events.some(e=>e.snake===me&&e.type==='leap'&&e.now));
+    assert.deepEqual(a,[!queued&&!i,Number(!queued),!queued&&i>0]);
+    assert.deepEqual(b,queued&&!fixed?[!i,1,false]:a,'seat 2 on tick '+g.tick);
+  }
+  if(!queued)assert(!g.snakes[1].flight&&g.snakes[1].body[0].x===14&&g.snakes[1].body[0].y===9);
+}
+for(const queued of [false,true])for(const touch of [false,true])play(touch,queued);

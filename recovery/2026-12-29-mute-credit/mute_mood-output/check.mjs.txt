@@ -1,0 +1,104 @@
+// Guard Mute's first matching mood and the colour mix requested as credit changes.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const GRID = +readFileSync('tuning.js', 'utf8').match(/^  GRID: (\d+),/m)[1];
+assert.equal(GRID, 24);
+// Pinned lines, unchanged in length by the candidate. No script or drawing setup.
+const source = readFileSync('render/looks.js', 'utf8').split('\n').slice(94, 149).join('\n');
+const game = { tick: 29 };
+const scope = { game, GRID, reduced: false, mix: (...inputs) => inputs };
+const { mood, record } = runInNewContext(source + `
+  ({mood: muteMood, record(s, now) {
+    updateMute(s, now);
+    return [muteState.get(s).key, ...muteShown.get(s)];
+  }})
+`, scope);
+
+const s = { id: 0, alive: true, memory: {}, body: [{ x: 8, y: 8 }] };
+const target = { id: 1, alive: true, body: [{ x: 6, y: 6 }] };
+const close = { id: 2, alive: true, body: [{ x: 9, y: 9 }] };
+const death = { alive: false, id: 3, body: [{ x: 8, y: 7 }], killerId: 0, killer: 'boxed', diedAt: 0 };
+let count = 0;
+function expect(key, snakes, victimId = null, holes = []) {
+  game.snakes = [s, ...snakes];
+  game.holes = new Set(holes);
+  s.memory.victimId = victimId;
+  assert.equal(mood(s), key, 'case ' + (count + 1));
+  count++;
+}
+
+expect('calm', []);
+expect('calm', [target], 5);
+expect('calm', [target], '1');
+expect('closing', [target], 1); // 4
+target.body[0].x = 5;
+expect('stalking', [target], 1); // 5
+target.body[0].x = 7;
+expect('closing', [target], 1); // 3
+expect('scared', [close], 2); // 2, even the target
+expect('scared', [close, target], 1);
+const walls = [8 * GRID + 9, 8 * GRID + 7];
+expect('calm', [], null, walls);
+expect('scared', [target], 1, [...walls, 7 * GRID + 8]);
+target.body.push({ x: 8, y: 7 });
+expect('scared', [target], 1, walls);
+target.body.pop();
+for (const x of [0, GRID - 1]) for (const y of [0, GRID - 1]) {
+  s.body = [{x, y}];
+  expect('calm', []);
+  s.body.push({ x: x === 0 ? 1 : GRID - 2, y });
+  expect('scared', []);
+}
+s.body = [{ x: 8, y: 8 }];
+for (const change of [{ killerId: null }, { killerId: '0' }, { killer: 'self' },
+                      { diedAt: undefined }, { diedAt: null }, { diedAt: -1 }]) {
+  expect('calm', [{ ...death, ...change }], 3, walls);
+}
+expect('scared', [{ ...death, alive: true }]);
+expect('proud', [close, death, target], 1, walls);
+expect('proud', [death, close, target], 1);
+expect('proud', [{ ...death, diedAt: 30 }]); // existing comparison has no lower bound
+s.stunUntil = 29;
+expect('dazed', [close, { ...death, killerId: null }, target], 1);
+expect('dazed', [close, death, target], 1);
+game.tick = 30;
+expect('scared', [close, death, target], 1);
+expect('scared', [close, { ...death, killerId: null }, target], 1);
+s.stunUntil = 28;
+game.tick = 29;
+expect('proud', [death]);
+expect('proud', [{ ...death, diedAt: 29 }]);
+expect('proud', [death, { ...death, id: 4, diedAt: 1 }]);
+expect('proud', [{ ...death, killerId: null }, { ...death, id: 4, diedAt: 1 }]);
+death.killerId = null;
+expect('calm', [death]);
+let probes = 0;
+game.holes = { has() { probes++; return false; } };
+game.snakes = [s, close];
+assert.equal(mood(s), 'scared');
+console.log(count, 'mood cases passed. Near-only hole probes:', probes);
+
+const calm = '#c084fc', proud = '#e879f9', dazed = '#9ca3af';
+game.snakes = [s, death];
+game.holes = new Set();
+function step(now, ...expected) { assert.deepEqual([...record(s, now)], expected); }
+step(0, 'calm', calm, calm, 1);
+death.killerId = 0;
+step(100, 'proud', calm, proud, 0);
+step(133, 'proud', calm, proud, 0);
+step(134, 'proud', calm, proud, 1 / 6);
+step(300, 'proud', calm, proud, 1 / 2);
+step(500, 'proud', calm, proud, 1);
+game.tick = 30;
+step(501, 'calm', proud, calm, 0);
+step(901, 'calm', proud, calm, 1);
+scope.reduced = true;
+death.diedAt = 30;
+s.stunUntil = 30;
+step(902, 'dazed', calm, dazed, 1);
+game.tick++;
+step(903, 'proud', dazed, proud, 1);
+console.log('All transition records matched.');

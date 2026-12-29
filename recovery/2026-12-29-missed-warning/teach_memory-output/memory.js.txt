@@ -1,0 +1,44 @@
+// Pass the personal line table only. Counts are per device. Everything else dies with the round.
+export function voiceMemory(ownLines) {
+  const lastLife = new Set(['youCrashToThree', 'youAtThree', 'youStarvingSmall']);
+  const repeats = new Set(['youHungry', 'youStarvingSmall', 'youGoldBeetle', 'youLeaf',
+    'youSpill', 'youGoldcap', 'wrapEnding', 'youSnipped']);
+  const coveredBy = {
+    youAtThree: 'youCrashToThree', youCrash: 'youCrashToThree',
+    youMushroomSpit: 'youSpatOn', dropTail: 'youDropTail',
+  };
+
+  function round(taught = {}) {
+    return { taught, seen: {}, epoch: Symbol() };
+  }
+
+  function offer(state, { player, subject, key, why, event }) {
+    if (!player?.alive || subject !== player || player.autopilot) return null;
+    if (!Object.hasOwn(ownLines, key)) return null;
+    const variants = typeof ownLines[key] === 'object';
+    if (variants && !Object.hasOwn(ownLines[key], why)) return null;
+    const rule = variants ? key + '.' + why : key;
+
+    // The same warning can last many ticks. Pass one token per episode or discrete event.
+    function eligible({ seen, taught }) {
+      if (Object.hasOwn(seen, coveredBy[rule])) return false;
+      if (Object.hasOwn(seen, rule)) return repeats.has(rule) && seen[rule] !== event;
+      return lastLife.has(rule) || (taught[rule] ?? 0) < 2;
+    }
+
+    if ((repeats.has(rule) && event == null) || !eligible(state)) return null;
+    return {
+      // Only a first visible placement may call this. Recheck against the latest state.
+      shown(current, local, still) {
+        if (state.epoch !== current.epoch || player !== local || !local.alive || local.autopilot ||
+            still !== true || !eligible(current)) return current;
+        const { seen, taught } = current;
+        const count = !lastLife.has(rule) && !Object.hasOwn(seen, rule);
+        return { ...current, seen: { ...seen, [rule]: event ?? true },
+          taught: count ? { ...taught, [rule]: (taught[rule] ?? 0) + 1 } : taught };
+      },
+    };
+  }
+
+  return { round, offer, tellAgain: () => round() };
+}

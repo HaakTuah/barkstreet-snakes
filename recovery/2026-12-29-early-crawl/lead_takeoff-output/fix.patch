@@ -1,0 +1,25 @@
+diff --git a/render/lead.js b/render/lead.js
+index c60ee4c..8642874 100644
+--- a/render/lead.js
++++ b/render/lead.js
+@@ -206,6 +206,20 @@ function meetings() {
+       const q = anim.get(live[j]);
+       if (q.mv && !q.ml && q.mx === p.mx && q.my === p.my) { p.mv = q.mv = 0; p.mg = q.mg = 0; }
+     }
++    // Check the crawl after meetings so a hold never releases another head.
++    if (p.mv && missingBridge(live[i], p.mx, p.my)) p.mv = p.mg = 0;
++  }
++  function missingBridge(s, x, y) {
++    const k = y * GRID + x;
++    if (cover[k] !== 1 || !game.holes.has(k)) return false;
++    const o = snakeAt(x, y);
++    // A lifted body can hide a valid landing from hopsTo. Keep power guesses.
++    if (!o?.flight || s.flight || asksJump(s) || asksFlash(s)) return false;
++    const h = o.body[0], overPit = game.holes.has(h.y * GRID + h.x);
++    // A head over a pit rules out support even on landing. Over bark a plain
++    // jump with a step left stays up unless bumped. Allow for a new span from a dash.
++    if (!overPit && (o.flight.gold !== 0 || !o.flight.over.length)) return false;
++    return !game.snakes.some(p => p.alive && p !== s && p !== o && (!overPit || !p.flight));
+   }
+ }
+ // Easing out of a wrong guess. Nothing drawn ever jumps: when where a

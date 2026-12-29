@@ -1,0 +1,332 @@
+diff --git a/chatter/moments.js b/chatter/moments.js
+index 9b9d4fc..c826da6 100644
+--- a/chatter/moments.js
++++ b/chatter/moments.js
+@@ -379,4 +379,4 @@ function update() {
+   }
+ }
+
+-window.SnakeChatter = { init: chatInit, reset, update, layout, clearBubbles, lastWordsUp, setEnabled, isEnabled, setCompact, onSpeak, onBubble, replay };
++window.SnakeChatter = { init: chatInit, reset, update, layout, teach: showBubble.voice.teach, clearBubbles, lastWordsUp, setEnabled, isEnabled, setCompact, onSpeak, onBubble, replay };
+diff --git a/chatter/talk.js b/chatter/talk.js
+index 955e164..c7eb8d6 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -161,6 +161,13 @@ function addLog(s, text) {
+
+ function chatInit(opts) {
+   ({ boardEl: chatBoardEl, logEl } = opts);
++  // The log can be folded or off. Keep round announcements in their own region.
++  showBubble.voice.status?.remove();
++  const status = showBubble.voice.status = document.createElement('div');
++  status.className = 'sr-only';
++  status.setAttribute('role', 'status');
++  status.setAttribute('aria-live', 'polite');
++  document.body.append(status);
+   // Is the log on screen, with room for a whole line? Where the chatter
+   // has room for no row, or for a strip of one (game/screen.js fitChatter), a
+   // line put in the log alone would be lost or cut. (Measured as the page
+@@ -174,7 +181,8 @@ function chatInit(opts) {
+   // The banner over the board: bubbles keep out of its way. Its box is read
+   // only after it changes (a new banner, moved to the foot, gone).
+   bannerEl = chatBoardEl.querySelector('.toast');
+-  if (bannerEl) new MutationObserver(() => { bannerStale = true; }).observe(bannerEl, { attributes: true, attributeFilter: ['hidden', 'class', 'data-kind'], childList: true, characterData: true, subtree: true });
++  showBubble.voice.watcher = new MutationObserver(() => { bannerStale = true; });
++  if (bannerEl) showBubble.voice.watcher.observe(bannerEl, { attributes: true, attributeFilter: ['hidden', 'class', 'data-kind'], childList: true, characterData: true, subtree: true });
+ }
+
+ function reset(g) {
+@@ -190,7 +198,9 @@ function reset(g) {
+ // keepLastWords: as a round ends, the last words of the snake that ended it
+ // stay where it went out, for their time (the round's card waits for them:
+ // lastWordsUp), where the log can't show them.
+-function clearBubbles(keepLastWords = false) {
++function clearBubbles(keepLastWords = false, lesson = 'drop') {
++  if (lesson === 'pause') showBubble.voice.hide(performance.now());
++  if (lesson === 'drop') showBubble.voice.drop();
+   for (const [id, b] of chatBubbles) if (!(keepLastWords && b.at)) { b.el.remove(); chatBubbles.delete(id); }
+ }
+ const lastWordsUp = () => { const now = performance.now(); for (const b of chatBubbles.values()) if (b.at && now <= b.until) return true; return false; };
+@@ -198,7 +208,7 @@ const lastWordsUp = () => { const now = performance.now(); for (const b of chatB
+ function setEnabled(on) {
+   enabled = on;
+   try { localStorage.setItem('snake-chatter', on ? 'on' : 'off'); } catch { /* storage unavailable */ }
+-  if (!on) clearBubbles();
++  if (!on) clearBubbles(false, 'keep');
+ }
+
+ const isEnabled = () => enabled;
+@@ -271,23 +281,170 @@ function bubble(s, text, reply) {
+   else if (!logShown && s.body?.length) showBubble(s, text, s.body[0]);
+ }
+
+-function showBubble(s, text, at = null) {
+-  chatBubbles.get(s.id)?.el.remove();
+-  chatBubbles.delete(s.id); // (so the newest comes last: it's the one that makes way)
++function showBubble(s, text, at = null, lesson = false) {
++  if (!lesson) {
++    chatBubbles.get(s.id)?.el.remove();
++    chatBubbles.delete(s.id); // (so the newest comes last: it's the one that makes way)
++  }
+   const el = document.createElement('div');
+   el.className = 'bubble';
+-  el.setAttribute('aria-hidden', 'true'); // (screen readers get the log instead)
+-  const words = document.createElement('span'); // (the bubble you see: it pops in, while its box is moved about)
++  el.setAttribute('aria-hidden', 'true'); // (screen readers get the words separately)
++  const words = document.createElement('span');
+   setWords(words, text);
+   el.append(words);
+   el.style.setProperty('--edge', s.persona?.ink || s.color);
+   chatBoardEl.appendChild(el);
++  if (lesson) return el;
+   chatBubbles.set(s.id, { el, snake: s, until: performance.now() + (at ? LAST_WORDS_MS : BUBBLE_MS), at: at && { x: at.x, y: at.y }, w: 0, h: 0, box: { x: 0, y: 0, w: 0, h: 0 }, side: null, shown: null, want: null, wantSince: 0, ox: 0, oy: 0, x: NaN, y: NaN, tail: NaN, near: false });
+   bubbleListener?.(s, text);
+ }
+
+-// Called every frame: bubbles follow the gliding heads, stay inside the
+-// board, and expire on time even when the round is over or paused.
++showBubble.voice = {
++  lesson: null, status: null, notice: null, watcher: null,
++
++  // The local lesson never enters speak, the rivals' conversation or their sound.
++  teach(s, text, options) {
++    if (!chatBoardEl || !s?.alive || !text || text.length > COMPACT_CHARS || !options.still()) return false;
++    const old = showBubble.voice.lesson;
++    if (old && old.snake === s && old.options.still() && showBubble.voice.left(old, performance.now()) > 0) {
++      if (old.options.key === options.key) return true;
++      // A blocked line can retry while valid, but must not lock out another cue.
++      if (!options.urgent && !old.blocked) return false;
++    }
++    showBubble.voice.drop();
++    const el = showBubble(s, text, null, true);
++    el.className = 'bubble lesson';
++    el.style.visibility = 'hidden';
++    showBubble.voice.lesson = { el, snake: s, text, options, remaining: options.ms, since: null, side: null, tail: NaN, x: NaN, y: NaN };
++    return true;
++  },
++
++  // A nap and a crowded board both suspend the visible interval. Keep the
++  // first placement (side) so a return never repeats the log or live words.
++  left(b, now) {
++    return b.remaining - (b.since === null ? 0 : now - b.since);
++  },
++
++  hide(now) {
++    const b = this.lesson;
++    if (!b || b.since === null) return;
++    b.remaining = this.left(b, now);
++    b.since = null;
++    b.box = null;
++    b.el.style.visibility = 'hidden';
++  },
++
++  drop() {
++    this.lesson?.el.remove();
++    this.lesson = null;
++    if (this.status) this.status.textContent = '';
++  },
++
++  // Protect both the moving head and the tiles it will cross, including a turn
++  // waiting on this device. No input leaves this layout.
++  reserve(s, cell, avoid) {
++    const mark = (x, y) => taken.push({ x, y, w: cell, h: cell });
++    const tile = p => mark(p.x * cell, p.y * cell);
++    mark(headAt.x - cell / 2, headAt.y - cell / 2);
++    const head = s.body[0];
++    tile(head);
++    let x = head.x, y = head.y, turn = s.dir;
++    for (let i = 0; i < 3; i++) {
++      mark((head.x + (i + 1) * s.dir.x) * cell, (head.y + (i + 1) * s.dir.y) * cell);
++      turn = s.queue?.[i] || turn;
++      x += turn.x; y += turn.y;
++      if (s.queue?.length) mark(x * cell, y * cell);
++    }
++    for (const c of avoid || []) tile(c);
++    for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
++    if (this.notice && !banner) taken.push(this.notice);
++  },
++
++  // Keep a safe side. Prefer one that also fits at the next tick, so the
++  // first step can't immediately flip the bubble to the other side.
++  spot(b, w, h, size, cell, gap) {
++    if (!w || !h || w + CLEAR * 2 > size || h + CLEAR * 2 > size) return null;
++    const s = b.snake, d = s.queue?.[0] || s.dir;
++    const clamp = (v, span) => Math.round(Math.max(CLEAR, Math.min(size - CLEAR - span, v)));
++    const candidate = (side, cx, cy) => {
++      const x = clamp(cx + (side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2), w);
++      const y = clamp(cy + (side === 'above' ? -gap - h : side === 'below' ? gap : -h / 2), h);
++      return free(x, y, w, h) ? { x, y, w, h, side } : null;
++    };
++    const sides = d.y ? ['right', 'left', 'above', 'below'] : ['above', 'below', 'right', 'left'];
++    const next = s.body[0];
++    let fallback = null;
++    for (const side of [b.side, ...sides]) {
++      if (!side) continue;
++      const box = candidate(side, headAt.x, headAt.y);
++      if (!box) continue;
++      if (b.side === side || candidate(side, (next.x + d.x + 0.5) * cell, (next.y + d.y + 0.5) * cell)) return box;
++      fallback ||= box;
++    }
++    return fallback;
++  },
++
++  place(alpha, size, me, now, cell, gap, playing, hint) {
++    const b = this.lesson;
++    if (!b) return;
++    if (!playing) return this.hide(now);
++    if (b.snake !== me || !me.alive || !b.options.still() || this.left(b, now) <= 0) return this.drop();
++    window.SnakeRender.headPx(me, alpha, size, headAt);
++    const count = taken.length;
++    if (hint) taken.push(hint);
++    this.reserve(me, cell, b.options.avoid);
++    if (!b.w || b.size !== size || b.compact !== compact) {
++      b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
++      b.size = size; b.compact = compact;
++    }
++    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    taken.length = count;
++    b.box = box;
++    b.blocked = !box;
++    if (!box) return this.hide(now);
++    taken.push(box);
++    this.display(b, box, now);
++  },
++
++  display(b, box, now) {
++    const first = !b.side;
++    if (b.side !== box.side) {
++      if (b.side) b.el.animate?.([{ opacity: 0.2 }, { opacity: 1 }], GLIDE_MS);
++      b.el.dataset.side = b.side = box.side;
++    }
++    showBubble.position(b, box.x, box.y, box.w, box.h);
++    if (b.since !== null) return;
++    b.el.style.visibility = '';
++    b.since = now;
++    if (!first) return;
++    addLog(b.snake, b.text);
++    this.status.textContent = b.snake.name + ': ' + b.text;
++    b.options.shown();
++  }
++};
++
++showBubble.position = function (b, x, y, w, h) {
++  // A rival with no free side may still land here after a nudge or glide.
++  const r = showBubble.voice.lesson?.box;
++  if (b !== showBubble.voice.lesson) {
++    const covered = r && x < r.x + r.w && r.x < x + w && y < r.y + r.h && r.y < y + h;
++    if (!!covered !== !!b.covered) {
++      b.el.style.visibility = covered ? 'hidden' : '';
++      b.covered = !!covered;
++    }
++  }
++  if (x === b.x && y === b.y) return;
++  // The tail points at the head, even when the bubble is pushed along at an edge.
++  const across = b.side === 'above' || b.side === 'below';
++  // (in steps of 5%: every change restyles the bubble)
++  const tail = 5 * Math.round(Math.min(85, Math.max(15, across ? (headAt.x - x) / w * 100 : (headAt.y - y) / h * 100)) / 5);
++  if (tail !== b.tail) { b.el.style.setProperty('--tail', `${tail}%`); b.tail = tail; }
++  b.el.style.transform = `translate(${x}px, ${y}px)`;
++  b.x = x; b.y = y;
++};
++
++// Called every frame: bubbles follow the gliding heads and stay inside the
++// board. A nap pauses the local lesson. Other bubbles expire on real time.
+ // A bubble is never in the way of its snake's path: above the head (below
+ // it near the top) for a snake going sideways, beside it (where there's
+ // room) for one going up or down. And it doesn't jump about as the snake
+@@ -298,15 +455,16 @@ function showBubble(s, text, at = null) {
+ // keepClear: your snake, if you're playing: a bubble near your head fades.
+ const SIDE_DELAY = 450, GLIDE_MS = 110, CLEAR = 4; // (CLEAR: px between a bubble and what it keeps out of)
+ let lastLayout = 0;
+-function layout(alpha, boardPx, keepClear = null) {
+-  if (!chatBubbles.size || !boardPx) { lastLayout = 0; return; }
++function layout(alpha, boardPx, keepClear = null, playing = true, hint = null) {
++  if ((!chatBubbles.size && !showBubble.voice.lesson) || !boardPx) { lastLayout = 0; return; }
+   const now = performance.now();
+   const glide = lastLayout ? 1 - Math.exp(-Math.min(64, now - lastLayout) / GLIDE_MS) : 1;
+   lastLayout = now;
+   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
+-  if (bannerStale || bannerPx !== boardPx) readBanner(boardPx);
++  readBanner(boardPx);
+   taken.length = 0;
+   if (banner) taken.push(banner);
++  showBubble.voice.place(alpha, boardPx, keepClear, now, cellPx, gap, playing, hint);
+   for (const [id, b] of chatBubbles) {
+     if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
+     if (b.at) { headAt.x = (b.at.x + 0.5) * cellPx; headAt.y = (b.at.y + 0.5) * cellPx; } // (last words: where it went out)
+@@ -361,14 +519,7 @@ function layout(alpha, boardPx, keepClear = null) {
+       near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+     }
+     if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
+-    if (x === b.x && y === b.y) continue;
+-    // The tail points at the head, even when the bubble is pushed along at an edge.
+-    const across = b.side === 'above' || b.side === 'below';
+-    // (in steps of 5%: every change restyles the bubble)
+-    const tail = 5 * Math.round(Math.min(85, Math.max(15, across ? (headAt.x - x) / w * 100 : (headAt.y - y) / h * 100)) / 5);
+-    if (tail !== b.tail) { b.el.style.setProperty('--tail', `${tail}%`); b.tail = tail; }
+-    b.el.style.transform = `translate(${x}px, ${y}px)`;
+-    b.x = x; b.y = y;
++    showBubble.position(b, x, y, w, h);
+   }
+ }
+
+@@ -419,9 +570,14 @@ function nudge(side, x, y, w, h, boardPx) {
+ // upright: game/toasts.js placeToast), it's in nobody's way.
+ let banner = null, bannerStale = true, bannerPx = 0;
+ function readBanner(boardPx) {
++  // Slot changes in this frame precede the observer callback. Drain them
++  // before trusting the cached box, without measuring on an unchanged frame.
++  const changed = showBubble.voice.lesson && showBubble.voice.watcher?.takeRecords?.().length;
++  if (!changed && !bannerStale && bannerPx === boardPx) return;
+   bannerStale = false;
+   bannerPx = boardPx;
+-  if (!bannerEl || bannerEl.hidden || bannerEl.classList.contains('under') || bannerEl.classList.contains('above')) { banner = null; return; }
++  if (!bannerEl || bannerEl.hidden || bannerEl.classList.contains('above')) { showBubble.voice.notice = banner = null; return; }
+   const w = bannerEl.offsetWidth;
+-  banner = { x: bannerEl.offsetLeft - w / 2, y: bannerEl.offsetTop, w, h: bannerEl.offsetHeight };
++  showBubble.voice.notice = { x: bannerEl.offsetLeft - w / 2, y: bannerEl.offsetTop, w, h: bannerEl.offsetHeight };
++  banner = bannerEl.classList.contains('under') ? null : showBubble.voice.notice;
+ }
+diff --git a/game/core.js b/game/core.js
+index 34d2c92..76c413b 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -336,9 +336,9 @@ function onFrame(now) {
+     Render.setLead(leadAt);
+     Render.frame(drawAlpha, boardClock);
+     birdSounds();
+-    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player()); // (the round over, nothing to steer: last words never fade near your snake)
+-    if (steerHintOn) placeSteerHint();
+-    toastFade();
++    const hint = steerHintOn && (placeSteerHint(), hintBox);
++    toastFade(); // (settle the notice before a lesson reserves its space)
++    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player(), state === 'running', hint);
+     dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
+   }
+   perf.record(performance.now() - t0, tickCost);
+diff --git a/game/round.js b/game/round.js
+index 5ded07d..4c7e644 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -165,7 +165,7 @@ function pause() {
+   waking = false;
+   napToast = { text: !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked' ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() }; // (the banner showing and those waiting, back on waking, each for its whole time)
+   napOver = !overlay.classList.contains('hidden') && shownCard?.reward ? shownCard : null; // your death card: back on waking
+-  Chatter.clearBubbles();
++  Chatter.clearBubbles(false, 'pause');
+   showCard({
+     title: 'Napping', text: `${pick(FLAVOR.pause)} ${FLAVOR.wake}`,
+     primary: 'Wake up', secondary: touchFirst ? 'Start over' : null, focusCard: true, how: 'Field guide',
+diff --git a/style/panels.css b/style/panels.css
+index 8288265..0b9ccaa 100644
+--- a/style/panels.css
++++ b/style/panels.css
+@@ -381,6 +381,8 @@ header:has(> .toast.above:not([hidden]):not(.leaving)) .stats .stat { opacity: 0
+   border-top-color: var(--edge, var(--ink-soft));
+   transform: translateX(-50%);
+ }
++/* The lesson fades on a change of side. No spring past its measured edges. */
++.bubble.lesson > span { animation: none; font-weight: 600; overflow-wrap: anywhere; }
+ .bubble.near { opacity: 0.3; } /* your head is close: the bubble gets out of your way */
+ .compact-chat .bubble { max-width: 62%; }
+ .bubble[data-side="below"] > span { transform-origin: var(--tail, 50%) -8px; }

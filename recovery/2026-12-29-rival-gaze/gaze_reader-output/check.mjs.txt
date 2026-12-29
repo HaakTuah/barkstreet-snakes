@@ -1,0 +1,86 @@
+// Guard gaze target identity, order and fallbacks with inert records. Supply the patched source on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const original = readFileSync('render/gaze.js', 'utf8');
+const candidate = readFileSync(0, 'utf8');
+const digest = text => createHash('sha256').update(text).digest('hex');
+assert.equal(digest(original), '030b71d55933dc5b6fb77f5b82e55e2b2d01781b069e88b24a8656248d8810aa');
+assert.equal(digest(candidate), 'b2da75e4e6b43388c657d64e363e19d2651f70172b9a9ab278e49e9b537754b3');
+const eyeStep = text => text.slice(text.indexOf('function updateGaze('));
+assert.equal(eyeStep(candidate), eyeStep(original));
+
+const point = (x, y) => Object.freeze({ x, y });
+const origin = point(10, 10);
+function snake(id, head, tail = head, length = 1, alive = true) {
+  const body = Array.from({ length }, (_, i) => i === 0 ? head : tail);
+  return Object.freeze({ id, alive, body: Object.freeze(body) });
+}
+const east = snake(1, point(13, 10), point(10, 9), 7);
+const west = snake(2, point(7, 10), point(10, 7), 8);
+const far = snake(3, point(15, 10), point(10, 13), 9);
+const dead = snake(4, point(9, 10), point(11, 10), 8, false);
+const overlap = snake(5, origin, origin, 8);
+const empty = snake(6, null, null, 0);
+const site = point(12, 10);
+const apple = Object.freeze({ kind: 'apple', x: 11, y: 10 });
+const leaf = Object.freeze({ kind: 'leaf', x: 10, y: 12 });
+const spill = Object.freeze({ kind: 'spill', x: 8, y: 10 });
+const blank = [Object.freeze({ ...origin, kind: 'leaf' }), Object.freeze({ ...apple, kind: 'mushroom' })];
+
+function verify(label, source) {
+  let checks = 0;
+  const env = { findById: id => env.game.snakes.find(s => s.id === id) };
+  const focus = runInNewContext(source.slice(0, source.indexOf('function updateGaze(')) + '\nfocusOf', env);
+  function choose(look, expected, others, food = [], memory = {}, state = {}) {
+    const self = Object.freeze({ ...snake(0, origin, point(10, 11), 8), memory: Object.freeze(memory) });
+    env.game = Object.freeze({ snakes: Object.freeze([self, ...others]), food: Object.freeze(food) });
+    const actual = focus(self, look, state, 0);
+    if (look === 'wildcard') assert.deepEqual({ ...actual }, expected);
+    else assert.equal(actual, expected, look);
+    checks++;
+  }
+  for (const look of ['player', 'gobbler', 'drab']) {
+    choose(look, null, [east], blank);
+    choose(look, null, [west]);
+    choose(look, apple, [east], [...blank, leaf, apple]);
+    choose(look, spill, [east], [spill, leaf]);
+  }
+  for (const look of ['sniper', 'sovereign', 'mute', 'colonist', 'vulture', 'copycat']) {
+    const key = look === 'copycat' ? 'modelId' : look === 'vulture' ? 'lureId' : 'victimId';
+    const memory = id => ({ [key]: id, site });
+    choose(look, far.body[0], [east, far], [], memory(3));
+    choose(look, east.body[0], [east, far], [], memory(1));
+    choose(look, east.body[0], [east, far], [], {});
+    choose(look, origin, [east, overlap], [], memory(5));
+    choose(look, look === 'colonist' ? site : east.body[0], [dead, east], [], memory(4));
+    choose(look, east.body[0], [dead, east], [], { [key]: 98 });
+    choose(look, null, [dead, empty, overlap]);
+  }
+  for (const look of ['mason', 'ghost', 'joker', 'metagamer', 'desperado', 'generic']) {
+    choose(look, east.body[0], [empty, dead, overlap, far, east, west], [apple]);
+    choose(look, west.body[0], [west, east]);
+    const diagonal = snake(7, point(12, 12));
+    choose(look, diagonal.body[0], [east, diagonal]);
+    choose(look, null, []);
+  }
+  choose('creeper', west.body[7], [dead, east, overlap, west, far]);
+  choose('creeper', far.body[8], [far, west]);
+  choose('creeper', east.body[0], [empty, dead, overlap, east]);
+  choose('creeper', null, [dead, overlap]);
+  choose('star', leaf, [east], [...blank, apple, leaf, spill]);
+  choose('star', spill, [east], [spill, leaf]);
+  choose('star', east.body[0], [east], [apple, ...blank, { ...apple, kind: 'beetle' }]);
+  choose('star', null, [overlap, dead], blank);
+  for (const kind of ['goldcap', 'beetle']) {
+    const target = Object.freeze({ ...apple, kind, gold: true });
+    choose('star', target, [east], [leaf, target]);
+  }
+  choose('wildcard', origin, [east], [apple], {}, { wanderAt: 0, wx: 10, wy: 10 });
+  console.log(label, checks, 'target assertions passed');
+}
+verify('main', original);
+verify('candidate', candidate);

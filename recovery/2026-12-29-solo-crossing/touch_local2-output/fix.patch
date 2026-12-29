@@ -1,0 +1,105 @@
+diff --git a/game/core.js b/game/core.js
+index 34d2c92f..a064cca7 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -439,7 +439,10 @@ function tick() {
+   const wasAlive = playerAlive();
+   for (const s of theGame.snakes) rememberPrev(s);
+   if (hosting()) checkAway();
++  let finishHold;
++  if (!online) for (const sw of swipes.values()) finishHold = sw.portalJump?.() || finishHold;
+   const dying = Engine.step(theGame);
++  finishHold?.();
+   tickLen = Engine.tickMs(theGame) / (spectating() && !online ? speed : 1);
+   if (hosting()) {
+     online.room.broadcast(Online.tick(theGame, { holesFrom: online.holesSent, tickLen }));
+diff --git a/game/input.js b/game/input.js
+index 8ebc231d..70c1ec4b 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -270,7 +270,7 @@ document.addEventListener('keydown', e => {
+ // that began as it came up, nor one of a run of quick touches that did
+ // (CARD_TAP_MS, CARD_MASH_MS): mashing jump never plays again, nor
+ // focuses the name field it offers (the phone's keyboard over the round).
+-const swipes = new Map(); // touch id -> { x, y (the anchor), x0, y0 (where it touched), at, far (furthest from there), run (when its run of touches began), last, button, tapOnly, moved, tap, timer, held (when its hold asked for a jump that may not have gone yet) }
++const swipes = new Map(); // touch id -> { x, y (the anchor), x0, y0 (where it touched), at, far (furthest from there), run (when its run of touches began), last, button, tapOnly, moved, tap, timer, held (when its hold asked for a jump that may not have gone yet), portalJump (one move only, null after focus loss) }
+ const swiping = () => (state === 'running' || state === 'countdown') && playerAlive();
+ const swipeMin = () => Math.max(TUNE.SWIPE_MIN_PX, (boardPx || 320) / GRID_SIZE * TUNE.SWIPE_CELLS); // (how far a fresh swipe goes before it counts)
+ let touchAt = -Infinity, runFrom = -Infinity; // (the last touch, and when the run of quick touches it's in began)
+@@ -309,9 +309,44 @@ function tapped(sw) {
+ function held(sw) {
+   sw.timer = 0;
+   const me = player();
+-  if (!sw.tap || !me?.alive || !(hurdleAhead(me, TUNE.LEAP_WINDOW + 1, true) || me.leapArmed >= theGame.tick)) return; // (or a second touch while a jump waits: leap now, held as long as the finger stays)
+-  tapped(sw);
+-  sw.held = performance.now();
++  if (!sw.tap || !me?.alive) return;
++  if (hurdleAhead(me, TUNE.LEAP_WINDOW + 1, true) || me.leapArmed >= theGame.tick) {
++    tapped(sw); // (also a second touch while a jump waits: leap now)
++    sw.held = performance.now();
++    return;
++  }
++
++  // Only the crossing right in front, alone. A turn can change before
++  // the move, and anything farther on may be gone by the time we arrive.
++  function crossing() {
++    const h = me.body[0], d = me.queue[0] || me.dir;
++    const exit = theGame.portals?.find(p => p.x === h.x && p.y === h.y && p.dx === d.x && p.dy === d.y);
++    if (!exit || me.wrapUntil > theGame.time || me.stunUntil > theGame.tick || me.flight || Engine.leapIn(theGame, me) > 0) return false;
++    return hurdle(exit);
++  }
++  function hurdle(exit) {
++    const here = c => c?.x === exit.tx && c.y === exit.ty;
++    if (here(me.body[1])) return false;
++    const k = exit.ty * GRID_SIZE + exit.tx, fire = theGame.fires?.get(k), tick = theGame.tick;
++    if (theGame.holes.has(k) || (fire && fire.from <= tick && tick < fire.until)) return true;
++    return theGame.snakes.some(o => o.alive && !o.flight && o.body.some((c, i) =>
++      here(c) && (i + 1 < o.body.length || o.grow > 0 || o.stunUntil > tick)));
++  }
++  if (online || state !== 'running' || sw.portalJump === null || !crossing()) return;
++  // A shrinking tail or a dash can clear the exit before jumps go.
++  // Try just this move, so a resting thumb can't make a later tap leap now.
++  sw.portalJump = () => {
++    sw.portalJump = null;
++    if (!sw.tap || me !== player() || me.leapArmed >= theGame.tick || !crossing()) return;
++    tapped(sw);
++    return () => {
++      if (me.leapArmed < theGame.tick) return; // (it jumped or was refused)
++      unleap(theGame, me);
++      Engine.letGo(theGame, me);
++      sw.jumped = false;
++      sw.tap = true; // (a lift can still be a tap)
++    };
++  };
+ }
+ // A swipe registered: a jump asked for by a finger held still, not gone
+ // yet, is taken back if that finger is the one swiping, or is still
+@@ -512,7 +547,7 @@ document.addEventListener('visibilitychange', () => {
+   if (document.hidden) power('letgo'); // (a held jump can't be let go out of sight)
+   if (online) return awayOnline();
+   if (!document.hidden) return;
+-  napNow();
++  napNow(true);
+ });
+
+ // Online the round goes on while your tab is hidden, so an AI steers your
+@@ -532,11 +567,17 @@ function awayOnline() {
+ window.addEventListener('blur', () => {
+   power('letgo'); // (Space held as the window lost focus: its key-up never comes)
+   if (online || !playerAlive() || pendingCard) return;
+-  napNow();
++  napNow(true);
+ });
+
+ // Nap right away; from the countdown, the round starts napping.
+-function napNow() {
++function napNow(lostFocus = false) {
++  // The forced release covers touches still waiting for the timer or move.
++  // A pause the player asked for leaves a held jump alone.
++  if (lostFocus) for (const sw of swipes.values()) {
++    if (sw.portalJump) sw.tap = false; // (a late lift can't turn a fresh tap into a double tap)
++    sw.portalJump = null;
++  }
+   if (state === 'countdown') state = 'running';
+   if (state === 'running') pause();
+ }

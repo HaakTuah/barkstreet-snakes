@@ -1,0 +1,86 @@
+// Reuse snowmeal's offline adapter. Allow the two at-three lines in its text lookup.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src=readFileSync(new URL('../teach_snowmeal-output/check.mjs',import.meta.url),'utf8');
+const start=src.indexOf('assert.equal(process.version'), end=src.indexOf('function scenario(');
+assert(start>=0 && end>start);
+// Chatter keeps the last live text during a hidden interval, until the line drops.
+const adapter=src.slice(start,end)
+  .replace("['youHungry',","['youStarvingSmall','youStarvingFull','youHungry',")
+  .replace("function place(blocked)","function place(blocked,live)")
+  .replace("key ? me.name+': '+ctx.FLAVOR[key]", "live ? me.name+': '+ctx.FLAVOR[live]");
+assert(adapter.includes("['youStarvingSmall','youStarvingFull'"));
+const {E,T,D,setup,observe,copy,part}=runInNewContext(
+  adapter+'\n({E,T,D,setup,observe,copy,part})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+const routes=[
+  // first clear move, first ordinary warning due, initial receipt
+  ['plain',5,5,0],['gold',5,7,1],['again',5,8,0],['gap',5,7,1],['dash',5,6,1],
+  ['shrink',5,5,1],['three',5,0,0],['seen',1,1,1],['known',5,0,2],
+];
+function boardFor(route,local){
+  const kind=['plain','three','seen'].includes(route)?'food':'golden';
+  const game=setup(local,'lean',kind);
+  function position(item){
+    game.given.delete(item.y*T.GRID+item.x);
+    item.x=12;item.y=11;
+    game.given.add(item.y*T.GRID+item.x);
+  }
+  if(route==='again')position(game.food.find(f=>f.kind==='food'));
+  if(['shrink','three','seen'].includes(route))position(game.food.find(f=>f.kind==='mushroom'));
+  return game;
+}
+const view=s=>[s.alive,s.eaten,s.nextStarve,s.bank,s.cheek?.power,...s.body.flatMap(c=>[c.x,c.y])];
+function run(touch,route,open,due,startCount){
+  const g=boardFor(route,false), guest=boardFor(route,false), solo=boardFor(route,true);
+  assert.equal(copy(g,guest).length,0);
+  const p=g.snakes[1], q=guest.snakes[1], r=solo.snakes[0];
+  const learned={youRefill:2,youShield:2,youCharged:2,youStamina:2,youMushroomSpit:2};
+  if(startCount)learned.youHungry=startCount;
+  const a=observe(solo,0,touch,learned), b=observe(guest,1,touch,learned);
+  const swipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:g,TUNE:T,DIRS:D,performance:{now:()=>g.time}});
+  const seen=[], alarm=[];
+  for(let i=1;i<=9;i++){
+    const dash=route==='dash';
+    const dir=i===1?'right':i===5?(dash?'right':'down'):dash&&i===6?'down':null;
+    if(dir){a.press(dir); b.press(dir); swipe(dir,p);}
+    assert.equal(E.step(g).length,0);
+    assert.equal(E.step(solo).length,0);
+    assert.equal(copy(g,guest).length,0);
+    assert.deepEqual(view(p),view(r)); assert.deepEqual(view(q),view(r));
+    assert(g.time<p.nextStarve && E.hungerWarning(g,p)<1 && g.weather.kind==='snow');
+    assert.deepEqual([p.body[0].x,p.body[0].y],i<5?[8+i,10]:dash?[14,10+i-5]:[12,10+i-4]);
+    if(i===4)assert.equal(p.grow,['plain','three','seen'].includes(route)?1:3);
+    if(i===5){
+      if(route==='again')assert.deepEqual([p.grow,p.eaten,p.body.length],[3,9,5]);
+      if(dash)assert.deepEqual([p.grow,p.body.length],[1,6]);
+      if(['shrink','three','seen'].includes(route))assert.deepEqual([p.grow,p.body.length,p.cheek.power],[0,route==='shrink'?4:3,3]);
+    }
+    if(due>=5 && i===due)assert.equal(p.grow,0);
+    const urgent=i>=5 && ['three','seen'].includes(route);
+    const blocked=i<open || (route==='three'||route==='gap')&&i>5;
+    const key=blocked?undefined:urgent?'youStarvingFull':route==='seen'&&i>=4?undefined:due&&i>=due?'youHungry':undefined;
+    if(key && seen.at(-1)!==key)seen.push(key);
+    const tally={...learned}, hunger=seen.includes('youHungry');
+    if(hunger)tally.youHungry=startCount+1;
+    for(const [k,game] of [solo,guest].entries()){
+      const screen=k?b:a;
+      screen.announce();
+      const result=screen.place(blocked,urgent?'youStarvingFull':key);
+      if(i===1)alarm[k]=game.warnedHunger;
+      assert.equal(game.warnedHunger,alarm[k]);
+      assert.deepEqual(structuredClone(result),{
+        key,hunger,charged:false,tally,alarms:1,history:seen.map(item=>screen.flavor[item])
+      },[touch?'swipe':'keyboard',route,k?'guest':'local',game.tick].join(' '));
+      assert.equal(game.warnedHunger.ordinary,hunger);
+      assert.equal(game.warnedHunger.spoken,urgent);
+      assert.equal(!!game.told?.atThree,false);
+    }
+  }
+}
+for(const touch of [false,true])for(const spec of routes)run(touch,...spec);
+console.log(2*routes.length,'paired snow routes passed.');

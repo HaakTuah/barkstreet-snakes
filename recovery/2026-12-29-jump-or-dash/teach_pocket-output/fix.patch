@@ -1,0 +1,114 @@
+diff --git a/game/banners.js b/game/banners.js
+index 9aebff0..b2bc91c 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -73,9 +73,6 @@ function islandNear(s) {
+ }
+ const SIDES4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+-// In a pocket smaller than you (less free log you can crawl to than your
+-// length), with your own body one thick within a flash ahead, free log
+-// beyond it, and at least 3 left in front of the cut?
+ // A rival in the air coming down on the line ahead of you, within LEAP_REACH + 1 cells: a leap now could meet it (see leapNow).
+ function fliersAhead(me) {
+   const h = me.body[0], d = me.dir;
+@@ -88,7 +85,8 @@ function ringsInReach(s) {
+   const h = s.body[0];
+   return theGame.snakes.filter(o => o !== s && o.alive && o.flight?.ring && inRingReach(h, o.flight.ring)); // (see render/jumps.js)
+ }
+-function tailToDrop(s) {
++// A coil with room to follow your tail out is no pocket.
++function inPocket(s) {
+   const G = GRID_SIZE, h = s.body[0], taken = new Set();
+   for (const o of theGame.snakes) if (o.alive) for (const c of o.body) taken.add(c.y * G + c.x);
+   const blocked = k => theGame.holes.has(k) || !!theGame.fires?.has(k);
+@@ -107,16 +105,31 @@ function tailToDrop(s) {
+       reach.set(n, d); todo.push(n); free++;
+     }
+   }
+-  if (free >= s.body.length) return false;
+-  for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
++  return free < len;
++}
++
++// Only teach a simple cut: our own body directly ahead and bare log after
++// it. Stay quiet around rival heads, including across a wrapping edge.
++function contested(s, x, y) {
++  return theGame.snakes.some(o => {
++    if (!o.alive || o === s) return false;
++    const dx = Math.abs(o.body[0].x - x), dy = Math.abs(o.body[0].y - y);
++    return Math.min(dx, GRID_SIZE - dx) + Math.min(dy, GRID_SIZE - dy) <= TUNE.DASH_LENGTH ||
++      o.body.some(c => c.x === x && c.y === y);
++  });
++}
++function tailToDrop(s) {
++  const n = s.dashes > 0 ? TUNE.DASH_LENGTH : TUNE.FLASH_LENGTH;
++  for (let i = 1, x = s.body[0].x, y = s.body[0].y; i <= n; i++) {
+     x += s.dir.x; y += s.dir.y;
+-    if (out(x, y)) return false;
++    if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return false;
++    const k = y * GRID_SIZE + x;
++    if (theGame.holes.has(k) || theGame.fires?.has(k) || contested(s, x, y)) return false;
+     const j = s.body.findIndex(c => c.x === x && c.y === y);
+-    if (j < 0) { if (blocked(y * G + x) || taken.has(y * G + x)) return false; continue; }
+-    const bx = x + s.dir.x, by = y + s.dir.y;
+-    return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken.has(by * G + bx);
++    // Leave a real tail to cut even after it moves.
++    if (i === 1 ? j < TUNE.MIN_LENGTH || j + n >= s.body.length : j >= 0) return false;
+   }
+-  return false;
++  return true;
+ }
+
+ // Is there something to hop on your line, within n cells (a body, a hole, fire)?
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..fd76650 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -104,6 +104,24 @@ const Lessons = {
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+
++  pocket(me) {
++    const game = theGame, { tick } = game;
++    if (game.told?.dropTail || game.told?.youDropTail || game.warnedHunger) return;
++    // The board is good only for this move. A turn or power can arrive
++    // before the next tick, even while the bubble is waiting for room.
++    const current = () => game === theGame && game.tick === tick && isMe(me) && me.alive &&
++      !me.queue?.length && !me.flight && me.stunUntil < tick && me.leapArmed < tick &&
++      me.flashArmed < tick && Engine.flashIn(game, me) === 0 && tailToDrop(me);
++    if (!current()) return;
++    const taught = Lessons.taught ||= Lessons.readTaught();
++    if (taught.dropTail === 2 || !inPocket(me)) return;
++    Lessons.speak(me, 'dropTail', current, () => {
++      (game.told ||= {}).dropTail = true;
++      taught.dropTail = (taught.dropTail || 0) + 1;
++      Records.kept.save(Lessons.taughtKey, taught);
++    });
++  },
++
+   news(dying) {
+     const me = player();
+     // Even a tick taken by higher-priority news can separate two warnings.
+@@ -220,11 +238,10 @@ const Lessons = {
+     }
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+-    // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
+     // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
++    if (me?.alive && theGame.tick % 4 === 1 && newsFree()) Lessons.pocket(me);
+     // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 3 && newsFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
+     // Boxed in, with a gap you could hop to an island and your jump ready: the island hop, once.
+@@ -325,7 +342,7 @@ const Lessons = {
+       ['cut', 'Cuts', 'A dash cuts through a body one thick when there’s free log beyond it, and the part behind falls to beads. Leave fewer than 3 in front and that snake is out. You can cut your own body, to drop your tail and fit a pocket. A body along the edge, or against a hole or another body, can’t be cut from that side.', {
+         youCutFirst: 'A dash cuts through a thin body.', // (round six B: your first cut)
+         neckCut: 'Snip! Too short to go on.', // (the first neck cut you see: a cut that left a snake fewer than 3 in front)
+-        dropTail: 'Dash through your own tail to drop it.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
++        dropTail: 'My dash can snip my tail.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
+         youDropTail: 'Tail dropped: lighter, and out of the pocket.', // (your first own cut)
+         youSnipped: name => `Snip. ${name} dashed right through you.`,
+       }],

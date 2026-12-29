@@ -1,0 +1,59 @@
+// A simultaneous crossing after a legal plain jump should not depend on which human sits first.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import gameFiles from '../bridge_reach/tools/game-files.js'
+import seeded from '../bridge_reach/tools/seeded.js'
+
+assert.equal(process.version, 'v24.22.3')
+const root = process.cwd()
+const point = c => [c.x, c.y]
+
+function play(riderSeat) {
+  const math = Object.create(Math)
+  math.random = seeded(1)
+  const ctx = vm.createContext({ window: {}, console, Math: math })
+  for (const file of gameFiles(root)) vm.runInContext(readFileSync(file, 'utf8'), ctx, { filename: file })
+  const { SnakeEngine: E, TUNING: T } = ctx.window
+  const g = E.createGame({ humans: [{ name: 'P0' }, { name: 'P1' }], personas: [], season: 'normal', acts: [70000, 100000, 120000] })
+  g.snakes = g.snakes.slice(0, 2)
+  g.food = []
+  g.given = new Set()
+  const r = g.snakes[riderSeat], b = g.snakes[1 - riderSeat]
+  b.body = [3, 4, 5].map(y => ({ x: 10, y }))
+  b.dir = E.DIRS.up
+  r.body = [6, 5, 4, 3].map(x => ({ x, y: 2 }))
+  r.dir = E.DIRS.right
+  const key = ({ x, y }) => y * T.GRID + x
+  g.holes.add(key({ x: 10, y: 1 }))
+  g.holes.add(key({ x: 10, y: 2 }))
+  assert.equal(b.body.length, T.MIN_LENGTH)
+  for (const [i, s] of g.snakes.entries()) {
+    assert.equal(s.id, i)
+    assert.ok(s.alive && s.isPlayer && !s.autopilot && !s.flight && !s.queue.length)
+    assert.ok(s.body.every(c => !g.holes.has(key(c))))
+  }
+
+  E.leap(g, b)
+  for (const n of [1, 2, 3]) {
+    E.step(g)
+    if (n === 1) assert.ok(g.events.some(e => e.type === 'leap' && e.snake === b && e.gold === 0 && e.reach === 2))
+    assert.ok(b.alive && r.alive && !r.flight && !b.grow && !r.grow)
+    assert.ok(!g.events.some(e => e.type === 'eat' || e.type === 'crash'))
+    assert.deepEqual(point(b.body[0]), [10, 3 - n])
+    assert.deepEqual(point(r.body[0]), [6 + n, 2])
+    assert.equal(Boolean(b.flight), n < 3)
+  }
+  assert.deepEqual(Array.from(b.body, point), [[10, 0], [10, 1], [10, 2]])
+  assert.deepEqual(Array.from(r.body, point), [[9, 2], [8, 2], [7, 2], [6, 2]])
+  assert.equal(g.holes.size, 2)
+  assert.ok(b.body.slice(1).every(c => g.holes.has(key(c))))
+  E.step(g)
+  assert.ok(!b.alive && b.fatal === 'tiny' && b.cause === 'hit the edge' && b.tailMoves)
+  assert.deepEqual(point(r.next), [10, 2])
+  const hit = g.events.find(e => e.type === 'crash' && e.snake === r)
+  console.log({ riderSeat, alive: r.alive, head: point(r.body[0]), length: r.body.length, cause: hit?.cause ?? r.cause })
+  return r.alive
+}
+
+assert.equal(play(0), play(1), 'Changing seats must preserve rider survival')

@@ -1,0 +1,57 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index d6bfa8d..38dfce1 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -50,7 +50,8 @@ const Lessons = {
+     const lost = (move.lost || 0) + (move.shot && me.cheek ? me.cheek.power : 0);
+     const used = Math.max(0, length - (old?.length ?? length) + lost);
+     const pending = Math.max(0, (old?.pending || 0) + gained - used);
+-    Lessons.guestMeals.set(me, { eaten, length, pending, bite: move.meal ? game.tick : -1 });
++    const wet = Lessons.guestMushroom(game, me, old?.wet);
++    Lessons.guestMeals.set(me, { eaten, length, pending, bite: move.meal ? game.tick : -1, wet });
+   },
+
+   feeding(game, me) {
+@@ -122,7 +123,7 @@ const Lessons = {
+   keepClear(game, me, subject, key) {
+     const head = me.body[0];
+     const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1 ||
+-      (f.spitBy === me.id && game.tick < f.slideUntil)) || [];
++      Lessons.ownWet(game, me, f)) || [];
+     if (me.flight) cells.push(landingOf(me));
+     if (Array.isArray(subject)) cells.push(...subject);
+     else if (subject) cells.push(subject);
+@@ -505,9 +506,32 @@ const Lessons = {
+     if (game.told?.alight) game.fireInterrupted = me.burnFrom;
+   },
+
++  // On a guest only the landing says whose mushroom it is. Follow that
++  // one through each new food list, even while a warning has the voice.
++  // A cheek takes longer to empty than the last shot takes to dry.
++  guestMushroom(game, me, previous) {
++    const shot = game.events.find(e => e.type === 'spat' && e.snake === me && e.hit === -1 && e.lx != null);
++    if (!shot && !previous) return;
++    const { x, y, power, slideUntil } = shot
++      ? { x: shot.lx, y: shot.ly, power: shot.power, slideUntil: game.tick - 1 + TUNE.OWN_SPIT_TICKS }
++      : previous;
++    if (game.tick >= slideUntil) return;
++    // A head can take it or the bird can move it on the very tick it lands.
++    const change = game.events.find(e => (e.type === 'eat' || e.type === 'knock') &&
++      e.kind === 'mushroom' && e.x === x && e.y === y);
++    if (change && change.tx == null) return;
++    return game.food.find(f => f.kind === 'mushroom' && f.x === (change?.tx ?? x) &&
++      f.y === (change?.ty ?? y) && f.power === power && f.slideUntil === slideUntil);
++  },
++
++  ownWet(game, me, f) {
++    return f.kind === 'mushroom' && game.tick < f.slideUntil &&
++      (f.spitBy === me.id || Lessons.guestMeals.get(me)?.wet === f);
++  },
++
+   wet(me) {
+     const game = theGame;
+-    const fresh = f => f.kind === 'mushroom' && f.spitBy === me.id && game.tick < f.slideUntil;
++    const fresh = f => Lessons.ownWet(game, me, f);
+     const food = game.food?.find(fresh);
+     if (!food) return;
+     const { x, y, slideUntil } = food;

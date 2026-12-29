@@ -1,0 +1,162 @@
+// Verify the queue closure hands off a fading lesson to the correct on-board banner.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {Script} from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+function pinned(file, digest) {
+  const bytes = readFileSync(new URL(file, import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
+  return bytes.toString('utf8');
+}
+const before = pinned('../steering-wide/game/toasts.js', '37a5803bc313ee8c252d2cbeb5cf9b93fcad68190072d66ade058d9cc60b0b95');
+const after = pinned('../after-steering/game/toasts.js', '6b555f632f300cd733ebd272bce47fa6160b58f10f4f68187e2a91cee3f3e1f6');
+const hunk = pinned('../fade_slots-output/fix.patch', '27b99e84ad747be21ed3d537e4b659f1802386b29d109f890bf9ed84cd650625').trimEnd().split('\n').slice(5);
+const side = sign => hunk.filter(line => line[0] === ' ' || line[0] === sign).map(s => s.slice(1)).join('\n');
+function unique(text, marker) {
+  const i = text.indexOf(marker);
+  assert(i >= 0 && i === text.lastIndexOf(marker), 'missing or ambiguous anchor');
+  return i;
+}
+const offset = unique(before, side('-'));
+assert.equal(offset, before.split('\n',29).join('\n').length + 1);
+assert(before.slice(0,offset) + side('+') + before.slice(offset+side('-').length) === after);
+
+function extract(src) {
+  const start = unique(src, '\nfunction toastFade() {');
+  const stop = unique(src, '\n// The banner showing, put where it goes');
+  const queue = unique(src, '\nconst readMs = text => ');
+  const wrapper = unique(src, '\nvar { toast, nextToast } = (() => {');
+  const inner = unique(src, '\n  function nextToast() {');
+  const close = unique(src, '\n  return { toast, nextToast };\n})();\nfunction showToast(');
+  const end = unique(src, "\ntoastEl.addEventListener('animationend',");
+  assert(start < stop && stop < queue && queue < wrapper && wrapper < inner && inner < close && close < end);
+  return src.slice(start,stop) + src.slice(queue,end);
+}
+
+const head = (y,dir) => ({alive:1,body:[{x:12,y}],dir});
+function fixture(program) {
+  const timers = new Map(), events = [], classes = new Set();
+  let serial=0;
+  const s = {
+    events, classes, timers, now:100, waiting:[], toastTimer:0, leaveTimer:0, freeAt:0, toastAbove:false,
+    toastLevel:'news', toastKind:'', toastOpts:{}, toastSlot:'', toastUnder:false, toastFresh:true,
+    toastHold:0, toastFadedAt:0, toastFaded:0, toastLonger:false, bannerText:'', toastW:0, toastH:0,
+    boardPx:240, GRID_SIZE:24, SLOTS:['','low'], SHIFT:[], steerHintOn:false,
+    theGame:{time:40,snakes:[head(1),head(22)]}, reducedMQ:{matches:false},
+    TUNE:{BANNER_BASE_MS:1000,BANNER_WORD_MS:400,BANNER_MAX_MS:4500,BANNER_FADE_MS:240,BANNER_BREATHE_MS:500,LESSON_WAIT_MS:6000},
+    performance:{now:()=>s.now},
+    overlay:{classList:{contains:key=>key==='hidden'}},
+    toastEl:{
+      hidden:true, dataset:{}, offsetWidth:40, offsetHeight:8,
+      classList:{
+        contains:key=>classes.has(key),
+        add(key){classes.add(key);events.push('add '+key);},
+        remove(...keys){for(const k of keys)classes.delete(k);events.push('remove '+keys.join(' '));},
+        toggle(k,v){if(v)classes.add(k);else classes.delete(k);events.push(k+' '+v);}
+      },
+      animate(){events.push('animate');}
+    },
+    setTimeout(fn,ms){timers.set(++serial,{fn,ms});events.push('schedule '+fn.name+' '+ms);return serial;},
+    clearTimeout(id){timers.delete(id);},
+    placeToast(){events.push('place '+s.bannerText);},
+    say(text){events.push('say '+text);},
+    logBanner(text,level,fate){events.push(fate+' '+text);}
+  };
+  new Script(program).runInNewContext(s);
+  assert.equal(typeof s.toast,'function');
+  assert.equal(typeof s.nextToast,'function');
+  assert.equal(new Script('typeof lateLesson + "/" + typeof reserveLesson').runInNewContext(s),'undefined/undefined');
+  return s;
+}
+function fire(s,id,now,delay,callback) {
+  const timer = s.timers.get(id);
+  assert(timer);
+  assert.equal(timer.ms,delay);
+  if(callback) assert.equal(timer.fn,callback);
+  s.now=now;
+  s.timers.delete(id);
+  timer.fn();
+}
+
+function handover(program) {
+  const s=fixture(program), trace=s.events;
+  let holds=1;
+  const lesson=(text,opts={})=>s.toast(text,2800,'warn','lesson',opts);
+  lesson('held',{still(){trace.push('check held');return holds;}});
+  assert.deepEqual(trace,['remove settled leaving','place held','check held','under true','say held','shown held','schedule endToast 1400']);
+  const active=s.toastTimer;
+  trace.length=0;
+  lesson('old',{still(){trace.push('check old');return 1;}});
+  s.theGame.time=41;
+  lesson('gone',{still(){trace.push('check gone');return 0;}});
+  const accepted={still(){trace.push('check valid');return 1;}};
+  lesson('valid',accepted);
+  lesson('overflow');
+  s.toast('later',2800,'','round',{follows:true});
+  assert.deepEqual(trace,['queued old','queued gone','queued valid','dropped overflow','queued later']);
+  assert.equal(s.timers.size,1);
+  trace.length=0;
+  holds=0;
+  s.toastAbove=1;
+  s.now=450;
+  s.toastFade();
+  assert.deepEqual(trace,['check held','schedule nextToast 740','add leaving','schedule  240']);
+  assert.deepEqual([s.timers.has(active),s.toastHold,s.freeAt,s.toastUnder,s.toastFaded,s.waiting.length],[false,0,1190,true,0,4]);
+  trace.length=0;
+  s.toastAbove=false;
+  s.toastFade();
+  fire(s,s.leaveTimer,690,240);
+  s.toastFade();
+  assert.deepEqual(trace,['remove leaving']);
+  assert(s.toastEl.hidden);
+  trace.length=0;
+  s.theGame.time=6041;
+  s.theGame.snakes=[head(1),head(20,{x:0,y:1})];
+  fire(s,s.toastTimer,1190,740,s.nextToast);
+  assert.deepEqual(trace,['stale old','check gone','skipped gone','check valid','remove settled leaving','place valid',
+    'check valid','under false','low true','say valid','shown valid','schedule endToast 1400']);
+  assert.equal(s.toastOpts,accepted);
+  assert.deepEqual([s.toastEl.hidden,s.toastUnder,s.toastFaded,s.toastFadedAt,s.toastLonger,s.toastSlot,s.toastFresh],
+                   [false,false,0,1190,false,'low',false]);
+  assert.deepEqual([...s.classes],['low']);
+  assert.deepEqual(s.waiting.map(w=>[w.text,w.at]),[['later',6041]]);
+  assert.equal(s.timers.size,1);
+  assert.equal(s.timers.get(s.toastTimer).fn,s.endToast);
+}
+
+function noRound(program) {
+  const s=fixture(program);
+  s.theGame=null;
+  s.freeAt=200;
+  s.toast('pending',2800,'warn','lesson',{still:()=>true});
+  s.waiting[0].at=-7000;
+  fire(s,s.toastTimer,200,100,s.nextToast);
+  assert.deepEqual(s.events,['queued pending','schedule nextToast 100','remove settled leaving','place pending','say pending','shown pending','schedule endToast 1400']);
+}
+for (const source of [before,after]) {
+  const i=unique(source,'function nextToast(');
+  const legacy=source.slice(i,source.indexOf('\n}',i)+2);
+  assert.throws(()=>new Script(legacy),{name:'SyntaxError',message:'Illegal return statement'});
+  const program=extract(source);
+  handover(program);
+  noRound(program);
+  assert.throws(()=>extract(source.replace('return { toast, nextToast };','return { toast };')),assert.AssertionError);
+  for(const [a,b] of [
+    ['w.at > TUNE.LESSON_WAIT_MS','w.at >= TUNE.LESSON_WAIT_MS'],
+    ['if (lateLesson(w))','if (false)'],
+    ['w.opts.still && !w.opts.still()', 'false'],
+    ['if (count < 3)', 'if (count <= 3)'],
+    ['!toastOpts.still()', 'false'],
+    ['setTimeout(nextToast, TUNE.BANNER_FADE_MS', 'setTimeout(endToast, TUNE.BANNER_FADE_MS'],
+    ['toastEl.classList.toggle(\'under\', faded)', 'toastEl.classList.toggle(\'under\', true)'],
+    ['waiting[0].at = theGame?.time ?? 0', 'waiting[0].at = 0']
+  ]){
+    unique(program,a);
+    const mistake=program.replace(a,b);
+    new Script(mistake);
+    assert.throws(()=>handover(mistake),assert.AssertionError);
+  }
+}
+console.log('Both wrapped sources passed both handovers. Each rejected a missing closure export and eight behavioral mistakes. Both legacy slices failed as expected.');

@@ -1,0 +1,99 @@
+// Label contact must survive rounding at either end of a gap. Check
+// clearance, proximity and the word-free fallback at the same bird size.
+import {readFileSync as read} from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+
+function geometry(source) {
+  const constants = source.match(/^const (?:BIRD_GROW|PHONE_SHORT_PX|EYE_BACK|BILL|BIRD_BOX|PERCH_GAP_PX|LEDGE_LOOK|RIM_GRIP|FLIGHT_BACK) = [^\n]+|^let PERCH_NEAR = [^\n]+/gm);
+  assert.equal(constants.length,10);
+  const fn = name => source.match(new RegExp('^function '+name+'[(][^]*?^}', 'm'))[0];
+  return Function('innerHeight','y','tx','words','rims',`
+    'use strict';
+    const CELL=32, SIZE=768, innerWidth=390, boardRect={}, perches=new Map(), drumAt=new Map();
+    let birdLayout=0, grownFor='', SEE_R, B_IN, BU;
+    ${constants.join('\n')}
+    ${fn('growBird')}
+    ${fn('setBoardRect')}
+    ${fn('perchFor')}
+    setBoardRect(4,y,382,{left:0,right:390,top:y,bottom:innerHeight,ledge:innerHeight-y-382,words,rims});
+    return perchFor(tx,16);
+  `);
+}
+const source=read(process.argv[2],'utf8'), original='x + b <= l || x + a >= r';
+assert(source.includes(original));
+const base=geometry(source), first=geometry(source.replace(original,'x <= l - b || x >= r - a'));
+const revised=geometry(read(process.argv[3] ?? 'render/bird-perch.js','utf8'));
+const word=(left,right,top=560)=>({left,right,top,bottom:top+16});
+const buttons=(row,high=false)=>row.flatMap(w=>[1,-1].map(face=>({
+  x:face===1?w.left-13:w.right+13,face,top:high?556:552,bottom:high?600:582,
+})));
+const axis=p=>4+p.x*(382/768);
+const close=(a,b)=>assert(Math.abs(a-b)<5e-13, a+' differs from '+b);
+function clear(p,unit,words) {
+  const l=axis(p)-(p.flip===1?1.25:2.75)*unit-1.5;
+  const r=axis(p)+(p.flip===1?2.75:1.25)*unit+1.5;
+  assert(p.side==='ledge' && l>=0 && r<=390);
+  for(const w of words) assert(r-w.left<5e-13 || w.right-l<5e-13);
+}
+const speeds=[word(73,89),word(123,139),word(173,189)], switches=[word(293,311),word(347,365)];
+const full=[844,164,16,[word(12,90.046875,612),...switches],buttons(switches,true)];
+const short=[610,164.625,752,[word(12,52),...speeds,...switches],buttons([...speeds,...switches])];
+let count=0;
+for(const [input,unit,oldX,x] of [[full,382/768*32*.85*1.7*1.6,245.50083333333333,192.74504166666665],
+  [short,60.375/6.2,202.67237903225805,264.72076612903226]]) {
+  const p=revised(...input);
+  close(axis(base(...input)),oldX);
+  close(axis(p),x);
+  assert.deepEqual(p,first(...input));
+  clear(p,unit,input[3]);
+  count++;
+}
+for (const delta of [-1/64,-1e-8,-1e-12,0,1e-12,1e-8,1/64]) {
+  for(const only of [true,false]) {
+    const l=281.984375+delta, w=only?20:16;
+    const row=[133.921875,186.921875,239.921875].map(x=>word(x-w,x));
+    row.push(word(l,l+(only?20:18)),only?word(341.984375,361.984375):word(346,364));
+    const labels=[only?word(12,74):word(55,95),...row], rims=buttons(row);
+    const input=[610,164.453125,560,labels,rims];
+    const a=base(...input), b=first(...input), p=revised(...input);
+    assert.equal(p.flip,1);
+    assert.equal(a.s,p.s);
+    if(delta===0){
+      close(axis(a),253.62890625);
+      if(only) {assert(b.rim); close(axis(b)+2.75*9.765625+1.5-l,6.078125);}
+      else close(axis(b),26.64453125);
+    }
+    if(delta<0 && only) {
+      assert(p.rim);
+      assert.deepEqual(p,revised(610,164.453125,560,[],rims));
+    } else {
+      clear(p,9.765625,labels);
+      close(axis(p), delta<0 ? 26.64453125 : 253.62890625+(delta===1/64?delta:0));
+    }
+    if(delta===0 || Math.abs(delta)===1/64) close(axis(p),axis(a));
+    count++;
+  }
+  // Both earlier versions reject the unique nearer gap at exact contact.
+  const row=[...speeds,word(285.625,303.625),word(346+delta,364+delta)];
+  const input=[610,163.96875,752,[word(12,52),...row],buttons(row)];
+  if(delta===0) for(const earlier of [base,first]) close(axis(earlier(...input)),257.0546875);
+  const p=revised(...input);
+  clear(p,61.03125/6.2,input[3]);
+  close(axis(p),delta<0?257.0546875:317.4296875+(delta===1/64?delta:0));
+  count++;
+}
+for(const [tx,rim,flip] of [[176,102,-1],[752,334,1]]) {
+  const p=revised(584,164,tx,short[3],short[4]);
+  assert(p.rim && p.flip===flip);
+  close(axis(p),rim-flip*.95*35/6.2);
+  clear(p,35/6.2,short[3]);
+  const rims=buttons([...speeds,...switches],true);
+  assert.deepEqual(revised(844,164,tx,[...short[3],full[3][0]],rims),revised(844,164,tx,[],rims));
+  count+=2;
+}
+const initial=axis(revised(584,164,336,[],[]));
+const tie=revised(584,164,336,[word(initial-8,initial+8)],[]);
+assert.equal(tie.flip,-1);
+close(axis(tie),initial+8+2.75*35/6.2+1.5);
+console.log(count+1,'cases passed');

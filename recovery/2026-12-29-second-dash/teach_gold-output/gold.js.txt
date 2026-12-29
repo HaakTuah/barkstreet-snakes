@@ -1,0 +1,70 @@
+// Beside ownLines and ownLineMs. Supply live controller getters, including the cells to keep clear.
+function goldVoice({game, player, Chatter, avoid, allowWarning, warningShown}) {
+  let round, tick, current, warned;
+
+  function begin(g, step) {
+    round = g;
+    tick = step;
+    current = null;
+    warned = false;
+  }
+
+  function pickup(e, me) {
+    return e.type === 'eat' && e.snake === me &&
+      (e.kind === 'leaf' || e.kind === 'spill' || (e.kind === 'beetle' && e.gold));
+  }
+
+  function describe({leaps, dashes}) {
+    if (!dashes) return ownLines.youGoldBeetle(leaps);
+    if (leaps) return ownLines.youSpill({leaps, dashes});
+    return `My ${dashes} dash${dashes === 1 ? '' : 'es'}. Mind holes & edges.`;
+  }
+
+  function sameTotals(p) {
+    return p.me.leaps === p.leaps && p.me.dashes === p.dashes;
+  }
+
+  // Read after every step, including a step whose speech slot is taken.
+  // Coalesce a dash's whole haul. A fresh meal can leave both totals unchanged.
+  function observe(g, me) {
+    if (round !== g) begin(g);
+    const fresh = g && tick !== g.tick;
+    tick = g?.tick;
+    if (!g || !me?.alive || me.autopilot || (!me.leaps && !me.dashes)) {
+      current = null;
+      return;
+    }
+    if (current?.me !== me) current = null;
+    if (fresh && g.events.some(e => pickup(e, me))) {
+      current = {me, leaps: me.leaps, dashes: me.dashes, read: null};
+    } else if (current && !sameTotals(current)) {
+      // Refresh an unread count. Spending alone never announces another pickup.
+      current = {me, leaps: me.leaps, dashes: me.dashes, read: current.read};
+    }
+  }
+
+  function deliver(p, risk) {
+    const text = risk ? 'My dash. Holes & edges can kill.' : describe(p);
+    const still = () => current === p && game() === round && round.tick === tick && player() === p.me &&
+      p.me.alive && !p.me.autopilot && sameTotals(p) && (!risk || warned || allowWarning());
+    return Chatter.teach(p.me, text, {
+      key: risk ? 'goldRisk' : 'goldHeld', urgent: !risk, ms: ownLineMs(text), still,
+      get avoid() { return avoid(p.me); },
+      shown() {
+        if (!still()) return;
+        if (!risk) p.read = p.leaps && p.dashes ? 'mixed' : 'single';
+        else if (!warned) { warned = true; warningShown(); }
+      },
+    });
+  }
+
+  function update(higher = false) {
+    observe(game(), player());
+    if (!current || higher) return false;
+    if (!current.read) return deliver(current, false);
+    if (current.read === 'mixed' && current.dashes && !warned && allowWarning()) return deliver(current, true);
+    return false;
+  }
+
+  return {update, reset() { const g = game(); begin(g, g?.tick); }};
+}

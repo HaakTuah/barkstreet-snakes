@@ -1,0 +1,67 @@
+// Sensitivity of the isolated new result-card assertions to stale text, missing awards and uncleared player data.
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import path from 'node:path';
+import {readFileSync} from 'node:fs';
+assert.equal(process.versions.node,'24.22.3');
+const file=name=>readFileSync(name,'utf8');
+const replace=(src,a,b)=>{
+  assert.equal(src.split(a).length,2);
+  return src.replace(a,()=>b);
+};
+const patch=file('../badge_guard2-output/test.patch').split('\n');
+const proposed=patch.filter(x=>x.startsWith('+')&&!x.startsWith('+++')).map(x=>x.slice(1)).join('\n');
+const old=file('game/cards.js');
+const hunk=file('../best_replay2-output/fix.patch').split(/^@@.*\n/m);
+assert.equal(hunk.length,2);
+const block=prefix=>hunk[1].split('\n').filter(x=>x.startsWith(prefix)||x.startsWith(' ')).map(x=>x.slice(1)).join('\n');
+const fixed=replace(old,block('-'),block('+'));
+const test=file('tools/records-test.js').split('\n');
+const setup=[test[11],...test.slice(15,22)].join('\n');
+const records=file('records.js');
+function run(cards,body,total=26) {
+  let count=0,fail=0;
+  vm.runInNewContext(setup+'\n'+body,{
+    vm,srcs:[records],console,Intl,Date:{now:()=>12345678},
+    Math:Object.assign(Object.create(Math),{random:()=>0.4123456789}),
+    __dirname:'tools',require:name=>{assert.equal(name,'path');return path},
+    fs:{readFileSync:name=>{assert.equal(name,'game/cards.js');return cards}},
+    ok:condition=>{count++;if(!condition&&!fail)fail=count}
+  },{timeout:5000});
+  assert.equal(count,total);
+  return fail;
+}
+const fallback=replace(fixed,'reward?.newBest && reward.result','(reward?.newBest || reward?.result?.eaten > best) && reward.result');
+const trials=[
+  ['main',old,9],
+  ['detached hunk',fixed,0],
+  ['reuses old badge text',replace(fixed,'badgeEl.textContent = FLAVOR','badgeEl.textContent ||= FLAVOR'),3],
+  ['only fixes empty book',replace(fixed,'FLAVOR.newBest(record.eaten)','FLAVOR.newBest(Records.isEmpty() ? record.eaten : best)'),10],
+  ['drops death badge status',replace(fixed,'!badgeEl.hidden && badgeEl.textContent',"state === 'over' && !badgeEl.hidden && badgeEl.textContent"),4],
+  ['hides first name prompt',replace(fixed,'if (!nameRow.hidden) reward.carveOffered',"nameRow.hidden = true; if (!nameRow.hidden) reward.carveOffered"),4],
+  ['saved Best',replace(fixed,'FLAVOR.newBest(record.eaten)','FLAVOR.newBest(Records.getBest())'),9],
+  ['only fixes wake',replace(fixed,'FLAVOR.newBest(record.eaten)','FLAVOR.newBest(card.quiet ? record.eaten : best)'),10],
+  ['saves record again',replace(fixed,'if (record) { badgeEl','if (record) { Records.setBest(record.eaten); badgeEl'),12],
+  ['repeats award',replace(fixed,'if (record && !reward.celebrated)','if (record)'),13],
+  ['also treats beating a cleared Best as earned',fallback,0]
+];
+for(const [label,src,expected] of trials){
+  const observed=run(src,proposed);
+  assert.equal(observed,expected,label);
+  console.log(label,'first failed assertion, zero if none',observed);
+}
+// A separate hand case, the first positive score, no award, book cleared before quiet redraw.
+// Reuse the fixture, avoiding any new product code or test file execution.
+const hand=proposed.slice(0,proposed.indexOf('  out(16, false);'))+`
+  const reward=out(16,false);
+  card.state='paused';
+  card.showCard({ title: 'Napping' });
+  Records.reset();
+  card.best=0;
+  card.state='running';
+  card.showCard({title:'Out',reward,quiet:true});
+  ok(badgeEl.hidden && celebrated(0));
+}`;
+assert.equal(run(fixed,hand,2),0);
+assert.equal(run(fallback,hand,2),1);
+console.log('Additional first-score quiet redraw rejected the fallback. The detached hunk passed.');

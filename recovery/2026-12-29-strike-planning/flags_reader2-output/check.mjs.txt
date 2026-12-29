@@ -1,0 +1,126 @@
+// #843. Planning must select cuts then side neighbours in realm order,
+// remove exactly the targets from each copy, and publish all predicted holes.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+
+assert.equal(process.version,'v24.22.3');
+const read = name => readFileSync(new URL(name,import.meta.url),'utf8');
+const source = read('../flags_reader2/render/flags.js');
+const patch = read('../flags_plan2-output/fix.patch');
+function blob(text) {
+  return createHash('sha1').update('blob ' + Buffer.byteLength(text) + '\0' + text).digest('hex');
+}
+assert.equal(blob(source),'46fc58f693bc2b00f1a720fc4cb7de9ccaa33b25');
+assert.equal(blob(patch),'7dcfa4991a958a094ebc6b8c06406a1425589fb0');
+const lines = patch.trimEnd().split('\n').slice(5);
+const side = skip => lines.filter(row => row[0] !== skip).map(row => row.slice(1)).join('\n');
+const original = side('+'), candidate = side('-');
+assert.equal(original,source.split('\n').slice(67,102).join('\n'));
+assert.ok(blob(source.replace(original,candidate)).startsWith('829787ca'));
+
+const GRID = 24, N2 = GRID*GRID;
+function mask(cells) {
+  const out = new Uint8Array(N2);
+  for (const c of cells) out[c]=1;
+  return out;
+}
+function fixture(code) {
+  const fieldSpecs=[], game={holes:new Set()};
+  const pre={specs:[],post:[],colors:[],todo:[],holes:new Uint8Array(N2).fill(1),step:1,ready:false};
+  const invoke=Function('fieldSpecs','game','pre','GRID','N2','LAND_STEPS','k',
+    '"use strict";\n'+code+'\nreturn prePlan;')(fieldSpecs,game,pre,GRID,N2,3,2);
+  const scratch=pre.holes;
+  function run(realms,holes,target,order) {
+    fieldSpecs.splice(0,fieldSpecs.length,...realms);
+    game.holes=new Set(holes);
+    pre.plan={};
+    const snapshots=realms.map(r=>r.shown.slice()), ids=[...target];
+    const spares=realms.map(r=>r.spare?.post);
+    invoke(target);
+    assert.deepEqual([...target],ids);
+    assert.deepEqual(game.holes,new Set(holes));
+    assert.equal(pre.k,2);
+    assert.equal(pre.plan,null);
+    assert.equal(pre.ready,false);
+    assert.equal(pre.step,1);
+    assert.equal(pre.steps,order.length?1+4*order.length:0);
+    assert.equal(pre.holes,scratch);
+    assert.deepEqual(pre.holes,mask([...holes,...ids]));
+    assert.equal(pre.todo.length,order.length);
+    order.forEach((r,i)=>assert.equal(pre.todo[i],r));
+    assert.equal(pre.specs.length,realms.length);
+    assert.equal(pre.post.length,realms.length);
+    assert.deepEqual(pre.colors,realms.map(r=>r.color));
+    assert.equal(new Set([pre.holes,...pre.post]).size,realms.length+1);
+    realms.forEach((r,i)=>{
+      assert.equal(pre.specs[i],r);
+      assert.equal(pre.post[i],r.spare.post);
+      if(spares[i]) assert.equal(pre.post[i],spares[i]);
+      assert.deepEqual(r.shown,snapshots[i]);
+      const reduced=snapshots[i].map((value,c)=>ids.includes(c)?0:value);
+      assert.deepEqual(pre.post[i],reduced);
+      assert.ok(realms.every(other=>other.shown!==pre.post[i]));
+    });
+  }
+  return {run,fieldSpecs,pre,invoke};
+}
+const realm=(color,...cells)=>({color,shown:mask(cells)});
+function edges({run}) {
+  // Diagonal, seam and chain exclusions. Include targets on both extreme corners.
+  const right=95,last=575;
+  const a=realm('a',94),b=realm('b',96),c=realm('c',right,11),
+    d=realm('d',0,right,last),e=realm('e',71,24),f=realm('f',70),
+    g=realm('g',93),h=realm('h',124),i=realm('i',119),j=realm('j',1),k=realm('k',551);
+  const all=[a,b,c,d,e,f,g,h,i,j,k];
+  run(all,[13],[0,last,right,right,100],[c,d,a,e,i,j,k]);
+  run(all,[right],[right,100,0,last],[c,d,a,e,i,j,k]);
+  run(all,[13,100],[100],[]);
+  run([c,b],[95],[96],[b]);
+}
+function noSpread({run}) {
+  // 101 touches cut 100 and is next to unclaimed target 102.
+  // 103 must not be drawn in, nor 201 next to old hole 200.
+  const a=realm('same',101),b=realm('same',100),c=realm('same',103),d=realm('same',201);
+  run([a,b,c,d],[200],[102,100],[b,a]);
+  run([d,c,b,a],[200],[102,100],[b,a]);
+  run([d,c,b,a],[200],[102],[]);
+  run([c,d],[200],[102,200],[]);
+}
+function aliases({run}) {
+  // Two overlapping read-only masks may share storage, but their output must not.
+  const a=realm('same',52,28),b=realm('same'),c=realm('same',53),d=realm('same',27);
+  b.shown=a.shown;
+  run([d,b,c,a],[],new Uint16Array([52,28,52]),[b,a,d,c]);
+  b.shown=a.shown.subarray(0);
+  run([c,a,d,b],[99],[28,52],[a,b,c,d]);
+  // A post from a retired realm can be an input if it has no active writer.
+  d.shown=c.spare.post;
+  run([a,d],[],[52],[a,d]);
+}
+function stale({run}) {
+  const a=realm('a',0,1), b=realm('b',2), c=realm('c',1,25);
+  run([a,b,c],[70],[1],[a,c,b]);
+  a.shown.fill(0);a.shown[575]=1;
+  c.color='d';
+  run([b,a],[80],[1],[]);
+  run([b,a,c],[],[1],[c,b]);
+  run([],[],[2,3],[]);
+  run([],[5],[],[]);
+  run([c,b,a],[0,24],[],[]);
+}
+function badAlias(code) {
+  // Deliberately violate scratch ownership to isolate its necessity.
+  const f=fixture(code),r=realm('a',1);
+  r.spare={post:r.shown};
+  f.fieldSpecs.push(r);
+  f.invoke([1]);
+  return {lostInput:r.shown[1]===0,selected:f.pre.todo.includes(r)};
+}
+for(const [name,code] of [['base',original],['revision',candidate]]) {
+  for(const check of [edges,noSpread,aliases,stale]) {
+    check(fixture(code));
+    console.log(name,check.name,'pass');
+  }
+  console.log(name,'out-of-contract alias',badAlias(code));
+}

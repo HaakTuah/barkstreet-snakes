@@ -1,0 +1,53 @@
+diff --git a/docs/design/30-teaching-by-showing.md b/docs/design/30-teaching-by-showing.md
+--- a/docs/design/30-teaching-by-showing.md
++++ b/docs/design/30-teaching-by-showing.md
+@@ -19,8 +19,8 @@
+   last apples, a flag or a capital the woodpecker took (the first of each in a round, for everyone, watchers too,
+   chatter on or off), friends coming and going. It waits as long as it takes, and it's the only level that gets
+   through while a card is up.
+-- **Lessons** (`lesson`): a rule, the first time it happens (the first crash, the first jump, a power's first pickup,
+-  dropping to your smallest). See "Lessons", below.
++- **Lessons** (`lesson`): a rule, the first time it happens (the first crash, the first jump, a power's first pickup).
++  See "Lessons", below.
+ - **News** (`news`): the weather, which waits as long as it takes, and spawns (a golden apple, a beetle, a golden
+   beetle, a leaf, a golden mushroom, a rainbow, baked food) and the first border you cross in a round, which show only
+   when the banner is free, else the next one tells it.
+@@ -47,7 +47,7 @@
+   woodpecker eating a beetle, a neck cut), or one looked for on the board (a bridge near you, a tail to drop, a ring in
+   reach, a flier to leap at, an island to hop, the dash's key), shows only when the banner is free (`newsFree`: no
+   card up, nothing showing, fading, breathing or waiting), and isn't spent otherwise: the next such moment teaches it.
+-- **Waiting:** a lesson waits at most 6 s of the round (`LESSON_WAIT_MS`): one banner ahead of it takes 5.24 s at most
++- **Waiting:** a banner lesson waits at most 6 s of the round (`LESSON_WAIT_MS`): one banner ahead of it takes 5.24 s at most
+   (4.5 s, the fade and the breather), so it can wait out one but not two. Up to three lessons wait. One that no longer
+   holds (`opts.still`, as yours once you're out) is let go while it waits, and fades early while it shows. The
+   woodpecker's rule waits from when its news comes up (`opts.follows`), since its moment is the news's.
+@@ -55,10 +55,27 @@
+   a friend going quiet (an AI steering) and the Jump row's press made too early have their Field guide rows and clause
+   now (#739).
+
++### A first pair of lines at length 3 (proposed)
++
++Only two lessons would move from the banner to a bubble by your head while you steer your own snake.
++The first crash would still use the banner, even if it leaves you at 3.
++
++- “At 3, a crash knocks me out.” could appear once a round, after the first second.
++- “At 3, I need food now.” would take priority once per hunger warning, even if you drop to 3 while
++  already hungry. The drop alone would not sound a second alarm. A meal or growth ends the line at 3.
++  Above 3, the ordinary hunger banner can keep its place if hunger persists through a meal. If you grow
++  out of an unseen food warning and stay hungry, the banner can still be offered once.
++
++The bubble would work with chatter off. It would look for room clear of your head, the next three cells
++straight ahead and along a queued turn, food one move away, other heads, the steering hint and
++the banner. Rival bubbles would make way. Only the first clear placement would count, add a log entry
++and update a separate polite status. A nap or a blocked view would pause the reading time. An urgent
++line already shown would keep its remaining time ahead of the crash reminder while the danger lasts.
++The wider plan below, including remembering lessons across rounds, would still be open.
++
+ ### The banner
+
+-The lessons are still banners until the snake's voice is built ("Steps 2–6, to build", below), so every banner,
+-lessons too, keeps these rules.
++These rules cover all banners, including the lessons that use them.
+ - *Hold:* every banner is held for its reading time, 1 s and 0.4 s a word, 4.5 s at most (`BANNER_BASE_MS`,
+   `BANNER_WORD_MS`, `BANNER_MAX_MS`): one rule for every banner, lessons too. Go! and the wake's "Ready…" keep their
+   beat, and a rival's note you ask for keeps its own reading time. A banner that spent 0.3 s or more faded under the

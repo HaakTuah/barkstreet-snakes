@@ -1,0 +1,54 @@
+// Run from the three-patch scratch checkout. Only isolated layout functions run.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const lines = (path, ...ranges) => {
+  const source=readFileSync(path,'utf8').split('\n');
+  return ranges.map(range=>{ const [start,end=start]=range.split(','); return source.slice(start-1, end==='$'?undefined:Number(end)).join('\n'); }).join('\n')+'\n';
+};
+const talk = lines('chatter/talk.js', '4,9','34,40','86,89','94,116','188,196','201,205','220','275,$');
+const hud = lines('game/hud.js','314,371');
+const controller = lines('game/core.js','242,247') + lines('game/toasts.js','30,75');
+const phase = lines('game/core.js','339,341');
+const prior = lines('../teach_say2-output/fix.patch','298,300').split('\n').map(s=>s.slice(1)).join('\n');
+assert.match(prior, /Chatter\.layout[^]*placeSteerHint[^]*toastFade/);
+const snake = (id,x) => ({id, alive:true, isPlayer:id===0, dir:{x:id?-1:1,y:0},
+  body:Array.from({length:4},(_,i)=>({x:x+(id?i:-i),y:5}))});
+function run(order) {
+  const hint = {offsetWidth:104,offsetHeight:20,style:{},classList:{add(){}}};
+  const bubbles = [];
+  const board = {appendChild:b=>bubbles.push(b),querySelectorAll:()=>bubbles};
+  const Render = {showYou(){},headPx(s, a, px, out) {
+    return Object.assign(out,{x:(s.body[0].x+.5)*px/24, y:(s.body[0].y+.5)*px/24});
+  }};
+  const theGame = {time:600, snakes:[snake(0,8),snake(1,14)]};
+  const ctx = {boardEl:board, theGame, Render, window:{TUNING:{GRID:24},SnakeRender:Render},
+    performance:{now:()=>theGame.time},online:null,boardPx:360,GRID_SIZE:24,drawAlpha:1,state:'running',
+    $:()=>hint,FLAVOR:{steerHint:'Swipe to steer'},toastAbove:true,toastLevel:'round',
+    document:{createElement:()=>({offsetWidth:94,offsetHeight:25,style:{setProperty(){}},
+      append(){},setAttribute(){},dataset:{},classList:{toggle(){assert.fail('unexpected dimming')}}})}};
+  return runInNewContext(talk + hud + controller + `
+    const Chatter={layout}; chatBoardEl=boardEl; logEl={}; reset(theGame);
+    const frame=()=>{${order}};
+    markYou(true); frame();
+    const idleEligible = theGame.time - lastAny > 3500;
+    bubble(theGame.snakes[1], 'A short line.', false);
+    frame();
+    const first = {...hintBox}, rival = chatBoardEl.querySelectorAll('.bubble')[0];
+    const transform = rival.style.transform;
+    theGame.time += 16; frame();
+    ({first, transform, second:{...hintBox}, idleEligible, lesson:showBubble.voice.lesson});
+  `, ctx);
+}
+const before=run(prior), after=run(phase);
+for (const result of [before,after]) {
+  assert.equal(result.idleEligible,true);
+  assert.equal(result.lesson,null);
+  assert.equal(result.transform,'translate(171px, 40px)');
+  assert.equal(result.second.x,4);
+}
+assert.equal(before.first.x,4);
+assert.equal(after.first.y,35);
+assert.equal(after.first.x,147);
+console.log('Rival (171,40) 94x25. Hint (147,35) 104x20 overlaps 80x15 on arrival. Prior and next frame use x=4.');

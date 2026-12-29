@@ -1,0 +1,111 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 3ff17d7..24ffd2a 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -179,9 +179,11 @@ a leap now down on it, puts the flier out (it comes down on a body).
+ - *The cue:* a ring someone is going for takes that snake's colour (#401), for everyone: the nearest snake on the
+   ground whose head came closer to it on its last move and could crawl onto it before the flier is down, by the
+   lesson's own reach (`inRingReach` in `render/jumps.js`). It eases in and out over 150 ms, so it shows only while the
+-  race is on. It says who could get there, never who will, and the flier can read it and steer away.
+-- *The lesson:* the first time a flier's ring is in your reach before it comes down, "A flier lands on its ring. Get
+-  there first and it’s out!"
++  race is on. It says who could get there, never who will. Only a held golden jump can turn in flight,
++  even on the move it lands. On a plain jump a turn waits until you’re down.
++- *Your snake’s lessons* use the ring’s reach. On the ground, “I can block a flier’s ring.” In a held golden
++  jump, “My ring at risk? I can turn.” takes priority over the usual steering lesson. Each starts only while
++  there’s a race and counts the first two rounds it shows. The ring stays clear of the bubble.
+ - *The rivals* go for a ring they can reach in time, planned from the ring as they saw it (a reaction late), never by
+   reaction. A flier put out is worth what a neck cut that puts a rival out is (`KILL`, 6 apples, times 0.5 + its
+   aggression, its target twice), times its style (`w.landing`: Sniper 1.5, Desperado 1.2, Drab 0.15, the rest 0.6),
+diff --git a/game/lessons.js b/game/lessons.js
+index 89fd9f2..622a759 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -40,12 +40,15 @@ const Lessons = {
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall' || key === 'youBumped', still: live,
++      key, ms, urgent: key === 'youStarvingSmall' || key === 'youBumped' || key === 'youRingRaced', still: live,
+       // Read at placement. A turn can move the ring between frames.
+       get avoid() {
+         const head = me.body[0];
+         const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
+         if (me.flight) cells.push(landingOf(me));
++        if (key === 'ringRace') {
++          for (const flier of game.snakes) if (flier.alive && flier.flight?.ring) cells.push(flier.flight.ring);
++        }
+         return cells;
+       },
+       shown: () => { if (live()) shown(); },
+@@ -99,19 +102,38 @@ const Lessons = {
+     Lessons.twice(me, 'youHungry', current, () => { warning.ordinary = true; }, 'hungry');
+   },
+
+-  air(me) {
++  airLine(me, key, ready) {
+     const game = theGame, { flight, stunUntil, ateTick } = me;
+-    if (me.autopilot || (!flight && stunUntil <= game.tick)) return;
+-    // Start while the move is real. Once seen, leave the rule up to read
+-    // past a safe landing or the end of the stun, until the next hit or meal.
++    if (game.told?.[key]) return;
++    // A rule seen can finish past a safe landing or the end of a stun.
++    // Never carry steering advice into a quick jump or through an early release.
+     let seen = false;
+-    const shown = () => { seen = true; };
+-    const fresh = () => me.stunUntil === stunUntil && me.ateTick === ateTick &&
+-      !(game.warnedHunger && me.body.length <= TUNE.MIN_LENGTH);
+-    if (flight?.gold && flight.held && !game.told?.youGoldFly) {
+-      Lessons.twice(me, 'youGoldFly', () => fresh() && (seen || me.flight === flight && flight.held), shown);
+-    } else if (!game.told?.youBumped && game.events.some(e => e.type === 'crash' && e.air && e.snake === me)) {
+-      Lessons.twice(me, 'youBumped', () => fresh() && (seen || game.tick < stunUntil), shown);
++    const current = () => me.stunUntil === stunUntil && me.ateTick === ateTick &&
++      !(game.warnedHunger && me.body.length <= TUNE.MIN_LENGTH) &&
++      (!flight || flight.held) && (!me.flight || me.flight === flight) && (seen || ready());
++    Lessons.twice(me, key, current, () => { seen = true; });
++  },
++
++  steering(me, flight) {
++    // A held golden jump can turn even on the landing move (airTurn).
++    const flying = () => me.flight === flight && flight.held;
++    const raced = () => theGame.snakes.some(o => o !== me && o.alive && !o.flight &&
++      o.stunUntil <= theGame.tick && ringsInReach(o).includes(me));
++    if (raced()) Lessons.airLine(me, 'youRingRaced', () => flying() && raced());
++    else Lessons.airLine(me, 'youGoldFly', flying);
++  },
++
++  air(me) {
++    const game = theGame, { flight, stunUntil } = me;
++    if (me.autopilot) return;
++    if (stunUntil > game.tick) {
++      if (game.events.some(e => e.type === 'crash' && e.air && e.snake === me)) {
++        Lessons.airLine(me, 'youBumped', () => game.tick < stunUntil);
++      }
++    } else if (flight?.gold && flight.held) {
++      Lessons.steering(me, flight);
++    } else if (!flight && !game.told?.ringRace && game.snakes.some(o => o.flight?.ring)) {
++      Lessons.airLine(me, 'ringRace', () => !me.flight && ringsInReach(me).length > 0);
+     }
+   },
+
+@@ -243,9 +265,6 @@ const Lessons = {
+     if (me?.alive && theGame.tick % 4 === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
+-    // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+-    if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+     // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 3 && newsFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
+     // Boxed in, with a gap you could hop to an island and your jump ready: the island hop, once.
+@@ -333,8 +352,8 @@ const Lessons = {
+         leapEarly: `Too early: a jump waits ${TUNE.LEAP_WINDOW} moves, then gives up.`,
+         leapNow: 'Press twice to jump now, anywhere.', // (the first time a flier comes down just ahead of you: you could have cut it off)
+         youBumped: 'Ow! A midair bump drops me.',
+-        ringRace: 'A flier lands on its ring. Get there first and it’s out!', // (2y: the first time a flier's ring is in your reach before it comes down)
+-        youRingRaced: 'A rival could get to your ring first. Steer away!', // (2y: the first time a rival could reach your ring before you're down)
++        ringRace: 'I can block a flier’s ring.',
++        youRingRaced: 'My ring at risk? I can turn.',
+         fizzle: { resting: 'Your jump needs a moment.', landing: 'Nowhere to land.' },
+       }],
+       ['flash', 'Dash', `${touchFirst ? 'A swipe the way you’re going' : 'E, Shift, a right-click on the log or the key you’re going'}: two cells in a blink, for ${share(TUNE.DASH_STAMINA_MS)} of your stamina.`, {

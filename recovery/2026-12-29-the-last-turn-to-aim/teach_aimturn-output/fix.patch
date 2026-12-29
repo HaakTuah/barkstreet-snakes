@@ -1,0 +1,16 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index f1b2ba4..335d4fa 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -476,7 +476,10 @@ const Lessons = {
+     // A stun allows a new turn on waking. Otherwise only the last queued
+     // turn can be replaced, and launch precedes the turn on spitAt itself.
+     if (me.stunUntil > game.tick) return me.stunUntil < spitAt;
+-    const queue = me.queue || [], turns = spitAt - game.tick;
++    // A guest's board omits the queue. As for bubble placement, use
++    // the turns still pending here, even if pressed since announcement.
++    const queue = me.queue?.length ? me.queue : Lessons.guestTurns.get(me)?.queue || [];
++    const turns = spitAt - game.tick;
+     if (queue.length !== turns) return queue.length < turns;
+     // turn() only replaces the last entry with its opposite. On waking,
+     // straight ahead from the neck can be queued despite the failed turn.

@@ -1,0 +1,37 @@
+// Exercise only the proposed shared-pit cases from a checkout under test.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+assert.equal(process.version, 'v24.22.3');
+const lines = file => fs.readFileSync(file, 'utf8').split('\n');
+const setup = lines('tools/rules/00-setup.js').slice(7);
+const helpers = [
+  ...lines('tools/rules/01-crashes.js').slice(13, 16),
+  lines('tools/rules/02-beetles-and-leaps.js')[19]
+];
+const additions = lines(new URL('test.patch', import.meta.url)).slice(3)
+  .filter(line => line.startsWith('+')).map(line => line.slice(1));
+const guards = `
+let steps = 0;
+const step = E.step;
+E.step = g => {
+  assert.equal(g.snakes.length, 3);
+  assert.ok(g.snakes.every((s, i) => s.id === i && s.isPlayer && !s.autopilot && s.alive && s.nextStarve > g.time));
+  assert.equal(g.holes.size, 2);
+  assert.equal(g.food.length, 0);
+  const tick = g.tick;
+  const result = step(g);
+  assert.equal(tick + 1, g.tick);
+  console.log(++steps, 'seat order, head x/y, length, state', g.snakes.map(s => [s.body[0].x, s.body[0].y, s.body.length,
+    s.alive ? 'alive' : s.fatal].join('/')).join(' '));
+  return result;
+};
+`;
+const run = vm.compileFunction([...setup, ...helpers, guards, ...additions,
+  'assert.equal(steps, 4); assert.equal(checks, 8); return failed;'].join('\n'),
+  ['ROOT', 'require', 'vm', 'fs', 'path', 'assert']);
+const require = createRequire(path.resolve('tools/game-files.js'));
+process.exitCode = run(process.cwd(), require, vm, fs, path, assert) ? 1 : 0;

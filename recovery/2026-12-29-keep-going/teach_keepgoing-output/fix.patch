@@ -1,0 +1,64 @@
+diff --git a/game/round.js b/game/round.js
+index f38c33f..444816c 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -82,6 +82,7 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
+     return;
+   }
+   if (state !== 'ready' || aiOnly !== !theGame.withPlayer) newGame({ aiOnly, personas: state === 'ready' ? lineUp(aiOnly) : null, chosen: state === 'ready' && theGame.chosen });
++  napToast = null;
+   waking = false;
+   speed = watchSpeed = 1; // every round starts at normal speed (watching, you can speed it up again)
+   start.countdown();
+@@ -135,8 +136,8 @@ function go() {
+     waking = false;
+     state = 'running';
+     hideCard();
+-    hideToast(true);
+-    if (napToast) { const { text, kind, level, opts, rest } = napToast; napToast = null; if (text) toast(text, 2800, kind, level, opts); for (const w of rest) toast(w.text, w.ms, w.kind, w.level, w.opts); } // (in turn, after the beat's fade and a breather)
++    resume.banners();
++    hideToast(true); // (in turn, after the beat's fade and a breather)
+     lastFrame = 0; // (acc as it was: the board carries on from the very moment it stopped)
+     updateControls();
+     return;
+@@ -163,8 +164,11 @@ function pause() {
+   if (state !== 'running' || online) return; // no napping online: the round goes on for everyone
+   if (pendingCard && !playerAlive()) return; // (your death's card is on its way: it comes up as it would, not under a nap)
+   state = 'paused';
++  if (!waking) { // (a nap during Ready… still owes the banners from the first nap)
++    const showing = !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked';
++    napToast = { text: showing ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() };
++  }
+   waking = false;
+-  napToast = { text: !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked' ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() }; // (the banner showing and those waiting, back on waking, each for its whole time)
+   napOver = !overlay.classList.contains('hidden') && shownCard?.reward ? shownCard : null; // your death card: back on waking
+   Chatter.clearBubbles();
+   showCard({
+@@ -207,6 +211,10 @@ function resume() {
+   if (quick && theGame.went) {
+     state = 'running';
+     hideCard();
++    if (playerAlive()) {
++      resume.banners();
++      nextToast();
++    }
+     lastFrame = 0;
+     updateControls();
+     return;
+@@ -220,6 +228,16 @@ function resume() {
+   beat();
+ }
+
++// The interrupted banner gets its whole turn back. Those already waiting
++// keep their places and ages, even when all three lesson slots were full.
++resume.banners = () => {
++  if (!napToast) return;
++  const { text, kind, level, opts, rest } = napToast;
++  napToast = null;
++  if (text) waiting.push({ text, ms: 2800, kind, level, opts, at: theGame.time });
++  waiting.push(...rest);
++};
++
+ function youDied() {
+   const p = player();
+   const reward = newGame.rounds.get(theGame);

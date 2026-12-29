@@ -1,0 +1,158 @@
+// A warning skipped at length three can still reach the player on growth.
+// Run from the candidate checkout. Only synthetic state and inert callbacks.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+
+const lines = (file, start, end) => readFileSync(file, 'utf8').split('\n').slice(start - 1, end).join('\n');
+const logic = [
+  lines('tuning.js', 1), 'const TUNE = window.TUNING, T = TUNE;',
+  lines('engine/core.js',184,203), 'Engine.hungerWarning = hungerWarning;',
+  lines('game/core.js',242,247),
+  lines('game/toasts.js',25,246), lines('game/toasts.js',249,249),
+  lines('game/lessons.js',4,221),
+  '({news: Lessons.news, toast, nextToast, queue: waiting, log: bannerLog, busy: () => {freeAt = 1;}, displayed: () => toastOpts})'
+].join('\n');
+
+function setup(busy = true) {
+  const me = {id:1, isPlayer:true, alive:true, body:[{x:5,y:0},{},{},{}], grow:0, eaten:0, ateTick:-1, lastAte:48000, nextStarve:60000};
+  const game = {snakes:[{},me], tick:501, time:50000, events:[], weather:{kind:'snow'}};
+  const signals = [], voice = [], heard = [];
+  const ctx = {
+    theGame:game, online:{seat:1}, window:{}, Engine:{suddenDeath:()=>false},
+    Sound:{play:k=>signals.push(k)}, Chatter:{teach:(s,t,opts)=>voice.push(opts)},
+    flashedEver:true, newsFree:()=>false, pick:a=>a[0], flashFrame(){},
+    FLAVOR:{youHungry:['ordinary'], youStarvingSmall:'urgent', youAtThree:'small', youCrashToThree:'crash', youSpill:()=>'pickup'},
+    document:{querySelector:()=>null}, params:{has:()=>true}, performance:{now:()=>0},
+    toastEl:{hidden:true,addEventListener(){},dataset:{},style:{removeProperty(){}},classList:{remove(){},contains:()=>false}},
+    overlay:{classList:{contains:()=>true}}, boardPx:0, announcer:{set textContent(t){heard.push(t)}},
+    setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  if (busy) f.busy();
+  const tick = () => { game.tick++; game.time+=100; f.news([]); game.events=[]; };
+  function shrink() {
+    me.body.pop();
+    tick();
+    assert.equal(voice.at(-1).urgent,true);
+    return voice.at(-1);
+  }
+  function meal() {
+    Object.assign(me,{grow:1, eaten:me.eaten+1, ateTick:game.tick, lastAte:46600, nextStarve:58600});
+    tick();
+    assert.equal(voice.at(-1).still(),false);
+  }
+  function grow() {
+    me.body.push({}); me.grow=0;
+    tick(); tick();
+    assert(ctx.Engine.hungerWarning(game,me)<1);
+  }
+  function expect(fates, alarms=1) {
+    assert.deepEqual(Array.from(f.log).filter(e=>e.text==='ordinary').map(e=>e.fate),fates);
+    assert.equal(heard.filter(t=>t==='ordinary').length,fates.filter(t=>t==='shown').length);
+    assert.deepEqual(signals,Array(alarms).fill('hungerWarn'));
+  }
+  return {...f,me,game,ctx,tick,shrink,meal,grow,expect,voice};
+}
+
+// A queued banner keeps its place. A skip may precede or follow the bite.
+for (const drain of ['after growth','before meal','after meal']) {
+  const r = setup();
+  r.tick();
+  const line = r.shrink();
+  if (drain==='before meal') r.nextToast();
+  r.meal();
+  line.shown(); // A late callback cannot spend an obsolete urgent line.
+  if (drain==='after meal') r.nextToast();
+  r.grow();
+  assert.equal(r.queue.length,1,drain);
+  r.nextToast(); r.tick();
+  r.expect(drain==='after growth'?['queued','shown']:['queued','skipped','queued','shown']);
+}
+
+// Immediate display, dequeue and replay of an interrupted display all count.
+for (const mode of ['immediate','queued','interrupted','restored']) {
+  const r = setup(mode!=='immediate');
+  r.tick(); r.nextToast();
+  if (mode==='interrupted') r.toast('note',2800,'note','asked');
+  if (mode==='restored') r.toast('ordinary',2800,'warn','lesson',r.displayed());
+  r.shrink(); r.nextToast(); r.meal(); r.grow();
+  r.expect(mode==='immediate'?['shown']:mode==='queued'?['queued','shown']:
+    mode==='interrupted'?['queued','shown','skipped']:['queued','shown','queued','skipped']);
+}
+
+// Urgent voice wins whether or not the ordinary warning has left the queue.
+for (const skipFirst of [false,true]) {
+  const r = setup();
+  r.tick();
+  const line = r.shrink();
+  if (skipFirst) r.nextToast();
+  line.shown();
+  r.meal(); r.grow(); r.nextToast();
+  r.expect(['queued','skipped']);
+}
+
+{
+  const r = setup();
+  r.tick();
+  for (let i=0;i<2;i++) {
+    r.shrink(); r.tick(); r.nextToast(); r.meal(); r.grow();
+    assert.equal(r.queue.length,1);
+  }
+  r.nextToast(); r.tick();
+  r.expect(['queued','skipped','queued','skipped','queued','shown']);
+}
+
+// Resolving the warning retires it even on a higher-priority tick.
+{
+  const r = setup();
+  r.tick();
+  const old = r.shrink();
+  r.game.weather.kind='sun';
+  r.game.events=[{type:'crash',snake:r.me}];
+  r.tick(); r.nextToast();
+  assert.equal(old.still(),false);
+  r.expect(['queued','skipped']);
+  r.game.weather.kind='snow';
+  r.tick(); old.shown(); r.meal(); r.grow(); r.nextToast();
+  r.expect(['queued','skipped','queued','shown'],2);
+}
+
+// The same queue limits apply. A drop or expiry is not a length-three skip.
+{
+  const r = setup();
+  for (let i=0;i<3;i++) r.toast('other',2800,'','lesson');
+  r.tick(); r.tick();
+  assert.equal(r.queue.length,3);
+  r.nextToast(); r.tick();
+  r.expect(['dropped']);
+}
+{
+  const r = setup();
+  r.tick(); r.shrink(); r.game.time+=6001; r.nextToast();
+  r.meal(); r.grow();
+  r.expect(['queued','stale']);
+}
+
+// Taking the ordinary fallback must not swallow a one-tick pickup.
+{
+  const r = setup();
+  r.tick(); r.shrink(); r.nextToast(); r.meal();
+  r.game.events=[{type:'eat',snake:r.me,kind:'spill'}];
+  r.grow();
+  assert.deepEqual(Array.from(r.queue,w=>w.text),['ordinary','pickup']);
+  r.nextToast(); r.nextToast();
+  r.expect(['queued','skipped','queued','shown']);
+}
+
+// A spectator cannot inherit a queued or urgent line.
+{
+  const r = setup();
+  r.tick();
+  const old = r.shrink();
+  r.ctx.online.seat=-1;
+  r.nextToast(); r.tick(); r.meal(); r.grow();
+  assert.equal(old.still(),false);
+  r.expect(['queued','skipped']);
+}
+console.log('Warning queue, voice, growth, renewal and limits passed.');

@@ -1,0 +1,73 @@
+// Steering hint continuity, fit changes, flip, invalidation and size reads. Feed patched HUD on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+function fixture(source, w=110) {
+  const reads = { hint: 0, bubble: 0 }, head = {}, me = { alive: true, dir: { y: 0 } };
+  function el(type, width, height) {
+    return { style: {}, classList: {add(){}, remove(){}},
+      get offsetWidth(){ reads[type]++; return width; }, get offsetHeight(){ reads[type]++; return height; } };
+  }
+  const hint = el('hint', w, 20), context = { boardPx:384, GRID_SIZE:24, drawAlpha:0, player:()=>me,
+    Render:{headPx:(_,a,b,out)=>Object.assign(out,head)}, $:()=>hint, FLAVOR:{steerHint:'x'}, boardEl:{querySelectorAll:()=>head.boxes} };
+  const hud = source.slice(source.indexOf('const steerHintEl ='), source.indexOf('\n}',source.indexOf('function bubbleBoxes()'))+2);
+  const api = runInNewContext(hud+'\n({showSteerHint,hideSteerHint,placeSteerHint,get on(){return steerHintOn}})',context);
+  function frame(x,y=56,boxes=[],dy=0,board=384) {
+    Object.assign(head,{x,y,boxes}); me.dir.y=dy; context.boardPx=board;
+    if (api.on) api.placeSteerHint(); else api.showSteerHint();
+    return api.on ? hint.style.transform.match(/-?\d+/g).map(Number) : null;
+  }
+  function box(x,y,width=96,height=25) {
+    const b=el('bubble',width,height);
+    b.at=(x,y)=>{ b.style.transform='translate('+x+'px, '+y+'px)'; return b; };
+    return b.at(x,y);
+  }
+  return { frame, box, reads, me, hide:api.hideSteerHint, show:api.showSteerHint };
+}
+for (const [i,source] of [readFileSync('game/hud.js','utf8'),readFileSync(0,'utf8')].entries()) {
+  const make = w=>fixture(source,w), eq=assert.deepEqual;
+  {
+    const {frame:f,reads,show,hide}=make();
+    const trail=[296,250,249.2,248,135,134.81,134.79,134,133].map(x=>f(x,328));
+    const lastRow=i?358:278;
+    eq(trail,[[165,278],[119,278],i?[118,278]:[270,278],i?[117,278]:[269,278],
+      i?[4,278]:[156,278],i?[4,278]:[156,278],[156,lastRow],[155,lastRow],[154,lastRow]]);
+    console.log(i?"proposal":"base", "leftward path",JSON.stringify(trail));
+    show(); eq(reads.hint,2); hide(); eq(f(248),[269,6]); eq(reads.hint,4);
+    eq(f(250),[119,6]);
+  }
+  {
+    const {frame:f,box,reads,me}=make(), r=box(284,13);
+    eq(f(176,56,[r]),[45,6]); eq(f(248,56,[r.at(284,77)]),[117,6]);
+    eq(f(250,56,[r.at(284,79)]),i?[119,6]:[119,86]);
+    eq(f(250,56,[r]),i?[119,6]:[119,86]);
+    eq(reads,{hint:2,bubble:2});
+    me.alive=false; eq(f(248),null); me.alive=true; eq(f(248),[269,6]);
+    eq(f(248,56,[],0,0),null); eq(f(248),[269,6]); eq(reads.hint,6);
+  }
+  {
+    const {frame:f,box}=make(), b=box(210,6);
+    eq(f(248,56,[box(284,6)]),[117,6]); eq(f(250,56,[b]),[119,86]);
+    eq(f(250,56,[box(0,0,384,384)]),[119,6]); eq(f(248),[269,6]);
+    eq(f(248,41),[269,71]); eq(f(248,42),[269,4]); eq(f(248,42,[],1),[269,72]);
+  }
+  {
+    const {frame:f,box}=make(), b=box(170,6);
+    eq(f(134,56,[b]),[155,86]); eq(f(135,56,[b.at(170,86)]),[4,6]);
+    eq(f(135,56,[b.at(0,6)]),[156,6]); eq(f(135),[156,6]);
+  }
+  {
+    const {frame:f,box}=make(), a=box(210,6), b=box(284,86);
+    eq(f(248,56,[a,b]),[117,86]);
+    const flip=f(250,56,[a.at(234,6),b],1);
+    eq(flip,i?[119,6]:[119,86]);
+    console.log(i?'proposal':'base', 'simultaneous fallback + fit loss + flip',flip);
+  }
+  {
+    const {frame:f,box}=make();
+    eq(f(250,42,[box(120,4)]),[119,72]); eq(f(248,41),i?[117,4]:[117,71]);
+  }
+  eq(make(377).frame(190,42),[4,-8]);
+  eq(make(200).frame(190,42),[4,4]);
+}

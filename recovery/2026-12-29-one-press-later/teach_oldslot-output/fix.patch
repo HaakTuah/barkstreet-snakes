@@ -1,0 +1,38 @@
+diff --git a/game/toasts.js b/game/toasts.js
+index 6b38370..4449a3f 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -210,23 +210,24 @@ function endToast() {
+   }
+   hideToast(true);
+ }
+-// Only an obsolete line can give up its place early. A line that fails
+-// still() now might hold again by its turn, as hunger can after growth.
++// A line that fails still() now might hold again by its turn, as hunger
++// can after growth. A lesson behind its news gets a fresh start at showToast.
+ toast.lessonRoom = function () {
+   const lessons = waiting.filter(w => w.level === 'lesson');
+   const limit = 3;
+-  let count = lessons.length;
+-  for (const w of lessons) {
+-    if (count < limit) break;
+-    if (!w.opts.obsolete?.() || !toast.skip(w)) continue;
++  const expired = w => (!w.opts.follows || w === waiting[0]) && toast.expired(w);
++  while (lessons.length >= limit) {
++    const w = lessons.find(w => w.opts.obsolete?.()) || lessons.find(expired);
++    if (!w || !toast.skip(w)) return false;
+     waiting.splice(waiting.indexOf(w), 1);
+-    count--;
++    lessons.splice(lessons.indexOf(w), 1);
+   }
+-  return count < limit;
++  return true;
+ };
++toast.expired = w => w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS;
+ // Expiry takes precedence over a skip, so stale lessons cannot requeue.
+ toast.skip = function (w) {
+-  if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) {
++  if (toast.expired(w)) {
+     logBanner(w.text, w.level, 'stale');
+   } else if (w.opts.still && !w.opts.still()) {
+     w.opts.skipped?.();

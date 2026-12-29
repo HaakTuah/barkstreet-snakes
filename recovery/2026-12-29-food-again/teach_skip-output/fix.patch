@@ -1,0 +1,65 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 6d41b80..0b5f907 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -68,14 +68,14 @@ const Lessons = {
+   },
+
+   ordinaryHunger(me, warning) {
+-    // A meal in lean snow can leave the same warning in force. Its banner
+-    // keeps its place, even if growth made an unseen urgent line obsolete.
++    // A skip at three leaves room to warn again if a meal in snow keeps us hungry.
+     if (warning.spoken || warning.banner) return;
+     warning.banner = true;
+     const game = theGame;
+-    const still = () => game === theGame && isMe(me) && me.alive && me.body.length > TUNE.MIN_LENGTH &&
++    const current = () => game === theGame && isMe(me) && me.alive &&
+       game.warnedHunger === warning && !warning.spoken && Engine.hungerWarning(game, me) < 1;
+-    toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    const skipped = () => { if (current()) warning.banner = false; };
++    toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => current() && me.body.length > TUNE.MIN_LENGTH, skipped });
+   },
+
+   hunger(me, small, warned) {
+diff --git a/game/toasts.js b/game/toasts.js
+index 5e41c5b..92a4ee4 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -146,8 +146,8 @@ function placeToast() {
+ // front of the line). While a card is up, only round news. Screen readers
+ // hear round news and lessons (and the weather), not the chatter of
+ // spawns. opts: { quiet } (shown, not said: something else says it),
+-// { still } (a lesson is shown only while this still holds: waiting,
+-// it's let go; showing, it fades early),
++// { still } (when false, a visible lesson fades and a queued one is
++// skipped, calling opts.skipped only if it has never been shown),
+ // { follows } (a lesson that goes with the banner just before it: it
+ // waits from when that one comes up), { phone } (its words on a phone
+ // held upright, one line), { short } (its fewest words there, for when
+@@ -177,7 +177,8 @@ function toast(text, ms = 2800, kind = '', level = 'news', opts = {}) {
+ function showToast(text, ms, kind, level, opts) {
+   const now = performance.now(), hold = kind === 'go' || level === 'asked' ? ms : readMs(text);
+   clearTimeout(toastTimer); clearTimeout(leaveTimer); leaveTimer = 0;
+-  toastLevel = level; toastKind = kind; toastOpts = opts; bannerText = text;
++  toastLevel = level; toastKind = kind; bannerText = text;
++  toastOpts = opts.skipped ? { ...opts, skipped: null } : opts; // (a note or a nap can queue a shown banner again)
+   toastHold = now + hold;
+   freeAt = toastHold + TUNE.BANNER_FADE_MS + TUNE.BANNER_BREATHE_MS;
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
+@@ -209,14 +210,13 @@ function endToast() {
+   }
+   hideToast(true);
+ }
+-// The first waiting banner that may still show: a lesson whose moment has
+-// passed, or that no longer holds, is let go.
++// Expiry takes precedence over a skip, so stale lessons cannot requeue.
+ function nextToast() {
+   toastTimer = 0;
+   while (waiting.length) {
+     const w = waiting.shift();
+     if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) { logBanner(w.text, w.level, 'stale'); continue; }
+-    if (w.opts.still && !w.opts.still()) { logBanner(w.text, w.level, 'skipped'); continue; }
++    if (w.opts.still && !w.opts.still()) { w.opts.skipped?.(); logBanner(w.text, w.level, 'skipped'); continue; }
+     return showToast(w.text, w.ms, w.kind, w.level, w.opts);
+   }
+ }

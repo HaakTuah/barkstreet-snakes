@@ -1,0 +1,105 @@
+// Guard a third snake's independent occupancy when a moving pit tip crashes.
+// Run from the checkout under test. No game state is reused across boards.
+import { strict as assert } from 'node:assert'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { createContext, runInContext } from 'node:vm'
+assert.equal(process.version, 'v24.22.3')
+const root = process.cwd()
+const require = createRequire(root + '/tools/game-files.js')
+const seeded = require('./seeded.js')
+const ctx = createContext({ window: {}, console, Math })
+for (const f of require('./game-files.js')(root))
+  runInContext(readFileSync(f, 'utf8'), ctx, {filename:f})
+const { SnakeEngine:E } = ctx.window
+const k = (x,y) => E.GRID*y+x
+
+function board(seats, shapes, holes, prepare) {
+  Math.random = seeded(1)
+  const g = E.createGame({ acts:[70000,100000,120000], humans:[...seats].map(name=>({name})), personas:[], season:'normal' })
+  g.snakes = g.snakes.slice(0,seats.length)
+  g.food=[]
+  g.given=new Set()
+  for (const [x,y] of holes) g.holes.add(k(x,y))
+  const players = {}
+  for (const [i,s] of g.snakes.entries()) {
+    assert.equal(s.id,i)
+    assert(s.alive && s.isPlayer && !s.autopilot)
+    const role = seats[i]
+    const [dir,...cells] = shapes[role]
+    s.dir = E.DIRS[dir]
+    s.body = cells.map(([x,y])=>({x,y}))
+    players[role]=s
+  }
+  prepare?.(g,players)
+  E.step(g)
+  if (prepare===flashGrow || prepare===flashStun) {
+    const {B,C}=players
+    assert(g.events.some(e=>e.type==="dash" && e.snake===B && e.n===2 && e.plain===1))
+    assert(C.alive && C.body.some(c=>c.x===10 && c.y===3))
+    assert(!B.body.some(c=>c.x===10 && c.y===3))
+  }
+  const result={}
+  for (const role of Object.keys(shapes)) {
+    const s=players[role], e=g.events.find(e=>e.type==='crash' && e.snake===s)
+    const hit=e || s, h=s.body[0]
+    result[role] = [h.x,h.y,s.body.length,s.alive?'alive':s.fatal,hit.cause, hit.killer,hit.killerId==null?'-':seats[hit.killerId],e?.lost,e?.shield,e?.failed].join('/')
+  }
+  return result
+}
+
+const A=['right',[9,3],[8,3],[7,3],[6,3]]
+const C=['right',[12,3],[11,3],[10,3]]
+const pit=[[10,3]]
+const flash=['up',[10,1],[10,2],[10,3],[10,4]]
+const shortA=A.slice(0,4)
+const walking=['up',[10,0],[10,1],[10,2],[10,3]]
+const rider=['right',[9,2],[8,2],[7,2],[6,2]]
+const tiny=['up',[10,0],[10,1],[10,2]]
+const stranded=['right',[10,3],[9,3],[8,3],[7,3]]
+const follow=['right',[5,3],[4,3],[3,3],[2,3]]
+const grow = (g,{C})=>{ C.grow=1 }
+const stun = (g,{C})=>{ C.stunUntil=g.tick+1 }
+const flashGrow = (g,p)=>{ grow(g,p); E.flash(g,p.B) }
+const flashStun = (g,p)=>{ stun(g,p); E.flash(g,p.B) }
+const shield = (g,{B})=>{ B.shieldUntil=g.time+1 }
+const held = (g,p)=>{ shield(g,p); p.A.stunUntil=g.tick+1 }
+const forward = (g,{C})=>{ C.queue=[E.DIRS.left] }
+
+// Compare by role. Fields are head x, y, length, state, cause, killer,
+// killer ID translated to role, lost, shield spent, failed flash.
+const cross='10/3/4/alive///-///'
+const crossShort='10/3/3/alive///-///'
+const rim='9/3/3/alive/hit a woodpecker hole/wall/-/1//'
+const wall='10/0/3/alive/hit the edge/wall/-/1//'
+const shielded='10/0/4/alive/hit the edge/wall/-/0/1/'
+const growing='13/3/4/alive///-///'
+const still='12/3/3/alive///-///'
+const failed=wall+'1'
+const shared={A,B:flash,C}
+const twoPits=[[10,3],[13,3]]
+
+function pair(name,seats,shapes,holes,prepare,expected) {
+  for (const order of seats) {
+    const actual=board(order,shapes,holes,prepare)
+    for (const role of Object.keys(shapes)) {
+      if (actual[role]!==expected[role]) {
+        console.log(name, order, role, 'got', actual[role], 'expected', expected[role])
+        process.exitCode=1
+      }
+    }
+  }
+}
+
+pair('grow flash',['BCA','CBA'],shared,pit,flashGrow,{A:cross,B:failed,C:growing})
+pair('stun flash',['BCA','CBA'],{A:shortA,B:flash,C},twoPits,flashStun,{A:crossShort,B:failed,C:still})
+pair('earlier rider',['ABC','ACB'],shared,pit,flashGrow,{A:cross,B:failed,C:growing})
+pair('walk grow',['BCA','CBA'],{A,B:walking,C},pit,grow,{A:cross,B:wall,C:growing})
+pair('walk stun',['BCA','CBA'],{A:shortA,B:walking,C},twoPits,stun,{A:crossShort,B:wall,C:still})
+pair('other rider',['ABC','BAC'],{A:rider,B:tiny,C:['up',[10,1],[10,2],[11,2],[12,2]]},[[10,1],[10,2]],forward,
+  {A:'9/2/3/alive/ran into C/C/C/1//',B:'10/0/3/tiny/hit the edge/wall/-///',C:'9/1/4/alive///-///'})
+pair('solo shield',['AB','BA'],{A,B:walking},pit,shield,{A:rim,B:shielded})
+pair('held rider',['AB','BA'],{A:stranded,B:walking},pit,held,{A:cross,B:shielded})
+pair('on bark',['AB','BA'],{A,B:walking},[],null,{A:'9/3/3/alive/ran into B/B/B/1//',B:wall})
+pair('open bark',['AB','BA'],{A,B:flash.slice(0,4)},[],null,{A:cross,B:'10/0/3/alive///-///'})
+pair('follow',['CAB','BAC'],{A,B:walking,C:follow},pit,null,{A:rim,B:wall,C:'5/3/3/alive/ran into A/A/A/1//'})

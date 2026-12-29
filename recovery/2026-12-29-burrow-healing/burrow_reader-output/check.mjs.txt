@@ -1,0 +1,47 @@
+// #843. Pipe the reviewed base and candidate drawHeals declarations in order. Only inert call recorders.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const versions = readFileSync(0, 'utf8').trim().split(/\n(?=function drawHeals\(now\))/);
+assert.equal(versions.length, 2);
+const scripts = versions.map(body => new Script('"use strict";\n' + body + '\ndrawHeals(0)'));
+function record(script, ages, grown, reduced, scale, occupied) {
+  const log = [], calls = [], cs = scale && { c:'cracks', X:4, Y:-2, k:scale };
+  const heals = ages.map(age => ({ at:-age, x:1, y:2, key:9, v:'1', cs, grown }));
+  let alpha = 1, transform = [2,0,0,2,-3,4];
+  const note = (kind,...args) => { calls.push([kind,alpha,...args]); log.push([kind,alpha,transform,...args]); };
+  const layer = kind => (...args) => { note(kind,...args); ctx.globalAlpha = 1; };
+  const ctx = { drawImage:note, setTransform(...args){ log.push(['transform',...args]); transform=args; },
+    set globalAlpha(a){ assert.ok(a>=0 && a<=1); log.push(['alpha',a]); alpha=a; } };
+  script.runInNewContext({ CELL:10, SPRITE:2, HEAL_MS:1100, SCAR_MS:20000, k:2, shakeX:-3, shakeY:4,
+    ctx, reduced, heals, game:{burrows:occupied ? [{x:1,y:2}] : [{x:1,y:3}]},
+    burrowSprite:v=>'hole'+v, healMossSprite:v=>'moss'+v, healScarSprite:v=>'scar'+v,
+    healPlugSprite:()=>'plug', shutBase:layer('base'), shutMoss:layer('rim') });
+  assert.equal(alpha,1); assert.deepEqual(transform,[2,0,0,2,-3,4]);
+  return { log, calls, retained:heals.map(h=>-h.at) };
+}
+function compare(...args) {
+  const [before, after] = scripts.map(script=>record(script,...args));
+  assert.deepEqual(after,before);
+  return after;
+}
+for(const reduced of [false,true]) for(const grown of [0,0.5,1]) {
+  const start = compare([0],grown,reduced,2,false).calls;
+  const full = grown || reduced, w = full ? 20 : 6;
+  assert.deepEqual(start.map(c=>c[0]),['cracks',grown?'base':'hole1','plug',...(grown?['rim']:[]),...(reduced?['moss1']:[])]);
+  assert.equal(start[0][1],1-grown/2);
+  assert.deepEqual(start[2],['plug',grown && !reduced ? 0 : 1,15-w/2,25-w/2,w,w]);
+  const ages = [-1,0,219,220,221,439,440,441,604,605,606,659,660,661,1099,1100,1101,1375,21099,21100,21101];
+  for(const scale of [2,1,null]) for(const occupied of [false,true]){
+    const result = compare(ages,grown,reduced,scale,occupied);
+    assert.deepEqual(result.retained,ages.filter(t=>t>=0 && t<(occupied?1100:21100)));
+    assert.equal(result.calls.filter(c=>c[0]==='cracks').length,scale===2?14:0);
+    assert.equal(result.calls.filter(c=>c[0]==='moss1').length,reduced?14:11);
+  }
+}
+assert.deepEqual(compare([220],0.5,false,1,false).calls[1],['plug',0.5,5,15,20,20]);
+assert.deepEqual(compare([440],0,false,null,false).calls[1],['plug',1,5,15,20,20]);
+assert.deepEqual(compare([1100],1,false,2,false).calls,[['scar1',0,5,15,20,20]]);
+assert.deepEqual(compare([1375],0,true,2,false).calls,[['scar1',0.45*(1-275/20000),5,15,20,20]]);
+console.log('Inert drawHeals checks passed.');

@@ -1,0 +1,76 @@
+// Guard seat-independent survival when a grounded rider approaches a bridge that crashes.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import vm from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const require = createRequire(import.meta.url);
+const scripts = require(resolve('tools/game-files.js'))(process.cwd());
+const seeded = require(resolve('tools/seeded.js'));
+const math = Object.assign(Object.create(Math), {random:seeded(1)});
+const ctx = vm.createContext({window:{}, Math:math, console});
+for (const filename of scripts) vm.runInContext(readFileSync(filename,'utf8'),ctx,{filename});
+const {SnakeEngine:E, TUNING:T} = ctx.window;
+assert.equal(T.GRID,24);
+assert.equal(T.MIN_LENGTH,3);
+
+function once(first, y, length, target) {
+  math.random = seeded(1);
+  const game = E.createGame({humans:[{name:'P0'},{name:'P1'}], personas:[],
+    season:'normal', acts:[70000,100000,120000]});
+  assert.equal(game.snakes.length,2);
+  const bridge = game.snakes[first === 'bridge' ? 0 : 1];
+  const rider = game.snakes[first === 'rider' ? 0 : 1];
+  const row = y + (target === 'neck' ? 1 : length-1);
+  bridge.dir = E.DIRS.up;
+  bridge.body = Array.from({length},(_,i)=>({x:10,y:y+i}));
+  rider.dir = E.DIRS.right;
+  rider.body = Array.from({length:4},(_,i)=>({x:9-i,y:row}));
+  game.food = [];
+  game.given = new Set();
+  game.holes.clear();
+  for (let i=1; i<length; i++) game.holes.add((y+i)*T.GRID+10);
+  assert.ok(game.snakes.every((s,i)=>s.id===i && s.isPlayer && !s.autopilot && s.alive &&
+    !s.flight && !s.grow && !s.queue.length && s.shieldUntil<=game.time &&
+    s.nextStarve>game.time && s.stunUntil<game.tick));
+  const tick = game.tick;
+  E.step(game);
+  assert.equal(game.tick,tick+1);
+  assert.ok(game.snakes.every((s,i)=>s.id===i && s.isPlayer && !s.autopilot));
+  assert.ok(game.holes.has(row*T.GRID+10));
+  function result(s) {
+    const crash = game.events.find(e=>e.snake===s && e.type==='crash');
+    assert.equal(game.events.some(e=>e.snake===s && e.type==='death'),!s.alive);
+    const h = s.body[0];
+    return [h.x,h.y,s.body.length,s.alive,crash?.cause ?? s.cause ?? '',s.fatal || ''];
+  }
+  return {bridge:result(bridge),rider:result(rider)};
+}
+
+function pair(y,length,target) {
+  const a = once('rider',y,length,target);
+  const b = once('bridge',y,length,target);
+  console.log(JSON.stringify({y,length,target,riderFirst:a,bridgeFirst:b}));
+  assert.deepEqual(a.bridge,b.bridge);
+  return [a.rider,b.rider,a.bridge];
+}
+
+const pass = row=>[10,row,4,true,'',''];
+const rim = row=>[9,row,3,true,'hit a woodpecker hole',''];
+const edge = [10,0,3,false,'hit the edge','tiny'];
+const move = [10,0,3,true,'',''];
+const bounce = [10,0,3,true,'hit the edge',''];
+assert.deepEqual(pair(1,3,'tip'),[rim(3),rim(3),move]);
+assert.deepEqual(pair(1,3,'neck'),[pass(2),pass(2),move]);
+assert.deepEqual(pair(0,4,'neck'),[pass(1),pass(1),bounce]);
+const [lost0,lost1,survivor] = pair(0,4,'tip');
+assert.deepEqual(survivor,bounce);
+assert.deepEqual(lost0.slice(0,4),lost1.slice(0,4));
+const [n0,n1,dead] = pair(0,3,'neck');
+assert.deepEqual(dead,edge);
+assert.deepEqual(n0,n1);
+const [r0,r1,deadAgain] = pair(0,3,'tip');
+assert.deepEqual(deadAgain,edge);
+assert.equal(r0[3],r1[3],'Identical moves at the dying tip should leave the rider equally alive in either seat');

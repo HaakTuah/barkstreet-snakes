@@ -1,0 +1,113 @@
+// Exercise the small proposal on the growth fixture’s human tracks.
+// Run from the candidate root. Supply --before for the original small proposal.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+
+const src=readFileSync('../teach_snowmeal-output/check.mjs','utf8');
+const growth=readFileSync('../teach_growstep-output/check.mjs','utf8');
+const fixture=src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('function scenario('))
+  .replace('const tracks=[up(19,18,4),up(8,10,4)];','')
+  .replace('function setup(local,season,kind)','function setup(local,season,kind,tracks)')
+  .replace('Lessons,player,toastFade','Lessons,player,toastFade,bannerLog')
+  .replace("'youHungry','youCharged','youStamina','youShield','youRefill'","'youAtThree','youStarvingSmall','youStarvingFull'")
+  .replace('return {press, announce, place,','return {q,press, announce, place,');
+const tracks=growth.slice(growth.indexOf('function make('),growth.indexOf('function run('));
+const {E,T,D,make,view,observe,copy,part}=runInNewContext(fixture+'\n'+tracks+
+  '\n({E,T,D,make,view,observe,copy,part})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+const before = process.argv.includes('--before');
+function run(route,touch) {
+  const host=make(route,false), local=make(route,true), guest=make(route,false);
+  const seat=host.snakes.length-1;
+  for(const game of [host,local,guest])game.snakes[game===local?1:seat-1].name="Fern";
+  const p=host.snakes[seat], r=local.snakes[0], s=guest.snakes[seat];
+  assert.equal(copy(host,guest).length,0);
+  const views=[observe(local,0,touch,{}),observe(guest,seat,touch,{})];
+  const swipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:host,TUNE:T,DIRS:D,performance:{now:()=>host.time}});
+  const episodes=[];
+  for(let i=1;i<=12;i++) {
+    const dir=i===1?'right':i!==5?null:route==='air'?'jump':['dash','shrink'].includes(route)?'right':null;
+    if(dir){
+      const prior=structuredClone(s);
+      for(const v of views)v.press(dir==='jump'?undefined:dir);
+      assert.deepEqual(structuredClone(s),prior);
+      if(dir==='jump'){E.leap(host,p);E.letGo(host,p);}
+      else swipe(dir,p);
+    }
+    if(route==='cut'&&i===5 || route==='both'&&i===6){
+      E.flash(host,host.snakes[seat-1]);
+      E.flash(local,local.snakes[1]);
+    }
+    assert.equal(E.step(host).length,0);
+    assert.equal(E.step(local).length,0);
+    assert.equal(copy(host,guest).length,0);
+    assert.deepEqual(view(p),view(s));
+    assert.deepEqual(view(p),view(r));
+    assert.equal(s.grow,0);
+    assert(E.hungerWarning(host,p)<1);
+    const id=[route,touch?'touch':'keyboard',i].join(' ');
+    if(i===4)assert.deepEqual([p.grow,p.eaten],[3,8],id);
+    if(i===5 && ['both','shield'].includes(route)){
+      const hit=host.events.find(e=>e.snake===p && e.type==='crash');
+      assert.deepEqual([hit.shield,hit.lost,p.grow],[1,0,3],id);
+    }
+    if(route==='both' && i>=6 && i<=9)assert.deepEqual([p.body.length,p.grow],[3,3],id);
+    if(i===5 && route==='cut')assert.deepEqual([p.body.length,p.grow],[4,2],id);
+    if(i===5 && route==='air')assert.deepEqual([!!p.flight,p.grow],[true,2],id);
+    if(i===5 && ['dash','shrink'].includes(route))
+      assert.deepEqual([p.grow,p.eaten,p.cheek?.power],route==='dash'?[2,9,undefined]:[0,9,3],id);
+    const outcomes=views.map((v,j)=>{
+      const game=j?guest:local, me=j?s:r, prior=structuredClone(me);
+      v.announce();
+      const placed=v.place(false);
+      assert.deepEqual(structuredClone(me),prior,id);
+      if(i===1)episodes[j]=game.warnedHunger;
+      assert.equal(game.warnedHunger,episodes[j],id);
+      assert.equal(placed.alarms,1,id);
+      const logs=Array.from(v.q.bannerLog,e=>[e.text,e.fate]);
+      if(i===4)assert(logs.some(([text])=>text===v.flavor.youShield),id);
+      return [placed.key,Array.from(placed.history),logs];
+    });
+    if(route==='both' && i>=6 && i<=9 && before) {
+      assert.equal(outcomes[1][0],'youStarvingSmall',id);
+      assert.equal(outcomes[0][0],undefined,id);
+    } else if(!before || route!=='both') assert.deepEqual(outcomes[1],outcomes[0],id);
+    if(!before) {
+      assert.equal(views[1].q.Lessons.feeding(guest,s),p.grow>0 || p.ateTick===host.tick-1,id);
+      assert.equal(views[1].q.Lessons.guestMeals.get(s).pending,p.grow,id);
+    }
+  }
+}
+for(const touch of [false,true])for(const route of ['both','cut','air','shield','dash','shrink'])run(route,touch);
+console.log('12 paired routes including a cut to three during a shield stun.',before?'Reproduced early warning.':'Passed.');
+
+// A waiting warning keeps its place through growth, a skipped one waits for growth.
+// The first tired move has only this turn even when the meal used the previous one.
+const small=readFileSync('../teach_snowsmall-output/check.mjs','utf8');
+const {play,env}=runInNewContext(small.slice(small.indexOf('const src='),small.indexOf('// For a baseline'))+
+  '\n({play,env:adapter(false)})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+for(const touch of [false,true])for(const route of ['wait','skip','fast','dash']){
+  const kind=route==='fast'?'food':'golden';
+  const pair=play(env,'lean',kind,touch,route,route!=='fast');
+  for(const [seat,o] of pair.entries()) {
+    const early=before && seat===1;
+    const events={
+      wait:[[1,'youHungry','queued'],[4,'youHungry','shown']],
+      skip:[[1,'youHungry','queued'],[2,'youHungry','skipped'],[early?4:6,'youHungry','queued'],[6,'youHungry','shown']],
+      fast:before?[[1,'youCharged','shown'],[2,'youHungry','queued'],[10,'youHungry','shown']]:
+        [[1,'youCharged','shown'],[2,'youStamina','queued'],[3,'youHungry','queued'],[10,'youStamina','shown']],
+      dash:early?[[3,'youHungry','shown'],[3,'youStamina','queued']]:
+        [[3,'youStamina','shown'],[4,'youHungry','queued']]
+    };
+    assert.deepEqual(structuredClone(o.events),events[route],[route,touch,seat].join(' '));
+    assert.deepEqual(Array.from(o.alarm),[route==='fast'?2:1]);
+    assert.deepEqual(Array.from(o.credit),[]);
+    assert.deepEqual(Array.from(o.voice),[]);
+  }
+}
+console.log('8 paired callback and action priority routes passed.');

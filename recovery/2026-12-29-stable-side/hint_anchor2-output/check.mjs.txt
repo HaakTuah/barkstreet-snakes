@@ -1,0 +1,141 @@
+// Steering hint continuity, fit changes, flip, invalidation and size reads. Feed HUD on stdin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+function fixture(source, w=110) {
+  const reads = { hint: 0, bubble: 0 }, head = {}, me = { alive: true, dir: { y: 0 } };
+  function el(type, width, height) {
+    return { style: {}, classList: {add(){}, remove(){}},
+      get offsetWidth(){ reads[type]++; return width; }, get offsetHeight(){ reads[type]++; return height; } };
+  }
+  const hint = el('hint', w, 20), context = { boardPx:384, GRID_SIZE:24, drawAlpha:0, player:()=>me,
+    Render:{headPx:(_,a,b,out)=>Object.assign(out,head)}, $:()=>hint, FLAVOR:{steerHint:'x'}, boardEl:{querySelectorAll:()=>head.boxes} };
+  const hud = source.slice(source.indexOf('const steerHintEl ='), source.indexOf('\n}',source.indexOf('function bubbleBoxes()'))+2);
+  const api = runInNewContext(hud+'\n({showSteerHint,hideSteerHint,placeSteerHint,get on(){return steerHintOn}})',context);
+  function frame(x,y=56,boxes=[],dy=0,board=384) {
+    Object.assign(head,{x,y,boxes}); me.dir.y=dy; context.boardPx=board;
+    if (api.on) api.placeSteerHint(); else api.showSteerHint();
+    return api.on ? hint.style.transform.match(/-?\d+/g).map(Number) : null;
+  }
+  function box(x,y,width=96,height=25) {
+    const b=el('bubble',width,height);
+    b.at=(x,y)=>{ b.style.transform='translate('+x+'px, '+y+'px)'; return b; };
+    return b.at(x,y);
+  }
+  return { frame, box, reads, me, hide:api.hideSteerHint, show:api.showSteerHint };
+}
+
+const source=readFileSync(0,'utf8');
+const make = w=>fixture(source,w);
+let count=0;
+function eq(actual, expected, name) {
+  count++;
+  try { assert.deepEqual(actual,expected); }
+  catch { console.log(name,'expected',expected,'got',actual); process.exitCode=1; }
+}
+{
+  const {frame:f,reads,show,hide}=make();
+  const path=[296,250,249.21,249.2,248,135,134.81,134.8,134.79,134,134,133];
+  const xPositions=[165,119,118,118,117,4,4,4,156,155,155,154];
+  path.forEach((x,j)=>eq(f(x,328),[xPositions[j],278],'unbroken guest path x='+x));
+  show(); eq(reads.hint,2,'redundant show');
+  hide(); eq(f(248),[269,6],'fresh show resets'); eq(reads.hint,4,'show reads');
+  eq(f(250),[119,6],'right no longer fits');
+}
+{
+  const {frame:f,box,reads,me}=make(), r=box(284,13);
+  eq(f(176,56,[r]),[45,6],'speech');
+  eq(f(248,56,[r.at(284,77)]),[117,6],'speech moved');
+  eq(f(250,56,[r.at(284,79)]),[119,6],'upper left stays clear');
+  eq(f(250,56,[r]),[119,6],'repeat');
+  eq(reads,{hint:2,bubble:2},'single measurements');
+  me.alive=false; eq(f(248),null,'dead'); me.alive=true; eq(f(248),[269,6],'fresh after death');
+  eq(f(248,56,[],0,0),null,'board missing'); eq(f(248),[269,6],'fresh after zero');
+  eq(reads.hint,6,'reset measurements');
+}
+{
+  const {frame:f,box}=make();
+  eq(f(248,56,[box(284,6)]),[117,6],'right blocked');
+  eq(f(250,56,[box(210,6)]),[119,86],'remaining left blocked above');
+  eq(f(250,56,[box(0,0,384,384)]),[119,6],'all blocked');
+  eq(f(248),[269,6],'clear again');
+  eq(f(248,41),[269,71],'approach edge'); eq(f(248,42),[269,4],'leave edge');
+  eq(f(248,42,[],1),[269,72],'preferred flip');
+}
+{
+  const {frame:f,box}=make(), b=box(170,6);
+  eq(f(134,56,[b]),[155,86],'lower right only');
+  eq(f(135,56,[b.at(170,86)]),[156,6],'new obstruction, first clear');
+  eq(f(135,56,[b.at(0,6)]),[156,6],'left now blocked'); eq(f(135),[156,6],'neither blocked');
+}
+{
+  const {frame:f,box}=make(), a=box(210,6), b=box(284,86);
+  eq(f(248,56,[a,b]),[117,86],'force lower left');
+  eq(f(250,56,[a.at(234,6),b],1),[119,86],'direction flip + lost side');
+}
+{
+  const {frame:f,box}=make();
+  eq(f(250,42,[box(120,4)]),[119,72],'force lower left at edge');
+  eq(f(248,41),[117,71],'edge flip + new side');
+}
+eq(make(377).frame(190,42),[4,-8],'raw y');
+eq(make(200).frame(190,42),[4,4],'clamped y');
+{
+  const {frame:f,box}=make();
+  eq(f(250,328,[box(119,278)]),[119,358],'only lower left');
+  eq(f(248,328),[117,358],'keep lower left');
+  eq(f(250,328),[119,358],'right lost');
+  eq(f(248,328,[box(117,358)]),[269,278],'lower left blocked, first clear');
+  eq(f(250,43),[119,4],'clamp');
+}
+{
+  const {frame:f,box}=make();
+  eq(f(250,328,[box(119,278)]),[119,358],'force alternate before crossing');
+  eq(f(135,328),[4,358],'hold alternate');
+  eq(f(134,328),[155,358],'move across on same alternate row');
+  eq(f(134,328),[155,358],'repeat after move');
+}
+{
+  const {frame:f,box}=make(170);
+  eq(f(194,56,[box(4,6)]),[4,86],'wide left lower');
+  eq(f(188,56),[209,86],'wide right lower');
+}
+{
+  const {frame,box,hide}=make(60);
+  const f=(x,b=[])=>frame(x,120,b,0,240);
+  eq(f(163),[176,85],'exact margin'); eq(f(163.01),[90,85],'just beyond margin');
+  eq(f(163),[90,85],'return inside'); hide();
+  eq(f(120,[box(197,85)]),[133,85],'gap four');
+  eq(f(120,[box(196.99,85)]),[47,85],'gap just under');
+}
+eq(make(233).frame(120,26,[],0,240),[4,-9],'no-fit raw y small board');
+{
+  const {frame:f,box,hide}=make();
+  eq(f(248,328,[box(117,278)]),[269,278],'blocked left');
+  hide(); eq(f(248,328,[box(0,278,384)]),[269,358],'both blocked above');
+  eq(f(248,56,[],1),[269,86],'direction flips towards fallback');
+  hide(); eq(f(250,328,[box(119,278)]),[119,358],'single lower before opening');
+  eq(f(248,328,[box(0,0,384,384)]),[269,278],'all blocked as right opens');
+  eq(f(248,328),[269,278],'blocked history discarded');
+}
+{
+  const {frame:f}=make();
+  const xs=[133,134,134.8,135,248,249.19,249.2,249.21,250,250];
+  const labels=[154,155,156,156,269,270,270,118,119,119];
+  xs.forEach((x,j)=>eq(f(x,56),[labels[j],6],'unbroken return x='+x));
+}
+{
+  const {frame:f,box}=make();
+  eq(f(250,328),[119,278],'hold left at start');
+  eq(f(248,328,[box(117,278)]),[269,278],'block left as right opens');
+  eq(f(248,328),[269,278],'stick to right after speech');
+}
+{
+  const {frame:f}=make();
+  eq(f(248,41.6),[269,4],'upper edge inclusive');
+  eq(f(248,41.59),[269,72],'upper edge just outside');
+  eq(f(248,342.4,[],1),[269,360],'lower edge inclusive');
+  eq(f(248,342.41,[],1),[269,292],'lower edge just outside');
+}
+console.log(count,'inert assertions');

@@ -1,0 +1,34 @@
+diff --git a/render/lead.js b/render/lead.js
+--- a/render/lead.js
++++ b/render/lead.js
+@@ -102,9 +102,26 @@
+-// Round six B: is (x, y) a bridge for s's head, another's body lying over
+-// a pit there (behind its head), still there after the move (as the
+-// game's bridgeAt has it)?
++// A plain jump's turns wait, so it flies over its remaining cells.
++// A bump can bring it down before bridgeAt. Allow for another flight
++// or a head close enough to jump there, even across a wrapped edge.
++function plainStaysUp(s, o) {
++  const f = o.flight, next = f.over[0];
++  if (f.gold !== 0 || next?.x == null || next.y == null) return false;
++  return !game.snakes.some(p => {
++    if (p === s || p === o || !p.alive) return false;
++    const h = p.body[0];
++    return p.flight || Math.abs(wd(h.x - next.x)) + Math.abs(wd(h.y - next.y)) === 1;
++  });
++}
++// A sole flier can support a crossing on landing, but only with its
++// current head over bark. While it flies, even its grounded parts
++// cannot bridge a pit. Another body underneath may still do so.
+ function bridgeFor(s, x, y) {
+   const k = y * GRID + x;
+   if (!game.holes.has(k) || stays[k] !== 1) return false;
+   const o = snakeAt(x, y);
+-  return !!o && o !== s && o.body.findIndex(c => c.x === x && c.y === y) > 0;
++  if (!o || o === s) return false;
++  if (cover[k] === 1 && o.flight) {
++    const h = o.body[0];
++    if (game.holes.has(h.y * GRID + h.x) || plainStaysUp(s, o)) return false;
++  }
++  return o.body.findIndex(c => c.x === x && c.y === y) > 0;
+ }

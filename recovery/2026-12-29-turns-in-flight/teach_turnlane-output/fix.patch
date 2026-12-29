@@ -1,0 +1,24 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 203723593c8a27b1353d85a263444093c067a38e..935f2857f50f222af9c88e04e006dcdc1d92eb64 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -242,7 +242,9 @@ const Lessons = {
+     if (me.queue?.length || me.heldReverse?.tick === theGame.tick) return false;
+     const now = performance.now();
+     if (me.turnedAt && now - me.turnedAt.at < TUNE.POWER_AFTER_TURN_MS) return false;
+-    if (!touchFirst || typeof lastSwipe === 'undefined' || !lastSwipe?.turn) return true;
++    if (!touchFirst || typeof lastSwipe === 'undefined' || !lastSwipe) return true;
++    // On a guest the second turn can match the old heading and look like a dash.
++    if (!lastSwipe.turn && !guesting()) return true;
+     return lastSwipe.up && now - lastSwipe.up >= TUNE.POWER_AFTER_TURN_MS;
+   },
+
+@@ -732,6 +734,8 @@ const Lessons = {
+   // Show a tail lesson through one layer only. The binding can also
+   // illustrate the two layers a golden dash clears with bare log beyond.
+   dashLane(me, { own, ring, pickup } = {}) {
++    // A copied heading can still be one turn behind the player's dash.
++    if (Lessons.guestTurns.has(me)) return false;
+     const quiet = !ring && !pickup;
+     const gold = ring ? Lessons.dashOnRing(ring) : me.dashes > 0;
+     if (ring && gold && theGame.spits?.some(shot => Lessons.shotAcrossJump(me, shot))) return false;

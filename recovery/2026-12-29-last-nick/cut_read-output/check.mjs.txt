@@ -1,0 +1,44 @@
+// Compare drawCut's warning order and arguments with inert paint and cache recorders.
+// Pipe the unmodified render/cut.js on stdin, pass the candidate as the only argument.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const before = readFileSync(0, 'utf8'), after = readFileSync(process.argv[2], 'utf8');
+const block = /^function drawCut\(alpha\) \{[\s\S]*?^\}/m;
+assert.equal(before.replace(block, ''), after.replace(block, ''));
+function isolate(source) {
+  const [body] = source.match(block);
+  return Function('game', 'ctx', 'standingOf', 'rimCells', 'washPiece', 'rimIsles', 'aimed',
+    '"use strict"; const GRID=5, CELL=7.25, TAU=Math.PI*2;\n' + body + '\nreturn drawCut;');
+}
+const oldCut = isolate(before), newCut = isolate(after);
+function trace(draw, woodpecker, holes, standing, progress) {
+  const events = [];
+  const record = name => (...args) => { events.push([name, ...args]); };
+  const ctx = new Proxy({}, {
+    get: (_, key) => record(key),
+    set: (_, key, value) => { record(key)(value); return true; }
+  });
+  const game = {woodpecker, holes: new Set(holes)};
+  draw(game, ctx, plan => { assert.equal(plan, woodpecker.plan); record('standingOf')(plan); return new Set(standing); },
+    (cells, a) => record('rimCells')([...cells], a), record('washPiece'),
+    (w, a) => { assert.equal(w, woodpecker); record('rimIsles')(a); },
+    a => { record('aimed')(a); return progress; })(0.375);
+  return events;
+}
+let cases = 0;
+function check(...args) {
+  const expected = trace(oldCut, ...args);
+  assert.deepEqual(trace(newCut, ...args), expected);
+  cases++;
+}
+check(null, [], [], 0);
+const piece = [1, 2, 3, 9];
+for (const cut of [null, [], [0], [0, 12, 24, 0]])
+  for (const holes of [[], [0, 1], [0, 12, 24, 3, 9]])
+    for (const standing of [[], [1], [9, 3], piece])
+      for (const target of [[], [0], [12], [24, 0, 12]])
+        for (const zone of [undefined, [], [0, 5, 1], [12, 7, 17, 11, 13]])
+          for (const progress of [-0.01, 0, 0.5, 1])
+            check({plan: cut && {cut, piece}, target, zone}, holes, standing, progress);
+console.log(cases, 'synthetic trace pairs equal');

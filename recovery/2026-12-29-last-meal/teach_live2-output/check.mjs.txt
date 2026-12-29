@@ -1,0 +1,251 @@
+// A hunger lesson must leave the saving turn open and report only what shows.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+const read = file => readFileSync(file, 'utf8');
+function part(file, start, end) {
+  const src = read(file), a = src.indexOf(start), b = src.indexOf(end, a);
+  assert(a >= 0 && b > a, file);
+  return src.slice(a, b);
+}
+const fromTools = createRequire(resolve('tools/game-files.js'));
+const {board, seededWhile, E, D, T} = runInNewContext(
+  read('tools/rules/00-setup.js') + '\n({board, seededWhile, E, D, T})',
+  {require: Object.assign(name => fromTools(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console}
+);
+const api = read('chatter/moments.js').split('\n').slice(369).find(line => line.startsWith('window.SnakeChatter = '));
+assert(api);
+const logic = [
+  read('chatter/talk.js'), api, 'const Chatter = window.SnakeChatter;',
+  part('game/core.js', 'const player =', 'const localName ='), read('game/lessons.js'),
+  part('game/round.js', 'function sounds(', 'let onField ='), 'let onField = false;',
+  '({player, Lessons, Chatter, sounds})',
+].join('\n');
+const urgent = 'At\u00a03, I need food now.';
+const ordinary = 'At\u00a03, a crash knocks me out.';
+
+function stage({time = 11900, seat = 0, x = 8, y = 10, appleX = 9, tick = 99} = {}) {
+  const people = [[[[x,y],[x-1,y],[x-2,y]],'right'], [[[18,16],[18,17],[18,18]],'up']];
+  const g = seededWhile(1, () => board(seat ? people.reverse() : people, {time, food:[[appleX,y-1]]}));
+  g.tick = tick;
+  const me = g.snakes[seat], other = g.snakes[1-seat], apple = g.food[0];
+  Object.assign(other,{lastAte:time,nextStarve:time+T.HUNGER_MS});
+  const messages = [], cues = [], toasts = [], attempts = [];
+  function node() {
+    return {attrs:{}, dataset:{}, children:[], style:{setProperty(){}}, offsetWidth:124, offsetHeight:36,
+      setAttribute(k,v){ this.attrs[k] = v; }, closest:()=>null, querySelector:()=>null,
+      append(...items){ items.forEach(item => this.appendChild(item)); },
+      appendChild(item){ this.children.push(item); if(typeof item !== 'string') item.parent = this; },
+      prepend(item){ this.children.unshift(item); item.parent = this; },
+      remove(){ const items = this.parent.children; items.splice(items.indexOf(this),1); },
+      set textContent(v){ this.children = v ? [v] : []; if(v && this.attrs.role === 'status') messages.push(v); },
+      get textContent(){ return this.children.map(v => v.textContent ?? v).join(''); },
+    };
+  }
+  class Observer {observe(){}}
+  const surface = node(), log = node(), body = node();
+  const env = {
+    window:{TUNING:T, SnakeRender:{headPx(s,alpha,size,out){
+      const p = s.body[0], cell = size / T.GRID;
+      return Object.assign(out,{x:(p.x+.5)*cell,y:(p.y+.5)*cell});
+    }}},
+    performance:{now:()=>g.time}, ZH:{}, update(){}, document:{body,createElement:node},
+    ResizeObserver:Observer, MutationObserver:Observer, addEventListener(){},
+    theGame:g, online:seat ? {seat} : null, Engine:E, TUNE:T, FLAVOR:{}, touchFirst:false, flashedEver:true,
+    state:'running', streak:0, streakAt:-1e9, scoreEl:null, youHideAt:0, EAT_CUES:{},
+    newsFree:()=>false, inWords:String, pick:lines=>lines[0], landLost:()=>[], at:()=>({}), bump(){}, flashFrame(){},
+    toast:(text,ms,kind,level,opts)=>toasts.push({text,level,...opts}),
+    Sound:{play:name=>cues.push(name), weather(){}},
+  };
+  const {Chatter, Lessons, sounds, player} = runInNewContext(logic, env);
+  Chatter.init({boardEl:surface,logEl:log});
+  Chatter.reset(g);
+  Chatter.onSpeak(()=>assert.fail('broadcast lesson'));
+  Chatter.onBubble(()=>assert.fail('rival hook'));
+  Chatter.setEnabled(false); // No storage exists in this context.
+  const status = body.children[0];
+  const teach = Chatter.teach;
+  Chatter.teach = (s,text,opts) => {
+    assert.equal(s,me);
+    const accepted = teach(s,text,opts);
+    attempts.push({text,opts,accepted});
+    return accepted;
+  };
+  const step = () => {
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    const before = me.alive;
+    const dying = E.step(g);
+    sounds(dying,before);
+    Lessons.announce(dying);
+    return dying;
+  };
+  const layout = (hint=null) => Chatter.layout(1,360,player(),true,hint);
+  const count = () => cues.filter(name=>name==='hungerWarn').length;
+  function history(...lines) {
+    assert.deepEqual(messages, lines.map(text=>me.name + ': ' + text));
+    assert.deepEqual(log.children.map(li=>li.textContent), lines.reverse().map(text=>me.name + ' ' + text));
+  }
+  function visible(...lines) {
+    const text = lines.at(-1);
+    assert.equal(surface.children.length,1);
+    const [el] = surface.children;
+    assert.equal(el.style.visibility,'');
+    assert.equal(el.textContent,text);
+    assert.equal(el.attrs['aria-hidden'],'true');
+    assert.equal(status.className,'sr-only');
+    assert.equal(status.attrs.role,'status');
+    assert.equal(status.attrs['aria-live'],'polite');
+    assert.equal(status.textContent,me.name + ': ' + text);
+    history(...lines);
+    if(text === urgent) {
+      assert.equal(g.warnedHunger.id,me.id);
+      assert.equal(g.warnedHunger.spoken,true);
+    } else assert.equal(g.told.atThree,true);
+    return el;
+  }
+  function clear(...lines) {
+    assert.equal(surface.children.length,0);
+    assert.equal(status.textContent,'');
+    history(...lines);
+  }
+  return {g,me,other,apple,surface,step,layout,count,history,visible,clear,attempts,toasts,flavor:env.FLAVOR};
+}
+
+function openTurn(el) {
+  const [,x,y] = /^translate\((\d+)px, (\d+)px\)$/.exec(el.style.transform).map(Number);
+  const w = el.offsetWidth, h = el.offsetHeight, cell = 360 / T.GRID;
+  assert(x>=4 && x+w<=356 && y>=4 && y+h<=356);
+  for(const [i,j] of [[9,10],[10,10],[11,10],[12,10],[9,9],[9,8],[9,7]]) {
+    assert(x+w+4<=i*cell || y+h+4<=j*cell || (i+1)*cell+4<=x || (j+1)*cell+4<=y);
+  }
+  return [x,y,w,h];
+}
+
+for(const turn of [true,false]) {
+  const f = stage({seat:1}), {g,me,apple} = f;
+  me.nextStarve = g.time + E.tickMs(g);
+  me.lastAte = me.nextStarve - T.HUNGER_MS;
+  f.step();
+  assert.equal(g.time,me.nextStarve);
+  assert.deepEqual([me.body.length,me.body[0].x,me.body[0].y,me.queue.length],[3,9,10,0]);
+  assert(g.food.includes(apple) && apple.kind==='food' && apple.x===9 && apple.y===9);
+  const warning = g.warnedHunger;
+  assert.equal(warning.spoken,false);
+  f.history();
+  f.layout();
+  const before = openTurn(f.visible(urgent));
+  if(turn) me.queue.push(D.up);
+  f.layout();
+  const after = openTurn(f.visible(urgent));
+  const [offer] = f.attempts;
+  assert(offer.accepted && offer.opts.urgent && offer.opts.still());
+  assert.equal(offer.opts.ms,3900);
+  const due = g.time;
+  const dying = f.step();
+  assert(!offer.opts.still());
+  f.layout();
+  f.clear(urgent);
+  assert.equal(f.count(),1);
+  assert.equal(me.alive,turn);
+  assert.equal(dying.includes(me),!turn);
+  assert.equal(me.eaten,turn ? 1 : 0);
+  if(!turn) {
+    assert.equal(me.cause,'starved');
+    assert.equal(me.killer,'hunger');
+    console.log('Straight starves on the same move.');
+    continue;
+  }
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.ateTick,me.lastAte],[9,9,g.tick-1,due]);
+  assert(me.nextStarve>g.time && !g.food.includes(apple));
+  assert.equal(g.warnedHunger,null);
+  console.log('Saving turn, prequeue and queued boxes',before,after);
+  f.step(); f.layout(); f.clear(urgent);
+  assert.equal(me.body.length,4);
+  // Stage the later hunger transition without simulating intervening moves.
+  g.time = me.nextStarve - T.MIN_TICK / 2;
+  f.other.nextStarve = g.time + T.HUNGER_MS;
+  f.other.lastAte = g.time;
+  f.step(); f.layout(); f.clear(urgent);
+  assert.equal(me.body.length,4);
+  const ordinaryBanner = f.toasts.find(t=>t.text===f.flavor.youHungry[0]);
+  assert(ordinaryBanner.still());
+  assert.notEqual(g.warnedHunger,warning);
+  assert.equal(g.warnedHunger.spoken,false);
+  f.step(); f.layout(); f.visible(urgent,urgent);
+  assert.equal(me.body.length,3);
+  assert(!ordinaryBanner.still());
+  assert.equal(f.count(),2);
+  console.log('A fresh hunger band and shrink deliver a second warning, once.');
+}
+
+{
+  const f = stage({time:3000,tick:24,appleX:11});
+  for(let x=9;x<=11;x++) {
+    f.step(); f.layout(); f.visible(urgent);
+    assert.equal(f.me.body[0].x,x);
+    assert(!f.g.told?.atThree);
+  }
+  f.me.queue.push(D.up);
+  f.step(); f.layout(); f.clear(urgent);
+  assert.equal(f.me.eaten,1);
+  assert.equal(f.count(),1);
+  console.log('Onset and retries', f.attempts.map(a=>[a.opts.key,a.accepted]));
+}
+
+for(const wrapped of [true,false]) {
+  const f = stage({time:50000,tick:429}), {g,me} = f;
+  Object.assign(g.weather,{kind:'snow',since:49500,until:57000});
+  Object.assign(me,{lastAte:39000,nextStarve:51000,wrapUntil:wrapped ? 51000 : 0});
+  f.step(); f.layout();
+  if(wrapped) {
+    assert.equal(f.toasts[0].text,f.flavor.wrapEnding(2)[0]);
+    f.clear();
+  } else f.visible(urgent);
+  me.queue.push(D.up);
+  f.step(); f.layout();
+  assert(me.alive && me.eaten===1 && me.grow>0 && me.body.length===3 && me.ateTick===g.tick-1);
+  assert(E.hungerWarning(g,me)<1);
+  f.clear(...(wrapped ? [] : [urgent]));
+  assert.equal(f.count(),wrapped ? 0 : 1);
+  assert.equal(f.attempts.length,wrapped ? 0 : 1);
+  f.step(); f.layout();
+  assert.equal(me.body.length,4);
+  f.clear(...(wrapped ? [] : [urgent]));
+  console.log('Snow meal, wrap warning first', wrapped, 'alarm count after growth', f.count());
+}
+
+{
+  const f = stage({time:2400,tick:20});
+  f.step();
+  f.layout({x:0,y:0,w:360,h:360});
+  f.history();
+  assert(!f.g.told?.atThree);
+  f.step(); f.layout(); f.visible(ordinary);
+  f.step(); f.layout(); f.visible(ordinary);
+  assert.equal(f.count(),0);
+  console.log('An obstructed crash reminder gets a single receipt when placed.');
+}
+
+// The meal near the lower edge temporarily blocks the only open side.
+// When the side frees, a line already started must retain its reading time.
+{
+  const f = stage({time:3000,tick:24,x:6,y:21,appleX:8});
+  f.step(); f.layout();
+  const warning = f.visible(urgent);
+  assert.equal(f.me.body[0].x,7);
+  f.step(); f.layout();
+  assert.equal(f.me.body[0].x,8);
+  assert(f.g.food.includes(f.apple));
+  assert.equal(f.surface.children[0],warning);
+  assert.equal(warning.style.visibility,'hidden');
+  f.history(urgent);
+  f.step(); f.layout();
+  assert.equal(f.me.body[0].x,9);
+  assert(f.g.time < 3900 && f.attempts[0].opts.still());
+  console.log('After brief obstruction',f.attempts.map(v=>[v.opts.key,v.accepted]));
+  f.visible(urgent);
+  assert.equal(f.count(),1);
+}

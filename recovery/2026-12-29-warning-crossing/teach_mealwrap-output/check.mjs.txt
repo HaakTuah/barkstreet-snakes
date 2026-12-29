@@ -1,0 +1,266 @@
+// Active hunger owns the voice. Wrap expiry and a new dash must communicate both dangers once.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version,'v24.22.3');
+const read = p => readFileSync(p,'utf8');
+const tool = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name => tool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+const source = read('game/lessons.js');
+const talk = read('chatter/talk.js');
+function section(a,b) {
+  const i=talk.indexOf(a), j=talk.indexOf(b,i);
+  assert(i>=0 && j>i);
+  return talk.slice(i,j);
+}
+const arbitration = section('const COMPACT_CHARS',';')+';\n'+section('showBubble.voice = {','\nshowBubble.position =')+'\nshowBubble.voice';
+
+function setup(food=[],touchFirst=false) {
+  const g = seededWhile(1,()=>board([[[[18,9],[17,9],[16,9],[15,9]],'right'],[[[8,4],[7,4],[6,4],[5,4]],'right']],{food}));
+  const me = g.snakes[0];
+  g.holes.add(9*T.GRID+23);
+  me.wrapUntil = T.WRAP_WARN_MS;
+  for(const f of g.food) {
+    f.expires = 90;
+    if(f.kind==='spill') Object.assign(f,{leaps:1,dashes:0});
+    if(f.kind==='beetle') f.gold=1;
+  }
+  const u = {me,g,now:0,local:me,offers:[],log:[],banners:[],sounds:[],flashes:[]};
+  const ctx = u.ctx = {theGame:g,Engine:E,TUNE:T,player:()=>u.local,isMe:s=>s===u.local,
+    state:'running',touchFirst,FLAVOR:{},flashedEver:false,inWords:String,newsFree:()=>false,landLost:()=>[],
+    pick:xs=>xs[0],lineFor:s=>s,chatBoardEl:true,performance:{now:()=>u.now},
+    showBubble:Object.assign(()=>({style:{},dataset:{},remove(){}}),{position(){}}),
+    addLog:(s,text)=>u.log.push(text),Sound:{play:s=>u.sounds.push(s)},flashFrame:k=>u.flashes.push(k),
+    toast:(text,ms,kind,level,opts)=>u.banners.push({text,kind,level,opts})};
+  const v=u.v=runInNewContext(arbitration,ctx);
+  v.status={};
+  ctx.Chatter={teach(s,text,o){
+    assert(s===me && o.still() && text.length<=32);
+    assert.equal(o.ms,Math.min(4200,Math.max(2400,1200+450*text.split(/\s+/).length)));
+    u.offers.push(o);
+    return v.teach(s,text,o);
+  }};
+  const L=runInNewContext(source+'\nLessons',ctx);
+  function news(deaths) {
+    const start=u.offers.length;
+    L.announce(deaths);
+    assert(u.offers.length-start<=1,'Only one speech request per tick');
+    return v.current(u.local,true,u.now);
+  }
+  u.tick = (time,...kinds)=>{
+    g.time=time; g.tick++;
+    g.events=kinds.map(kind=>typeof kind==='object'?kind:({type:'eat',kind,gold:kind==='beetle',snake:me}));
+    return news([]);
+  };
+  u.move = input=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    if(input==='dash') E.flash(g,me);
+    if(input==='up') me.queue.push(D.up);
+    return news(E.step(g));
+  };
+  u.place = (fits=true)=>{
+    const b=v.current(u.local,true,u.now);
+    assert(b);
+    b.blocked=!fits;
+    if(fits) v.display(b,{side:'left'},u.now);
+    else v.hide(u.now);
+    return b;
+  };
+  return u;
+}
+for(const touch of [true,false]) {
+  const u=setup([[19,9,'leaf'],[20,9,'spill']],touch);
+  const b=u.move();
+  assert.match(b?.text??'',/wrap.*dash.*holes/i);
+  assert.equal(u.banners.length,1);
+  assert.match(u.banners[0].text,touch?/swipe ahead/:/E or right-click/);
+  u.place(false);
+  assert(!u.g.told?.goldRisk);
+  assert.equal(u.move(),b);
+  assert(u.banners[0].opts.still());
+  assert(b.options.avoid.some(c=>c.x===23&&c.y===9));
+  u.place();
+  assert.equal(u.move(),b);
+  assert.equal(u.log.length,1);
+  assert(!u.g.told?.goldRisk);
+  u.move('dash');
+  assert(!u.me.alive && u.me.wrapUntil>u.g.time);
+  assert.match(u.me.cause,/woodpecker hole/);
+  assert(!u.banners[0].opts.still() && !b.options.still());
+}
+// An already visible edge warning gives way to a first dash caution.
+// An unseen edge warning is replaced by a combined line instead.
+for(const shown of [true,false]) {
+  const u=setup([[20,9,'leaf'],[21,9,'spill']]);
+  const edge=u.move();
+  assert.equal(edge.options.key,'wrapEnding');
+  u.place(shown);
+  const dash=u.move();
+  assert.equal(dash.options.key,shown?'goldRisk':'wrapDash');
+  assert(!edge.options.still());
+  edge.options.shown();
+  u.place();
+  assert.equal(u.move(),dash);
+  assert(u.banners.length===1 && u.banners[0].opts.still());
+  u.move('dash');
+  assert(!u.me.alive && u.me.fatal==='boom' && u.g.time<u.me.wrapUntil);
+}
+// A short sighting never uses the independent first-dash lesson.
+for(const shown of [true,false]) {
+  const u=setup();
+  Object.assign(u.me,{leaps:2,dashes:2});
+  const line=u.tick(1999,'leaf','beetle');
+  u.place(shown);
+  assert(!u.g.told?.goldRisk);
+  const risk=u.tick(2000);
+  assert(!line.options.still());
+  line.options.shown();
+  assert(!u.g.told?.goldRisk);
+  assert.equal(risk.options.key,'goldRisk');
+  u.place();
+  assert(u.g.told.goldRisk);
+  assert.equal(u.banners.length,2);
+  assert(u.banners.every(b=>b.opts.still()));
+  u.now=risk.options.ms-1;
+  assert.equal(u.tick(3000),risk);
+  u.now++;
+  assert.equal(u.tick(6200).text,'My gold — 2 jumps and 2 dashes.');
+}
+// A pending, shown or suspended meal warning has first refusal. Its reading
+// hold ends while the short edge window is still open.
+for(const reminded of [true,false]) {
+  const u=setup(), {g,me}=u;
+  me.body.pop();
+  Object.assign(me,{lastAte:1000,nextStarve:13000,wrapUntil:12000,leaps:1,dashes:2});
+  g.told={atThree:reminded};
+  const food=u.tick(4001,'spill');
+  assert.equal(food.options.key,'youStarvingSmall');
+  u.place(false);
+  assert.equal(u.tick(10000),food);
+  u.place();
+  u.now=food.options.ms-1;
+  assert.equal(u.tick(10001),food);
+  u.place(false);
+  u.now+=5000;
+  assert.equal(u.tick(10200),food);
+  u.place();
+  u.now++;
+  const line=u.tick(10300);
+  assert.equal(line.options.key,'wrapDash');
+  u.place();
+  assert.equal(u.tick(11999),line);
+  assert.equal(u.tick(12000).options.key,'goldRisk');
+  assert.deepEqual(u.sounds,['hungerWarn']);
+  assert.equal(u.log.length,2);
+}
+// During a renewal the hole hazard is still real. A warning that the
+// edges are returning is no longer true, even if its receipt arrives late.
+for(const leaps of [0,1]) {
+  const u=setup();
+  Object.assign(u.me,{dashes:2,leaps});
+  const old=u.tick(100,'leaf');
+  u.place();
+  u.me.wrapUntil=14000;
+  const next=u.tick(200,'goldcap');
+  assert(!old.options.still());
+  old.options.shown();
+  assert(!u.g.told?.goldRisk);
+  assert.match(next.text,/holes/i);
+  u.place();
+  assert.equal(u.tick(300),next,'The renewed wrap must not interrupt a just-placed caution');
+  u.now=next.options.ms;
+  const cap=u.tick(4100);
+  assert.equal(cap.options.key,'youGoldcap');
+  u.place();
+  assert.equal(u.tick(4200),cap,'The count must not interrupt the renewed wrap');
+}
+// A spill that changes both powers retires both old control clues.
+// A spend followed by a same-step pickup retires only the used power.
+for(const touch of [true,false]) {
+  const u=setup([],touch);
+  Object.assign(u.me,{leaps:2,dashes:2});
+  u.tick(1,'leaf','beetle');
+  u.tick(2);
+  const [dash,jump]=u.banners;
+  assert.match(dash.text,touch?/swipe ahead/:/E or right-click/);
+  assert.match(jump.text,touch?/Tap/:/Space or a click/);
+  Object.assign(u.me,{leaps:3,dashes:3});
+  u.tick(3,'spill');
+  assert(!dash.opts.still() && !jump.opts.still());
+  assert.equal(u.banners.length,3);
+  u.tick(4);
+  const [, ,d3,j3]=u.banners;
+  assert.match(d3.text,/3 golden dashes/);
+  assert.match(j3.text,/3 long jumps/);
+  u.tick(5,'spill');
+  assert(d3.opts.still() && j3.opts.still());
+  assert.equal(u.banners.length,4);
+  u.tick(6,{type:'dash',snake:u.me},'leaf');
+  assert(!d3.opts.still() && j3.opts.still());
+  u.tick(7,{type:'leap',snake:u.me},'beetle');
+  assert(!j3.opts.still());
+  assert.equal(u.banners.filter(b=>b.text.includes('golden dashes') || b.text.includes('long jumps')).length,4);
+}
+// Neither a refusal nor a late callback owns a visible receipt. The live
+// food turn interrupts blocked dash speech until a meal takes effect.
+{
+  const u=setup();
+  Object.assign(u.me,{dashes:1,leaps:1,wrapUntil:12000,lastAte:1000,nextStarve:13000});
+  u.ctx.chatBoardEl=false;
+  assert(!u.tick(10000,'spill'));
+  const refused=u.offers[0];
+  assert(!refused.still());
+  u.ctx.chatBoardEl=true;
+  const pending=u.tick(10100);
+  u.place(false);
+  u.me.body.pop();
+  const food=u.tick(10200);
+  assert.equal(food.options.key,'youStarvingSmall');
+  assert(!pending.options.still());
+  pending.options.shown();
+  refused.shown();
+  u.place();
+  u.me.grow=1;
+  assert.equal(u.tick(10300).options.key,'wrapDash');
+  assert(!u.g.told?.goldRisk);
+}
+for(const end of ['seat','watch','restart','auto','dead','spent']) {
+  const u=setup();
+  Object.assign(u.me,{leaps:1,dashes:1});
+  const b=u.tick(1500,'leaf');
+  const cue=u.banners[0];
+  if(end==='seat') u.local={...u.me};
+  if(end==='watch') u.local=null;
+  if(end==='restart') u.ctx.theGame={...u.g};
+  if(end==='auto') u.me.autopilot=true;
+  if(end==='dead') u.me.alive=false;
+  if(end==='spent') u.me.dashes=0;
+  assert(!b.options.still() && !cue.opts.still(),end);
+  b.options.shown();
+  assert(!u.g.told?.goldRisk);
+}
+// After receiving a mixed count, its ticket expires on a changed balance.
+// An unrelated pickup leaves an unspent control valid.
+{
+  const u=setup();
+  Object.assign(u.me,{leaps:2,dashes:2,wrapUntil:0});
+  const risk=u.tick(10,'leaf');
+  u.place();
+  const cue=u.banners[0];
+  u.now=risk.options.ms;
+  const count=u.tick(4200);
+  assert.equal(count.text,'My gold — 2 jumps and 2 dashes.');
+  u.me.leaps=3;
+  const fresh=u.tick(4400,'spill');
+  assert(!count.options.still());
+  count.options.shown();
+  assert.equal(fresh.text,'My gold — 3 jumps and 2 dashes.');
+  assert(cue.opts.still());
+  assert.equal(u.tick(4600),fresh);
+  u.place();
+}
+console.log('Combined danger, active hunger, expiry, renewal and independent control receipts passed.');

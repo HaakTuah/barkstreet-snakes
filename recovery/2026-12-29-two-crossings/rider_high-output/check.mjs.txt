@@ -1,0 +1,122 @@
+// From the pinned checkout, isolate arithmetic and ordering. Every visual call is inert.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const lines = (name, a, b) => readFileSync(name, 'utf8').split('\n').slice(a-1,b).join('\n');
+const source = [
+  lines('render/lead.js',17,45), lines('render/lead.js',70,71),
+  lines('render/lead.js',84,110), lines('render/lead.js',201,210),
+  lines('render/marks.js',662,716), 'drawSnakes'
+].join('\n');
+const GRID = 24;
+const key = ({x,y}) => GRID*y+x;
+const row = (x,n) => Array.from({length:n},(_,i)=>({x:x-i,y:10}));
+const col = (x,y,n,dy) => Array.from({length:n},(_,i)=>({x,y:y+i*dy}));
+const noop = () => {};
+
+function fixture(seats, jumped, double = false) {
+  const holes = new Set();
+  for(let x=10;x<=(double?11:12);x++) for(let y=10;y<=(double?11:12);y++) holes.add(key({x,y}));
+  const snakes = [...seats].map((role,id)=>({role,id,alive:true,isPlayer:true,
+    dir: role==='B'?{x:1,y:0}:{x:0,y:1}}));
+  const game = {snakes,holes};
+  const B = snakes.find(s=>s.role==='B'), R = snakes.find(s=>s.role==='R');
+  const a = {ml:0}, b = {ml:0};
+  if (jumped) b.leapUntil=1+9+3+1;
+  const anim = new Map([[R,a],[B,b]]);
+  let order = '';
+  const inert = runInNewContext(source, {
+    game, GRID, anim, animOf:s=>anim.get(s), wayOf:s=>s.dir,
+    snakeAt:(x,y)=>snakes.find(s=>s.alive && s.body.some(c=>c.x===x && c.y===y)),
+    prepare:noop, fieldSpecs:[], OFFS:[[0,0]],
+    drawShadows:n=>order+=n, drawBody:s=>order+=s.role,
+    drawAirShadows:noop, drawTrails:noop, drawOutline:noop,
+    drawHalo:noop, staminaWash:noop, drawPale:noop
+  });
+  function pose(t) {
+    game.tick=t;
+    B.body=row(9+t,9);
+    R.body=double? [...col(10,3+t,t+2,-1),{x:11,y:2},...col(12,2,18-t,1)]
+                 : col(11,3+t,3,-1);
+  }
+  function frame(t) {
+    pose(t);
+    order='';
+    inert(0.5,0);
+    return order;
+  }
+  return {pose,frame,R,B,a,b,holes};
+}
+
+// A digit gives the number in the ground pass. Body calls follow in order.
+for (const [seats,jump,expected] of [
+  ['RB',false,['2RB','1BR']], ['BR',false,['2BR','1BR']],
+  ['RB',true,['0RB','0RB']], ['BR',true,['0RB','0BR']]
+]) {
+  const {frame,a} = fixture(seats,jump);
+  for (const t of [5,6]) assert.equal(frame(t),jump?'1RB':'2'+seats);
+  assert.equal(a.rideUntil,undefined);
+  assert.equal(a.mv,1);
+  const actual = [frame(7),frame(7)];
+  assert.deepEqual(actual,expected);
+  assert.equal(a.rideUntil,11);
+  console.log(seats,jump?'landed':'prelaid',...actual);
+}
+for (const seats of ['RB','BR']) {
+  const {frame,a,b} = fixture(seats,false);
+  assert.equal(frame(6),'2'+seats); // No rider.
+  a.rideUntil=6;
+  assert.equal(frame(6),'2'+seats); // Strict expiry.
+  b.leapUntil=14;
+  assert.equal(frame(6),'1RB'); // Only B raised.
+  a.leapUntil=12;
+  assert.equal(frame(6),'0'+seats); // Equal leapers.
+  delete a.leapUntil;
+  a.rideUntil=9;
+  assert.equal(frame(6),'0'+seats); // Lingering ride away from the pit.
+  delete a.rideUntil;
+  delete b.leapUntil;
+  a.ml=1;
+  assert.equal(frame(6),'2BR'); // A predicted jump withdrawn.
+  assert.equal(a.ml,0);
+  assert.equal(frame(6),'2'+seats);
+}
+console.log('Approach, expiry, jumps and ties matched.');
+
+// One B overpass over R on bark, with a separate R ride on B over a pit.
+const {pose,frame,R,B,a,b,holes} = fixture('RB',true,true);
+const at=(x,y)=>key({x,y});
+const occupancy=s=>s.body.map(key);
+const onBark=cell=>!holes.has(cell);
+pose(0);
+assert.ok([...occupancy(R),...occupancy(B)].every(onBark));
+assert.equal(R.body.length,21);
+assert.deepEqual([10,11,12,13].map(x=>holes.has(at(x,10)) ||
+  occupancy(R).slice(0,-1).includes(at(x,10))),[true,true,true,false]);
+for(let t=1;t<=7;t++) {
+  if (t===7) assert.ok(occupancy(B).slice(1,-1).includes(at(10,10)));
+  if(t>=5) frame(t);
+  else pose(t);
+  assert.ok(occupancy(R).slice(1,-1).includes(at(12,10)));
+  if (t>=3) assert.ok(occupancy(B).includes(at(12,10)));
+  if (t===4) assert.equal(key(B.body[0]),at(13,10));
+}
+assert.equal(frame(7),'0RB');
+assert.equal(a.rideUntil,29);
+assert.equal(b.leapUntil,14);
+assert.deepEqual(occupancy(R).filter(cell=>occupancy(B).includes(cell)),[at(10,10),at(12,10)]);
+assert.equal(key(R.body[0]),at(10,10));
+assert.ok(holes.has(at(10,10)) && onBark(at(12,10)));
+assert.equal(B.body.findIndex(c=>key(c)===at(12,10)),4);
+assert.equal(R.body.findIndex(c=>key(c)===at(12,10)),18);
+const arch = runInNewContext(lines('render/jumps.js',71,78)+'\narchAt',
+  {CELL:1,anim:new Map(),acrossEdges:()=>false});
+const bark=B.body[4];
+assert.equal(arch(B,bark.x+0.5,bark.y+0.5,10,10,12,10),1);
+const top = (order,cell) => [...order].filter(s=>occupancy(s==='R'?R:B).includes(cell)).at(-1);
+const cues = order => [top(order,at(10,10))==='R',top(order,at(12,10))==='B'];
+assert.deepEqual(cues('RB'),[false,true]);
+assert.deepEqual(cues('BR'),[true,false]);
+console.log('RB hides the rider at (10,10). BR covers the arch at (12,10).');

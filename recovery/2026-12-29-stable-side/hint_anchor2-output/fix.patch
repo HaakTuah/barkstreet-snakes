@@ -1,0 +1,65 @@
+diff --git a/game/hud.js b/game/hud.js
+index b4f75d3..f8248ff 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -323,7 +323,7 @@ function showSteerHint() {
+   steerHintEl.classList.add('on');
+   hintBox.w = steerHintEl.offsetWidth; hintBox.h = steerHintEl.offsetHeight; // (measured once a round: no layout reads in the loop)
+   steerHintOn = true;
+-  hintSpot = 0;
++  hintSpot.last = null;
+   placeSteerHint();
+ }
+ function hideSteerHint() {
+@@ -337,7 +337,34 @@ function hideSteerHint() {
+ // other side: a line a rival's just started saying stays readable). It
+ // rides along with your head (a transform: the compositor's work).
+ const bubbles = [], bubbleSize = new WeakMap(); // (the bubbles' boxes this frame; each one's size, measured once, as the chatter does)
+-let hintSpot = 0;
++const hintSpot = {
++  last: null,
++  clear(x, y) {
++    for (const b of bubbles) {
++      if (x >= b.x + b.w + 4 || b.x >= x + hintBox.w + 4 || y >= b.y + b.h + 4 || b.y >= y + hintBox.h + 4) continue;
++      return false;
++    }
++    return true;
++  },
++  pick(sides, right, preferred, c) {
++    const last = this.last;
++    // Follow a flip of YOU. If a side stops fitting, keep the row where possible.
++    const keepRow = last?.preferred === preferred ? last.row : preferred;
++    let first, firstClear;
++    for (const row of [preferred, -preferred]) {
++      const y = Math.min(boardPx - hintBox.h - 4, Math.max(4, hintAt.y + row * c * 2.5 - hintBox.h / 2));
++      for (const x of sides) {
++        const spot = { x, y, row, preferred, right: x === right };
++        if (!first) first = spot;
++        if (!this.clear(x, y)) continue;
++        if (!last || (row === keepRow && (sides.length === 1 || spot.right === last.right))) return (this.last = spot);
++        if (!firstClear) firstClear = spot;
++      }
++    }
++    this.last = firstClear;
++    return firstClear || first;
++  },
++};
+ function placeSteerHint() {
+   const me = player();
+   if (!me?.alive || !boardPx) return hideSteerHint();
+@@ -347,12 +374,10 @@ function placeSteerHint() {
+   if (sgn < 0 ? hintAt.y < c * 2.6 : hintAt.y > boardPx - c * 2.6) sgn = -sgn;
+   const right = hintAt.x + c * 1.3, left = hintAt.x - c * 1.3 - w;
+   const sides = right + w <= boardPx - 4 ? [right, left] : [Math.max(4, left), right];
+-  const spots = [];
+-  for (const s of [sgn, -sgn]) for (const x of sides) if (x >= 4 && x + w <= boardPx - 4) spots.push({ x, y: Math.min(boardPx - h - 4, Math.max(4, hintAt.y + s * c * 2.5 - h / 2)) });
++  const fitting = [];
++  for (const x of sides) if (x >= 4 && x + w <= boardPx - 4) fitting.push(x);
+   bubbleBoxes();
+-  const clear = p => bubbles.every(b => p.x >= b.x + b.w + 4 || b.x >= p.x + w + 4 || p.y >= b.y + b.h + 4 || b.y >= p.y + h + 4);
+-  if (!(spots[hintSpot] && clear(spots[hintSpot]))) hintSpot = Math.max(0, spots.findIndex(clear)); // (it stays put while it can: no hopping to and fro)
+-  const spot = spots[hintSpot] || { x: sides[0], y: hintAt.y + sgn * c * 2.5 - h / 2 }; // (no spot clear: where it'd be anyway)
++  const spot = hintSpot.pick(fitting, right, sgn, c) || { x: sides[0], y: hintAt.y + sgn * c * 2.5 - h / 2 };
+   hintBox.x = Math.round(spot.x);
+   hintBox.y = Math.round(spot.y);
+   steerHintEl.style.transform = `translate(${hintBox.x}px, ${hintBox.y}px)`;

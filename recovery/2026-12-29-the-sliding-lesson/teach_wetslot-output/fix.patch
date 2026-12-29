@@ -1,0 +1,71 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index efcd17a..8c3c0e4 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -158,10 +158,13 @@ const Lessons = {
+     warning.deferred = false;
+     warning.banner = true;
+     const game = theGame;
++    const obsolete = () => game.warnedHunger !== warning || warning.spoken;
+     const current = () => game === theGame && isMe(me) && me.alive &&
+-      game.warnedHunger === warning && !warning.spoken && Engine.hungerWarning(game, me) < 1;
++      !obsolete() && Engine.hungerWarning(game, me) < 1;
+     const skipped = () => { if (current()) warning.banner = false; };
+-    toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => current() && me.body.length > TUNE.MIN_LENGTH, skipped });
++    toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', {
++      still: () => current() && me.body.length > TUNE.MIN_LENGTH, skipped, obsolete,
++    });
+   },
+
+   tiring(e) {
+diff --git a/game/toasts.js b/game/toasts.js
+index 92a4ee4..6b38370 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -166,7 +166,7 @@ function toast(text, ms = 2800, kind = '', level = 'news', opts = {}) {
+     return showToast(text, ms, kind, level, opts);
+   }
+   if (now < freeAt || waiting.length) { // (one showing, going, or taking its breather: this one waits its turn)
+-    if (level === 'lesson' && waiting.filter(w => w.level === 'lesson').length >= 3) return logBanner(text, level, 'dropped');
++    if (level === 'lesson' && !toast.lessonRoom()) return logBanner(text, level, 'dropped');
+     waiting.push({ text, ms, kind, level, opts, at: theGame?.time ?? 0 });
+     logBanner(text, level, 'queued');
+     if (!toastTimer) toastTimer = setTimeout(nextToast, Math.max(0, freeAt - now));
+@@ -210,13 +210,35 @@ function endToast() {
+   }
+   hideToast(true);
+ }
++// Only an obsolete line can give up its place early. A line that fails
++// still() now might hold again by its turn, as hunger can after growth.
++toast.lessonRoom = function () {
++  const lessons = waiting.filter(w => w.level === 'lesson');
++  const limit = 3;
++  let count = lessons.length;
++  for (const w of lessons) {
++    if (count < limit) break;
++    if (!w.opts.obsolete?.() || !toast.skip(w)) continue;
++    waiting.splice(waiting.indexOf(w), 1);
++    count--;
++  }
++  return count < limit;
++};
+ // Expiry takes precedence over a skip, so stale lessons cannot requeue.
++toast.skip = function (w) {
++  if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) {
++    logBanner(w.text, w.level, 'stale');
++  } else if (w.opts.still && !w.opts.still()) {
++    w.opts.skipped?.();
++    logBanner(w.text, w.level, 'skipped');
++  } else return false;
++  return true;
++};
+ function nextToast() {
+   toastTimer = 0;
+   while (waiting.length) {
+     const w = waiting.shift();
+-    if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) { logBanner(w.text, w.level, 'stale'); continue; }
+-    if (w.opts.still && !w.opts.still()) { w.opts.skipped?.(); logBanner(w.text, w.level, 'skipped'); continue; }
++    if (toast.skip(w)) continue;
+     return showToast(w.text, w.ms, w.kind, w.level, w.opts);
+   }
+ }

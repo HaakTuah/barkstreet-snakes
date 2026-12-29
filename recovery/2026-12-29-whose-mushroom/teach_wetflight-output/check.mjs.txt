@@ -1,0 +1,168 @@
+// Run from the checkout, using the paired fixture's inert recipients only.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+function section(name,from,to) {
+  const src=readFileSync('../teach_'+name+'-output/check.mjs','utf8');
+  const a=src.indexOf(from), b=src.indexOf(to,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+const controls=section('pressjoin2','assert.equal(process.version','function setup(')
+  .replace('80 : commandWidth','182 : commandWidth').replace('20 : 44','40 : 44')
+  .replace('function layout()', 'function layout(block)')
+  .replace('q.toastFade();return null;', 'q.toastFade();return block ? {x:0,y:0,w:360,h:360} : null;')
+  .replace('Render:{}','Render:{},flashFrame(){}')
+  .replace("'const who ='", "'const lineFor ='")
+  .replace("'  youSnip:'", "'  woodpecker: '").replace("'  newBest:'", "'  steerHint: '");
+const pairs=section('aimreply','function setup(touch','const fixed=')
+  .replace("[[...meal,'mushroom'],[4,18,'mushroom'],[2,22],[3,22]]","meal.length===4?meal:[...meal,[2,22],[3,22]]")
+  .replace('seededWhile(1,','seededWhile(seed,');
+const init=controls+'\nconst makeGame=E.createGame; E.createGame=opts=>makeGame({...opts,acts:pins});\n'+pairs.replace("g.told={crash:true};","");
+function harness(seed,pins) {
+  return runInNewContext(init+'\n({setup,row,E,board,seededWhile,T,D,head})',
+    {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone,seed,pins});
+}
+const bird=harness(3,[0,100,10000]), back=harness(1,[70000,100000,120000]);
+const wet='I slide over my wet mushroom.';
+function devices(prior,busy) {
+  return [0,1].map(()=>({'snake-taught':{youMushroomSpit:2,...(busy?{}:{youStamina:2}),...(prior?{youSpitWet:prior}:{})}}));
+}
+function make(touch,mode,prior,busy) {
+  if(mode==='return')return back.setup(touch,back.row(7,10,8),back.row(19,19,5,'left'),
+    [[8,10,'mushroom'],[14,10],[14,9],[4,18,'mushroom']],devices(prior,busy));
+  const own=mode==='only'?[4,18,'mushroom']:[mode==='later'?19:18,5,'mushroom'];
+  const rival=['both','only','straight'].includes(mode)?[15,10,'mushroom']:[6,17,'mushroom'];
+  const foods=[own,rival];
+  return bird.setup(touch,bird.row(23,8,11,'up'),bird.row(20,13,8,'up'),foods,devices(prior,busy));
+}
+function path(f,n,mode){
+  if(mode==='return')return returnPath(f,n);
+  return birdPath(f,n,mode);
+}
+function returnPath(f,n){
+    if(n===2){f.press('up');f.press('left');}
+    if(n===10){f.press('up');f.press('right');}
+    const a={5:'down',7:'right',14:'up',17:'left',19:'down',23:'right'};
+    const b={6:'up',14:'right',20:'up',21:'left'};
+    if(a[n])f.press(a[n]);
+    if(b[n])f.move(b[n]);
+}
+function birdPath(f,n,mode){
+  const a=mode==='later'?{4:'left',10:'left',11:'down',12:'right',14:'down'}:
+    {4:'left',12:'down',13:'right',15:'down',19:'down'};
+  const b={4:'left',14:'down',16:'right',17:'down'};
+  const c=mode==='late'?{20:'right',21:'up'}:mode==='dry'?{20:'right',21:'down',22:'right',23:'down',24:'left',27:'up'}:{20:'left',21:'down'};
+  if(a[n]&&!(mode==='straight'&&n===19))f.press(a[n]);
+  if(b[n])f.move(b[n]);
+  if(mode==='straight')return;
+  if(c[n])f.press(c[n]);
+}
+const parent=process.argv.includes('--parent');
+const strict=process.argv.includes('--actionable');
+assert(!(parent&&process.argv.includes('--fixed')));
+function spot(g,x,y) {
+  return g.food.find(f=>f.x===x&&f.y===y&&f.kind==='mushroom');
+}
+function shot(g,who,x,y,power) {
+  const hit=g.events.find(e=>e.type==='spat'&&e.snake===who);
+  assert.deepEqual([hit.hit,hit.lx,hit.ly,hit.power],[-1,x,y,power]);
+}
+function swallowed(g,who,x,y,power){
+  const e=g.events.find(e=>e.type==='eat'&&e.snake===who&&e.kind==='mushroom');
+  assert.deepEqual([e.x,e.y,who.cheek.power],[x,y,power]);
+  assert(!spot(g,x,y));
+}
+function returns(g,seat) {
+  const me=g.snakes[seat],rival=g.snakes[1-seat];
+  if(g.tick===12)shot(g,me,14,11,4);
+  if(g.tick===13)swallowed(g,rival,14,11,4);
+  if(g.tick===24){
+    shot(g,rival,14,11,5);
+    assert.equal(spot(g,14,11).slideUntil,29);
+    assert.deepEqual([...bird.head(me)],[12,11]);
+  }
+  if(g.tick===25)assert.deepEqual([...bird.head(me)],[13,11]);
+  if(g.tick===26)swallowed(g,me,14,11,5);
+}
+function strike(g,seat,mode) {
+  const me=g.snakes[seat],n=g.tick;
+  if(n===2) {
+    assert.deepEqual([...g.woodpecker.target],[329,377]);
+    assert.equal(g.woodpecker.strikeAt,18);
+  }
+  if(n===(mode==='later'?18:19)&&mode!=='only')shot(g,me,17,13,4);
+  if(n!==19)return;
+  assert(g.holes.has(329)&&g.holes.has(377));
+  if(['both','straight','only'].includes(mode))shot(g,g.snakes[1-seat],16,12,4);
+  const knock=g.events.find(e=>e.type==='knock'&&e.kind==='mushroom');
+  if(mode==='only')return assert(!knock);
+  const tx=mode==='straight'?17:16, ty=['later','straight'].includes(mode)?12:13;
+  assert.deepEqual([knock.x,knock.y,knock.tx,knock.ty],[17,13,tx,ty]);
+  assert(!spot(g,17,13));
+  assert.equal(spot(g,tx,ty).slideUntil,mode==='later'?23:24);
+  assert.deepEqual([...bird.head(me)],[17,mode==='straight'?11:12]);
+}
+function crossing(g,seat,mode) {
+  const me=g.snakes[seat],n=g.tick;
+  if(n===20&&['both','only'].includes(mode))swallowed(g,me,16,12,4);
+  if(n===27&&mode==='dry')swallowed(g,me,16,13,4);
+  const tile={later:[16,12],straight:[17,12],same:[16,13]}[mode];
+  if(!tile||n!==(mode==='same'?21:20))return;
+  assert.deepEqual([...bird.head(me)],tile);
+  assert(!me.cheek&&me.body.length===8);
+  assert(!g.events.some(e=>e.type==='eat'&&e.snake===me));
+  assert(spot(g,...tile).slideUntil>g.tick);
+}
+function ownership(f,seat,reader,g,me,detail) {
+  const clear=reader.q.Lessons.keepClear(g,me);
+  for(const food of f.host.food.filter(x=>x.slideUntil)){
+    const local=spot(g,food.x,food.y);
+    assert.equal(local.spitBy,seat?undefined:1-food.spitBy);
+    assert.deepEqual([local.power,local.slideUntil],[food.power,food.slideUntil]);
+    const adjacent=Math.abs(food.x-me.body[0].x)+Math.abs(food.y-me.body[0].y)===1;
+    const owned=food.spitBy===1&&food.slideUntil>g.tick&&!(seat&&parent);
+    assert.equal(clear.includes(local),adjacent||owned,detail);
+  }
+}
+function observe(f,seat,mode,first,open,prior) {
+  const g=seat?f.view:f.local,reader=seat?f.guest:f.solo,me=g.snakes[seat];
+  const state=reader.layout(g.tick<open);
+  if(mode==='later'&&first===Infinity&&g.tick===18)assert.equal(state.text,'My jump and dash share stamina.');
+  if(mode==='late'&&g.tick===23){
+    assert.deepEqual([...bird.head(me)],[18,9]);
+    assert.equal(spot(g,16,13).slideUntil,24);
+  }
+  const shown=g.tick>=first&&!(parent&&seat);
+  const detail=JSON.stringify({mode,seat,n:g.tick,open,state});
+  // At this bend the protected wet tile takes the last safe slot. The reading resumes after it dries.
+  const hidden=mode==='dry'&&g.tick===23;
+  assert.equal(state.text===wet,shown&&!hidden,detail);
+  assert.equal(state.live.includes(me.name+': '+wet),shown,detail);
+  assert.equal(state.log.includes(me.name+' '+wet),shown,detail);
+  assert.equal(!!g.told?.youSpitWet,shown,detail);
+  assert.equal(f.devices[seat]['snake-taught'].youSpitWet||0,prior+Number(shown),detail);
+  ownership(f,seat,reader,g,me,detail);
+}
+function run(touch,mode,open,first,prior=0,busy=false) {
+  const f=make(touch,mode,prior,busy);
+  // Optional stricter rule for distant first offers in the final wet moves.
+  if(strict&&mode==='late'&&open===23)first=Infinity;
+  const end={late:24,dry:27,return:26,straight:20}[mode]||22;
+  for(let n=1;n<=end;n++){
+    path(f,n,mode);
+    f.step();
+    for(const [g,seat] of [[f.host,1],[f.local,0],[f.view,1]]){
+      if(mode==='return')returns(g,seat);
+      else {strike(g,seat,mode);crossing(g,seat,mode);}
+    }
+    for(const seat of [0,1])observe(f,seat,mode,first,open,prior);
+  }
+}
+const cases=[['same',1,19],['later',19,19],['later',1,18],['later',1,Infinity,0,true],['both',1,19],
+  ['only',1,Infinity],['straight',1,19],['same',20,20,1],['same',1,Infinity,2],
+  ['return',13,Infinity],['dry',23,Infinity],['dry',24,Infinity],['dry',22,22],['late',23,23],['late',24,Infinity]];
+for(const touch of [false,true])for(const args of cases)run(touch,...args);
+console.log(cases.length*2,'paired mushroom routes passed',parent?'on the parent with missing guest lesson':'on the candidate');

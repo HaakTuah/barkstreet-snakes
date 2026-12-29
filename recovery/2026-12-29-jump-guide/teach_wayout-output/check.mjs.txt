@@ -1,0 +1,211 @@
+// A jump lesson needs an ordinary move off the landing. Adapter from jumpjoin.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  // Only the two pure distance functions from render/jumps.js, verbatim from the pinned revision.
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const row=(x,y,n=5)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const up=(x,y,n)=>[Array.from({length:n},(_,i)=>[x,y+i]),'up'];
+function setup(touch,bodies,food=[],time=7100,device={}) {
+  const g=seededWhile(7,()=>board(bodies,{food,time}));
+  const [me,other]=g.snakes;
+  g.tick=60;
+  for(const s of g.snakes) {
+    s.lastAte=g.time-1200;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=(fatal=false)=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const dying=E.step(g);
+    assert.equal(dying.length, Number(fatal));
+    q.Lessons.announce(dying);
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function jump(u){
+ if(u.ctx.touchFirst)u.finger();else{u.key(' ','Space');u.fire('keyup',{key:' ',code:'Space'});}
+}
+function banner(u,text) {
+  return !u.toastEl.hidden && !u.toastEl.classList.contains('leaving') && u.toastEl.textContent===text;
+}
+const at=(s,x,y)=>s.alive && s.body[0].x===x && s.body[0].y===y;
+const event=({g,me},type)=>g.events.find(e=>e.snake===me&&e.type===type);
+const tile = (x,y=9) => y*T.GRID+x;
+// Up the board. Both jumps land at (9,1). The sides are holes.
+// The last row can be safe, broken or burning.
+function approach(touch, key, ahead, delayed = false) {
+  const device = {}, single = key === 'islandHop', y = delayed ? 7 : 6;
+  const u = setup(touch, [up(9,y,6), single ? row(5,18) : row(5,y-4)], [],4930,device);
+  const {g,other} = u;
+  u.device = device;
+  u.api.setEnabled(false);
+  g.tick = 42;
+  for (const x of [8,10]) g.holes.add(tile(x,1));
+  if (ahead === 'hole') g.holes.add(tile(9,0));
+  if (ahead === 'fire') g.fires.set(tile(9,0),{from:0,until:100,ember:true});
+  if (single) {
+    for (const x of [8,10]) for (let j=3;j<=11;j++) g.holes.add(tile(x,j));
+    for (const j of [2,12]) g.holes.add(tile(9,j));
+    u.q.toast('Round news.',2600,'','round');
+  } else {
+    E.leap(g,other); E.letGo(g,other); E.leap(g,other); E.letGo(g,other);
+  }
+  u.step();
+  assert(at(u.me,9,y-1));
+  return u;
+}
+
+function cue(u,key,visible,counted=visible) {
+  u.place();
+  const words = u.ctx.FLAVOR[key];
+  assert.equal(!!u.label,visible,key+' binding');
+  assert.equal(!!u.bubble?.textContent.includes(words),visible,key+' bubble');
+  assert.equal(u.status.textContent.includes(words),visible,key+' live status');
+  if (visible) {
+    assert.match(u.label.textContent,u.ctx.touchFirst ? /Tap/ : /Space/);
+    assert.equal(u.label.firstElementChild.tag,u.ctx.touchFirst ? 'i' : 'kbd');
+  }
+  assert.equal(u.logEl.textContent.includes(words),counted);
+  assert.equal(!!u.g.told?.[key],counted);
+  assert.equal(u.device['snake-taught']?.[key],counted ? 1 : undefined);
+  if (key === 'islandHop') assert(banner(u,'Round news.'));
+}
+
+function play(u,key,ahead) {
+  jump(u);
+  if (key === 'leapNow') jump(u);
+  for (let i=0;i<4;i++) {
+    u.step();
+    if (i === (key === 'leapNow' ? 0 : 2)) {
+      const e=event(u,'leap');
+      assert(e && !!e.now === (key === 'leapNow'));
+    }
+  }
+  assert(at(u.me,9,1) && !u.me.flight);
+  u.step(ahead === 'hole');
+  if (ahead === 'hole') assert(!u.me.alive && u.me.fatal === 'boxed');
+  else {
+    assert(at(u.me,9,0));
+    assert.equal(!!event(u,'alight'),ahead === 'fire');
+  }
+}
+
+for (const touch of [false,true]) {
+  for (const key of ['islandHop','leapNow']) {
+    for (const ahead of ['clear','hole','fire']) {
+      const u = approach(touch,key,ahead);
+      cue(u,key,ahead === 'clear');
+      play(u,key,ahead);
+    }
+    for (const seen of [false,true]) for (const mark of ['target','fall']) {
+      const u = approach(touch,key,'clear');
+      if (seen) cue(u,key,true);
+      u.g.woodpecker = {[mark]:[tile(9,0)]};
+      cue(u,key,false,seen);
+    }
+  }
+  for (const ahead of ['clear','hole','fire']) {
+    const u = approach(touch,'leapNow',ahead,true);
+    cue(u,'leapNow',true);
+    u.step();
+    assert(at(u.me,9,5) && u.other.flight.ring.n === 2);
+    cue(u,'leapNow',ahead === 'clear',true);
+    play(u,'leapNow',ahead);
+  }
+}
+console.log('Both inputs passed. Forward opening, boxed and burning exits, strike marks, shared news and changed landing.');

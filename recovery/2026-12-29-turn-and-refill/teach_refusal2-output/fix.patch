@@ -1,0 +1,132 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..afed76a 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -25,2 +25,3 @@ const Lessons = {
+     }
++    Lessons.notePickupOrHit(player());
+     Lessons.news(dying);
+@@ -37,7 +38,8 @@ const Lessons = {
+
+-  speak(me, key, still, shown) {
+-    const game = theGame, text = FLAVOR[key];
++  speak(me, key, still, shown, text = FLAVOR[key], subject = null) {
++    const game = theGame;
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
++    if (!live()) return false;
++    Chatter.teach(me, text, {
+       key, ms, urgent: key === 'youStarvingSmall', still: live,
+@@ -46,3 +48,5 @@ const Lessons = {
+         const head = me.body[0];
+-        return game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        const near = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        if (subject) near.push(subject);
++        return near;
+       },
+@@ -50,2 +54,3 @@ const Lessons = {
+     });
++    return true; // Even a warning still looking for a place takes priority over a refused move.
+   },
+@@ -61,6 +66,6 @@ const Lessons = {
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      return Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+-      Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
++      return Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+         () => { (game.told ||= {}).atThree = true; });
+@@ -77,2 +82,10 @@ const Lessons = {
+
++  countRound(game, key, flag = key) {
++    if (game.told?.[flag]) return;
++    (game.told ||= {})[flag] = true;
++    const taught = Lessons.taught;
++    taught[key] = (taught[key] || 0) + 1;
++    Records.kept.save(Lessons.taughtKey, taught);
++  },
++
+   ordinaryHunger(me, warning) {
+@@ -86,8 +99,5 @@ const Lessons = {
+       Engine.hungerWarning(game, me) < 1;
+-    Lessons.speak(me, 'youHungry', current, () => {
++    return Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+-      if (game.told?.hungry) return;
+-      (game.told ||= {}).hungry = true;
+-      taught.youHungry = (taught.youHungry || 0) + 1;
+-      Records.kept.save(Lessons.taughtKey, taught);
++      Lessons.countRound(game, 'youHungry', 'hungry');
+     });
+@@ -102,4 +112,42 @@ const Lessons = {
+     }
+-    if (small) Lessons.lastLife(me, game.warnedHunger);
+-    else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
++    if (small) return Lessons.lastLife(me, game.warnedHunger);
++    if (game.warnedHunger) return Lessons.ordinaryHunger(me, game.warnedHunger);
++  },
++
++  // A pickup or injury can follow a refusal in the same move. Remember the
++  // interruption even if several moves pass before the next bubble layout.
++  notePickupOrHit(me) {
++    if (!me) return;
++    for (const e of theGame.events) {
++      const hit = e.type === 'spat' && e.hit === me.id;
++      if (hit || (e.snake === me && ['eat', 'crash', 'cut', 'alight', 'singe', 'starving'].includes(e.type))) {
++        theGame.lastPickupOrHit = theGame.tick;
++        return;
++      }
++    }
++  },
++
++  refusalLine(e) {
++    // By now the snake may already have turned or regained enough stamina.
++    const power = e.flash ? 'fizzleFlash' : 'fizzle', key = power + '.' + e.why;
++    const text = FLAVOR[power][e.why];
++    if (typeof text !== 'string' || theGame.told?.[key]) return;
++    const taught = Lessons.taught ||= Lessons.readTaught();
++    if (taught[key] !== 2) return { key, text };
++  },
++
++  refusal(me, e) {
++    const game = theGame;
++    if (!me.alive || me.autopilot || game.lastPickupOrHit === game.tick) return;
++    const line = Lessons.refusalLine(e);
++    if (!line) return;
++    const { tick, warnedHunger, lastPickupOrHit } = game, length = me.body.length;
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive && me.body.length >= length &&
++      game.lastPickupOrHit === lastPickupOrHit && (!game.warnedHunger || game.warnedHunger === warnedHunger) &&
++      (shown || (game.tick === tick && game.events.includes(e)));
++    Lessons.speak(me, line.key, current, () => {
++      shown = true;
++      Lessons.countRound(game, line.key);
++    }, line.text, { x: e.x, y: e.y });
+   },
+@@ -108,2 +156,3 @@ const Lessons = {
+     const me = player();
++    let danger;
+     // Even a tick taken by higher-priority news can separate two warnings.
+@@ -155,3 +204,3 @@ const Lessons = {
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      Lessons.hunger(me, small, warned);
++      danger = Lessons.hunger(me, small, warned);
+     }
+@@ -203,4 +252,3 @@ const Lessons = {
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+-      const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+-      if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
++      if (e.type === 'fizzle' && !danger) Lessons.refusal(me, e);
+       if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+@@ -316,3 +364,3 @@ const Lessons = {
+         youRingRaced: 'A rival could get to your ring first. Steer away!', // (2y: the first time a rival could reach your ring before you're down)
+-        fizzle: { resting: 'Your jump needs a moment.', landing: 'Nowhere to land.' },
++        fizzle: { resting: 'I needed more stamina to jump.', landing: 'I had no room to land.' },
+       }],
+@@ -322,3 +370,3 @@ const Lessons = {
+         // (A flash has nowhere to go only over a crash: straight back in, or blown up at the edge or a hole.)
+-        fizzleFlash: { resting: 'Your dash needs a moment.', landing: 'Nowhere to dash.' },
++        fizzleFlash: { resting: 'I needed more stamina to dash.', landing: 'I couldn’t dash that way.' },
+       }],

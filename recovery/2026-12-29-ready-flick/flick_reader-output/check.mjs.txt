@@ -1,0 +1,48 @@
+// #843: a second readiness source can start or suppress the same colour independently of a displayed edge.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file, 'utf8').split('\n');
+const base = read('render/marks.js').slice(84, 95).join('\n');
+const ready = read('render/world.js')[113].trim().slice('ready: '.length, -1);
+const patch = read('../ready_flick-output/fix.patch').slice(4).filter(Boolean);
+const hunk = sign => patch.filter(l => l.startsWith(sign) || l.startsWith(' ')).map(l => l.slice(1)).join('\n');
+assert.ok(base.startsWith(hunk('-')));
+const T = Object.freeze({ STAMINA_MS: 11500, JUMP_STAMINA_MS: 5800, DASH_STAMINA_MS: 9500 });
+for (const draw of [base, base.replace(hunk('-'), hunk('+'))]) {
+  const s = { leaps: 0, dashes: 0 }, cues = [];
+  const fresh = () => ({ pts: [1,2], rad: [5], jc: false, fc: false, flashFx: -1e9 });
+  let a = fresh();
+  const fixed = { lastNow: 0, performance: { now: () => 42 }, animOf: () => a, game: {}, CELL: 10, T,
+    shownTime: 70, SKY: 'J', EMBER: 'F', restRing() {}, restFlick(x,y,r,t,c) { cues.push([c,t]); },
+    SnakeEngine: { stamina: () => s.level, staminaIn(g, snake, cost, shown) {
+      assert.equal(shown, 70); return Math.max(0, cost - snake.level);
+    } } };
+  const event = runInNewContext('(' + ready + ')', fixed), frame = runInNewContext('(' + draw + ')', fixed);
+  function expect(now, level, ...wanted) {
+    s.level = level;
+    frame(s,a,now);
+    assert.deepEqual(cues.splice(0), wanted);
+  }
+  expect(0,11500);
+  expect(10,0);
+  fixed.lastNow = 100;
+  event(s,'jump');
+  expect(110,9500,['J',10/450],['F',0]);
+  fixed.lastNow = 111;
+  event(s,'flash');
+  expect(549,0,['J',449/450],['F',439/450]);
+  expect(550,0,['F',440/450]);
+  expect(560,0);
+  expect(699,5800);
+  expect(700,5800);
+  fixed.lastNow = 700;
+  event(s,'jump');
+  expect(710,9500,['J',10/450],['F',0]);
+  assert.deepEqual([a.readyAt,a.flashFx],[700,710]);
+  a = fresh(); fixed.lastNow = 0;
+  event(s,'flash');
+  expect(42,0,['F',0]);
+}
+console.log('Both isolated variants passed the two fixed sequences.');

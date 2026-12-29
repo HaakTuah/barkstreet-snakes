@@ -1,0 +1,28 @@
+# First-turn marker clearance
+
+Challenged 2026-12-29 at `626653aed2edf3842c4e19ae5f5fdf1189582b7c`.
+
+**Finding.** A normal-motion YOU label can have its center outside the board during a legal glide. This is a placement defect in the opening identification cue described in design 30, lines 144–154. It affects a guest who has never steered and a solo player who has just steered. The earlier geometry is sound, but its exact cutoff examples cannot occur in the ordinary head buffer. No pixel coverage, frequency or frame capture is claimed.
+
+## Why the center crosses
+
+In `render/you.js` lines 13–29, 56–78 and 93–98 the edge decision uses a strict 2.6-cell cutoff. Let d be the distance from the head to the chosen edge in cells. The center sits 0.9 + scale × (1.62 + 0.18 × |sin(boardClock / 200)|) cells toward that edge. For YOU the unsafe band is 2.6 ≤ d < 2.7 with |sin| > (d − 2.52)/0.18. At d = 2.625 the head is 84 units from the edge and peak overshoot is 2.4 units. The other edge mirrors this. Closer than 2.6 cells, the arrow switches sides. The horizontal text clamp cannot help vertical placement.
+
+- Reduced motion fixes the offset at 2.52 cells. Its center has at least 2.56 logical units of vertical clearance on this 32-unit grid. A friend's smaller arrow at scale 0.82 reaches only 2.376 cells even at peak. Neither bound guarantees all glyphs fit.
+- `render/looks.js` lines 420–467 and 480–506 interpolate from the previous cell by alpha + lead up to 1, add the half-cell, and store Float32 points. In an uninterrupted, correctly predicted move with no dash, wrap, crash, impact or correction, the HUD's current head ordinate and marker ordinate coincide. Neither 83.2 nor 684.8 is exactly representable there. The earlier 320-pixel equality example is arithmetic on an artificial double. An ordinary glide needs no equality to put YOU out of bounds. HUD placement independently allows clamping, alternate spots and bubble avoidance (`render/world.js` 101–108, `game/hud.js` 314–358).
+
+## Legal paths
+
+Positions use `engine/core.js` 39–44, 64–68, 108–123. Progress in a plain one-cell move toward either edge from 3.5 cells away is unsafe near peak for 0.8 < progress ≤ 0.9. All witnesses are strictly inside that interval. The next-cell prediction in `render/lead.js` 61–99 is unnecessary since progress is below 1.
+
+1. **Before steering.** The horizontal starts stay 3.5 cells from the nearer top or bottom edge and are safe on straight travel. For a four-person round take seat 2 moving down from row 5 or seat 4 up from row 18. Each starts 18.5 cells from the edge ahead. Fifteen clear steps leave 3.5 cells. On move 16, rows 20 to 21 and 3 to 2 give the mirrored crossings. All four can continue straight in their separate lanes. The vertical heads pass the horizontal tails' original locations well after those tails move away. No crash, special power, reversal, obstacle or delayed input is needed.
+2. **Guest entering the crossing.** A playing guest has its own full-size YOU. Spectators have no such local player. Take an ordinary prompt host update, no missing ticks. The first three tick lengths sum to 460 ms. Move 16 completes by 460 + 13 × 120 = 2020 ms of game time, so the following tick length is in [119.495, 120] ms. At 44 ms from that update the guest's alpha is 44 divided by this length, plus 0.5 lead for drawing. The resulting head is 2.63–2.64 cells from the edge. At board clock 2827 ms the center passes that edge by more than 2 logical units. This fits comfortably within the 3500 ms from Go with the hint still eligible. A friend seen from another screen gets the smaller arrow. This reasoning covers guests present at Go and makes no claim about late joins.
+3. **YOU alone after a turn.** On a fresh solo round already running, press ArrowUp before the first tick. This is a legal perpendicular turn from right. It immediately dismisses the hint and leaves up to 600 ms for YOU. At a subsequent ordinary frame 74 ms after the first 170 ms tick, progress is (74 + 60)/(153⅓) ≈ 0.874, head height ≈ 84.035. At board clock 1570 ms the center is more than 2 units above the top. No reliance on the fade, a ready-card shortcut or a pending input is necessary. Seat 3 starting left has the mirrored downward turn. Online countdown input dismisses the hint before Go but bypasses the running 600 ms shortening, and Go sets 3500 ms.
+
+The clock phases are independent choices of when to start. The board clock runs before Go, while the marker deadline begins at Go. A frame may miss the band. These are possible draw inputs under ordinary uninterrupted interpolation, with no prediction error assumed, and no claim that every device displays such a frame. Sources are `game/core.js` 214–249, 276–320, 334–340, 400–415 and 438–445, `game/round.js` 27–37 and 120–155, `game/input.js` 42–68, 84–101 and 210–211, `render/world.js` 14–25 and 70–88, `engine/core.js` 171–178, `render/core.js` 76–77 and `tuning.js` 6, 130–139 and 242–243.
+
+## Disposition
+
+Keep this separate from structural cleanup. A follow-up should guard the vertical label extent for the full bounce, check both edges just inside and outside the transition and retain stable arrow and hint placement. A 2.7-cell cutoff alone protects only the center. The independent arithmetic in `check.mjs` passed with Node 24.22.3, including Float32 conversion. No renderer, game, study, suite or gate ran. No product changes. All holds remain.
+
+Read the marker report, the listed source passages, AGENTS and imports, other-builders, reviewer and both review guides, SECURITY, tools, bugs, cleaning, tests and test-writing.

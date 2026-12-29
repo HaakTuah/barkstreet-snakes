@@ -1,0 +1,114 @@
+// An unanswered jump has no event row. Check what happens when it expires on growth.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const src = readFileSync('../teach_snowsmall-output/check.mjs','utf8');
+const {E,T,D,board,up,seededWhile,copy,observe,part} = runInNewContext(
+  src.slice(src.indexOf('const src='),src.indexOf('function play('))+'\nadapter(false)',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,structuredClone,console});
+const before = process.argv.includes('--before');
+
+function trial(touch, repeat, dash, drain, early=false) {
+  const jump = early?'leapEarly':'leapNothing';
+  const window = T.LEAP_WINDOW + 1, growth = window * (repeat ? 2 : 1), bite = growth - 1;
+  const label = [jump,touch?'touch':'keys', repeat?'repeat':'first',dash?'dash':'quiet',drain?'drain':'wait'].join(' ');
+  function start(local) {
+    const tracks = [early?up(15,14,4):up(21,17,4),[[[3,10],[2,10],[1,10]],'right']];
+    const food = [[3+bite,10],[1,1],[1,2,'mushroom'],[1,3,'mushroom']];
+    const g = seededWhile(7,()=>board(local?tracks.toReversed():tracks,{time:58000,food}));
+    g.tick = 520;
+    const until = g.time + E.tickMs(g)*(bite-1.5);
+    g.weather = {kind:'clear',since:until-T.CLEAR_MAX_MS,until};
+    g.weatherBag = ['snow','wind','rain','storm'];
+    for (const f of g.food) f.expires = g.tick + (f.kind==='food'?T.APPLE_TICKS:T.MUSHROOM_TICKS) - 10;
+    for (const s of g.snakes) {
+      assert(s.isPlayer && !s.autopilot);
+      s.mealMs = T.HUNGER_MS;
+      s.nextStarve = g.time + 11000;
+      s.lastAte = s.nextStarve - T.HUNGER_MS;
+      s.eaten = 5;
+    }
+    g.told = {flashKey:true};
+    return g;
+  }
+  const host = start(false), local = start(true), guest = start(false), p = host.snakes[1];
+  assert.equal(copy(host,guest).length,0);
+  const swipe = runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:host,TUNE:T,DIRS:D,performance:{now:()=>host.time}});
+  const views = [observe(local,0,touch,{}),observe(guest,1,touch,{})];
+  const logs = [[],[]];
+  const view = s => [s.eaten,s.nextStarve,s.leapArmed,s.restedAt,s.bank,...s.body.flatMap(c=>[c.x,c.y])];
+  for (let i=1;i<=growth+3;i++) {
+    if (i===1 || (repeat && i===window+1)) {
+      for (const v of views) v.press();
+      E.leap(host,p);
+      E.letGo(host,p);
+    }
+    if (dash && i===growth+1) {
+      for (const v of views) v.press('right');
+      swipe('right',p);
+    }
+    assert.equal(E.step(host).length,0);
+    assert.equal(E.step(local).length,0);
+    assert.equal(copy(host,guest).length,0);
+    assert.equal(E.hungerWarning(host,p)<1,i>=bite,label);
+    assert.equal(p.body.length,i<growth?3:4,label);
+    if (i===bite) {
+      assert(host.events.some(e=>e.type==='weather'&&e.kind==='snow'));
+      assert(host.events.some(e=>e.snake===p&&e.type==='eat'&&e.kind==='food'));
+      assert.equal(p.grow,1);
+    }
+    if (i===growth) {
+      assert.equal(p.leapArmed,host.tick-1);
+      assert.equal(host.events.some(e=>e.snake===p),false);
+    }
+    if (dash && i===growth+1) assert(host.events.some(e=>e.type==='dash' && e.snake===p && e.plain));
+    for (const [j,v] of views.entries()) {
+      const me = v.q.player(), n = v.q.bannerLog.length, prior = structuredClone(me);
+      assert.deepEqual(view(me),view(p),label);
+      v.announce();
+      const placement = v.place(false);
+      assert.deepEqual(structuredClone(me),prior);
+      assert.equal(placement.alarms,Number(i>=growth),label);
+      if (i>=bite) assert.equal(placement.key,undefined);
+      if ((drain && i===growth) || i===growth+3) {
+        for (let k=0;k<(i===growth?1:3);k++) {
+          v.q.nextToast();
+          const last = v.q.bannerLog.at(-1);
+          assert.equal(last.fate,'shown');
+          assert.equal(v.announcer.textContent,last.text);
+        }
+      }
+      for (const item of v.q.bannerLog.slice(n)) {
+        const id = ['youCharged',jump,'youStamina','youHungry']
+          .find(k=>item.text===(Array.isArray(v.flavor[k])?v.flavor[k][0]:v.flavor[k]));
+        assert(id,item.text);
+        logs[j].push([i,id,item.fate]);
+      }
+    }
+  }
+  assert.deepEqual(logs[0],logs[1],label);
+  const expected = [];
+  if (repeat) expected.push([window,jump,'shown']);
+  expected.push([bite,'youCharged',repeat?'queued':'shown']);
+  const fresh = !repeat && !before;
+  if (fresh) expected.push([growth,jump,'queued']);
+  if (drain && fresh) expected.push([growth,jump,'shown']);
+  if (before || repeat) expected.push([growth,'youHungry','queued']);
+  if (drain && !fresh) expected.push([growth,repeat?'youCharged':'youHungry','shown']);
+  if (dash) expected.push([growth+1,'youStamina','queued']);
+  if (fresh) expected.push([growth+1+Number(dash),'youHungry','queued']);
+  const waiting = expected.filter(e=>e[2]==='queued').slice(Number(drain));
+  for (const [,id] of waiting) expected.push([growth+3,id,'shown']);
+  assert.deepEqual(logs[0],expected,label);
+}
+for (const touch of [false,true]) for (const drain of [false,true]) {
+  trial(touch,true,false,drain);
+  trial(touch,false,false,drain);
+  trial(touch,false,false,drain,true);
+  trial(touch,false,true,drain);
+}
+console.log('16 paired jump expiry routes passed.', before?'Reproduced the lost lesson.':'Fresh and repeated feedback ordered.');

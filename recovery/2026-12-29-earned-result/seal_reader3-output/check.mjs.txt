@@ -1,0 +1,275 @@
+// Cleared records stay absent while a completed solo result returns with the food its player earned.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.versions.node,'24.22.3');
+const file = name => readFileSync(name,'utf8');
+const slice = name => {
+  const data=file(name).split('\n');
+  return (first,last=first)=>data.slice(first-1,last).join('\n');
+};
+const core=slice('game/core.js'),round=slice('game/round.js'),input=slice('game/input.js');
+const book=slice('game/book.js'),scores=slice('scores-screen.js'),cards=slice('game/cards.js')(7,107);
+const diff=file('../best_replay2-output/fix.patch').split('\n');
+assert.equal(diff.filter(line=>line.startsWith('@@')).length,1);
+const hunk=diff.slice(diff.findIndex(line=>line.startsWith('@@'))+1);
+const block=sign=>hunk.filter(line=>line.startsWith(sign)||line.startsWith(' ')).map(line=>line.slice(1)).join('\n');
+assert.equal(cards.split(block('-')).length,2);
+const candidate=cards.replace(block('-'),()=>block('+'));
+const code=[
+  file('records.js'),core(26),scores(8),scores(10),
+  'Object.assign(Records,{ordinal,clock,renderScores:noop});',
+  'const FLAVOR={',core(86,87),core(90),core(96),core(117,118),core(140),core(143),'};',
+  core(190,193),core(197,209),core(222,224),core(242,247),core(372,380),core(454,473),
+  round(8),round(22),round(161,174),round(179,180),round(193,237),round(249,328),
+  'function updateHud(force=false) {',slice('game/hud.js')(150,157),'}',
+  slice('game/toasts.js')(243),input(6,8),input(108,114),input(137,153),input(158),
+  input(176,241),input(417),input(500,516),input(532,542),book(8,66),book(120,140)
+].join('\n');
+function fixture(script,{prior=9,blocked=false}={}) {
+  const bytes=new Map(), writes=[], effects=[], messages=[];
+  const noop=()=>{};
+  const on=function(type,fn){this[type]=fn};
+  const document={activeElement:null,addEventListener:on};
+  function element(){
+    const classes=new Set();
+    return {style:{},hidden:true,addEventListener:on,setAttribute:noop,focus(){document.activeElement=this},
+      classList:{add:key=>classes.add(key),remove:key=>classes.delete(key),contains:key=>classes.has(key),
+        toggle:(key,value)=>value?classes.add(key):classes.delete(key)}};
+  }
+  let time=100000;
+  const me={isPlayer:true,alive:true,eaten:11,cause:'starved',killer:'hunger',fatal:'hunger'};
+  const [a,b,c]=['A','B','C'].map(name=>({name,alive:true,eaten:1,persona:{win:['Quip.']}}));
+  const theGame={withPlayer:true,went:true,snakes:[me,a,b,c],time:14000};
+  const env={theGame,document,noop,window:{addEventListener:on},best:prior,TUNE:{ROUND_END_PAUSE:600},
+    localStorage:{setItem(k,v){if(blocked)throw Error();writes.push(k);bytes.set(k,v)},
+      removeItem(k){if(blocked)throw Error();bytes.delete(k)},getItem(k){if(blocked)throw Error();return bytes.get(k)??null}},
+    Date:{now:()=>++time},Math:Object.assign(Object.create(Math),{random:()=>0.125}),performance:{now:()=>12},
+    newGame:{},pendingCard:null,shownCard:null,napOver:null,firstCard:false,touchFirst:false,noted:null,state:'running',
+    waiting:[],toastOpts:{},toastLevel:'',toastKind:'',lastFrame:1,pick:xs=>xs[0],recordsTabs:[],filterTabs:[],
+    keepAwake:noop,renderLobby:noop,hideToast:noop,closeNote:noop,updateControls:noop,deathMoment:noop,
+    PLAYER_COLOR:'#000000',dotByName:noop,bump:noop,dangerOf:noop,sounds:noop,Lessons:{announce:noop},
+    Chatter:{clearBubbles:noop},confirm:()=>true,flashFrame:noop,setText:(el,text)=>{el.textContent=text},
+    Sound:{play:key=>effects.push(key),unlock:noop},Render:{onTick:noop,celebrate:s=>effects.push(s?'rival':'player')}};
+  for(const key of 'cardEl cardTitle cardText overlay flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn cardLinks tagsEl badgeEl nameRow nameInput nameRank scoreEl bestEl recordsEl mainEl pickerEl filterEl resetBtn recordsBody toastEl'.split(' ')) env[key]=element();
+  env.announcer={set textContent(value){messages.push(value)}};
+  const controls={'records-reset':env.resetBtn,'records-open':element(),'guide-open':element(),'records-close':element()};
+  env.$=key=>controls[key];
+  env.overlay.classList.add('hidden');
+  env.overlay.querySelector=()=>env.cardEl;
+  env.overlay.contains=el=>el===env.cardEl;
+  env.recordsEl.querySelector=element;
+  runInNewContext(code+'\n'+script,env,{timeout:500});
+  const records=env.window.SnakeRecords, reward=env.newGame.rounds.get(theGame);
+  if(prior>0) records.recordPlayer({place:4,eaten:prior,survived:10000});
+  records.setBest(prior);
+  const die=(...snakes)=>{
+    const alive=me.alive;
+    for(const s of snakes)s.alive=false;
+    theGame.time+=500;
+    env.afterTick(snakes,alive);
+  };
+  const key=key=>document.keydown({key,target:document.activeElement,preventDefault:noop});
+  const show=()=>{assert.equal(env.showPending(true),true);assert.equal(env.shownCard.reward,reward)};
+  const clear=(yes=true)=>{
+    const state=env.state;
+    // Use the trophy and Close controls to challenge the keyboard-only route.
+    controls['records-open'].click();
+    assert.equal(env.recordsEl.hidden,false);
+    assert.equal(env.state,state);
+    assert.equal(env.resetBtn.hidden,false);
+    env.confirm=()=>yes;
+    env.resetBtn.click();
+    controls['records-close'].click();
+    assert.equal(env.recordsEl.hidden,true);
+  };
+  const hide=()=>{document.hidden=true;document.visibilitychange();document.hidden=false;document.visibilitychange()};
+  return {env,records,reward,effects,messages,bytes,writes,me,a,b,c,die,show,key,clear,hide};
+}
+function early(script,opts){
+  const f=fixture(script,opts);
+  f.die(f.me); // fourth, three still playing
+  f.show();
+  assert.equal(f.reward.result,f.me.result);
+  assert.equal(f.reward.result.place,4);
+  assert.equal(f.reward.result.eaten,11);
+  assert.equal(f.env.state,'running');
+  return f;
+}
+function absent(f,ai){
+  assert.equal(f.bytes.has('snake-best'),false);
+  assert.equal(f.bytes.has('snake-stats'),false);
+  assert.equal(f.bytes.has('snake-highscores'),ai>0);
+  assert.equal(f.records.getBest(),0);
+  assert.equal(f.records.stats().played,0);
+  assert.equal(f.records.scores().length,ai);
+  assert.ok(f.records.scores().every(row=>row.ai));
+  assert.equal(f.records.rankOf(f.reward.entryId).personal,0);
+  assert.equal(f.env.nameRow.hidden,true);
+}
+for(const [label,script] of [['main',cards],['candidate',candidate]]){
+  const expected=label==='main'?0:11;
+  for(const draw of [false,true]){
+    const f=early(script),{env,reward,me}=f;
+    const result=reward.result,id=reward.entryId;
+    assert.equal(env.badgeEl.textContent,'New best: 11!');
+    assert.equal(env.nameRow.hidden,false);
+    env.window.blur();
+    assert.equal(env.state,'running');
+    f.hide();
+    assert.equal(env.napOver.reward,reward);
+    assert.equal(env.state,'paused');
+    f.clear();
+    absent(f,0);
+    const mark=f.writes.length;
+    for(let i=0;i<2;i++){
+      if(i)f.hide();
+      f.key('p');
+      assert.equal(env.shownCard.reward,reward);
+      assert.equal(env.badgeEl.textContent,'New best: '+expected+'!');
+      assert.equal(env.bestEl.textContent,0);
+      assert.equal(f.messages.at(-1),'Awake.');
+      assert.equal(f.writes.length,mark);
+    }
+    env.finishSnake(me,{place:1,won:true}); // duplicate callback cannot revive the cleared row
+    assert.equal(f.writes.length,mark);
+    assert.equal(reward.result,result);
+    assert.equal(reward.entryId,id);
+    assert.equal(result.place,4);
+    f.die(f.c);
+    assert.equal(env.bestEl.textContent,11);
+    absent(f,0);
+    f.die(...(draw?[f.a,f.b]:[f.b]));
+    f.show();
+    assert.equal(env.cardTitle.textContent,draw?'Draw':'A wins');
+    assert.equal(env.badgeEl.textContent,'New best: '+expected+'!');
+    assert.ok(f.messages.at(-1).includes('New best: '+expected+'!'));
+    assert.equal(f.messages.filter(m=>m.includes('New best:')).length,2);
+    assert.equal(f.effects.filter(k=>k==='best').length,1);
+    assert.equal(f.effects.filter(k=>k==='player').length,1);
+    assert.equal(f.effects.filter(k=>k==='rival').length,Number(!draw));
+    assert.deepEqual(f.writes.slice(mark),Array(3).fill('snake-highscores'));
+    absent(f,3);
+  }
+  {
+    const f=early(script,{blocked:true});
+    f.clear();
+    f.die(f.b,f.c);
+    f.show();
+    assert.equal(f.records.stats().played,0);
+    assert.equal(f.records.getBest(),0);
+    assert.ok(f.records.scores().every(row=>row.ai));
+    assert.equal(f.env.badgeEl.textContent,'New best: '+expected+'!');
+  }
+  for(const prior of [0,11,12]){
+    const f=early(script,{prior});
+    f.clear();f.die(f.b,f.c);f.show();
+    assert.equal(f.env.badgeEl.hidden,true);
+    assert.equal(f.effects.includes('best'),false);
+    assert.equal(f.messages.some(m=>m.includes('New best:')),false);
+    absent(f,3);
+  }
+  {
+    const f=early(script);f.clear(false);f.key('Escape');
+    assert.equal(f.env.shownCard,null);
+    f.die(f.b,f.c);f.show();
+    assert.equal(f.records.getBest(),11);
+    assert.equal(f.env.badgeEl.textContent,'New best: 11!');
+  }
+  {
+    const f=fixture(script);f.die(f.a,f.b,f.c);f.show();
+    assert.deepEqual(f.effects,['winBest','player','best','player']);
+    f.clear();
+    absent(f,0);
+    assert.equal(f.env.badgeEl.textContent,'New best: 11!');
+    assert.equal(f.env.bestEl.textContent,0);
+  }
+  {
+    const f=early(script);
+    f.clear();
+    f.me.eaten=31; // deliberately inconsistent with the saved result, no ordinary route asserted
+    f.die(f.b,f.c);f.show();
+    assert.match(f.env.shownCard.text,/score 31$/);
+    assert.equal(f.env.badgeEl.textContent,'New best: '+expected+'!');
+  }
+  for(const result of [null,undefined,{}]){
+    const f=fixture(script);
+    f.env.showCard({title:'Synthetic',reward:{entryId:'x',newBest:true,result}});
+    assert.equal(f.env.badgeEl.hidden,label!=='main'&&!result);
+    if(result && label!=='main')assert.equal(f.env.badgeEl.textContent,'New best: undefined!');
+  }
+  console.log(label,'checked. Earned 11, badge after clearing and returning',expected);
+}
+// A failed delete and a missing entry are distinct from a successful clear.
+{
+  const f=early(candidate);
+  const remove=f.env.localStorage.removeItem;
+  f.env.localStorage.removeItem=key=>{if(key==='snake-best')throw Error(); remove(key)};
+  f.clear();
+  assert.equal(f.env.best,0);
+  assert.equal(f.records.getBest(),11);
+  assert.equal(f.bytes.has('snake-best'),true);
+  assert.equal(f.records.stats().played,0);
+  assert.equal(f.records.scores().length,0);
+}
+for(const script of [candidate]){
+  const f=early(script);
+  f.env.showCard({title:'Synthetic',reward:{entryId:f.reward.entryId,newBest:true,result:null}});
+  assert.equal(f.env.badgeEl.hidden,true);
+  assert.equal(f.env.nameRow.hidden,false);
+  assert.equal(f.effects.filter(x=>x==='best').length,1);
+}
+console.log('Separate synthetic failed delete and valid rank with null result checked.');
+// Element doubles cannot decide whether focus leaves. Exercise both states, with the actual rename listener.
+function onHide(row, fn) {
+  let hidden=row.hidden, armed=true;
+  Object.defineProperty(row,'hidden',{
+    get(){return hidden},
+    set(value){hidden=value;if(armed && value){armed=false;fn()}}
+  });
+}
+for(const script of [cards,candidate]){
+  for(const changeDuringHide of [false,true]){
+    const f=early(script), {env,reward,records}=f;
+    const result=reward.result;
+    env.nameInput.focus();
+    env.nameInput.value='Twig';
+    f.die(f.b,f.c);
+    if(changeDuringHide) onHide(env.nameRow,()=>{
+      env.document.activeElement=null;
+      env.nameInput.change();
+    });
+    f.show();
+    assert.equal(env.nameRow.hidden,changeDuringHide);
+    assert.equal(env.document.activeElement,changeDuringHide?env.startBtn:env.nameInput);
+    if(!changeDuringHide) env.nameInput.change();
+    assert.equal(records.scores().find(s=>s.id===reward.entryId).name,'Twig');
+    assert.equal(result,reward.result);
+    assert.equal(reward.newBest,true);
+    assert.equal(env.badgeEl.textContent,'New best: 11!');
+    assert.ok(f.messages.at(-1).includes('New best: 11!'));
+    assert.equal(f.effects.filter(x=>x==='best').length,1);
+  }
+}
+const plain=fixture(candidate);
+for(const reward of [null,undefined,{}, {newBest:true,result:{eaten:11}}]) {
+  plain.env.showCard({title:'No entry',reward});
+  assert.equal(plain.env.badgeEl.hidden,true);
+  assert.equal(plain.env.nameRow.hidden,true);
+  assert.equal(plain.effects.length,0);
+}
+// Artificial setter interference only. The code retains the original object, not a copy of its food.
+for(const [change,expected] of [
+  [r=>{r.result={eaten:25}},11],
+  [r=>{r.newBest=false},11],
+  [r=>{r.result.eaten=25},25],
+  [r=>{r.entryId=null},null]
+]){
+  const f=early(candidate);
+  f.die(f.b,f.c);
+  onHide(f.env.nameRow,()=>change(f.reward));
+  f.show();
+  assert.equal(f.env.badgeEl.hidden,expected===null);
+  if(expected!==null)assert.equal(f.env.badgeEl.textContent,'New best: '+expected+'!');
+}
+console.log('Checked both modeled edit paths, absent reward or entry, and the bounds of early reference capture.');

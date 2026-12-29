@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src = readFileSync(resolve('../teach_afterspit-output/check.mjs'), 'utf8');
+const begin = src.indexOf('assert.equal(process.version'), end = src.indexOf('function checkVoice(');
+assert(begin >= 0 && end > begin);
+const { setup, turnOthers, steer, full, urgent } = runInNewContext(
+  src.slice(begin, end) + '\n({setup,turnOthers,steer,full,urgent})',
+  { assert, process, readFileSync, runInNewContext, resolve, createRequire, console });
+
+function dash(u, right) {
+  if (u.ctx.touchFirst) return u.finger(right ? 24 : 0, right ? 0 : 24);
+  const key = right ? 'ArrowRight' : 'ArrowDown';
+  u.key(key, key);
+  u.fire('keyup', { key, code: key });
+}
+function checkMoves(u, i) {
+  const events = u.g.events.filter(e => e.snake === u.me);
+  assert.equal(events.some(e => e.type === 'dash'), i === 1 || i === 86);
+  assert.equal(events.some(e => e.type === 'crash'), i === 71);
+  assert.equal(events.find(e => e.type === 'eat')?.kind, i === 92 ? 'mushroom' : undefined);
+  assert.equal(events.some(e => e.type === 'spit'), i === 101);
+}
+function checkAdvice(u, i, open, blocked, words, log) {
+  if (open > 100 || i < open) {
+    assert.equal(u.status.textContent, '');
+    assert.deepEqual(log(), ['Green ' + urgent]);
+    if (i === 101) assert(!u.bubble);
+  } else {
+    assert.equal(u.status.textContent, 'Green: ' + full);
+    if (words) assert.equal(u.status.children, words);
+    assert.deepEqual(log().sort(), ['Green ' + urgent, 'Green ' + full].sort());
+    if (blocked) assert.equal(u.bubble.style.visibility, 'hidden');
+    if (i === open || i === 100) assert.equal(u.bubble.style.visibility, '');
+    return u.status.children;
+  }
+}
+function move(u, i, turns, open) {
+  turnOthers(u, i);
+  if (i === 1 || i === 86) dash(u, i === 1);
+  if (turns[i]) steer(u, turns[i]);
+  u.step(i === 102);
+  checkMoves(u, i);
+  const blocked = i >= 92 && i < 101 && (i < open || (i > 92 && i < 100));
+  u.place(blocked);
+  return blocked;
+}
+// Dash before swallowing so Green survives the spit without a meal.
+function replay(touch, open) {
+  const u = setup(touch), { me, g } = u;
+  const turns = {10:'down',18:'left',28:'up',36:'right',44:'down',52:'left',60:'up',76:'right',82:'down',97:'right'};
+  const log = () => Array.from(u.logEl.children, el => el.textContent);
+  let warning, words;
+  for (let i = 1; i <= 102; i++) {
+    const blocked = move(u, i, turns, open);
+    if (i === 37) warning = g.warnedHunger;
+    if (i === 91) {
+      assert.equal(u.status.textContent, 'Green: ' + urgent);
+      assert.deepEqual(log(), ['Green ' + urgent]);
+    }
+    if (i < 92 || i === 102) continue;
+    assert.equal(g.warnedHunger, warning);
+    assert(me.alive && warning.spoken && me.body.length === 3 && !me.eaten);
+    assert.equal(!!me.cheek, i < 101);
+    words = checkAdvice(u, i, open, blocked, words, log);
+  }
+  assert(!me.alive && me.fatal === 'hunger' && !g.warnedHunger && !u.bubble && !u.status.textContent);
+  assert.equal(log().length, open > 100 ? 1 : 2);
+  assert.equal(u.cues.filter(k => k === 'hungerWarn').length, 1);
+}
+for (const touch of [false, true]) for (const open of [101, 100, 92]) replay(touch, open);
+console.log('Passed six openings with an unseen, last-move or interrupted follow-up. One alarm apiece.');

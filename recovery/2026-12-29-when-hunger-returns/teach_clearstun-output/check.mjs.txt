@@ -1,0 +1,115 @@
+// Reuse aimreply's paired inert players, teaching observations and ordinary offline board copy.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const source=readFileSync(new URL('../teach_aimreply-output/check.mjs',import.meta.url),'utf8');
+const start=source.indexOf('const source='), end=source.indexOf('function enterStun(');
+assert(start>0 && end>start);
+const fixture=source.slice(start,end).replace('import.meta.url','url');
+const {setup,row,D,E,T,head,observeAim,verifyShot}=runInNewContext(
+  fixture+'\n({setup,row,D,E,T,head,observeAim,verifyShot})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone,URL,url:import.meta.url});
+
+function queued(f, ...turns) {
+  assert.deepEqual([...f.me.queue],turns);
+  assert.deepEqual([...f.pending()],turns,'pending at '+f.host.tick);
+}
+
+function wakeResult(f,steer) {
+  const t=f.host.tick, locked=steer==='locked', aimed=steer!=='right';
+  observeAim(f,{back:false,prior:0,first:locked?Infinity:8});
+  if(t>4 && t<=8 && locked)queued(f,D.down,D.left);
+  if(t===9 && locked)queued(f,D.left);
+  if(t===10 && locked)assert.deepEqual([...head(f.me)],[12,1]);
+  verifyShot(f,false,aimed?[13,1]:[14,0],aimed,aimed?2:3);
+  if(t===(aimed?11:12)) {
+    const stop=f.host.events.find(e=>e.type==='spat');
+    assert.deepEqual([stop.x,stop.y],aimed?[13,5]:[19,0]);
+  }
+}
+
+function wake(touch,steer) {
+  const target=row(5,3,6);
+  target[0].push([0,4]);
+  const f=setup(touch,row(10,0,11),target,[11,0]);
+  const {me,host,press,step,move}=f;
+  const hit=steer==='down', locked=steer==='locked';
+  while(host.tick<12) {
+    const t=host.tick;
+    if(t===3) {
+      press('up');press('right');press('down');
+      queued(f,D.up,D.right,D.down);
+    }
+    if(t===4) {
+      assert.equal(me.stunUntil,8);
+      assert.equal(me.queue.length,0);
+      if(locked){press('down');press('left');}
+    }
+    if(t===7)move('down');
+    if(t===8){
+      assert.deepEqual([...head(f.other)],[12,4]);
+      if(locked)queued(f,D.down,D.left);
+      else {queued(f);press(steer);}
+    }
+    if(t===9){move('right');if(hit)press('right');}
+    step();
+    wakeResult(f,steer);
+  }
+}
+
+// Double jump into a crossing flight or land on a cell reached from above.
+function impact(touch,air) {
+  const n=air?2:4;
+  const f=setup(touch,row(7,10,8),row(7+n,10-n,7,'down'),[17,17]);
+  const {local,host,view,me,press,step}=f;
+  for(const [g,i] of [[host,1],[local,0],[view,1]]) {
+    if(air)g.snakes[i].shieldUntil=T.GOLDEN_SHIELD_MS;
+  }
+  press();press();
+  if(air)for(const [g,s] of [[host,f.other],[local,local.snakes[1]]]) {
+    E.leap(g,s);E.letGo(g,s);E.leap(g,s);E.letGo(g,s);
+  }
+  step();
+  press('down');press('left');
+  while(host.tick<n) {
+    assert(me.flight);
+    queued(f,D.down,D.left);
+    step();
+  }
+  for(const [g,i] of [[host,1],[local,0],[view,1]]) {
+    const e=g.events.find(e=>e.snake===g.snakes[i] && e.type==='crash');
+    assert(e);
+    assert.equal(!!e.air,air);
+    assert.equal(!!e.shield,air);
+    assert.equal(e.lost,air?0:T.CRASH_LOSS);
+  }
+  assert.equal(me.stunUntil,n+T.STUN_TICKS);
+  queued(f);
+}
+
+function chain(touch,jump) {
+  const f=setup(touch,row(7,10,8),row(23,6,8),[17,17]);
+  const {press,step,me,host}=f;
+  press('up');press('right');press('down');
+  if(jump){press();press();}
+  queued(f,D.up,D.right,D.down);
+  const landing=jump?4:1;
+  for(let t=1;t<=landing;t++) {
+    step();
+    if(t===1)assert(host.events.some(e=>e.type==='crash' && e.snake===f.other));
+    assert.equal(!!me.flight,t<landing);
+    assert.deepEqual([...head(me)],[7,10-t]);
+    queued(f,D.right,D.down);
+  }
+  step();queued(f,D.down);
+  step();queued(f);
+  assert.deepEqual([...head(me)],[8,11-landing]);
+}
+for(const touch of [false,true]) {
+  for(const jump of [false,true])chain(touch,jump);
+  for(const d of ['down','right','locked'])wake(touch,d);
+  for(const air of [true,false])impact(touch,air);
+}
+console.log('14 paired checks passed for wake, shielded air bump, contested landing and takeoff.');

@@ -1,0 +1,41 @@
+// The final nick hands the edge warning to the strike. Record only decisions and paint requests.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const original = readFileSync(0, 'utf8'), candidate = readFileSync('render/cut.js', 'utf8');
+assert.notEqual(original, candidate);
+const island = [1,2,3], holes = [0,4,8,10,15,17,23];
+const plan = {cut:[0,4,8,9,10], piece:[...island,16]};
+const plus = [24,17,31,23,25];
+function check(source) {
+  const part = name => source.match(new RegExp('^function '+name+'\\([\\s\\S]*?^}', 'm'))[0];
+  const build = Function('game','ctx','standingOf','rimCells','washPiece','newIsles','aimed',
+    '"use strict";const GRID=7,CELL=100,TAU=2*Math.PI;let isleFor=null,isleHoles=-1,isleCells=null;\n'
+    + part('drawCut') + '\n' + part('rimIsles') + '\nreturn drawCut;');
+  function expect(bird, pits, progress, predicted, events) {
+    const got = [];
+    const ctx = {beginPath(){},moveTo(){},lineTo(){},stroke(){got.push('stroke');},
+      fillRect(x,y){got.push(['fill',x,y]);},arc(x,y,r){got.push(['ring',x,y,r]);}};
+    const game = {woodpecker:bird,holes:new Set(pits)};
+    const run = build(game,ctx,() => new Set(island),
+      (cells,a) => got.push(['rim',[...cells],a]), cells => got.push(['wash',cells]),
+      (g,target) => {assert.equal(g,game);assert.equal(target,bird.target);got.push('mark');return new Set(predicted);},
+      alpha => {assert.equal(alpha,0.25);got.push('aim');return progress;});
+    run(0.25);
+    assert.deepEqual(got,events);
+  }
+  expect(null,[],0,[],[]);
+  expect({plan,target:[]},holes,0,[],[['rim',island,0.65],['wash',[16]],'stroke','stroke']);
+  const final = {plan,target:[9]};
+  expect(final,holes,-0.01,island,['mark','aim']);
+  expect(final,holes,0,island,['mark','aim',['rim',island,0.7]]);
+  expect(final,holes,0,[],['mark','aim']);
+  expect({plan,target:[]},[...holes,9,16],0,[],[]);
+  const fight = {zone:plus,target:[24]};
+  expect(fight,[],-0.01,[],['aim']);
+  expect(fight,[],0,[],['aim',['fill',308,308],['fill',308,208],['fill',308,408],
+    ['fill',208,308],['fill',408,308],['ring',350,350,100*2.2],...Array(5).fill('stroke')]);
+}
+check(original);
+check(candidate);
+console.log('8 fixed warning cases passed on each version');

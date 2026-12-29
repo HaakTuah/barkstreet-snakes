@@ -1,0 +1,49 @@
+diff --git a/engine/pits.js b/engine/pits.js
+index 364d189..f291c46 100644
+--- a/engine/pits.js
++++ b/engine/pits.js
+@@ -18,10 +18,22 @@ function bridgeAt(game, s, x, y) {
+   return game.snakes.some(o => {
+     if (o === s || !o.alive || o.flight || game.holes.has(key(o.body[0].x, o.body[0].y))) return false;
+     const j = o.body.findIndex(c => c.x === x && c.y === y), L = o.body.length;
+-    const stays = crashes0.has(o) ? L - Math.min(T.CRASH_LOSS, L - T.MIN_LENGTH) : o.tailMoves ? L - 1 : L;
++    // A second body can mark the same cell. Its mark cannot make a departing tip a bridge.
++    const leaving = o.tailMoves && !o.bumped ? 1 : 0;
++    const lost = crashes0.has(o) ? Math.min(T.CRASH_LOSS, L - T.MIN_LENGTH) : 0;
++    const stays = L - Math.max(leaving, lost);
+     return j > 0 && j < stays && !o.boom;
+   });
+ }
++// A moving tip over a pit is already missing from the board used for entry.
++// A crash cannot put it back mid-pass, even if a shield later saves it.
++// On bark a crash still blocks anyone following into the tail.
++function blockCrashedTail(game, s) {
++  const t = s.body[s.body.length - 1], k = key(t.x, t.y);
++  if (game.holes.has(k)) return;
++  bodyStamp[k] = stamp;
++  bodyOwner[k] = s.id;
++}
+ // Another's body over a pit at (x, y) that's a bridge for s, still there
+ // after `moves` moves (this one the first), as the rule above has it.
+ function bridgeOver(game, s, x, y, moves) {
+diff --git a/engine/step.js b/engine/step.js
+index 197a376..3333f64 100644
+--- a/engine/step.js
++++ b/engine/step.js
+@@ -201,7 +201,7 @@ function step(game) {
+   // (walls and holes), 'self', or the name of the snake that was hit
+   // (killerId: its id). Causes use names; the game turns the name of
+   // whoever is watching into "you". A snake that crashes stays put, so its
+-  // tail stays too, and anyone heading into that tail crashes as well.
++  // tail still blocks on bark. Over a pit see blockCrashedTail.
+   const crashes = crashes0 = new Map(bumps);
+   moving0 = moving;
+   const crashOf = s => {
+@@ -234,7 +234,7 @@ function step(game) {
+       if (!c) continue;
+       crashes.set(s, c);
+       more = true;
+-      if (s.tailMoves) { const t = s.body[s.body.length - 1], k = key(t.x, t.y); bodyStamp[k] = stamp; bodyOwner[k] = s.id; }
++      if (s.tailMoves) blockCrashedTail(game, s);
+     }
+   }

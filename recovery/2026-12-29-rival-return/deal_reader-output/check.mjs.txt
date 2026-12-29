@@ -1,0 +1,78 @@
+// Run from the reviewed tree. Only isolated dealing and seat functions are evaluated.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+assert.equal(process.version, 'v24.22.3')
+const source = name => readFileSync(name, 'utf8')
+const isolated = (file, name) => {
+  const code = source(file)
+  const from = code.indexOf('function ' + name + '(')
+  const to = code.indexOf('\n}', from)
+  assert(from >= 0 && to > from)
+  return code.slice(from, to + 2)
+}
+const script = [source('lineup.js'), isolated('game/round.js', 'dealLineUp'),
+  isolated('game/cards.js', 'reseat'), isolated('game/screen.js', 'lineUp')].join('\n')
+const pool = Array.from({ length: 18 }, (_, i) => 'face' + i)
+const target = pool.at(-1)
+// Dyadic points strictly inside the first and last Fisher-Yates buckets up to size 18.
+const identity = size => Array(size - 1).fill(31 / 32)
+const front = size => [1 / 32, ...identity(size - 1)]
+function table(pins, ...orders) {
+  let deck = [], visit = null
+  const tape = orders.flat()
+  const Records = { kept: { load: () => deck.slice(), save: (_, next) => { deck = [...next] } } }
+  const box = { window: { SnakeRecords: Records }, Records, SnakeAI: { POOL: pool },
+    sessionStorage: { getItem: () => visit, setItem: (_, v) => { visit = v } },
+    Math: { floor: Math.floor, random: () => { assert(tape.length); return tape.shift() } },
+    TUNE: { OPPONENTS: 3 } }
+  runInNewContext(script, box)
+  for (let i = 0; i < pins; i++) Records.setSeat(pool, i, pool[i])
+  const play = () => {
+    const keys = [...box.dealLineUp(3).keys]
+    assert.equal(new Set(keys).size, 3)
+    assert.deepEqual(keys.slice(0, pins), pool.slice(0, pins))
+    assert(keys.every(k => pool.includes(k)))
+    return keys
+  }
+  return { play, box, left: () => deck.filter(k => !pool.slice(0, pins).includes(k)),
+    end: () => assert.equal(tape.length, 0) }
+}
+function gap(t, remainder, misses) {
+  assert(t.play().includes(target))
+  assert.equal(t.left().length, remainder)
+  assert(!t.left().includes(target))
+  for (let i = 0; i < misses; i++) assert(!t.play().includes(target))
+  assert(t.play().includes(target))
+  t.end()
+}
+gap(table(0, front(18), identity(18)), 15, 10)
+gap(table(2, front(18), identity(16)), 15, 30)
+const one = table(1, front(18), front(17), identity(17), identity(17))
+for (let i = 0; i < 8; i++) one.play()
+gap(one, 16, 16)
+const shifted = () => table(0, front(18), front(18), identity(18), identity(18))
+function afterFour(t) {
+  for (let i = 0; i < 4; i++) t.play()
+  assert.deepEqual(t.left(), [pool[16], pool[0]])
+  gap(t, 17, 11)
+}
+const any = shifted()
+const ready = any.box.dealLineUp(3)
+const changed = any.box.reseat(ready.keys, ready.fresh, 1, null)
+assert.deepEqual([...changed.keys], [target, pool[3], pool[2]])
+assert(!changed.chosen)
+afterFour(any)
+const watch = shifted()
+watch.box.readyPersonas = watch.play()
+assert.deepEqual([...watch.box.lineUp(true)], [target, pool[1], pool[2], pool[3]])
+afterFour(watch)
+// The last three draws of one batch and the first three of the next can coincide.
+const same = table(0, [5 / 32, 3 / 32, 1 / 32, ...identity(15)], identity(18))
+for (let i = 0; i < 5; i++) same.play()
+assert.deepEqual(same.play(), same.play())
+same.end()
+const fixed = table(3)
+assert.deepEqual(fixed.play(), pool.slice(0, 3))
+fixed.end()
+console.log('Verified constructed gaps 10, 11, 16, 30, identical consecutive trios, and all seats held.')

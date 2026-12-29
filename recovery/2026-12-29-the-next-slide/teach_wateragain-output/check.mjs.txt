@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const room = readFileSync('../teach_roomread-output/check.mjs','utf8');
+const names = 'play,square,other,wetLog,reads,visible,slide,swallow,cap,T';
+const {play,square,other,wetLog,reads,visible,slide,swallow,cap,T} =
+  runInNewContext(room.slice(room.indexOf('const src='),room.indexOf('function again(')) +
+    '\n({' + names + '})',{assert,readFileSync,process,runInNewContext,resolve,createRequire,console,structuredClone});
+const dash = {...square,169:'up',170:'right',171:'down',172:'left',175:'left'};
+const miss = {...square,162:'right',165:'up',166:'up',167:'right',168:'up',169:'left'};
+const rival = [{154:'down',156:'left',160:'down',163:'left'}, {152:'left',153:'down',157:'left',161:'up'}];
+const long = {...square,173:'down',176:'left',185:'left',186:'down',193:'right',199:'up'};
+
+const before = process.argv.includes('--before');
+function decision(seat, touch, path, start) {
+  const [steps, peach] = {rival, dash:[dash,other], late:[long,other], miss:[miss,other]}[path];
+  const end = {late:206, dash:176, rival:170, miss:170}[path];
+  let origin;
+  const shown = start === 158 || path !== 'rival' && !before && (start >= 170 && start <= 175 || start === 205);
+  play(seat,touch,steps,peach,end,(u,i)=>{
+    if (i < 153) return;
+    const f = u.q.FLAVOR;
+    if (i === 153) origin = u.g.time;
+    if (i <= start) {
+      const waiting = Array.from(u.q.waiting.filter(w => w.level === 'lesson'));
+      assert.deepEqual(Array.from(wetLog(u)), ['queued']);
+      assert.equal(waiting.find(w => w.text === f.youSpitWet).at, origin);
+      if (i === 170)
+        assert.deepEqual(waiting.map(w => w.text),[f.youMushroomSpit,f.youSpitWet,f.leapEarly]);
+    }
+    for (const board of new Set([u.host,u.g])) inspect(board,seat,i,path);
+    if (i === start) {
+      assert.equal(u.g.time - origin > T.LESSON_WAIT_MS, start === 206);
+      // Drive just to the original place. If skipped the next eligible lesson starts instead.
+      const n = u.q.waiting.findIndex(w=>w.text===f.youSpitWet);
+      const ahead = Array.from(u.q.waiting.slice(0,n)).filter(w =>
+        w.level !== 'lesson' || u.g.time - w.at <= T.LESSON_WAIT_MS);
+      for (let j=0; j<=ahead.length; j++) u.q.nextToast();
+      if (shown) visible(u);
+    }
+    if (i >= start) {
+      assert.deepEqual(Array.from(wetLog(u)), ['queued', shown ? 'shown' : start===206 ? 'stale' : 'skipped']);
+      assert.equal(reads(u),Number(shown));
+      if (shown && i <= start+1) visible(u);
+    }
+  });
+}
+function inspect(b, seat, i, path) {
+  const landing = (id,x,y) => assert(b.events.some(e=>e.type==='spat' && e.snake===b.snakes[id] && e.lx===x && e.ly===y));
+  if (path === 'rival') {
+    if (i===157) swallow(b,3,18,16,4);
+    if (i===168) landing(3,15,6);
+    if (i===170) slide(b,3,15,6,173);
+    return;
+  }
+  if (i===159) swallow(b,seat,18,16,4);
+  if (path === 'miss') {
+    if (i===168) landing(seat,null,null);
+    return;
+  }
+  if (i===169) assert(!cap(b,11,10));
+  if (i===170) landing(seat,11,10);
+  if (path === 'late') {
+    if (i===185) assert(b.events.some(e=>e.type==='eat' && e.kind==='food' && e.snake===b.snakes[seat]));
+    if (i===193) swallow(b,seat,1,20,3);
+    if (i===204) landing(seat,6,12);
+    if (i===206) slide(b,seat,6,12,209);
+  } else if (i===175) {
+    assert(b.events.some(e=>e.type==='dash' && e.snake===b.snakes[seat]));
+    slide(b,seat,11,10,175);
+  }
+}
+for (const seat of [0,2]) for (const touch of [false,true]) {
+  for (const start of [158,169,170,174,175,176]) decision(seat,touch,'dash',start);
+  decision(seat,touch,'rival',169);
+  decision(seat,touch,'miss',169);
+  if (!seat) for (const start of [205,206]) decision(seat,touch,'late',start);
+}
+console.log(before ? 'Parent' : 'Fixed','24 repeat and last-slide decisions, 4 rival, 4 off-board and 4 age boundaries');

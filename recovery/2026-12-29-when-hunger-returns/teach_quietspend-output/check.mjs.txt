@@ -1,0 +1,83 @@
+// Use the second-apple fixture's listeners, Chatter and offline guest.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const source=readFileSync(new URL('../teach_seconddash-output/check.mjs',import.meta.url),'utf8');
+const begin=source.indexOf('assert.equal(process.version'), end=source.indexOf('const race=');
+assert(begin>=0 && end>begin);
+const {pair,route,others,E}=runInNewContext(source.slice(begin,end)+'\n({pair,route,others,E})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+const key='fizzleFlash.resting';
+function verify(g,p,i,wait,retry) {
+  const mine=g.events.filter(e=>e.snake===p);
+  assert(!g.events.some(e=>e.type==='crash'||e.type==='cut'));
+  const event=({1:'eat',5:'leap',9:'fizzle',35:retry?'dash':null})[i];
+  assert.deepEqual(Array.from(mine,e=>e.type),event?[event]:[]);
+  assert.equal(p.bank,i<5?300:0);
+  if(i===6)assert(p.flight && wait>0);
+  if(i===9){
+    assert(!p.flight);
+    assert(wait>0);
+    assert(mine[0].flash);
+    assert.equal(mine[0].why,'resting');
+  }
+  if(i===34)assert(wait>0);
+  if(i===35)assert.equal(wait,0);
+  if(event==='dash')assert(mine[0].plain && E.staminaStep(g,p)===0);
+}
+function play(start,seat,show,retry,end) {
+  const {g,p,step,press,f}=start(seat),path=route(seat,false),rows=[null];
+  for(let i=1;i<=end;i++){
+    for(let j=0;j<4;j++)if(j!==seat && others[j][i])press(j,others[j][i]);
+    if(!seat && i===35)press(1,'up');
+    if(path[i])press(seat,path[i]);
+    if(i===31)press(seat,'down');
+    if(i===5){press(seat);press(seat);}
+    if(i===6)press(seat,seat?'down':'right');
+    if(i===35 && retry)press(seat,'down');
+    const wait=E.flashIn(g,p);
+    const view=step(i<show);
+    verify(g,p,i,wait,retry);
+    rows.push({...view,ms:g.time});
+  }
+  return {rows,f,name:p.name};
+}
+function reading(r,f,name,n,i) {
+  const credit=Math.min(2,n-Number(i<3)),share=n===2 && i>=35;
+  const text=share?f.youStamina:n<=2 && i>=3 && i<36?f.youCharged:undefined;
+  assert.equal(r.line,text,'opening '+n+', move '+i);
+  assert.equal(r.status,text?name+': '+text:'');
+  const tally={[key]:2},log=[];
+  if(credit)tally.youCharged=credit;
+  if(n<=2 && i>=3)log.push(f.youCharged);
+  if(n===3 || share)tally.youStamina=1;
+  if(share)log.unshift(f.youStamina);
+  assert.deepEqual(Array.from(r.history),log.map(x=>name+' '+x));
+  assert.deepEqual({...r.tally},tally);
+}
+function check(seat,touch){
+  const start=pair(touch);
+  for(let n=1;n<=2;n++){
+    const {rows,f}=play(start,seat,5,false,9);
+    for(const r of rows.slice(1,9)){
+      assert.equal(r.line,undefined);
+      assert.equal(r.status,'');
+      assert(!r.history.length && !r.tally.youCharged);
+    }
+    assert.equal(rows[9].line,f.fizzleFlash.resting);
+    assert.deepEqual({...rows[9].tally},{[key]:n});
+  }
+  for(let n=1;n<=3;n++){
+    const retry=n===2;
+    const {rows,f,name}=play(start,seat,3,retry,36);
+    const deadline=rows[3].ms+3900;
+    assert(rows[35].ms<deadline && rows[36].ms>=deadline);
+    for(let i=1;i<=36;i++){
+      reading(rows[i],f,name,n,i);
+    }
+  }
+}
+for(const seat of [0,1])for(const touch of [false,true])check(seat,touch);
+console.log('20 openings passed. Late and missed placements, airborne request, learned refusal, first possible dash retry, expiry and device credits.');

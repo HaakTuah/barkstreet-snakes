@@ -1,0 +1,90 @@
+diff --git a/render/bird-perch.js b/render/bird-perch.js
+index 89095427..da2d057c 100644
+--- a/render/bird-perch.js
++++ b/render/bird-perch.js
+@@ -154,55 +154,51 @@ function perchFor(tx, ty) {
+   else if (p.flip > 0) p.x = Math.max(lo, Math.min(hi, p.x));
+   else p.x = Math.min(hi, Math.max(lo, p.x));
+   p.y = Math.max(-room.top - BIRD_BOX[1] * s * BU + e, Math.min(SIZE + room.bottom - (BIRD_BOX[3] + CROUCH) * s * BU - e, p.y));
+-  // (on the ledge, clear of the moss and leaves hanging into it: where it
+-  // stands if that's clear, else the nearest place beside one that is,
+-  // still facing its spot, and still on the screen. Not on the outer side
+-  // of a spot near the screen's edge, if there's any such place on the
+-  // middle's side, though further off: flying in from the outer side to
+-  // strike there, its wings would beat past the screen's edge)
+-  // Avoid words level with the bird too. Where no place at its size
+-  // clears them all, it perches as it would without them.
+-  const hang = side === 'ledge' ? boardRect.hang.map(([l, r]) => [(l - boardRect.x) / sc - gap, (r - boardRect.x) / sc + gap]) : [];
+-  const ys = [boardRect.y + (p.y + BIRD_BOX[1] * s * BU - e) * sc, boardRect.y + (p.y + (BIRD_BOX[3] + CROUCH) * s * BU + e) * sc];
+-  const words = side === 'ledge' ? boardRect.words.filter(w => w.bottom > ys[0] && w.top < ys[1]).map(w => [(w.left - boardRect.x) / sc, (w.right - boardRect.x) / sc]) : []; // (its box keeps its outline and the gap off them)
++  if (side !== 'ledge') { p.side = side; return p; }
++
++  // Keep clear of the moss and leaves. Avoid words at the bird's height too
++  // if it can do so without shrinking, even when it moves to a button's rim.
++  const hang = boardRect.hang.map(([l, r]) => [(l - boardRect.x) / sc - gap, (r - boardRect.x) / sc + gap]);
++  const top = boardRect.y + (p.y + BIRD_BOX[1] * s * BU - e) * sc;
++  const bottom = boardRect.y + (p.y + (BIRD_BOX[3] + CROUCH) * s * BU + e) * sc;
++  const words = boardRect.words.filter(w => w.bottom > top && w.top < bottom)
++    .map(w => [(w.left - boardRect.x) / sc, (w.right - boardRect.x) / sc]);
+   const box = f => (f > 0 ? [BIRD_BOX[0] * s * BU - e, BIRD_BOX[2] * s * BU + e] : [-BIRD_BOX[2] * s * BU - e, -BIRD_BOX[0] * s * BU + e]);
+-  // Compare x to the same limits place tries. Adding the offsets back
+-  // can round a touching edge into a word and rule out the only gap.
+-  const clearOf = off => (x, [a, b]) => x + a >= -room.left - 1e-6 && x + b <= SIZE + room.right + 1e-6 && off.every(([l, r]) => x <= l - b || x >= r - a);
++  // Use the same origin limits as nearestClear. Adding the offsets back
++  // can round a touching edge into an obstacle and rule out a clear perch.
++  const fits = (x, [a, b], obstacles) => x + a >= -room.left - 1e-6 && x + b <= SIZE + room.right + 1e-6 &&
++    obstacles.every(([l, r]) => x <= l - b || x >= r - a);
+   const onScreen = f => (f > 0 ? tx - FLIGHT_BACK * BU >= -room.left : tx + FLIGHT_BACK * BU <= SIZE + room.right); // (its wings, flying in to strike facing that way)
+-  const place = off => { // (where it stands if that's clear, else the nearest place beside one that is)
+-    const fits = clearOf(off);
++  // Try the side toward the board's centre first. Keep it if flying in from
++  // the other side would take a wing past the edge of the screen.
++  const nearestClear = obstacles => {
+     let best = null;
+     for (const f of [p.flip, -p.flip]) {
+       if (best && !onScreen(f)) break;
+-      const [a, b] = box(f);
+-      for (const x of [p.x, ...off.flatMap(([l, r]) => [l - b, r - a])]) {
+-        if ((tx - x) * f < 0 || !fits(x, [a, b])) continue; // (its spot behind it, or no room)
++      const span = box(f), [a, b] = span;
++      for (const x of [p.x, ...obstacles.flatMap(([l, r]) => [l - b, r - a])]) {
++        if ((tx - x) * f < 0 || !fits(x, span, obstacles)) continue; // (its spot behind it, or no room)
+         if (!best || Math.abs(x - p.x) < Math.abs(best.x - p.x) - 1e-6) best = { x, f };
+       }
+     }
+     return best;
+   };
+-  let fits = clearOf(hang);
+-  if (hang.length || words.length) {
+-    let best = words.length ? place([...hang, ...words]) : null;
+-    if (best) fits = clearOf([...hang, ...words]);
+-    else if (hang.length) best = place(hang);
+-    if (best) { p.x = best.x; p.flip = best.f; }
++  let obstacles = words.length ? [...hang, ...words] : hang;
++  let chosen = obstacles.length ? nearestClear(obstacles) : null;
++  if (!chosen && words.length) {
++    obstacles = hang;
++    if (hang.length) chosen = nearestClear(hang);
+   }
+-  // (on the ledge, it clings to a button's rim where one's near, as it
+-  // clings to the log: its toes on the button's side, facing it and its
+-  // spot, its feet's height on the button. Still on the screen, clear of
+-  // the moss and leaves, and over the row and the chatter, never the
+-  // cells. Resting there, now and then it pecks at the button: see
+-  // headAndEye)
+-  if (side === 'ledge' && boardRect.rims.length) {
+-    const feet = boardRect.y + (p.y + RIM_FEET * s * BU) * sc, reach = RIM_REACH * s * BU, ab = box(p.flip);
++  if (chosen) { p.x = chosen.x; p.flip = chosen.f; }
++  // Its toes grip the nearest rim facing its spot, so it can peck at
++  // the button while resting (see headAndEye).
++  if (boardRect.rims.length) {
++    const feet = boardRect.y + (p.y + RIM_FEET * s * BU) * sc, reach = RIM_REACH * s * BU, span = box(p.flip);
+     let near = null;
+     for (const r of boardRect.rims) {
+       if (r.face !== p.flip || feet < r.top || feet > r.bottom) continue;
+       const x = (r.x - boardRect.x) / sc - p.flip * RIM_GRIP * s * BU;
+-      if (Math.abs(x - p.x) > reach || (tx - x) * p.flip < 0 || !fits(x, ab)) continue;
++      if (Math.abs(x - p.x) > reach || (tx - x) * p.flip < 0 || !fits(x, span, obstacles)) continue;
+       if (near == null || Math.abs(x - p.x) < Math.abs(near - p.x)) near = x;
+     }
+     if (near != null) { p.x = near; p.rim = true; }

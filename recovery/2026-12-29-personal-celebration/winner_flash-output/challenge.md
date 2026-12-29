@@ -1,0 +1,35 @@
+# What distinguishes a win from a personal food record?
+
+At 626653aed2edf3842c4e19ae5f5fdf1189582b7c the result title and result line distinguish the outcome. The first eligible record card requests the same wide paper and strong gold edge regardless of place. The distinct winner cue occurs earlier. Neither a uniquely winning card effect nor two perceptible bursts follows from the code.
+
+| Local outcome | Winner request at round end | First qualifying card request |
+| --- | --- | --- |
+| Win, ordinary | Wide, strong gold | None |
+| Win, record | Wide, strong gold | Wide, strong gold |
+| Second, ordinary | Other winner’s head, weak gold | None |
+| Second, record | Other winner’s head, weak gold | Wide, strong gold |
+| Shared first, record | None | Wide, strong gold |
+| Earlier elimination, record | Other winner’s head and weak gold if a winner exists | Wide, strong gold, potentially **before** the winner |
+
+The table assumes a nonempty other winner body and that the record card actually opens with a truthy entry ID. A draw without a record has neither celebration. A spectator without a player gets only the winner branch, if any. Independent death effects are outside the counts.
+
+## Why the order matters
+
+- Best tracks food. Placement, time alive, food and then age order Hall rows separately (design 43 lines 65–84). A strictly greater score beats a **positive** prior best for celebration. A first increase from zero can update Best without qualifying. A repeated finish for the same snake returns early (game/round.js 291–303).
+- With one survivor, the tick records the deaths first, applies the local death moment if due, records the winner and ends the round. With no survivors it ends in a draw. Both bypass the separate death card. Second place therefore cannot consume its card celebration earlier in this path. Death with two or more survivors can (game/core.js 453–472). Local death calls strong red even on a final tick, then a surviving rival triggers weak gold on the same element. An earlier rival death may also request red (game/round.js 241–246, 257–285, 442).
+- One board shares a reward object (game/round.js 8–34, 222–237, 265–284). The winner branch neither checks nor sets celebrated. A forced second invocation repeats its winner request. The code shown gives no reason to assume duplicate round end in ordinary play. The card sets celebrated **before** requesting effects. Redisplay can restore its badge, never a second card request from that reward, even if earlier requests were suppressed. A new board starts fresh. The placement text distinguishes winning, shared first and lower places. The badge is independent of a name prompt or high ranking (game/cards.js 34–65, 94–99).
+- The board freeze is 350 or 175 with reduced motion, in frame-clock units of milliseconds. Solo ticks wait, online ticks can continue. There is one pending slot, so a still-pending death card can give way to the final card. The end card is due from lastFrame + 600, held further by last words if the overlay is hidden. These are source conditions, never observed delays (tuning.js 237–238, game/core.js 290–329, 373–379). A solo nap requires running and cannot interrupt a pending death card while dead. An already shown reward card returns quietly with the same reward. Online and over states cannot enter that nap (game/round.js 161–174, 193–204).
+
+## Where the evidence stops
+
+- In render/events.js 222–231, null and omitted arguments both select 12 groups of 9 across the width, at three heights, speed 400, size 5.6, base life 2080. A supplied body selects 4 groups of 9 at its first cell centre, speed 320, size 4.4, base life 1560. An empty body falls through to wide. Same palette, same paper shape. Base life uses tuning.js 268. Renderer reduced suppresses both branches and spawn independently guards against it. The setter in render/world.js 119 only assigns a flag. A preference change need not clear particles already alive. Wiring to the separate media query is outside this check.
+- The 320-slot circular pool writes through capacity by replacing slots. pLive saturates and the draw loop recounts. 216 and 144 requested pieces each fit an otherwise empty pool. A full pool still receives writes. Other writes, position, randomised life, motion and fading affect what remains (render/sprites.js 600–672). No persistence or visibility count follows from requests alone.
+- Flash changes a single shared colour property, then requests opacity ending at zero, peak 1 for strong or 0.75 for weak, duration argument 1500 or 800. Reduced media query or absent animation support skips both operations. New calls can override the colour and compete on opacity. No explicit cancel, additive blend, queue or separate red layer exists. A shorter later animation need not erase all of a longer one. These calls cannot establish isolated pulses (game/toasts.js 270–275, style/base.css 494–502, index.html 89–106).
+- Board time advances on frames even in a nap. Live particles can keep drawing while ticks stop. Hidden documents skip the frame call. The renderer needs a game and size, clamps its frame step to 64 and draws particles after snakes and blasts but before the player marker, floaters, press, canvas flash and bird. The DOM edge glow is separate. Canvas content is confined to the board and the card is a separate overlay (game/core.js 276–279, 322–343, render/world.js 14–20, 70–91, 122, index.html 104–117, style/base.css 527–541).
+- Badge text in the card and its announcement is independent of actual CSS display. A name row without hidden can suppress the badge at container height up to 390 on an ended card with a dead local player and up to 340 on any card. A rival note suppresses it up to 455. Reduced motion also disables card and badge animations (style/small-boards.css 99–123, style/access.css 65–71). No assertion of unobstructed text or paper, composited colour, visible pulse count, salience or player interpretation is warranted.
+
+## Check and scope
+
+Node 24.22.3 ran check.mjs from the pinned clone as working directory. Passed isolated score, winner and card fragments, repeated calls, a simulated earlier card, reduced guards, missing animation support, identical wide arguments, head and empty-body fallback, and ordered style and animation requests. Synthetic numbers and inert recorders only. Pool, scheduling, layering, pause and CSS conclusions are source readings. No game, rendering, live data, audio, measurements, suite or gate. No product edits. No established implementation defect from this distinction alone. All holds remain.
+
+Read AGENTS and all six listed imports, core/tools/other-builders.md, reviewer and both review guidelines, SECURITY.md, core/tasks/bugs.md, tests.md, test-writing.md and test-strength.md. Design index entry 43, design 43 relevant sections, game/core.js, game/round.js, game/cards.js, game/toasts.js, render/core.js, render/world.js, celebrate and particle sections, tuning.js, index.html, style/base.css, style/small-boards.css and style/access.css supplied the cited paths.

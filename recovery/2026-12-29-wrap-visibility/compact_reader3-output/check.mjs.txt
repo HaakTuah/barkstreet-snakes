@@ -1,0 +1,59 @@
+// Synthetic CSS arithmetic only. No source, DOM, game, drawing or other code is loaded.
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const near = (value, expected) => assert(Math.abs(value - expected) < 0.00001);
+// ease-out = cubic-bezier(0,0,.58,1), applied to the entire effect.
+function shift(age) {
+  const fraction = age / 260;
+  let low=0, high=1;
+  for (let i=0; i<48; i++) {
+    const t=(low+high)/2;
+    if (t*t*(3*(1-t)*.58+t) < fraction) low=t;
+    else high=t;
+  }
+  const u=low*low*(3-2*low);
+  return u < .25 ? -3*u/.25 : u < .60 ? -3+6*(u-.25)/.35 : 3*(1-u)/.40;
+}
+const jump=shift(400/3), flash=shift(100/3);
+// Positive depth means the endpoint center is inside the background.
+function geometry(label, count, svg, pad, gap, margin, gutter) {
+  const w=svg+2*pad, scale=svg/12, h=13, r=Math.min(6,w/2);
+  const cost=count*w+(count-1)*gap+margin+gutter;
+  const left=gutter+pad+(1.5-.9)*scale-3;
+  const x=pad+1.5*scale, y=h/2+4.5*scale;
+  const hopDepth=r-Math.hypot(x-r, y-(h-r));
+  const overlap=jump-flash-gap;
+  const flashX=w-overlap+pad+2*scale, flashY=h/2-3.5*scale;
+  const flashDepth=r-Math.hypot(flashX-(w-r), flashY-r);
+  return {label,cost,left,hopDepth,overlap,flashDepth};
+}
+const rows=[
+  geometry('main',2,11,3,2,0,0),
+  geometry('previous',3,10,1,1,-2,0),
+  geometry('latest',3,11,0,2,-4,3)
+];
+const [main,prior,latest]=rows;
+for (const row of rows) assert.equal(row.cost,36);
+near(main.left,.55);
+near(prior.left,-1.5);
+near(latest.left,.55);
+assert(main.hopDepth > 2 && prior.hopDepth > 1 && latest.hopDepth < 1);
+assert(main.flashDepth < 0 && latest.flashDepth > 0);
+near(latest.flashDepth,.370497);
+near(latest.overlap,2.703532);
+console.log('Synthetic jump and flash offsets',jump.toFixed(3),flash.toFixed(3));
+for (const row of rows) console.log(row.label,'hop depth',row.hopDepth.toFixed(3),'leading clearance',row.left.toFixed(2));
+console.log('Flash endpoint inside latest jump background, CSS px', latest.flashDepth.toFixed(3));
+function luminance(hex) {
+  const [r,g,b]=hex.match(/../g).map(pair=>parseInt(pair,16)/255)
+    .map(c=>c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
+  return .2126*r+.7152*g+.0722*b;
+}
+function ratio(a,b) {
+  const l=luminance(a), m=luminance(b);
+  return (Math.max(l,m)+.05)/(Math.min(l,m)+.05);
+}
+for (const [state,ink,fill,ring] of [['ready','3a2614','a8dcf5','2f6f96'],['gold','2f6f96','fde68a','d4a017']]) {
+  assert(ratio(ink,fill)>ratio(ink,ring));
+  console.log(state,'nominal solid colors, stroke vs fill and ring',ratio(ink,fill).toFixed(2),ratio(ink,ring).toFixed(2));
+}

@@ -1,0 +1,41 @@
+--- a/render/marks.js
++++ b/render/marks.js
+@@ -25,19 +25,27 @@
+   const pr = PIP_R = CELL * (many ? 0.12 : 0.14), edge = (pr + PIP_RING) * 1.5 + 1; // (as far as one reaches from its centre, and a unit to spare)
+   if (PIPS.length < 3 * n) PIPS = new Float64Array(3 * n);
+   PIP_MOVED = false;
+-  let off = pipArc(x, y, back, rr, n, leaps, step, gap, mid, edge);
+-  if (!keepOn || !off) return n;
+-  const way = Math.cos(back) * (SIZE / 2 - y) - Math.sin(back) * (SIZE / 2 - x) >= 0 ? 1 : -1; // (turning by + takes it toward the middle)
+-  let least = off, best = 0;
+-  for (let j = 1; off && j * PIP_SWING <= Math.PI; j++) {
+-    for (let side = 0; side < 2 && off; side++) {
+-      const turn = (side ? -way : way) * j * PIP_SWING;
+-      off = pipArc(x, y, back + turn, rr, n, leaps, step, gap, mid, edge);
+-      if (off < least) { least = off; best = turn; }
++  let least = pipArc(x, y, back, rr, n, leaps, step, gap, mid, edge);
++  if (!keepOn || !least) return n;
++
++  PIP_MOVED = true;
++  const towardMiddle = Math.cos(back) * (SIZE / 2 - y) - Math.sin(back) * (SIZE / 2 - x) >= 0 ? 1 : -1;
++  let bestTurn = 0;
++  for (let j = 1; j * PIP_SWING <= Math.PI; j++) {
++    for (let side = 0; side < 2; side++) {
++      const turn = (side ? -towardMiddle : towardMiddle) * j * PIP_SWING;
++      const off = pipArc(x, y, back + turn, rr, n, leaps, step, gap, mid, edge);
++      if (!off) return n;
++      if (off < least) { least = off; bestTurn = turn; }
+     }
+   }
+-  if (off) { pipArc(x, y, back + best, rr, n, leaps, step, gap, mid, edge); for (let i = 0; i < n; i++) { PIPS[3 * i] += PIP_SX; PIPS[3 * i + 1] += PIP_SY; } }
+-  PIP_MOVED = true;
++
++  // No turn fits. Restore the arc that needs the smallest shift, keeping the first on a tie.
++  pipArc(x, y, back + bestTurn, rr, n, leaps, step, gap, mid, edge);
++  for (let i = 0; i < n; i++) {
++    PIPS[3 * i] += PIP_SX;
++    PIPS[3 * i + 1] += PIP_SY;
++  }
+   return n;
+ }
+ // The arc of n pips at radius rr round (x, y), its middle at angle ang,

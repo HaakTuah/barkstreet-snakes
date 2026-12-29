@@ -1,0 +1,84 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index 5f5e081..4ea22e3 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -355,12 +355,13 @@ showBubble.voice = {
+       x += turn.x; y += turn.y;
+       if (queue?.length) mark(x * cell, y * cell);
+     }
++    const pathEnd = taken.length;
+     for (const c of avoid || []) tile(c);
+     for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
+     if (this.notice && !banner) taken.push(this.notice);
+     const required = taken.length;
+     for (const apple of apples) tile(apple);
+-    return required;
++    return { pathEnd, required };
+   },
+
+   // Keep a safe side. Prefer one that also fits at the next tick, so the
+@@ -405,7 +406,7 @@ showBubble.voice = {
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+     const turns = b.options.turns;
+-    const required = this.reserve(me, cell, b.options.avoid, turns, b.options.apples);
++    const { pathEnd, required } = this.reserve(me, cell, b.options.avoid, turns, b.options.apples);
+     if (!b.w || b.size !== size || b.compact !== compact) {
+       b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+       b.size = size; b.compact = compact;
+@@ -417,10 +418,13 @@ showBubble.voice = {
+       taken.length = required;
+       box = find();
+     }
+-    taken.length = count;
++    // Only a visible lesson asks rivals to leave the learner's path clear.
++    // Food off that path and other heads constrain the lesson alone.
++    taken.length = box ? pathEnd : count;
+     b.box = box;
+     b.blocked = !box;
+     if (!box) return this.hide(now);
++    box.path = taken.slice(count);
+     taken.push(box);
+     this.display(b, box, now);
+   },
+@@ -447,7 +451,7 @@ showBubble.position = function (b, x, y, w, h, hint = null) {
+   const r = showBubble.voice.lesson?.box;
+   if (b !== showBubble.voice.lesson) {
+     const over = box => box && x < box.x + box.w && box.x < x + w && y < box.y + box.h && box.y < y + h;
+-    const covered = over(r) || over(hint);
++    const covered = over(r) || over(hint) || r?.path.some(over);
+     if (!!covered !== !!b.covered) {
+       b.el.style.visibility = covered ? 'hidden' : '';
+       b.covered = !!covered;
+diff --git a/game/lessons.js b/game/lessons.js
+index 909ec23..f990133 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -92,11 +92,14 @@ const Lessons = {
+
+   hungryAtThree(me, warning, current) {
+     const game = theGame, full = !!me.cheek;
+-    // Pick the words for the first visible move. Once read, the need to eat
+-    // after spitting still holds, but “now” no longer fits a newly full mouth.
++    // A full mouth changes when we can eat, even if we already said “now”.
++    // Only a full-mouth line seen before the spit can finish after it.
+     const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1 &&
+-      (full ? warning.spoken || !!me.cheek : !me.cheek);
+-    Lessons.atThree(me, full ? 'youStarvingFull' : 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      (full ? warning.fullSpoken || !!me.cheek : !me.cheek);
++    Lessons.atThree(me, full ? 'youStarvingFull' : 'youStarvingSmall', hungry, () => {
++      warning.spoken = true;
++      if (full) warning.fullSpoken = true;
++    });
+   },
+
+   lastLife(me, warning) {
+@@ -105,7 +108,7 @@ const Lessons = {
+     const current = () => game === theGame && isMe(me) && me.alive &&
+       me.eaten === eaten && me.ateTick === ateTick && !Lessons.feeding(game, me) &&
+       me.body.length <= TUNE.MIN_LENGTH;
+-    if (warning && !warning.spoken) {
++    if (warning && !(me.cheek ? warning.fullSpoken : warning.spoken)) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       Lessons.hungryAtThree(me, warning, current);
+     } else if (game.time > 1000 && !game.told?.atThree) {

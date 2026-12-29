@@ -1,0 +1,12 @@
+diff --git a/version.js b/version.js
+index 05eee9b..56b4458 100644
+--- a/version.js
++++ b/version.js
+@@ -10,6 +10,7 @@
+ window.SnakeVersion = {
+   build: 'dev',
+   news: [
++    { on: '2026-12-29', line: 'At length 3, your snake speaks up for food.' },
+     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },
+     { on: '2026-12-26', line: 'On phones, names stay put when you pin rivals.' },
+     { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },

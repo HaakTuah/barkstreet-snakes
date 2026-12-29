@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+// Use snowmeal's offline copy and input harness, including its inert recipients.
+const source=readFileSync(new URL('../teach_snowmeal-output/check.mjs',import.meta.url),'utf8');
+const begin=source.indexOf('assert.equal(process.version'), end=source.indexOf('function setup(');
+assert(begin>0 && end>begin);
+const fixture=source.slice(begin,end)
+ .replace("const key=['youHungry',","const key=['youAlightSmall','youAlight','youStarvingSmall','youAtThree','youHungry',")
+ .replace("k=>ctx.FLAVOR[k]===bubble?.textContent);","k=>ctx.FLAVOR[k]===bubble?.textContent) || (bubble && bubble.textContent===ctx.FLAVOR.youSnipped(1) ? 'snip' : undefined);")
+ .replace("key ? me.name+': '+ctx.FLAVOR[key]", "key ? me.name+': '+bubble.textContent")
+ .replace("return {press, announce, place, flavor:ctx.FLAVOR};","return {press,announce,place,flavor:{...ctx.FLAVOR,snip:ctx.FLAVOR.youSnipped(1)},lessons:q.Lessons};");
+const {E,T,D,board,seededWhile,observe,copy,part,up}=runInNewContext(fixture+'\n({E,T,D,board,seededWhile,observe,copy,part,up})',
+ {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+const fixed=process.argv.includes('--fixed'), danger=process.argv.includes('--danger');
+function make(local,opts){
+ const {size=3,bite=4,cut,shield,ignition=1,spent,side}=opts;
+ const tracks=[cut?up(9,16,4):up(19,spent?19:18,4),up(8,spent?12:10,size)];
+ if(shield)tracks.unshift(up(13,13,4));
+ const fruit=[8+bite-Number(!!side),side?11:10,shield?'golden':'food'];
+ const food=[fruit,[1,2,'mushroom'],[1,3,'mushroom']];
+ if(shield)food.push([1,1]);
+ const g=seededWhile(7,()=>board(local?tracks.toReversed():tracks,{food,time:T.SNOW_FROM_MS+1000,season:'lean'}));
+ g.tick=spent?399:400;
+ g.weather={kind:opts.rain?'rain':'snow',since:g.time-100,until:g.time+5000};
+ g.fires.set(10*T.GRID+8+ignition,{from:398,until:405,group:1,ember:true});
+ g.fireGroups.set(1,1);
+ g.fireGroup=1;
+ for(const f of g.food)f.expires=g.tick+(f.kind==='mushroom'?T.MUSHROOM_TICKS:f.kind==='golden'?T.GOLDEN_TICKS:T.APPLE_TICKS)-10;
+ for(const s of g.snakes){
+   assert(s.isPlayer&&!s.autopilot);
+   s.mealMs=T.SEASONS.lean.meal*T.HUNGER_MS;
+   s.nextStarve=g.time+s.mealMs-500;
+   s.lastAte=s.nextStarve-T.HUNGER_MS;
+   s.eaten=5;
+ }
+ if(shield)g.told={crash:true};
+ return g;
+}
+const view=s=>[s.alive,s.eaten,s.nextStarve,s.bank,s.stunUntil,s.shieldUntil,s.burnFrom,s.burnUntil,...s.body.flatMap(c=>[c.x,c.y])];
+function run(touch,opts){
+ const {open=4,known=false,cut,shield,turn=0,spent,ignition=1}=opts;
+ const host=make(false,opts), guest=make(false,opts), local=make(true,opts), seat=host.snakes.length-1;
+ assert.equal(copy(host,guest).length,0);
+ const p=host.snakes[seat],q=guest.snakes[seat],r=local.snakes[0];
+ const learned=known?{youCharged:2}:{};
+ const a=observe(local,0,touch,learned),b=observe(guest,seat,touch,learned);
+ const swipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+  {Engine:E,theGame:host,TUNE:T,DIRS:D,performance:{now:()=>host.time}});
+ const result=[[],[]],states=[],episodes=[];
+ for(let i=spent?0:1;i<=7;i++){
+   const dir=i===0?'up':i===1?'right':i===turn?'down':null;
+   if(dir){
+     const before=structuredClone(q);
+     a.press(dir);b.press(dir);swipe(dir,p);
+     assert.deepEqual(structuredClone(q),before);
+   }
+   if(cut&&i===6){
+     E.flash(host,host.snakes[seat-1]);E.flash(local,local.snakes[1]);
+   }
+   const deaths=E.step(host);
+   assert.equal(deaths.length,E.step(local).length);
+   assert.deepEqual(view(p),view(r));assert.equal(p.grow,r.grow);
+   assert.equal(host.tick,400+i);
+   const event=type=>host.events.find(e=>e.snake===p && e.type===type);
+   if(i===0)assert(event('dash')?.plain);
+   if(i===ignition)assert(event('alight'));
+   if(event('eat'))assert.equal(event('eat').kind,shield?'golden':'food');
+   states[i]=[p.body[0].x,p.body[0].y,p.body.length,p.grow,p.eaten,p.fatal];
+   if(!p.alive){
+     assert.equal(r.fatal,'fire');assert.equal(p.fatal,'fire');
+     assert.equal(deaths.length,1);assert.equal(deaths[0],p);
+     break;
+   }
+   assert.equal(deaths.length,0);
+   assert.equal(copy(host,guest).length,0);
+   assert.deepEqual(view(q),view(p));
+   a.announce();b.announce();
+   assert.equal(b.lessons.guestMeals.get(q).pending,p.grow);
+   assert.equal(a.lessons.feeding(local,r),b.lessons.feeding(guest,q));
+   if(i===4&&!shield && event('eat')){
+     assert.equal(p.ateTick,403);assert.equal(q.ateTick,-1);
+     assert.equal(p.bank,spent?0:T.STAMINA_FOOD_MS);
+   }
+   if(shield&&i===4)assert(p.shieldUntil>host.time);
+   if(shield&&i===5&&turn!==5){
+     const c=event('crash');
+     assert.deepEqual([c.shield,c.lost,p.stunUntil,p.shieldUntil],[1,0,409,-1]);
+   }
+   if(cut&&i===6){
+     assert.equal(event('cut').lost,1);
+     if(turn===6){assert.equal(p.queue[0],D.down);assert.equal(r.queue[0],D.down);}
+   }
+   for(const [j,screen] of [a,b].entries()){
+     const game=j?guest:local, me=j?q:r;
+     const got=structuredClone(screen.place(i<open));
+     if(opts.rain && i===5){
+       assert.equal(game.warnedHunger,null);assert(E.hungerWarning(game,me)>=1);
+     } else {
+       if(!episodes[j])episodes[j]=game.warnedHunger;
+       assert(E.hungerWarning(game,me)<1);
+       if(opts.rain && i>5)assert.notEqual(game.warnedHunger,episodes[j]);
+       else assert.equal(game.warnedHunger,episodes[j]);
+     }
+     assert.equal(got.alarms,opts.rain && i>5?2:1);
+     result[j][i]={...got,spoken:game.warnedHunger?.spoken,fireAt:game.told?.fireAt};
+   }
+ }
+ return {result,states,flavor:a.flavor};
+}
+let pairs=0,different=0,quiet=0;
+function test(touch,opts){
+ const {result:[l,g],states:s,flavor:f}=run(touch,opts);
+ const {size=3,open=4,turn,cut,shield,spent,known,rain,bite=4}=opts;
+ const label=JSON.stringify({touch,...opts});
+ pairs++;
+ if(JSON.stringify(l)!==JSON.stringify(g))different++;
+ if(fixed||shield||bite!==4||open>4||open===4&&!spent&&!known)assert.deepEqual(g,l,label);
+ for(const [j,screen] of [l,g].entries()){
+   const stale=j===1&&!fixed;
+   const key=(n,k)=>assert.equal(screen[n].key,k,label+' move '+n);
+   for(let i=spent?0:1;i<open;i++)assert.deepEqual(screen[i].history,[]);
+   if(shield){
+     if(open===1){key(1,'youHungry');key(2,'youAlight');}
+     if(open<=4)key(4,'youShield');
+     assert.deepEqual(s[4],[12,10,4,3,8,undefined]);
+     if(turn===5){
+       assert.deepEqual(s[5],[12,11,5,2,8,undefined]);
+       assert.deepEqual(s[7],[12,13,5,0,8,undefined]);
+       key(6,'snip');key(7,open===1?undefined:'youHungry');
+     }else{
+       assert.deepEqual(s[5],[12,10,4,3,8,undefined]);
+       if(cut){
+         assert.deepEqual(s[6],[12,10,3,3,8,undefined]);
+         assert.deepEqual(s[7],[12,10,3,3,8,'fire']);
+         assert.equal(screen[6].spoken,false);
+         if(danger||screen[6].key!==undefined){
+           key(6,'youAlight');assert.equal(screen[6].fireAt,406);
+           assert.equal(screen[6].history.at(-1),f.youAlight);
+         } else quiet++;
+       }else{
+         assert.deepEqual(s[7],[12,10,3,3,8,undefined]);
+         assert.equal(screen[7].spoken,false);
+       }
+     }
+     continue;
+   }
+   if(bite!==4){
+     if(open===4)key(4,'youAlightSmall');
+     if(turn===5){
+       key(5,undefined);key(6,'youAtThree');
+       assert.deepEqual(s[5],[12,11,3,1,6,undefined]);
+       assert.deepEqual(s[6],[12,12,3,0,6,undefined]);
+     } else {
+       key(5,open===5?'youAlight':undefined);
+       assert.deepEqual(s[6],[14,10,3,Number(bite===6),bite===6?6:5,'fire']);
+     }
+     continue;
+   }
+   assert.deepEqual(s[4],[12,10,size,1,6,undefined]);
+   assert.deepEqual(s[5],[13,10,size+1,0,6,undefined]);
+   assert.deepEqual(s[6],[14,10,size,0,6,undefined]);
+   const small=size===3;
+   const message=small?'youAlightSmall':'youAlight';
+   const history=[];
+   if(open<4){key(3,message);history.push(f[message]);}
+   const bank=!spent&&!known;
+   const old=stale&&(open<4||open===4&&!bank);
+   const onBite=old?message:bank?'youCharged':undefined;
+   key(4,onBite);
+   if(onBite&&history.at(-1)!==f[onBite])history.push(f[onBite]);
+   assert.deepEqual(screen[4].history,history,label);
+   assert.equal(screen[4].charged,onBite==='youCharged');
+   const early=small&&(open<4||old);
+   assert.equal(screen[4].spoken,early);
+   assert.equal(screen[4].fireAt,early?405:undefined);
+   key(5,!small&&open<4?onBite:'youAlight');
+   assert.equal(screen[5].tally.youAlight,1);
+   if(history.at(-1)!==f.youAlight&&(open>=4||small))history.push(f.youAlight);
+   const next=small?early&&!rain?'youAtThree':'youStarvingSmall':'youHungry';
+   key(6,next);key(7,next);
+   assert.deepEqual(screen[7].history,[...history,f[next]],label);
+   assert.equal(screen[7].tally.youCharged,known?2:onBite==='youCharged'?1:undefined);
+ }
+}
+for(const touch of [false,true]){
+ for(const opts of [{spent:true},{spent:true,open:3},{spent:true,open:5},{spent:true,rain:true},
+   {known:true},{open:1},{open:1,rain:true},{},{size:4,open:1},{size:4,spent:true}])test(touch,opts);
+ for(const opts of [{turn:5},{},{open:5}])test(touch,{bite:5,side:true,spent:true,...opts});
+ test(touch,{bite:6,open:5,spent:true});
+ for(const open of [1,4,6])for(const turn of [5,6])test(touch,{shield:true,cut:true,size:4,ignition:2,turn,open});
+ test(touch,{shield:true,size:4,ignition:2});
+}
+assert.equal(different,fixed?0:16);
+console.log(pairs,'paired routes,',different,'guest differences,',quiet,'silent screens at 3 during a shielded stun and fatal fire.');

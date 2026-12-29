@@ -1,0 +1,36 @@
+diff --git a/render/bodies.js b/render/bodies.js
+index e4fcaab..6dc1c45 100644
+--- a/render/bodies.js
++++ b/render/bodies.js
+@@ -254,12 +254,12 @@ function drawBody(s, a, now, dead) {
+   else drawChange(s, a, look, color, blinking, change);
+   if (!dead && a.growl) drawGrowl(a, now); // (hungry, in the warning's seconds: its growl)
+   ctx.restore();
++  if (dead) return; // (a fading snake keeps its face and markings, but none of the overlays below)
+
+-  // Golden powers held: a pip for each on a short arc behind the head,
+-  // turned with it: round, in sky, for a golden leap; a diamond, in ember,
+-  // for a dash. Holding both, the leaps go on its left and the dashes on
+-  // its right, a gap between. The gold outline carries the glow; no ring
+-  // of its own. Three or more don't fit in the neck's pinch (the outer two
++  // A pip per golden leap (sky circle) or dash (ember diamond) on a short
++  // arc that turns with the head. Holding both, the leaps go on its left
++  // and the dashes on its right, a gap between. The gold outline carries
++  // the glow. Three or more don't fit in the neck's pinch (the outer two
+   // sat across its outline), so they go a little further back, over the
+   // first segment, where the body's widest. Each is ringed in parchment
+   // inside an ink line, so it reads on any body (ember on Gobbler's
+@@ -268,10 +268,10 @@ function drawBody(s, a, now, dead) {
+   // zigzag seam). At the board's edge the arc swings round the head onto
+   // the board, so none is cut off and none lands on the head (on a phone
+   // the tag hides the counts: the pips are them).
+-  const leaps = dead ? 0 : s.leaps, dashes = dead ? 0 : s.dashes;
++  const { leaps, dashes } = s;
+   if (leaps || dashes) drawPips(pts[0], pts[1], Math.atan2(a.hs, a.hc) + Math.PI, a.star ? rad[0] * STAR_TIP : rad[0], a.swell, leaps, dashes, !a.offs); // (not across a wrapped edge: there it shows at the other)
+-  if (!dead && s.id === viewerId && game) drawRests(s, a, now);
+-  if (!dead) drawShield(s, a, now); // (a golden apple's shield: see render/shield.js)
++  if (s.id === viewerId && game) drawRests(s, a, now);
++  drawShield(s, a, now); // (a golden apple's shield: see render/shield.js)
+   if (dizzy) { // three stars going round, cream and inked (gold by a head means a power), clear of its pips and the edge: see starsOff
+     const t = reduced ? 0 : now / 240, cy = pts[1] + starsOff(s);
+     ctx.fillStyle = '#fffbea';

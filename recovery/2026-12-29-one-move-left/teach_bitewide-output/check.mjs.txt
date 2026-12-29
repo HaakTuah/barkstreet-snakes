@@ -1,0 +1,143 @@
+// Design 30. Trace the warning, missed meal and possible rescue from a fresh Go.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src=readFileSync(new URL('../teach_openmeal-output/check.mjs',import.meta.url),'utf8');
+const from=src.indexOf('assert.equal(process.version'), to=src.indexOf('function route(');
+assert(from>=0 && to>from);
+// Share just the inert opening adapter and the three outside paths. Give the
+// controller the real Records module in a fresh VM with no localStorage.
+function load(script,env){
+  if(env.theGame){
+    const window={};
+    runInNewContext(readFileSync('records.js','utf8'),{window});
+    env.Records=window.SnakeRecords;
+    assert.equal(env.Records.kept.isKept(),false);
+  }
+  return runInNewContext(script,env);
+}
+const {setup,turnOthers,steer}=runInNewContext(
+  src.slice(from,to)+'\n({setup,turnOthers,steer})',
+  {assert,process,readFileSync,runInNewContext:load,resolve,createRequire,console});
+function dash(u,right){
+  if(u.ctx.touchFirst) return u.finger(right?24:0,right?0:24);
+  const key=right?'ArrowRight':'ArrowDown';
+  u.key(key,key);
+  u.fire('keyup',{key,code:key});
+}
+const urgent='At\u00a03, I need food now.', full='At\u00a03, I must eat once I’ve spat.';
+const turns={10:'down',18:'left',28:'up',36:'right',44:'down',52:'left',60:'up',76:'right',82:'down'};
+function act(u,i,route){
+  const early=route==='release', extra=route==='saved';
+  turnOthers(u,i);
+  const dashing=i===1||extra&&i===96||early&&i===86;
+  if(dashing)dash(u,i===1);
+  const dir=turns[i]||(i===(early?97:98)?'right':!early&&i===102?'up':null);
+  if(dir)steer(u,dir);
+  assert.equal(u.g.time>=u.me.nextStarve,i===102);
+  u.step(!extra&&i===102);
+  const events=u.g.events.filter(e=>e.snake===u.me);
+  const has=type=>events.some(e=>e.type===type);
+  assert.equal(has('dash'),dashing);
+  assert.equal(has('crash'),i===71);
+  assert.equal(has('spit'),i===(early?101:102));
+  assert.equal(events.find(e=>e.type==='eat')?.kind,i===(early?92:93)?'mushroom':extra&&i===102?'food':undefined);
+}
+function place(u,blocked){
+  if(blocked)u.api.layout(0,360,u.me,true,{x:0,y:0,w:360,h:360});
+  else u.place();
+}
+function checkLine(u,line,shown){
+  assert.equal(u.bubble?.textContent,line);
+  assert.equal(u.status.textContent,shown?'Green: '+line:'');
+}
+function history(u,first,ordinary,changed){
+  const expected=[];
+  if(changed)expected.push('Green '+full);
+  if(ordinary)expected.push('Green '+urgent);
+  if(first)expected.push('Green I need a snack soon.','Green My jump and dash share stamina.');
+  assert.deepEqual(Array.from(u.logEl.children,e=>e.textContent),expected);
+  const taught=u.ctx.Records.kept.load('snake-taught',null);
+  assert.deepEqual(structuredClone(taught),first?{youStamina:1,youHungry:1}:null);
+}
+function opening(u,route,open,swallow){
+  const {me,g}=u,first=open===1||route==='release';
+  let warning;
+  for(let i=1;i<swallow;i++){
+    act(u,i,route);
+    place(u,!first&&i<open);
+    if(i===37)warning=g.warnedHunger;
+    if(i===71)assert(me.body[0].x===5&&me.body[0].y===0&&g.told.crash&&g.told.atThree);
+    if(i>=71){
+      const seen=first||i>=open;
+      assert.equal(g.warnedHunger,warning);
+      assert.equal(warning.spoken,seen);
+      checkLine(u,urgent,seen);
+      history(u,first,seen,false);
+    }
+  }
+  return warning;
+}
+function checkMouth(u,i,plan,seen,interrupted,words){
+  const {swallow,ordinary,warning,apple,extra}=plan;
+  const {me,g}=u;
+  assert.equal(g.warnedHunger,warning);
+  assert.equal(warning.spoken,ordinary||seen);
+  assert(me.alive&&me.body.length===3&&me.eaten===0&&g.food.includes(apple));
+  if(i===swallow)assert(me.body[0].x===11&&me.body[0].y===12);
+  if(i===101&&me.cheek)assert(me.body[0].x===15&&me.body[0].y===(extra?17:16));
+  assert.equal(me.cheek?.spitAt,i<swallow+9?swallow+8:undefined);
+  checkLine(u,i<swallow+9||seen?full:undefined,seen);
+  if(!seen)return;
+  return checkVisible(u,i,plan,interrupted,words);
+}
+function checkVisible(u,i,{swallow,open},interrupted,words){
+  if(words)assert.equal(u.status.children,words);
+  if(i===Math.max(swallow,open)||i===100)assert.equal(u.bubble.style.visibility,'');
+  if(interrupted)assert.equal(u.bubble.style.visibility,'hidden');
+  return u.status.children;
+}
+function replay(touch,route,open){
+  const u=setup(touch),{me,g}=u;
+  const apple=g.food.find(f=>f.kind==='food'&&f.x===15&&f.y===16);
+  assert(apple&&g.tick===0&&!g.warnedHunger&&!g.told&&g.season==='normal');
+  const early=route==='release',extra=route==='saved',swallow=early?92:93;
+  const first=open===1||early,ordinary=first||open<swallow;
+  const warning=opening(u,route,open,swallow);
+  let words;
+  for(let i=swallow;i<=102;i++){
+    act(u,i,route);
+    const interrupted=early&&open===92&&i>92&&i<100;
+    place(u,i<open||interrupted);
+    const seen=i>=open&&open<swallow+9;
+    history(u,first,ordinary,seen);
+    if(i===102)break;
+    words=checkMouth(u,i,{swallow,open,ordinary,warning,apple,extra},seen,interrupted,words);
+  }
+  checkEnding(u,apple,early,extra,touch);
+}
+function checkEnding(u,apple,early,extra,touch){
+  const {me,g}=u;
+  if(!early)assert(me.body[0].x===15&&me.body[0].y===(extra?16:15));
+  assert(!me.cheek&&!g.warnedHunger&&!u.bubble&&!u.status.textContent);
+  assert.equal(me.alive,extra);
+  if(extra)assert(me.eaten===1&&me.grow===1&&me.ateTick===101&&!g.food.includes(apple));
+  else assert(!me.eaten&&me.fatal==='hunger'&&g.food.includes(apple));
+  assert.equal(u.cues.filter(k=>k==='hungerWarn').length,1);
+  assert.deepEqual(Array.from(u.q.bannerLog,b=>[b.text,b.fate]),[
+    [touch?'Tap jumps. Swipe ahead dashes.':'Slither!','shown'],[u.q.FLAVOR.youCrashToThree,'shown']]);
+}
+const failures=[];
+for(const touch of [false,true])for(const route of ['lost','saved','release']){
+  for(const open of route==='release'?[101,100,92]:[1,92,93,102]){
+    try{replay(touch,route,open);}
+    catch(err){failures.push([touch?'touch':'keys',route,open,err]);}
+  }
+}
+if(failures.length){
+  console.error(failures.map(([input,route,open])=>[input,route,open].join(' ')).join(', '));
+  throw failures[0][3];
+}
+console.log('Passed 16 last-move routes and six surviving release cases with one alarm each.');

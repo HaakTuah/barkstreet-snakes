@@ -1,0 +1,113 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 71d7778..c80b984 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -109,7 +109,7 @@ const Lessons = {
+     const { me } = p;
+     const move = me.dashes ? 'dash' : 'jump';
+     if (me.leaps && me.dashes) return;
+-    if (!p[move]?.pending && ticket.shown !== move) return;
++    if (ticket.shown !== move && !Lessons.pendingCue(p[move])) return;
+     if (!Lessons.bindingDue(me, move === 'dash')) return;
+     if (Lessons.quietPickup(theGame, me, ticket.shown)) return move;
+   },
+@@ -153,6 +153,7 @@ const Lessons = {
+       if (move) {
+         ticket.shown = move;
+         p[move].pending = false;
++        p[move].seen = true;
+       }
+       if (risk) (game.told ||= {}).goldRisk = true;
+       else { p.unread = false; p.goldRisk = null; }
+@@ -186,35 +187,67 @@ const Lessons = {
+     if (!me.dashes || grab && !theGame.told?.goldRisk) p.goldRisk = null;
+   },
+
+-  // A spill can change either count. Only replace a cue whose own count changed.
++  // Waiting starts at the meal, even when news or blocked speech gets
++  // the first turn. A control already on screen keeps its reading time.
++  freshCue(cue) {
++    return theGame.time - cue.at <= TUNE.LESSON_WAIT_MS;
++  },
++
++  pendingCue(cue) {
++    return cue?.pending && Lessons.freshCue(cue);
++  },
++
++  // A spill changes only the counts it adds to. A new leaf or golden
++  // beetle can teach a missed control even at the charge cap.
+   controlCue(cue, count, used, teach) {
+     if (!count || used || (!cue && !teach)) return null;
+-    if (cue?.count !== count) return { count, pending: true };
+-    // A full queue or an expired banner gets no skip callback. Once the
+-    // queue is clear the same, still unused power can teach its binding.
+-    if (cue.awaiting && newsFree()) {
++    if (cue?.count !== count || teach && !cue.seen) return { count, pending: true, at: theGame.time };
++    if (!Lessons.freshCue(cue)) cue.pending = cue.awaiting = false;
++    else if (cue.awaiting && newsFree()) {
+       cue.awaiting = false;
+       cue.pending = true;
+     }
+     return cue;
+   },
+
++  // If speech cannot fit, the danger still matters. Leave the control
++  // for a clear opening and never queue this warning about the moment.
++  dashWarning(p) {
++    const cue = p.dash;
++    if (!Lessons.pendingCue(cue) || cue.warned || !p.unread || !newsFree()) return false;
++    cue.warned = true;
++    const game = theGame;
++    const still = () => Lessons.currentGold(game, p) && p.dash === cue;
++    toast(FLAVOR.youLeaf(cue.count, true), 3000, 'gold', 'lesson', { still });
++    return true;
++  },
++
+   goldCue(me) {
+-    const game = theGame, p = game.goldPickup;
+-    const dash = p?.dash?.pending && Lessons.bindingDue(me, true);
+-    const cue = dash ? p.dash : p?.jump;
++    const p = theGame.goldPickup;
++    const pendingDash = Lessons.pendingCue(p?.dash);
++    if (!pendingDash && !Lessons.pendingCue(p?.jump)) return false;
++    if (!Lessons.quietPickup(theGame, me, false)) return Lessons.dashWarning(p);
++    const dash = pendingDash && Lessons.bindingDue(me, true);
++    const cue = dash ? p.dash : p.jump;
+     // Give the bubble its first layout. A refusal, a plain placement or
+     // no room leaves the explicit banner due. Only one gets the control.
+-    if (!cue?.pending || cue.offered === game.tick) return false;
++    if (!Lessons.pendingCue(cue) || cue.offered === theGame.tick) return false;
++    return Lessons.controlBanner(p, cue, dash);
++  },
++
++  controlBanner(p, cue, dash) {
++    const game = theGame, me = p.me;
+     const valid = () => Lessons.currentGold(game, p) && Lessons.bindingDue(me, dash) && (dash
+         ? p.dash === cue && me.dashes === cue.count
+         : p.jump === cue && me.leaps === cue.count);
+     if (!valid()) return false;
+     cue.pending = false;
+     cue.awaiting = true;
+-    // Both immediate and deferred banners check validity at first display.
++    // Check the original deadline and the same margin again on dequeue.
+     const still = () => {
+-      if (!valid()) return false;
++      if (!valid() || !cue.seen && !Lessons.freshCue(cue)) return false;
++      if (!Lessons.quietPickup(game, me, cue.seen)) return false;
++      cue.seen = true;
+       cue.awaiting = false;
+       return true;
+     };
+@@ -580,7 +613,11 @@ const Lessons = {
+         youGoldFly: touchFirst ? 'Hold your finger down to fly 5 cells. Steer to land!' : 'Hold the jump to fly 5 cells. Steer to land!', // (your first golden jump)
+       }],
+       ['leaf', 'Golden leaf', `${TUNE.DASH_CHARGES} golden dashes: three cells at once, cutting through a body up to ${TUNE.DASH_THICK} thick and putting out every fire. Never at an edge or a hole: you blow up.`, {
+-        youLeaf: n => `${n} golden dash${n === 1 ? '' : 'es'}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
++        youLeaf: (n, warn = false) => {
++          const count = `${n} golden dash${n === 1 ? '' : 'es'}`;
++          if (warn) return `${count}. Holes and edges can kill you.`;
++          return `${count}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`;
++        }, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
+         youDashFirst: 'Golden dashes cut bodies two thick and put out fire.',
+       }],
+       ['goldcap', 'Golden mushroom', `Up in the rain. The edges wrap round for you, ${secs(TUNE.WRAP_MS)} s a mushroom (up to ${secs(TUNE.WRAP_MAX_MS)}). Going off one opens a blue portal and an orange one: anyone may follow you through, for a moment.`, {

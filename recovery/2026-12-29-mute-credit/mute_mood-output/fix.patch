@@ -1,0 +1,20 @@
+diff --git a/render/looks.js b/render/looks.js
+--- a/render/looks.js
++++ b/render/looks.js
+@@ -102,13 +102,13 @@ function muteMood(s) {
+   if (s.stunUntil >= game.tick) return 'dazed'; // (until it moves again, as the stars: see drawBody)
+   for (const o of game.snakes) if (!o.alive && o.killerId === s.id && o.killer !== 'self' && game.tick - (o.diedAt ?? -99) < 30) return 'proud';
+   const h = s.body[0];
+-  let shut = 0, near = false;
++  for (const o of game.snakes) if (o !== s && o.alive && Math.abs(o.body[0].x - h.x) + Math.abs(o.body[0].y - h.y) <= 2) return 'scared';
++  let shut = 0;
+   for (let d = 0; d < 4; d++) {
+     const x = h.x + SIDES[2 * d], y = h.y + SIDES[2 * d + 1];
+     if (x < 0 || y < 0 || x >= GRID || y >= GRID || game.holes.has(y * GRID + x) || bodyAt(x, y)) shut++;
+   }
+-  for (const o of game.snakes) if (o !== s && o.alive && Math.abs(o.body[0].x - h.x) + Math.abs(o.body[0].y - h.y) <= 2) near = true;
+-  if (shut >= 3 || near) return 'scared';
++  if (shut >= 3) return 'scared';
+   const v = findById(s.memory.victimId);
+   if (v && v.alive) return Math.abs(v.body[0].x - h.x) + Math.abs(v.body[0].y - h.y) <= 4 ? 'closing' : 'stalking';
+   return 'calm';

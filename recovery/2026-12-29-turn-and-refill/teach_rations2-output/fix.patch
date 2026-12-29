@@ -1,0 +1,207 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..d4cacd1 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -18,15 +18,18 @@ const Lessons = {
+   // the first time; repeats are left to the board's own floaters.
+   announce(dying) {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+-    if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++    const me = player();
++    if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       theGame.warnedHunger = null;
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
+-    Lessons.news(dying);
++    const picked = me?.alive && theGame.events.some(e => e.type === 'eat' && e.kind === 'golden' && e.snake === me);
++    Lessons.news(dying, me, picked);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
++    Lessons.goldenApple(me, picked);
+   },
+
+   // Announcements follow the step's tick increment. In snow a full meal can
+@@ -35,12 +38,12 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  speak(me, key, still, shown) {
++  speak(me, key, still, shown, urgent = false) {
+     const game = theGame, text = FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++      key, ms, urgent, still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+@@ -59,7 +62,7 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+       Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+@@ -75,21 +78,33 @@ const Lessons = {
+     return Object.fromEntries(Object.entries(data).filter(([, n]) => n === 1 || n === 2));
+   },
+
++  learning(key) {
++    const taught = Lessons.taught ||= Lessons.readTaught();
++    return taught[key] !== 2;
++  },
++
++  remember(key, round) {
++    if (theGame.told?.[round] || !Lessons.learning(key)) return;
++    (theGame.told ||= {})[round] = true;
++    const taught = Lessons.taught;
++    taught[key] = (taught[key] || 0) + 1;
++    Records.kept.save(Lessons.taughtKey, taught);
++  },
++
+   ordinaryHunger(me, warning) {
+     if (warning.spoken || warning.ordinary || me.autopilot) return;
+     const game = theGame, { ateTick } = me;
+     // Each new episode can speak throughout the second round that actually shows it.
+-    const taught = Lessons.taught ||= Lessons.readTaught();
+-    if (taught.youHungry === 2 && !game.told?.hungry) return;
++    if (!game.told?.hungry && !Lessons.learning('youHungry')) return;
++    // In snow, hunger can return as soon as growth finishes. Retire the
++    // pending pickup offer so hunger gets the first fit, even on that tick.
++    if (game.appleLesson && game.appleLesson.waitFor !== warning) game.appleLesson = { ...game.appleLesson, waitFor: warning };
+     const current = () => game === theGame && isMe(me) && me.alive && me.ateTick === ateTick &&
+       game.warnedHunger === warning && !warning.spoken && me.body.length > TUNE.MIN_LENGTH &&
+       Engine.hungerWarning(game, me) < 1;
+     Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+-      if (game.told?.hungry) return;
+-      (game.told ||= {}).hungry = true;
+-      taught.youHungry = (taught.youHungry || 0) + 1;
+-      Records.kept.save(Lessons.taughtKey, taught);
++      Lessons.remember('youHungry', 'hungry');
+     });
+   },
+
+@@ -104,8 +119,61 @@ const Lessons = {
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+
+-  news(dying) {
+-    const me = player();
++  // A fresh drop to three leaves the voice to the last-life warning.
++  holdsShield(game, me, apple) {
++    return game === theGame && game.appleLesson === apple && me?.alive && isMe(me) &&
++      !me.autopilot && apple.id === me.id && me.shieldUntil === apple.until &&
++      game.time < apple.until && (me.body.length > TUNE.MIN_LENGTH || apple.small && Lessons.feeding(game, me));
++  },
++
++  goldenApple(me, picked) {
++    const game = theGame;
++    if (picked) game.appleLesson = { id: me.id, until: me.shieldUntil, small: me.body.length <= TUNE.MIN_LENGTH };
++    const apple = game.appleLesson;
++    if (!apple) return;
++    if (!me?.alive || me.autopilot || apple.id !== me.id) { game.appleLesson = null; return; }
++    // The first banked charge keeps its turn on later pickups. Even a single
++    // golden apple can teach it once the more pressing refill made room.
++    const chargedPickup = picked && game.told?.refill;
++    if (Lessons.holdsShield(game, me, apple)) Lessons.appleLines(game, me, apple, picked);
++    else apple.until = null;
++    if (!game.told?.charged && me.bank > 0) {
++      if (chargedPickup || newsFree()) Lessons.charge(me);
++    } else if (apple.until === null) game.appleLesson = null;
++  },
++
++  appleLines(game, me, apple, picked) {
++    const live = () => Lessons.holdsShield(game, me, apple);
++    const warning = apple.waitFor;
++    if (warning && game.warnedHunger === warning && !warning.ordinary && !warning.spoken && !Lessons.feeding(game, me)) return;
++    if (!game.told?.refill && Lessons.learning('youRefill')) {
++      const refilled = () => Lessons.remember('youRefill', 'refill');
++      if (!newsFree()) return Lessons.speak(me, 'youRefill', () => !apple.banner && live(), refilled, picked);
++      // With no card, queue or banner, toast shows synchronously. Retire any blocked voice.
++      apple.banner = true;
++      toast(FLAVOR.youRefill, 3000, 'gold', 'lesson', { still: () => game === theGame && isMe(me) && me.alive && !me.autopilot });
++      refilled();
++    }
++    if (!game.told?.shield && Lessons.learning('youShield')) {
++      Lessons.speak(me, 'youShield', live, () => Lessons.remember('youShield', 'shield'), picked);
++    }
++  },
++
++  charge(me) {
++    if (!(me.bank > 0) || theGame.told?.charged) return false;
++    (theGame.told ||= {}).charged = true;
++    toast(FLAVOR.youCharged, 3000, 'you', 'lesson');
++    return true;
++  },
++
++  // A newly affordable dash can be fatal. A blocked refill gets the first
++  // free banner ahead of routine prompts, even if shared news came first.
++  refillPending(me) {
++    const game = theGame, apple = game.appleLesson;
++    return apple && !game.told?.refill && Lessons.holdsShield(game, me, apple) && Lessons.learning('youRefill');
++  },
++
++  news(dying, me, picked) {
+     // Even a tick taken by higher-priority news can separate two warnings.
+     const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+     if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
+@@ -194,10 +262,10 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+-      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
++      if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); continue; }
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+-      if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
++      if (e.type === 'eat' && Lessons.charge(e.snake)) return;
+       if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+       if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+@@ -212,23 +280,24 @@ const Lessons = {
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
++    const promptFree = () => !picked && newsFree() && !Lessons.refillPending(me);
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && promptFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+     }
+     // Another snake lying across a pit near you: bridges, once.
+-    if (me?.alive && theGame.tick % 4 === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
++    if (me?.alive && theGame.tick % 4 === 2 && promptFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
++    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
+     // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
++    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+     // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 3 && newsFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
++    if (me?.alive && !me.flight && theGame.tick % 4 === 3 && promptFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
+     // Boxed in, with a gap you could hop to an island and your jump ready: the island hop, once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 0 && newsFree() && !theGame.told?.islandHop && Engine.leapIn(theGame, me) === 0 && islandNear(me) && once('islandHop')) return toast(FLAVOR.islandHop, 3000, 'you', 'lesson');
++    if (me?.alive && !me.flight && theGame.tick % 4 === 0 && promptFree() && !theGame.told?.islandHop && Engine.leapIn(theGame, me) === 0 && islandNear(me) && once('islandHop')) return toast(FLAVOR.islandHop, 3000, 'you', 'lesson');
+     for (const e of theGame.events) if (e.type === 'baked' && newsOnce('baked')) return toast(lineFor('baked'), 2600, 'fire');
+   },
+ };
+@@ -264,7 +333,8 @@ const Lessons = {
+           : `Plenty: ${inWords(Engine.seasonApples(k))} apples, more beetles. Mind the crowd.`,
+       }],
+       ['golden', 'Golden apple', `Worth ${TUNE.GOLDEN_GROWTH}, a full bar of stamina, and a shield round your head for ${secs(TUNE.GOLDEN_SHIELD_MS)} s: it takes your next bump (no tail lost). Boxed in, it can’t save you. Everyone saw it land.`, {
+-        youShield: 'Golden apple: full stamina and a shield for one bump.', // (2u+: your first golden apple; the bubble round your head is the shield: see render/shield.js)
++        youRefill: 'Golden apples refill my stamina.',
++        youShield: 'At\u00a04+ I may shield my tail once.',
+       }],
+       ['beetle', 'Beetles', `Worth ${TUNE.BEETLE_GROWTH}, up to ${inWords(TUNE.BEETLE_MAX ?? 2)} out at once, even in sudden death. They scurry from heads at half your speed. A cornered one digs in: come straight at it and it’s gone, so be nearer, or cut it off from its burrow. They flee the woodpecker’s mark too, and it eats any still on it when it strikes.`, {
+         birdBeetle: 'The woodpecker eats beetles too.', // (round six B, 2m: the first beetle you see the bird eat, one that didn't get off its mark in time)

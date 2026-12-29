@@ -1,0 +1,263 @@
+// A queued dash can turn golden on landing. A fresh key can face an uncuttable body.
+// Inert harness adapted from the choices fixture. Run in the checkout on Node 24.22.3.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const row=(x,y,n=5)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const up=(x,y,n)=>[Array.from({length:n},(_,i)=>[x,y+i]),'up'];
+function setup(touch,bodies,food=[],time=7100,device={}) {
+  const g=seededWhile(7,()=>board(bodies,{food,time}));
+  const [me,other]=g.snakes;
+  g.tick=60;
+  for(const s of g.snakes) {
+    s.lastAte=g.time-1200;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=(fatal=false)=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const dying=E.step(g);
+    assert.equal(dying.length, Number(fatal));
+    q.Lessons.announce(dying);
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function jump(u){
+ if(u.ctx.touchFirst)u.finger();else{u.key(' ','Space');u.fire('keyup',{key:' ',code:'Space'});}
+}
+function dash(u){
+ if(u.ctx.touchFirst)u.finger(24,0);else u.key('e','KeyE');
+}
+const fixed=process.argv.includes('--fixed');
+const failures=new Set();
+function expectGuard(ok,message) {
+  if(fixed){if(!ok)failures.add(message);}
+  else assert(!ok,message+' did not reproduce');
+}
+function turn(u) {
+  if(u.ctx.touchFirst)u.finger(0,24);else u.key('ArrowDown','ArrowDown');
+}
+function banner(u,text) {
+  return !u.toastEl.hidden && !u.toastEl.classList.contains('leaving') && u.toastEl.textContent===text;
+}
+const at=(s,x,y)=>s.alive && s.body[0].x===x && s.body[0].y===y;
+const event=({g,me},type)=>g.events.find(e=>e.snake===me&&e.type===type);
+
+// Keep the disputed opponent's body across the turn even after moving its head away.
+function opposing(touch,near,action){
+  const u=setup(touch,[row(10,9,3),near?row(12,11,7):row(16,11,11)],[],5930);
+  const {g,me,other}=u;
+  g.tick=49;me.lastAte=4100;g.told={atThree:true};
+  u.step();u.place();
+  assert(at(me,11,9)&&at(other,near?13:17,11));
+  assert.equal(banner(u,u.ctx.FLAVOR.flashKey),!near);
+  assert.equal(!!g.told.flashKey,!near);
+  if(action==='turn'){
+    turn(u);u.step();u.place();
+    assert(at(me,11,10)&&!banner(u,u.ctx.FLAVOR.flashKey));
+    turn(u);u.step(true);
+    assert(!event(u,'dash')&&me.fatal==='tiny');
+    return;
+  }
+  if(touch)u.finger(24,0);else u.key('ArrowRight','ArrowRight');
+  if(action==='race'){other.queue.push(D.up);E.flash(g,other);}
+  const dead=E.step(g);
+  assert(event(u,'dash'));
+  if(near&&action==='race') assert(dead.includes(me)&&me.fatal==='tiny');
+  else assert(at(me,13,9)&&other.alive);
+}
+for(const touch of [true,false]){
+  opposing(touch,true,'crawl');opposing(touch,true,'race');
+  opposing(touch,false,'race');opposing(touch,false,'turn');
+}
+console.log('Contested reminder withheld. Relocated head allows the working dash and turn withdrawal.');
+
+// The leaf or dropped charge is already on the fixed ring when the key appears.
+function landing(touch,kind,ring,action,thirdHole=false){
+  const food=kind?[[ring,9,kind]]:[];
+  const u=setup(touch,[row(ring-4,9),row(5,17)],food,5930);
+  const {g,me}=u;
+  if(kind)Object.assign(g.food[0],{expires:90,...(kind==='spill'?{leaps:0,dashes:1}:{})});
+  if(thirdHole)g.holes.add(9*T.GRID+ring+3);
+  me.bank=3900;
+  jump(u);jump(u);
+  u.step();u.place();
+  assert(me.flight&&!me.flight.gold&&me.flight.ring.x===ring&&me.flight.ring.n===3);
+  assert.equal(E.flashIn(g,me),0);
+  const fatal=!!kind&&(ring===21||thirdHole);
+  if(fatal)expectGuard(!g.told?.flashKey&&!banner(u,u.ctx.FLAVOR.flashKey),'plain flight into '+kind+' at '+(thirdHole?'hole':'edge'));
+  if(!kind)assert(banner(u,u.ctx.FLAVOR.flashKey));
+  if(action==='dash')dash(u);
+  for(let i=0;i<3;i++){u.step();u.place();}
+  assert(at(me,ring,9)&&!me.flight);
+  if(kind){
+    assert(event(u,'eat')?.kind===kind&&me.dashes===(kind==='leaf'?2:1));
+    assert(u.status.textContent.includes('Mind holes & edges.'));
+  }
+  if(action==='turn')turn(u);
+  else assert.equal(me.flashArmed,g.tick);
+  u.step(fatal&&action==='dash');
+  if(action==='turn')return assert(at(me,ring,10)&&!event(u,'dash'));
+  assert.equal(!!event(u,'dash')?.plain,!kind);
+  if(fatal)assert(!me.alive&&me.fatal==='boom');
+  else assert(at(me,23,9));
+}
+for(const touch of [false,true]){
+  landing(touch,null,21,'dash');
+  landing(touch,'leaf',20,'dash');
+  landing(touch,'leaf',21,'turn');
+  landing(touch,'leaf',21,'dash');
+  landing(touch,'spill',21,'dash');
+  landing(touch,'leaf',17,'dash',true);
+}
+console.log('Ring cases reached 23 safely, turned away or blew up on golden cell three.');
+
+// A retreating head leaves a long body crossing the lane until after the dash.
+const wall=[[[18,9],[17,9],[16,9],[15,9],[14,9],[13,9],[12,9],[11,9],[11,10],[11,11],[11,12],[11,13],[11,14],[11,15]],'right'];
+function bodyBeyondRing(touch,press) {
+  const u=setup(touch,[row(6,9,3),wall],[],5930);
+  const {g,me}=u;
+  g.told={atThree:true};me.bank=3900;
+  jump(u);jump(u);
+  u.step();u.place();
+  assert(me.flight?.ring.x===10&&me.flight.ring.n===3);
+  expectGuard(!g.told.flashKey&&!banner(u,u.ctx.FLAVOR.flashKey),'plain flight into thick body');
+  if(press)dash(u);
+  for(let i=0;i<3;i++){u.step();u.place();}
+  assert(at(me,10,9)&&!me.flight);
+  if(!press)turn(u);
+  u.step(press);
+  if(press)assert(me.fatal==='tiny'&&event(u,'dash')?.plain);
+  else assert(at(me,10,10)&&!event(u,'dash'));
+}
+function pickup(touch,pick,action,compact=false){
+
+  const thin=action==='cut';
+  const u=setup(touch,[row(pick-1,9,3),thin?up(11,6,9):wall],[[pick,9,'leaf']],5930);
+  const {g,me,other}=u;
+  g.told={atThree:true};g.food[0].expires=90;
+  commandWidth=compact?500:150;
+  for(let x=pick;x<=10;x++){
+    u.step();u.place();
+    assert(at(me,x,9)&&me.dashes===2);
+    if(x===pick){
+      assert(event(u,'eat')?.kind==='leaf');
+      assert(u.status.textContent.includes('Mind holes & edges.'));
+      if(pick===7||thin)assert.match(u.label.textContent,/Dash control/);
+      if(compact)assert(!u.label);
+    }
+  }
+  commandWidth=150;
+  if(!thin){
+    assert([11,12,13].every(x=>other.body.slice(1,-1).some(c=>c.x===x&&c.y===9)));
+    const key=compact?banner(u,u.ctx.FLAVOR.youLeaf(2)):!!u.label?.textContent.includes('Dash control');
+    expectGuard(!key,compact?'fallback pickup banner':pick===7?'old pickup key':'fresh pickup key');
+  }
+  if(action==='turn')turn(u);else dash(u);
+  u.step(!thin&&action==='dash'&&pick===10);
+  if(action==='turn')return assert(at(me,10,10)&&!event(u,'dash'));
+  assert(event(u,'dash'));
+  if(thin)assert(at(me,13,9)&&g.events.some(e=>e.type==='cut'&&e.snake===other));
+  else if(pick===10)assert(!me.alive&&me.fatal==='tiny');
+  else assert(me.alive&&me.body.length===3&&event(u,'crash')?.failed&&me.stunUntil>g.tick);
+}
+for(const touch of [false,true]){
+  bodyBeyondRing(touch,true);bodyBeyondRing(touch,false);
+  pickup(touch,10,'cut');pickup(touch,10,'turn');pickup(touch,10,'dash');
+  pickup(touch,7,'dash');pickup(touch,9,'dash',true);
+}
+console.log('Leaf controls and warning, thin cut, surviving turn, fatal fresh press and failed older press.');
+assert.deepEqual([...failures],[]);

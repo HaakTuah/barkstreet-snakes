@@ -1,0 +1,33 @@
+diff --git a/render/land.js b/render/land.js
+index e78c774..b49c2ae 100644
+--- a/render/land.js
++++ b/render/land.js
+@@ -51,11 +51,12 @@ const onLand = (f, x, y) => Math.hypot(x - f.x, y - f.y) <= f.radius + T.LAND_RE
+ // cell * 4 + 0 top, 1 right, 2 bottom or 3 left).
+ const N2 = GRID * GRID, W1 = GRID + 1;
+ const SX0 = [0, 1, 1, 0], SY0 = [0, 0, 1, 1], SX1 = [1, 1, 0, 0], SY1 = [0, 1, 1, 0], NX = [0, 1, 0, -1], NY = [-1, 0, 1, 0];
+-const tOut = new Int32Array(2 * W1 * W1), tOpen = new Uint8Array(4 * N2), tSeen = new Uint8Array(4 * N2);
++const tOut = new Int32Array(2 * W1 * W1);
++const tOpen = new Uint8Array(4 * N2); // exposed sides still to trace
+ const tX = new Int8Array(4 * N2), tY = new Int8Array(4 * N2), tSide = new Int32Array(4 * N2), tKind = new Uint8Array(4 * N2), tAt = new Int32Array(N2 + 1);
+ let tLoops = 0;
+ function traceCells(m) {
+-  tOut.fill(-1); tOpen.fill(0); tSeen.fill(0);
++  tOut.fill(-1); tOpen.fill(0);
+   for (let i = 0; i < N2; i++) {
+     if (!m[i]) continue;
+     const x = i % GRID, y = (i - x) / GRID;
+@@ -70,10 +71,10 @@ function traceCells(m) {
+   let n = 0;
+   tLoops = 0;
+   for (let e0 = 0; e0 < 4 * N2; e0++) {
+-    if (!tOpen[e0] || tSeen[e0]) continue;
++    if (!tOpen[e0]) continue;
+     tAt[tLoops++] = n;
+-    for (let e = e0; e >= 0 && !tSeen[e];) {
+-      tSeen[e] = 1;
++    for (let e = e0; e >= 0 && tOpen[e];) {
++      tOpen[e] = 0;
+       const i = e >> 2, sd = e & 3, x = i % GRID, y = (i - x) / GRID;
+       tX[n] = x + SX0[sd]; tY[n] = y + SY0[sd]; tSide[n++] = e;
+       const p = 2 * ((y + SY1[sd]) * W1 + x + SX1[sd]), b = tOut[p + 1];

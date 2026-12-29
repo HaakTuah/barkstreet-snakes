@@ -1,0 +1,59 @@
+// Independent probes of first visible placement with the proposed personal lines.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { voiceMemory } from '../teach_memory-output/memory.js';
+const source = readFileSync(new URL('../teach_truth-output/lines.js', import.meta.url), 'utf8');
+const own = runInNewContext(source + '\nownLines');
+const { offer, round, tellAgain } = voiceMemory(own);
+const me = { alive: true }, other = { alive: true };
+let s = round();
+const ask = (key, event, state = s) => offer(state, { player: me, subject: me, key, event });
+const show = o => s = o.shown(s, me, true);
+const next = () => s = round(s.taught);
+const a = Symbol(), b = Symbol();
+const shield = ask('youShield'), hint = ask('dropTail');
+for (const who of [other, null]) assert.equal(shield.shown(s, who, true), s);
+me.alive = false;
+assert.equal(shield.shown(s, me, true), s);
+me.alive = true;
+assert.equal(shield.shown(s, me, false), s);
+show(ask('youDropTail'));
+assert.equal(hint.shown(s, me, true), s);
+assert.deepEqual(s.taught, { youDropTail: 1 });
+next();
+assert.equal(shield.shown(s, me, true), s);
+for (const n of [1, 2, 3]) {
+  if (n < 3) show(ask('youCrash'));
+  const atThree = ask('youAtThree');
+  show(ask('youCrashToThree'));
+  assert.equal(atThree.shown(s, me, true), s);
+  if (n < 3) show(ask('youHungry', a));
+  show(ask('youStarvingSmall', a));
+  show(ask('youStarvingSmall', b));
+  assert.equal(ask('youStarvingSmall', b), null);
+  for (const key of ['youLeaf', 'wrapEnding']) {
+    if (n === 3) console.log(key, 'offered in third round', !!ask(key, a));
+    else {
+      const first = ask(key, a), second = ask(key, b);
+      const reversed = second.shown(s, me, true);
+      assert.equal(first.shown(reversed, me, false), reversed);
+      if (n === 1) console.log(key, 'B then A, stale true reopens B', !!ask(key, b, first.shown(reversed, me, true)));
+      show(first);
+      assert.equal(first.shown(s, me, true), s);
+      show(second);
+      assert.equal(s.taught[key], n);
+      assert.equal(first.shown(s, me, false), s);
+      if (n === 1) console.log(key, 'older callback with stale true reopens newer event', !!ask(key, b, first.shown(s, me, true)));
+    }
+  }
+  next();
+}
+assert.equal(ask('youCrash'), null);
+assert.equal(ask('youHungry', a), null);
+const pending = ask('youAtThree');
+s = tellAgain();
+assert.equal(pending.shown(s, me, true), s);
+show(ask('youStarvingSmall', a));
+console.log('Ordinary hunger eligible after urgent in same warning without caller guard', !!ask('youHungry', a));
+console.log('Placement checks passed.');

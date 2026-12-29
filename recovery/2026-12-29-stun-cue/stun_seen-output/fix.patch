@@ -1,0 +1,16 @@
+diff --git a/render/marks.js b/render/marks.js
+index 1321177..a6d8978 100644
+--- a/render/marks.js
++++ b/render/marks.js
+@@ -206,7 +206,9 @@ function queuedOf(s, a) {
+   if (s.id !== viewerId || !game) return null;
+   if (s.stunUntil >= game.tick) {
+-    if (pressSeen.stun === s.stunUntil) return pressSeen.dir || (s.leapArmed >= s.stunUntil || s.flashArmed >= s.stunUntil ? s.dir : null);
++    const powerAhead = () => s.leapArmed >= s.stunUntil || s.flashArmed >= s.stunUntil ? s.dir : null;
++    // A press ahead can cancel a turn that's still in the queue.
++    if (pressSeen.stun === s.stunUntil) return pressSeen.dir || powerAhead();
+     if (s.queue?.length) return s.queue[0];
+-    return s.leapArmed >= s.stunUntil || s.flashArmed >= s.stunUntil ? s.dir : null;
++    return powerAhead();
+   }
+   const q = s.queue;

@@ -1,0 +1,24 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index c7eb8d6..ad8a835 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -181,7 +181,7 @@ function chatInit(opts) {
+   // The banner over the board: bubbles keep out of its way. Its box is read
+   // only after it changes (a new banner, moved to the foot, gone).
+   bannerEl = chatBoardEl.querySelector('.toast');
+-  showBubble.voice.watcher = new MutationObserver(() => { bannerStale = true; });
++  showBubble.voice.watcher = bannerEl && new MutationObserver(() => { bannerStale = true; });
+   if (bannerEl) showBubble.voice.watcher.observe(bannerEl, { attributes: true, attributeFilter: ['hidden', 'class', 'data-kind'], childList: true, characterData: true, subtree: true });
+ }
+
+@@ -308,8 +308,8 @@ showBubble.voice = {
+     const old = showBubble.voice.lesson;
+     if (old && old.snake === s && old.options.still() && showBubble.voice.left(old, performance.now()) > 0) {
+       if (old.options.key === options.key) return true;
+-      // A blocked line can retry while valid, but must not lock out another cue.
+-      if (!options.urgent && !old.blocked) return false;
++      // A warning already seen won't be offered again. Let it finish after a blocked move.
++      if (!options.urgent && (!old.blocked || (old.options.urgent && old.side))) return false;
+     }
+     showBubble.voice.drop();
+     const el = showBubble(s, text, null, true);

@@ -1,0 +1,113 @@
+// A static route is a body length of room only if its tail releases on schedule.
+import assert from 'node:assert/strict';
+import { readFileSync as read } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+assert.equal(process.versions.node,'24.22.3');
+const [lesson,...base] = read(0,'utf8').trimEnd().split('\n');
+const diff = read('../pocket_exit2-output/fix.patch','utf8').trimEnd().split('\n').slice(4);
+const hunk = omit => diff.filter(line=>line[0]!==omit).map(line=>line.slice(1));
+assert.equal(base.length,30);
+assert.deepEqual(base,hunk('+'));
+const dir = process.cwd() + '/tools', require = createRequire(dir + '/rules-test.js');
+require.main = {path:dir};
+const setup = read('tools/rules/00-setup.js','utf8') + '\n;({board,E,D,T})';
+const cells = [[3,3],[2,3],[2,4],[3,4],[4,4],[5,4],[5,3],[5,2],[6,2],[7,2],[8,2],[9,2]];
+function ready({growth=0, queued=false, size=12, fork=false}={}) {
+  const {board,E,D,T} = vm.runInNewContext(setup,{require,console,process:{argv:[]}});
+  const body = cells.slice(0,size), prior = body.slice(1);
+  if (!growth) prior.push([size-2,2]);
+  const g = board([[prior,'up']]), s = g.snakes[0];
+  const edge = fork ? [[1,2],[0,2],[0,0]] : [[2,1]];
+  for (const [x,y] of [...edge,[2,2],[3,0],[4,0],[5,1]]) g.holes.add(y*T.GRID+x);
+  s.grow=growth; s.queue.push(D.right);
+  if (queued) s.queue.push(D.down);
+  E.step(g);
+  assert.deepEqual([s.body.map(c=>[c.x,c.y]),g.tick,s.isPlayer,s.grow,E.flashIn(g,s)],[body,1,true,Math.max(0,growth-1),0]);
+  const hints = (game=g) => [base,hunk('-')].map(lines => {
+    const me=game.snakes[0], calls=[];
+    const result=vm.runInNewContext(lines.join('\n')+'\n;(()=>{'+lesson+'})()',{
+      theGame:game,me,Engine:E,GRID_SIZE:T.GRID,TUNE:T,SIDES4:Object.values(D).map(d=>[d.x,d.y]),
+      newsFree:()=>true,once:key=>calls.push(key),FLAVOR:{dropTail:'test'},toast:()=>true});
+    assert.deepEqual(calls,result?['dropTail']:[]);
+    return result===true;
+  });
+  const step = turn => { if (turn) s.queue.push(D[turn]); E.step(g); };
+  return {s,g,hints,step,E};
+}
+const exits=[true,false], pocket=[true,true];
+const route=['up',null,'right','down',null,'right',null,null,null,null,null,null];
+for (const fork of [false,true]) {
+  const r=ready({size:11,fork});
+  assert.deepEqual(r.hints(),fork?pocket:exits);
+  const trail=[];
+  for (const turn of route.slice(0,11)) {
+    r.step(turn);
+    const {x,y}=r.s.body[0];
+    trail.push([x,y]);
+    assert.deepEqual([r.s.alive,r.s.body.length,r.s.grow,r.g.events.length],[true,11,0,0]);
+  }
+  assert.deepEqual(trail,[[3,2],[3,1],[4,1],[4,2],[4,3],[5,3],[6,3],[7,3],[8,3],[9,3],[10,3]]);
+}
+const a=ready();
+function inert(edit,expected=pocket) {
+  const g=structuredClone(a.g);
+  edit(g,g.snakes[0]);
+  assert.deepEqual(a.hints(g),expected);
+}
+for (const field of ['stunUntil','leapArmed','flashArmed']) {
+  inert((g,s)=>{delete s[field];});
+  inert((g,s)=>{s[field]=g.tick+1;});
+  inert((g,s)=>{s[field]=g.tick;});
+  inert((g,s)=>{s[field]=g.tick-1;},exits);
+}
+inert((g,s)=>{a.E.flash(g,s);});
+inert((g,s)=>{a.E.leap(g,s);});
+inert((g,s)=>{s.flight={};},[false,false]);
+inert((g,s)=>{delete s.queue;});
+inert(g=>g.fires.set(28,{from:1,until:12}));
+inert(g=>g.holes.add(28));
+inert(g=>g.snakes.push({alive:true,body:[{x:5,y:3},{x:5,y:2},{x:5,y:1}]}));
+inert(g=>g.snakes.push({alive:false,body:[{x:4,y:1}]}),exits);
+inert((g,s)=>{s.body[11]={...s.body[9]};});
+inert((g,s)=>{s.body.push({x:10,y:2});});
+inert((g,s)=>{s.body.splice(5,7,{x:4,y:3},{x:4,y:2});g.holes.add(51);});
+inert((g,s)=>{s.body.splice(5,7,{x:4,y:3});g.holes.add(51);},[false,false]);
+inert(g=>g.holes.add(78),[false,false]);
+
+assert.deepEqual(a.hints(),exits);
+for (const c of [[11,2],[11,4],[12,3]]) a.g.holes.add(24*c[1]+c[0]);
+assert.deepEqual(a.hints(),exits);
+const path = new Set();
+for (const turn of route) {
+  a.step(turn);
+  const {x,y} = a.s.body[0];
+  path.add(y*24+x);
+  assert.deepEqual([a.s.alive,a.s.body.length,a.s.grow,a.g.events.length],[true,12,0,0]);
+}
+assert.deepEqual([path.size,a.s.body[0].x,a.s.body[0].y],[12,11,3]);
+a.step();
+assert(a.g.events.some(e=>e.type==='crash'||e.type==='death'));
+const b=ready({growth:2});
+assert.deepEqual(b.hints(),pocket);
+const view=structuredClone(b.g), who=view.snakes[0];
+delete who.grow;
+assert.deepEqual(b.hints(view),pocket);
+for (const turn of route.slice(0,6)) b.step(turn);
+assert(b.g.events.some(e=>e.type==='crash'&&e.killer==='self'&&e.x===5&&e.y===3));
+const c=ready({queued:true});
+assert.deepEqual(c.hints(),pocket);
+c.step('up');
+assert(c.g.events.some(e=>e.type==='crash'&&e.killer==='self'&&e.x===3&&e.y===4));
+const d=ready();
+d.g.food.push({x:4,y:1,kind:'apple'});
+assert.deepEqual(d.hints(),pocket);
+const withoutFood=structuredClone(d.g);
+delete withoutFood.food;
+assert.deepEqual(d.hints(withoutFood),pocket);
+for (const turn of route.slice(0,3)) d.step(turn);
+assert(d.g.events.some(e=>e.type==='eat'&&e.x===4&&e.y===1));
+assert.equal(d.s.grow,1);
+for (const turn of route.slice(3,6)) d.step(turn);
+assert(d.g.events.some(e=>e.type==='crash'&&e.killer==='self'&&e.x===5&&e.y===3));
+console.log('11-step exit and fork, 12-step dead end, growth, apple and input guards checked.');

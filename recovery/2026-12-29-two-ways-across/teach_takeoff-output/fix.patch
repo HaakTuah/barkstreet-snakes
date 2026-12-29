@@ -1,0 +1,124 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index fbc5760..2da4011 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -113,8 +113,10 @@ hop rarely reaches the next island across a hollow.
+   when you took off. If the landing's been taken meanwhile, you come down on what you hopped: on a hole, in you go; on
+   fire, you catch; on a body over a pit, see "A snake across a pit is a bridge"; on a body, see "Bumps in the air".
+ - **It waits:** a press waits up to `LEAP_WINDOW` (5) moves for something to hop and somewhere to land within reach,
+-  and isn't spent on open ground ("Too early: a jump waits 5 moves, then gives up."; "Nothing to jump. Jumps clear a
+-  snake, a hole or fire.").
++  and isn't spent on open ground. After five clear moves it can still jump on the next move. If that one’s clear
++  too, the press expires. With a hurdle ahead your snake says “Too soon. My jump waits 5 moves.” With room for
++  a full jump on open ground it says “I need two presses on bare bark.” (On a phone, “I need two taps on bare
++  bark.”) Those are two fresh presses. Space or a tap shows with this line until you’ve jumped.
+ - **It costs** its share of the one stamina (`JUMP_STAMINA_MS`; "One stamina for jump and dash",
+   `37-one-stamina.md`), and nothing off your tail (before 2u: the tip of it, and a 4 s rest of its own). A leap is a
+   crash you saw coming, traded for stamina instead of three segments and a stun.
+diff --git a/game/lessons.js b/game/lessons.js
+index a766845..04363bd 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -66,10 +66,10 @@ const Lessons = {
+     // A new line can take the slot while the old lesson is still true.
+     let ownsSlot;
+     const accepted = Chatter.teach(me, text, {
+-      key, ms, urgent, still: live, touch: touchFirst, descriptive: true,
++      key, ms, urgent, still: live, touch: touchFirst, descriptive: key === 'goldHeld',
+       get cue() { return control?.(); },
+       onHold(held, move) {
+-        if (move) game.goldPickup[move].offered = game.tick;
++        if (key === 'goldHeld' && move) game.goldPickup[move].offered = game.tick;
+         ownsSlot = held;
+         Lessons.voiceHeld = () => held() && key;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
+@@ -646,6 +646,33 @@ const Lessons = {
+     Lessons.powerLine(me, e, line.key, false, { text: line.text, subject: { x: e.x, y: e.y } });
+   },
+
++  // A fresh press after the wait starts over. Only offer two on
++  // open log with room for the full jump and a clear landing.
++  takeoffReady(game, me, early) {
++    if (me.flight || me.queue?.length || me.flashArmed >= game.tick || me.stunUntil >= game.tick) return false;
++    if (game.warnedHunger || Lessons.controlWaits(game, me) || Engine.leapIn(game, me) > 0) return false;
++    if (early !== hurdleAhead(me, 8)) return false;
++    if (early) return true;
++    const n = TUNE.LEAP_REACH + 1;
++    return me.wrapUntil <= game.time && Lessons.dashStretch(me, me.body[0], { n, room: n, thick: 0 });
++  },
++
++  takeoff(game, me, move) {
++    const { tick, lastPickupOrHit } = game, armed = me.leapArmed;
++    if (armed < 0 || armed !== tick - 1 || me.leapNow || move.dash || move.refused) return;
++    if (lastPickupOrHit === tick || Lessons.pickupHeld() || Lessons.bankPending(me) || Lessons.refillPending(me)) return;
++    const early = hurdleAhead(me, 8), key = early ? 'leapEarly' : 'leapNothing';
++    if (game.told?.[key] || !Lessons.learning(key)) return;
++    let shown = false;
++    const current = () => game === theGame && me.alive && isMe(me) && me.leapArmed === armed &&
++      (shown || game.tick === tick) && game.lastPickupOrHit === lastPickupOrHit && Lessons.takeoffReady(game, me, early);
++    const control = () => early || Lessons.jumped ? null : 'jump';
++    Lessons.speak(me, key, current, () => {
++      shown = true;
++      Lessons.remember(key);
++    }, false, { control });
++  },
++
+   // A failed golden dash has both events. The longer stun holds even
+   // when a shield or the last few segments change what the tail pays.
+   dashLesson(me, move) {
+@@ -676,7 +703,7 @@ const Lessons = {
+
+   // Never illustrate cutting a head. For an ordinary reminder on the
+   // ground, wait for extra space from rivals, even across an edge.
+-  dashSpace(me, x, y, i, { own, quiet, thick }) {
++  dashSpace(me, x, y, i, { own, quiet, thick, room = quiet ? TUNE.DASH_LENGTH : 0 }) {
+     const k = y * TUNE.GRID + x;
+     if (theGame.holes.has(k) || theGame.fires?.has(k) || theGame.woodpecker?.target?.includes(k)) return false;
+     return theGame.snakes.every(o => {
+@@ -684,7 +711,7 @@ const Lessons = {
+       if (o !== me) {
+         const dx = Math.abs(o.body[0].x - x), dy = Math.abs(o.body[0].y - y);
+         const distance = Math.min(dx, TUNE.GRID - dx) + Math.min(dy, TUNE.GRID - dy);
+-        if (distance <= (quiet ? TUNE.DASH_LENGTH : 0)) return false;
++        if (distance <= room) return false;
+       }
+       if (i <= thick && (!own || o === me)) return true;
+       return !o.body.some(c => c.x === x && c.y === y);
+@@ -797,6 +824,7 @@ const Lessons = {
+     const game = theGame;
+     if (!me?.alive || me.autopilot || move.danger || move.hit || move.refused) return false;
+     if (Lessons.bankPending(me) || Lessons.pickupHeld()) return false;
++    if (['leapEarly', 'leapNothing'].includes(Lessons.voiceHeld?.())) return false;
+     Lessons.pocket(game, me);
+     if (game.told?.flashKey) return false;
+     const { lastPickupOrHit } = game;
+@@ -1026,6 +1054,7 @@ const Lessons = {
+     move.danger = danger || busy;
+     if (!me?.alive || me.autopilot || move.danger) return;
+     Lessons.reminders(game, me, move);
++    if (!move.danger) Lessons.takeoff(game, me, move);
+   },
+
+   reminders(game, me, move) {
+@@ -1136,10 +1165,6 @@ const Lessons = {
+     if (!refill && Lessons.goldCue(me)) return; // A larger announcement or the other power took the earlier slot.
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+     if (promptFree() && Lessons.dashPrompt(me, move, once)) return;
+-    if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+-      const early = hurdleAhead(me, 8);
+-      if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+-    }
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && promptFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+@@ -1238,8 +1263,8 @@ const Lessons = {
+     ['Your powers', [
+       ['jump', 'Jump', `${touchFirst ? 'A tap' : 'Space or a click on the log'}: jump over snakes, holes or fire, up to ${TUNE.LEAP_REACH} cells, and land on the first free cell beyond. ${touchFirst ? 'Tap twice' : 'Press twice'} to jump now, even over open ground. ${touchFirst ? 'A tap' : 'A press'} made too early waits ${inWords(TUNE.LEAP_WINDOW)} moves for something to jump over, then gives up. A ring shows where you’ll land. Each jump takes ${share(TUNE.JUMP_STAMINA_MS)} of your stamina. Bump a flier in the air and you drop: onto a body or into a hole, you’re out. Lie on a flier’s ring before it lands and it’s out. Rivals will try that on you.`, {
+         powersFirst: 'Tap jumps. Swipe ahead dashes.', // (a short phone's first Go: steering is beside YOU. One line on a 320 px phone, so it fits between the heads)
+-        leapNothing: 'Nothing to jump. Jumps clear a snake, a hole or fire.',
+-        leapEarly: `Too early: a jump waits ${TUNE.LEAP_WINDOW} moves, then gives up.`,
++        leapNothing: touchFirst ? 'I need two taps on bare bark.' : 'I need two presses on bare bark.',
++        leapEarly: `Too soon. My jump waits ${TUNE.LEAP_WINDOW} moves.`,
+         leapNow: 'Press twice to jump now, anywhere.', // (the first time a flier comes down just ahead of you: you could have cut it off)
+         youBumped: 'Ow! A midair bump drops me.',
+         ringRace: 'I can block a flier’s ring.',

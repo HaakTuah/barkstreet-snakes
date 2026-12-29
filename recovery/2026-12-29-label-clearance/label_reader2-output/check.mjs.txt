@@ -1,0 +1,87 @@
+// Design 38, bounded contact in ledge placement. Run from the unmodified review clone.
+import assert from 'node:assert/strict';
+import { readFileSync as read } from 'node:fs';
+assert.equal(process.version,'v24.22.3');
+const raw=read('render/bird-perch.js','utf8').split('// Its perches,')[0];
+const old='x + b <= l || x + a >= r', revised='x + b <= l + roundoff || x + a >= r - roundoff';
+const tolerance='const roundoff = 4 * Number.EPSILON * SIZE;';
+assert(raw.includes(old));
+const make=code=>Function('W','H','y','tx','words','rims','hang',`
+  'use strict';
+  const innerWidth=W,innerHeight=H,SIZE=768,CELL=32,perches=new Map(),drumAt=new Map();
+  let B_IN,SEE_R,birdLayout=0;
+  ${code}
+  setBoardRect(4,y,W-8,{left:0,right:W,top:y,bottom:H,ledge:H-y-W+8,words,rims,hang});
+  return perchFor(tx,16);
+`);
+const main=make(raw), fix=make(raw.replace('const clearOf',tolerance+' const clearOf').replace(old,revised));
+const label=([left,right],top=560)=>({left,right,top,bottom:top+16});
+const rims=(pairs,padding=13)=>pairs.flatMap(([l,r])=>[1,-1].map(face=>({x:face===1?l-padding:r+padding,face,top:552,bottom:582})));
+const run=(fn,{W=390,H=610,y=164.453125,tx=560,words=[],edges=[],hang=[]})=>fn(W,H,y,tx,words.map(w=>Array.isArray(w)?label(w):w),edges,hang);
+function limits(p,unit,W=390){
+  const x=4+p.x*(W-8)/768;
+  return [x-(p.flip>0?1.25:2.75)*unit-1.5,x+(p.flip>0?2.75:1.25)*unit+1.5];
+}
+const near=(a,b)=>assert(Math.abs(a-b)<1e-11,`${a} vs ${b}`);
+const step=2**-44;
+// In this geometry one unit is exactly ten CSS px, the initial padded interval is [254,297].
+const reflect=([l,r],f)=>f===1?[l,r]:[392-r,392-l];
+for(const f of [1,-1]){
+  const input={W:392,y:161,tx:f===1?560:208};
+  const free=run(fix,input);
+  assert.deepEqual(limits(free,10,392),reflect([254,297],f));
+  for(const inward of [0,6*step,7*step,1/64]){
+    const pair=[[234,254+inward],[297-inward,317]].map(w=>reflect(w,f));
+    const p=run(fix,{...input,words:pair});
+    assert.equal(p.x===free.x,inward<=6*step);
+    if(inward>6*step) assert.deepEqual(limits(p,10,392),reflect([191,234],f));
+    const trim=reflect([299.5-inward,316.5],f);
+    const rim={x:f===1?278.5:113.5,face:f,top:551,bottom:582};
+    for(const object of [{hang:[trim]},{words:[reflect([298-inward,318],f)]}]) {
+      const q=run(fix,{...input,...object,edges:[rim]});
+      assert.equal(!!q.rim,inward<=6*step);
+      assert.deepEqual(limits(q,10,392),reflect(inward<=6*step?[255,298]:[254,297],f));
+    }
+    const foliage=run(fix,{...input,hang:pair.map(([l,r])=>[l+1.5,r-1.5])});
+    assert.equal(foliage.x===free.x,inward<=6*step);
+  }
+  for(const [tx,word,flip,x] of [[208,[105,155],-1,184],[304,[153,203],1,124],[304,[162,182],-1,211]]){
+    const p=run(fix,{...input,tx:f===1?tx:768-tx,words:[reflect(word,f)]});
+    assert.equal(p.flip,f*flip); near(4+p.x/2,f===1?x:392-x);
+  }
+}
+console.log('Both faces passed boundary, rim, foliage, entry and tie controls.');
+// Real-valued row dimensions. The two 42.0625 gaps used to work, while the 42.375 gap failed on main.
+for(const delta of [-1/64,0,1/64]) {
+  for(const only of [true,false]){
+    const a=281.984375+delta,b=239.921875,w=only?20:16;
+    const row=[b-106,b-53,b].map(r=>[r-w,r]);
+    row.push([a,a+(only?20:18)],only?[341.984375,361.984375]:[346,364]);
+    const words=[only?[12,74]:[55,95],...row];
+    const input={words,edges:rims(row)};
+    const p=run(fix,input), old=run(main,input);
+    assert.deepEqual(p,old);
+    assert.equal(p.flip,1);
+    const [l,r]=limits(p,9.765625);
+    if(delta>=0){near(l,b+delta);near(r,a);assert(!p.rim)}
+    else if(only){assert(p.rim);assert.deepEqual(p,run(fix,{edges:input.edges}))}
+    else {near(l,12.9375);near(r,55)}
+    console.log(only?'single gap':'nearest gap',delta,l,r);
+  }
+  const row=[[73,89],[123,139],[173,189],[285.625,303.625],[346+delta,364+delta]];
+  const input={tx:752,y:163.96875,words:[[12,52],...row],edges:rims(row)};
+  const [l,r]=limits(run(fix,input),61.03125/6.2);
+  const [ol]=limits(run(main,input),61.03125/6.2);
+  near(ol,delta>0?303.625+delta:243.25);
+  near(l,delta>=0?303.625+delta:243.25); near(r,delta>=0?346+delta:285.625);
+  console.log('inherited',delta,l,r);
+}
+const switches=[[293,311],[347,365]], all=[[73,89],[123,139],[173,189],...switches];
+const large={H:844,y:164,tx:16,words:[label([12,90+3/64],612),...switches],edges:rims(switches).map(r=>({...r,top:556,bottom:600}))};
+const small={y:164.625,tx:752,words:[[12,52],...all],edges:rims(all)};
+for(const [input,unit,k,edge,other] of [[large,382/768*32*.85*1.7*1.6,0,90+3/64,293],[small,60.375/6.2,1,293,189]]) {
+  const p=run(fix,input),base=run(main,input);
+  assert.equal(p.s,base.s);
+  near(limits(p,unit)[k],edge); near(limits(base,unit)[1-k],other);
+}
+console.log('Single-edge cancellation recovered in both directions.');

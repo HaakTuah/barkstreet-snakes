@@ -1,0 +1,781 @@
+// Guard the refill escape even if head placement is blocked, and the shield limit through growth.
+// Adapted from the adversarial first-fit and refill fixtures. Run in the staged checkout.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {board,E,T,D,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({board,E,T,D,seededWhile})',
+  {require:Object.assign(k=>req(k),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const src = read('chatter/talk.js');
+function slice(start,end) {
+  const a=src.indexOf(start), b=src.indexOf(end,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+const model = [slice('const COMPACT_CHARS','\n'),slice('const SIDE_DELAY','\n'),
+  slice('function free(', '\n}')+'\n}',slice('showBubble.voice = {','showBubble.position = function'),
+  'const Chatter = showBubble.voice; Chatter.status = {}; Chatter'].join('\n');
+function setup(cells,dir,food,other=[[[4,17],[3,17],[2,17]],'right'],third=[]) {
+  const g=board([[cells,dir],other,...third],{food}), [me]=g.snakes;
+  const log=[], banners=[], headAt={}, taken=[], FLAVOR={weather:{}};
+  const showBubble=Object.assign(()=>({style:{},dataset:{},remove(){}}),{position(){}});
+  const kept = device();
+  const ctx = {Records:{kept},showBubble,banner:null,chatBoardEl:{},chatGame:g,theGame:g,Engine:E,TUNE:T,headAt,taken,FLAVOR,
+    performance:{now:()=>g.time},addLog:(s,t)=>log.push([t,s.body.length]),player:()=>me,isMe:s=>s===me,
+    who:s=>s.name,pick:a=>a[0],toast:t=>banners.push(t),inWords:String,newsFree:()=>!banners.length,landLost:()=>[],touchFirst:false,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    flashFrame(){},flashedEver:true,Sound:{play(){}}};
+  const v=runInNewContext(lessonText+'\n'+model,ctx);
+  function move() {
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    ctx.dying=E.step(g);
+    runInNewContext('Lessons.announce(dying)',ctx);
+  }
+  function fit() {
+    const b=v.current(me,true,g.time);
+    if(!b) return false;
+    const h=me.body[0];
+    Object.assign(headAt,{x:15*(h.x+0.5),y:15*(h.y+0.5)});
+    taken.length=0;
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,140,30,360,15,17.25);
+    b.blocked=!box;
+    if(!box) {v.hide(g.time);return false;}
+    v.display(b,box,g.time);
+    return true;
+  }
+  return {g,me,v,log,banners,FLAVOR,move,fit,ctx,kept};
+}
+
+const lessonText=read('game/lessons.js');
+const shield='At\u00a04+ I may shield my tail once.', refill='Golden apples refill my stamina.';
+assert(shield.length<=32 && refill.length<=32);
+// No space at pickup. On the first safe turn the actual body grows. Test every subsequent fit.
+{
+  const {g,me,v,log,FLAVOR,banners,move,fit}=setup([[22,0],[22,1],[22,2]],'up',[[23,0,'golden']],[[[20,1],[20,2],[20,3]],'up']);
+  me.queue.push(D.right);
+  move();
+  assert.equal(me.body.length,3);
+  me.queue.push(D.down);
+  g.snakes[1].queue.push(D.left);
+  assert(!fit()&&!g.told?.shield);
+  assert.deepEqual(banners,[refill]);
+  assert(v.lesson.options.urgent);
+  assert.equal(v.lesson.text,shield);
+  for(let n=0;n<3;n++){move();fit();}
+  assert.equal(log.length,1);
+  assert(log[0][1]===5 && g.told.shield);
+  assert.equal(log[0][0],shield);
+  console.log('First fit',log);
+  me.queue.push(D.right);
+  move();
+  assert(g.events.some(e=>e.snake===me&&e.type==='crash'&&e.shield&&e.lost===0));
+  assert(me.alive&&me.stunUntil>g.tick&&me.shieldUntil<g.time);
+  assert(!fit()&&!v.lesson);
+}
+// Three holes leave a jump as a way out. The same press after ordinary food fails when tired.
+for(const [kind,turn,jump] of [['golden',null,false],['golden','up',false],['golden','down',false],['golden',null,true],['food',null,true]]){
+  const {g,me,move,fit,log,banners}=setup([[9,10],[8,10],[7,10]],'right',[[10,10,kind]]);
+  for(const [x,y] of [[11,10],[10,9],[10,11]]) g.holes.add(y*T.GRID+x);
+  me.restedAt=T.STAMINA_MS;
+  assert(E.leapIn(g,me)>0 && E.flashIn(g,me)>0);
+  move();
+  assert.equal(me.body.length,3);
+  assert.equal(E.leapIn(g,me)===0,kind==='golden');
+  if(kind==='golden'){
+    assert(E.flashIn(g,me)===0 && me.bank===T.GOLDEN_GROWTH*T.STAMINA_FOOD_MS);
+    assert.deepEqual(banners,[refill]);
+    assert(fit());
+    assert.deepEqual(log,[[shield,3]]);
+  }
+  if(turn) me.queue.push(D[turn]);
+  if(jump) E.leap(g,me);
+  move();
+  if(jump&&kind==='golden'){
+    assert(g.events.some(e=>e.type==='leap'&&e.snake===me&&!e.gold));
+    move();
+    assert(me.alive&&me.shieldUntil>g.time&&!me.flight);
+    assert.deepEqual([me.body[0].x,me.body[0].y],[12,10]);
+    console.log('Escaped by plain jump',log);
+  } else assert(!me.alive&&me.fatal==='tiny');
+}
+// A leap can empty the bar with the tired banner still up when the snake lands.
+for (const visible of [true,false]) {
+  const {g,me,v,log,banners,move,fit,FLAVOR,ctx}=setup([[8,10],[7,10],[6,10]],'right',[[10,10,'golden']]);
+  for(const [x,y] of [[9,10],[11,10],[10,9],[10,11]]) g.holes.add(y*T.GRID+x);
+  me.restedAt=T.STAMINA_MS-T.JUMP_STAMINA_MS;
+  E.leap(g,me);
+  move();
+  assert.deepEqual(banners,[FLAVOR.youStamina]);
+  assert(E.leapIn(g,me)>0 && me.flight);
+  move();
+  assert(me.landing && E.leapIn(g,me)===0 && me.shieldUntil>g.time);
+  assert.deepEqual(banners,[FLAVOR.youStamina]);
+  const first=v.lesson;
+  assert.equal(first.text,refill);
+  assert(!g.told.refill);
+  if(visible){
+    assert(fit() && g.told.refill);
+    assert.deepEqual(log,[[refill,3]]);
+  } else {
+    // A full-width obstacle blocks every placement. The banner clears first.
+    v.notice={x:0,y:0,w:360,h:360};
+    assert(!fit() && !g.told.refill);
+    ctx.newsFree=()=>true;
+    v.notice=null;
+  }
+  E.leap(g,me);
+  move();
+  assert(me.flight && me.alive);
+  if(visible) {
+    assert.equal(v.lesson,first);
+    g.time+=first.remaining;
+    assert(!fit());
+  } else {
+    assert.strictEqual(banners[1],refill);
+    assert(!first.options.still());
+  }
+  move();
+  assert(me.alive && me.body[0].x===12 && me.shieldUntil>g.time && !me.flight);
+  assert(!g.told.shield && fit() && g.told.shield);
+  assert.deepEqual(log.at(-1),[shield,5]);
+  assert.equal([...log.map(([text])=>text),...banners].filter(text=>text===refill).length,1);
+}
+// Shield still live, but the only room comes from dropping one segment.
+{
+  const {g,me,v,log,move,fit}=setup([[22,0],[22,1],[23,1],[23,2]],'up',[[23,0,'golden']]);
+  me.queue.push(D.right);
+  move();
+  const offer=v.lesson, until=me.shieldUntil;
+  assert(offer.options.still() && me.body.length===4);
+  move();
+  assert(g.events.some(e=>e.snake===me&&e.type==='crash'&&!e.shield&&e.lost===1));
+  assert(me.alive&&me.body.length===3 && me.shieldUntil===until && until>g.time);
+  assert(!fit()&&!v.lesson&&!g.told.shield&&!log.length);
+  console.log('First crash to three retained shield, dropped pending line');
+}
+// Normals above three. A visible lesson clears on expiry. An unseen one expires unspent.
+for(const visible of [false,true]) {
+  const {g,me,log,v,move,fit,FLAVOR}=setup([[9,10],[8,10],[7,10],[6,10]],'right',[[10,10,'golden']]);
+  move();
+  const offer=v.lesson;
+  g.time=me.shieldUntil-1;
+  assert(offer.options.still());
+  if(visible) {
+    assert(fit());
+    assert.deepEqual(log,[[shield,4]]);
+  }
+  g.time=me.shieldUntil;
+  assert(!fit()&&!v.lesson);
+  offer.options.shown();
+  assert.equal(!!g.told?.shield,visible);
+  assert.equal(log.length,Number(visible));
+}
+console.log('Passed pending and visible expiry');
+
+// Overwrite, use or lose a pending shield. A blocked line never spends the round flag.
+for (const placed of [false,true]) {
+  const {g,v,move,fit,banners,FLAVOR}=setup([[9,10],[8,10],[7,10],[6,10]],'right',[[10,10,'golden'],[11,10,'golden']]);
+  move();
+  const first=v.lesson;
+  if(placed) assert(fit());
+  move();
+  assert(!first.options.still());
+  first.options.shown();
+  assert.equal(!!g.told?.shield,placed);
+  assert.deepEqual(banners,[refill,FLAVOR.youCharged]);
+  assert.equal(fit(),!placed);
+  assert(g.told.shield);
+}
+for (const lose of [
+  f=>{f.ctx.isMe=()=>false;},f=>{f.ctx.theGame={...f.g};},
+  f=>{f.me.autopilot=true;},f=>{f.me.alive=false;},f=>{f.me.shieldUntil=-1;}
+]) {
+  const f=setup([[9,10],[8,10],[7,10],[6,10]],'right',[[10,10,'golden']]);
+  f.move();
+  const {options}=f.v.lesson;
+  lose(f);
+  assert(!options.still() && !f.fit());
+  options.shown();
+  assert(!f.g.told?.shield);
+}
+for(const kind of ['leaf','beetle','goldcap','spill']){
+  const {g,v,banners,FLAVOR,me,move}=setup([[9,10],[8,10],[7,10],[6,10]],'right',[[10,10,kind]]);
+  Object.assign(g.food[0],kind==='spill'?{leaps:1,dashes:2}:kind==='beetle'?{gold:1}:{});
+  move();
+  assert(!v.lesson);
+  assert.deepEqual(banners,[{leaf:FLAVOR.youLeaf(me.dashes),beetle:FLAVOR.youGoldBeetle(me.leaps),
+    goldcap:FLAVOR.youGoldcap(Math.round((me.wrapUntil-g.time)/1000)),spill:FLAVOR.youSpill(me)}[kind]]);
+}
+console.log('Passed replacement, stale callbacks, banking and other golden powers.');
+{
+  const {banners,move,fit,log}=setup([[9,10],[8,10],[7,10]],'right',[[10,10,'golden']],undefined,
+    [[[[0,3],[1,3],[2,3]],'left']]);
+  move();
+  assert.deepEqual(banners,['It’s down to P1 and P0.']);
+  assert(fit());
+  assert.deepEqual(log,[[refill,3]]);
+}
+console.log('Passed a new urgent hunger warning and shared last-two news.');
+
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  part('game/banners.js','const newsFree =','const DIG_NEAR ='),
+  read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,toast,player,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(kept, seat=1, kind='food', early=false) {
+  // Freshly shrunken. For the separate two-episode board start one move earlier, at four.
+  const one = early ? [[[4,11],[3,11],[2,11],[1,11]],'right'] : [[[5,11],[4,11],[3,11]],'right'];
+  const two = [[[21,20],[21,19],[21,18],[21,17],[21,16]],'down'];
+  const g = seededWhile(1, () => board(seat ? [two,one] : [one,two], {
+    time:47507.75193067192, season:'lean', food:[[6,11,'pellet'],[5,1,kind]]
+  }));
+  g.tick = 416;
+  Object.assign(g.food[0], { owner:1-seat, expires:g.tick+90 });
+  g.food[1].expires = g.tick + (kind === 'food' ? 110 : 70);
+  g.weather = { kind:'clear', since:32660.138566535155, until:g.time+700 };
+  g.weatherBag = ['snow','rain','wind','storm'];
+  const me = g.snakes[seat], other = g.snakes[1-seat];
+  // The saving turn starts after a meal and a shrink. The other head last ate at 414.
+  me.lastAte = 38549.02781489374 - T.HUNGER_MS*(1-T.SEASONS.lean.meal);
+  me.nextStarve = 46966.73092246518 + T.STARVE_EVERY_MS;
+  other.lastAte = 47291.42468730153 - T.HUNGER_MS*(1-T.SEASONS.lean.meal);
+  other.nextStarve = other.lastAte+T.HUNGER_MS;
+  const FLAVOR = {weather:{snow:['Snow.']}}, cues = [], lines = [], announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:seat ? {seat}:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:(s,text)=>{ lines.push({s,text}); return {style:{},dataset:{},remove(){}}; },
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[],
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/24) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/24;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  const advance = v=>{ assert(v>=now); now=v; };
+  const step = n => {
+    const turn = {16:'up',22:'left',41:'up',46:'right'}[n];
+    if (turn) me.queue.push(D[turn]);
+    const away = {3:'left',16:'up',22:'right',35:'down',41:'left'}[n];
+    if (away) other.queue.push(D[away]);
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths = E.step(g);
+    assert.equal(deaths.length,0);
+    assert(!g.events.some(e=>e.type==='crash'));
+    advance(g.time);
+    f.Lessons.announce(deaths);
+  };
+  return { ...f, log, place, ctx, g, me, FLAVOR, cues, lines, announced, advance, step };
+}
+const snack = 'I need a snack soon.';
+function savingTurn(kept, mode, kind='food', seat=1) {
+  const f = fixture(kept,seat,kind);
+  const {g,me,step,FLAVOR,cues,lines,log,voice,place,announced,advance}=f;
+  const before = kept.writes.length;
+  assert.equal(f.player(),me);
+  step(1);
+  assert(g.events.some(e=>e.snake===me&&e.type==='eat'&&e.kind==='pellet'));
+  assert.equal(me.grow,1);
+  assert.equal(me.mealMs,8400);
+  assert.deepEqual(announced,[FLAVOR.youCharged]);
+  step(2);
+  assert.equal(me.body.length,4);
+  assert(E.hungerWarning(g,me)>=1);
+  for (let n=3;n<=8;n++) step(n);
+  assert(g.events.some(e=>e.type==='weather'&&e.kind==='snow'));
+  const warning = g.warnedHunger;
+  const first = voice.lesson;
+  const eligible=mode!=='third';
+  if (eligible) {
+    assert.equal(first?.text,snack);
+    assert.equal(first.snake,me);
+    assert.equal(first.options.ms,3450);
+    assert(!first.options.urgent && first.options.still());
+    if(mode!=='early') assert(!place(140));
+  } else assert.equal(first,null);
+  assert.equal(kept.writes.length,before);
+  assert.deepEqual(Array.from(f.waiting,b=>b.text),['Snow.']);
+  if (mode==='early') {
+    assert(place() && place());
+    first.options.shown();
+    assert.equal(kept.writes.length,before+1);
+    assert(first.options.still());
+  }
+  for (let n=9;n<=49;n++) {
+    if (f.hold() && f.hold()<g.time+E.tickMs(g)) { advance(f.hold()); f.endToast(); }
+    step(n);
+    assert.equal(g.warnedHunger,warning);
+  }
+  assert(g.events.some(e=>e.type==='starving'&&e.snake===me));
+  assert.equal(me.body.length,3);
+  const {options:opts,snake,text}=voice.lesson;
+  assert.equal(snake,me);
+  assert.equal(text,FLAVOR.youStarvingSmall);
+  assert(opts.urgent && opts.still());
+  if(first) assert(!first.options.still());
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.dir],[5,0,D.right]);
+  assert(opts.avoid.some(p=>p.x===5&&p.y===1));
+  me.queue.push(D.down);
+  for(const x of [67.5,82.5]) assert(!place(360,x));
+  if(mode==='urgent'||mode==='third') assert(place());
+  assert(f.free()>g.time && f.free()<g.time+E.tickMs(g));
+  advance(f.free());
+  f.nextToast();
+  assert.deepEqual(announced,[FLAVOR.youCharged,'Snow.']);
+  if (mode==='seat') f.ctx.online.seat=-1;
+  step(50);
+  assert(g.events.some(e=>e.snake===me&&e.type==='eat'&&e.kind===kind));
+  const growth = kind==='food' ? 1 : T.GOLDEN_GROWTH;
+  assert.equal(me.grow,growth);
+  assert.equal(me.body.length,3);
+  assert.equal(me.ateTick,g.tick-1);
+  assert.equal(me.mealMs,8400);
+  assert(!opts.still());
+  const pending=voice.lesson;
+  if(kind==='golden') {
+    assert.equal(pending.text,refill);
+    assert(!place(140));
+    assert(!g.told.refill);
+  }
+  if(mode==='shrink'){
+    g.food.push({x:5,y:2,kind:'mushroom',power:3,expires:g.tick+100});
+    step(51);
+    assert.equal(me.body.length,3);
+    assert(me.shieldUntil>g.time && !pending.options.still());
+    assert.equal(voice.lesson.text,FLAVOR.youStarvingSmall);
+    assert(voice.lesson.options.urgent);
+    assert(!g.told.shield && !g.told.refill);
+    pending.options.shown();
+    assert.equal(kept.writes.length,before);
+    return;
+  }
+  for (let n=51;n<=50+growth;n++) step(n);
+  if(kind==='golden'){
+    assert(!pending.options.still());
+    pending.options.shown();
+    assert.equal(voice.lesson.text,snack);
+  }
+  assert.equal(me.body.length,3+growth);
+  assert.equal(me.grow,0);
+  assert(E.hungerWarning(g,me)<1);
+  assert.equal(g.warnedHunger,mode==='seat'?null:warning);
+  assert.deepEqual(cues,['hungerWarn']);
+  if(first) {
+    assert(!first.options.still());
+    first.options.shown();
+  }
+  assert.equal(kept.writes.length,before+Number(mode==='early'));
+  assert.equal(place(),mode==='delayed');
+  const urgent = mode==='urgent'||mode==='third';
+  const counted = mode==='early'||mode==='delayed';
+  assert.deepEqual(log,urgent?[FLAVOR.youStarvingSmall]:counted?[snack]:[]);
+  assert.equal(lines.length,1+Number(eligible)+Number(mode==='delayed')+Number(kind==='golden'));
+  assert.equal(kept.writes.length,before+Number(counted));
+  assert.deepEqual(Array.from(f.waiting,b=>b.text),[]);
+  assert(!f.bannerLog.some(b=>b.text===snack));
+}
+function twoEpisodes(kept) {
+  const {step,g,me,voice,place,log,cues}=fixture(kept,0,'food',true);
+  const before=kept.writes.length;
+  step(0);
+  const first=g.warnedHunger;
+  assert(E.hungerWarning(g,me)<1 && place());
+  const old=voice.lesson.options;
+  step(1);
+  assert(!old.still());
+  step(2);
+  assert.equal(g.warnedHunger,null);
+  for(let n=3;n<=8;n++) step(n);
+  assert(g.warnedHunger && g.warnedHunger!==first);
+  assert(place());
+  assert.deepEqual(log,[snack,snack]);
+  assert.deepEqual(cues,['hungerWarn','hungerWarn']);
+  assert.equal(kept.writes.length,before+1);
+}
+const kept=device({youShield:1,'fizzle.resting':2});
+savingTurn(kept,'seat');
+savingTurn(kept,'urgent');
+savingTurn(kept,'delayed','golden');
+savingTurn(device(),'shrink','golden');
+twoEpisodes(kept);
+savingTurn(kept,'third');
+assert.deepEqual(kept.writes,[1,2].map(youHungry=>({youShield:1,'fizzle.resting':2,youHungry})));
+savingTurn(device(),'early','food',0);
+const malformed=device({youHungry:'2',youDig:1,youShield:[],youAlight:0});
+savingTurn(malformed,'delayed');
+assert.deepEqual(malformed.writes,[{youDig:1,youHungry:1}]);
+const cancelled=device();
+const f=fixture(cancelled);
+for(let n=1;n<=8;n++) f.step(n);
+const waiting=f.voice.lesson.options;
+f.me.autopilot=true;
+waiting.shown();
+assert(!waiting.still());
+f.me.autopilot=false;
+f.ctx.theGame=fixture(cancelled).g;
+waiting.shown();
+assert(!waiting.still());
+assert.deepEqual(cancelled.writes,[]);
+console.log('Passed ordinary hunger on placement, two rounds, two episodes, escalation, saving turn, shield, seat and weather.');
+
+{
+function section(file, start, end) {
+  const src = read(file), i = src.indexOf(start), j = src.indexOf(end,i);
+  assert(i >= 0 && j > i);
+  return src.slice(i,j);
+}
+const talk = (a,b)=>section('chatter/talk.js',a,b);
+const code = [
+  section('game/core.js','const player =','const localName ='),
+  read('game/lessons.js'),
+  section('records.js','function load(key, fallback)','// Names from anywhere'),
+  'const Records = {kept:{load,save}}, memory = new Map(), taken = [], headAt = {}, chatBubbles = new Map(); let keeping = true;',
+  talk('const COMPACT_CHARS','// Mason'), talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '// Is this bubble'), talk('function clearBubbles(', 'const lastWordsUp'),
+  talk('let banner = null,','\n}')+'\n}',
+  talk('showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,clearBubbles,voice,player,load})'
+].join('\n');
+const writes = [], log = [], sounds = [], banners = [], key = 'snake-taught';
+let data = '{"youDig":1}', now = 10, writable = true;
+const ctx = {
+  online:{seat:0}, TUNE:T, Engine:E, FLAVOR:{}, inWords:String, touchFirst:false, flashedEver:true,
+  performance:{now:()=>now}, bannerEl:null, compact:false, chatBoardEl:{},
+  localStorage:{
+    getItem(k){ assert.equal(k,key); return data; },
+    setItem(k,text){ assert.equal(k,key); if (!writable) throw Error('synthetic write denied'); writes.push(JSON.parse(data=text)); }
+  },
+  showBubble:()=>({style:{},dataset:{},offsetWidth:140,offsetHeight:30,remove(){}}),
+  window:{SnakeRender:{headPx(s,a,size,out){for (const p of ['x','y']) out[p]=(s.body[0][p]+0.5)*size/T.GRID;}}},
+  Chatter:{teach:(...args)=>voice.teach(...args)}, addLog:(s,t)=>log.push([s.id,t]),
+  Sound:{play:name=>sounds.push(name)}, toast:text=>banners.push(text), landLost:()=>[], flashFrame(){},
+  newsFree:()=>false, pick:arr=>arr[0]
+};
+const {Lessons,clearBubbles,voice,player,load} = runInNewContext(code,ctx);
+const snack = 'I need a snack soon.', urgent = ctx.FLAVOR.youStarvingSmall;
+function round(time=4501, food=[]) {
+  clearBubbles();
+  ctx.online.seat=0;
+  ctx.chatGame=ctx.theGame=board([
+    [[[8,8],[7,8],[6,8],[5,8]],'right'], [[[15,15],[16,15],[17,15],[18,15]],'left']
+  ],{time,food});
+  const g=ctx.theGame;
+  g.tick=40;
+  for(const s of g.snakes){
+    assert(s.isPlayer && !s.autopilot);
+    s.lastAte=0; s.nextStarve=T.HUNGER_MS;
+  }
+  assert.equal(g.weather?.kind??'clear','clear');
+  return g;
+}
+function place(block=false) {
+  const b=voice.current(player(),true,++now);
+  if (!b) return false;
+  const size=480, cell=size/T.GRID;
+  voice.place(b,1,size,now,cell,cell*.75+6,block?{x:0,y:0,w:size,h:size}:null);
+  return !!b.box;
+}
+const news=()=>Lessons.announce([]);
+const boundary=round(4500);
+assert.equal(E.hungerWarning(boundary,player()),1);
+news();
+assert.equal(voice.lesson,null);
+boundary.time++;
+news();
+assert.equal(voice.lesson.text,snack);
+assert.equal(place(true),false);
+const abandoned=voice.lesson.options;
+ctx.online.seat=-1;
+news();
+abandoned.shown();
+assert(!place());
+assert.equal(boundary.warnedHunger,null);
+assert.deepEqual(writes,[]);
+assert.deepEqual(log,[]);
+
+// A blocked line cannot reappear or cost a round after a saving golden pickup.
+const pickup=round(4501,[[9,8,'golden']]);
+news();
+assert(!place(true));
+const stale=voice.lesson.options;
+assert.equal(E.step(pickup).length,0);
+assert(pickup.events.some(e=>e.type==='eat' && e.kind==='golden' && e.snake===player()));
+news();
+assert.equal(voice.lesson.text,refill);
+assert(!place(true));
+assert(!stale.still());
+stale.shown();
+assert.deepEqual(banners,[]);
+assert.deepEqual(writes,[]);
+assert.deepEqual(log,[]);
+
+// One page and three fresh boards. A queued turn stays a turn, a nap resumes the line only once.
+const first=round();
+player().queue.push(D.up);
+news();
+const b=voice.lesson;
+assert(!place(true));
+clearBubbles(false,'pause');
+assert.equal(b.el.style.visibility,'hidden');
+now+=5000;
+assert(place());
+assert.equal(player().queue[0],D.up);
+assert.equal(voice.status.textContent,player().name+': '+snack);
+assert.equal(b.options.ms,3450);
+now+=400;
+clearBubbles(false,'pause');
+assert.equal(b.remaining,3050);
+now+=6000;
+assert(place());
+clearBubbles(false,'keep');
+assert(place());
+assert.deepEqual(log,[[0,snack]]);
+assert.equal(first.told.hungry,true);
+assert.deepEqual(writes,[{youDig:1,youHungry:1}]);
+const second=round();
+b.options.shown();
+assert(!b.options.still());
+news();
+assert(place());
+ctx.online.seat=1;
+assert(!place());
+news();
+assert(place());
+assert.equal(voice.lesson.snake,second.snakes[1]);
+assert.deepEqual(log,[[0,snack],[0,snack],[1,snack]]);
+assert.deepEqual(writes,[{youDig:1,youHungry:1},{youDig:1,youHungry:2}]);
+const third=round(T.HUNGER_MS-1);
+const n=sounds.length;
+news();
+assert.equal(voice.lesson,null);
+assert.equal(E.step(third).length,0);
+assert.equal(player().body.length,4);
+news();
+assert.equal(voice.lesson,null);
+assert.equal(E.step(third).length,0);
+assert(third.events.some(e=>e.type==='starving' && e.snake===player()));
+assert.equal(player().body.length,3);
+news();
+assert(voice.lesson.options.urgent);
+assert(!place(true));
+assert.equal(log.length,3);
+assert(place());
+assert.deepEqual(log.at(-1),[0,urgent]);
+assert.deepEqual(sounds.slice(n),['hungerWarn']);
+assert.equal(writes.length,2);
+assert.deepEqual(banners,[]);
+
+// The same shrink with a saving bite on its tick must not falsely say food is needed now.
+const rescued=round(T.HUNGER_MS,[[9,8,'golden']]);
+const before=[log.length,sounds.length];
+assert.equal(E.step(rescued).length,0);
+assert(rescued.events.some(e=>e.type==='starving' && e.snake===player()));
+assert(rescued.events.some(e=>e.type==='eat' && e.kind==='golden' && e.snake===player()));
+assert.equal(player().body.length,3);
+news();
+assert.equal(voice.lesson.text,refill);
+assert(!place(true));
+assert.deepEqual([log.length,sounds.length],before);
+assert.deepEqual(banners,[]);
+assert.equal(writes.length,2);
+
+// Existing record adapter retains a failed write in the tab even when the lesson cache is reloaded.
+data='{"youHungry":1,"youDig":1}';
+writable=false;
+Lessons.taught=null;
+round(); news(); assert(place());
+assert.equal(load(key,{}).youHungry,2);
+assert.equal(JSON.parse(data).youHungry,1);
+Lessons.taught=null;
+round(); news(); assert(!place());
+assert.equal(writes.length,2);
+// A denied write of either pickup rule stays in this tab, with no new key.
+const denied=round(1000,[[9,8,'golden']]);
+assert.equal(E.step(denied).length,0);
+news();assert(place());
+assert.equal(voice.lesson.text,refill);
+now+=voice.lesson.remaining;
+assert(!place());
+denied.events=[];
+news();assert(place());
+assert.equal(voice.lesson.text,shield);
+assert.deepEqual(JSON.parse(JSON.stringify(load(key,{}))),{youDig:1,youHungry:2,youRefill:1,youShield:1});
+assert.deepEqual(JSON.parse(data),{youHungry:1,youDig:1});
+assert.equal(writes.length,2);
+console.log('Passed boundary, blocked pickup, watch, nap, queued turn, two rounds, second seat, third-round urgency, same-step rescue and tab fallback.');
+
+}
+
+// Independent counters. A free immediate banner counts, a blocked offer never does.
+function gold(kept) {
+  const f=fixture(kept);
+  f.g.food[0].kind='golden';
+  return f;
+}
+{
+  const kept=device({youDig:1});
+  for (let n=1;n<=4;n++) {
+    const f=gold(kept);
+    f.step(1);
+    assert.equal(f.me.body.length,3);
+    assert(f.me.bank>0);
+    assert.deepEqual(f.announced,[n<=2?refill:f.FLAVOR.youCharged]);
+    if (n===1) {
+      assert(!f.place(140));
+      assert(!f.g.told.shield);
+    } else if (n<=3) {
+      const offer=f.voice.lesson;
+      assert.equal(offer.text,shield);
+      assert(f.place() && f.place());
+      offer.options.shown();
+      assert.deepEqual(f.log,[shield]);
+    } else {
+      assert(!f.place()&&!f.voice.lesson);
+    }
+  }
+  assert.deepEqual(kept.writes,[
+    {youDig:1,youRefill:1},{youDig:1,youRefill:2},
+    {youDig:1,youRefill:2,youShield:1},{youDig:1,youRefill:2,youShield:2}
+  ]);
+}
+{
+  const kept=device({youShield:2,youHungry:2});
+  const f=gold(kept);
+  f.step(1);
+  assert.deepEqual(f.announced,[refill]);
+  assert(!f.place());
+  f.advance(f.hold());f.endToast();f.advance(f.free());
+  f.g.events=[];
+  f.g.time=f.free();
+  f.Lessons.announce([]);
+  assert.deepEqual(f.announced,[refill,f.FLAVOR.youCharged]);
+  assert.deepEqual(kept.writes,[{youShield:2,youHungry:2,youRefill:1}]);
+}
+// Exercise the real queue gate, fading and waiting, simultaneous news and a card.
+for(const mode of ['card','full','breather','snow','lastApples']){
+  const kept=device();
+  const f=gold(kept);
+  if(mode==='card') f.ctx.overlay.classList.contains=()=>false;
+  if(mode==='full'||mode==='breather') {
+    f.toast('Round',2800,'','round');
+    if(mode==='full') for(const text of ['A','B','C']) f.toast(text,3000,'','lesson');
+    else { f.advance(f.hold()); f.endToast(); }
+  }
+  assert.equal(E.step(f.g).length,0);
+  if(mode==='snow') f.g.events.push({type:'weather',kind:'snow'});
+  if(mode==='lastApples') {
+    f.FLAVOR.lastApples='Last apples.';
+    f.g.events.push({type:'lastApples'});
+  }
+  f.Lessons.announce([]);
+  const pending=f.voice.lesson;
+  assert.equal(pending.text,refill);
+  assert(!f.place(140));
+  assert.deepEqual(kept.writes,[]);
+  assert(!f.bannerLog.some(b=>b.text===refill));
+  if(mode==='snow') assert.deepEqual(f.announced,['Snow.']);
+  if(mode==='lastApples') assert.deepEqual(f.announced,['Last apples.']);
+  if(mode==='full') {
+    assert.deepEqual(Array.from(f.waiting,w=>w.text),['A','B','C']);
+    assert(f.place());
+    pending.options.shown();
+    assert.deepEqual(f.log,[refill]);
+    assert.deepEqual(kept.writes,[{youRefill:1}]);
+    continue;
+  }
+  f.ctx.overlay.classList.contains=()=>true;
+  if(f.hold()){f.advance(f.hold());f.endToast();}
+  if(f.free()>0) f.advance(f.free());
+  f.g.events=[];
+  f.Lessons.announce([]);
+  assert.equal(f.announced.at(-1),refill);
+  assert.deepEqual(Array.from(f.bannerLog.filter(b=>b.text===refill),b=>b.fate),['shown']);
+  assert(!pending.options.still());
+  pending.options.shown();
+  assert.deepEqual(kept.writes,[{youRefill:1}]);
+  assert(f.place() && f.place());
+  assert.deepEqual(f.log,[shield]);
+  assert.deepEqual(kept.writes,[{youRefill:1},{youRefill:1,youShield:1}]);
+}
+console.log('Passed independent limits, actual banner queue and blocked receipts.');
+
+// Taking the shield away leaves banked stamina. The next free banner can still teach it.
+{
+  const kept=device();
+  const f=gold(kept);
+  f.step(1);
+  assert(f.me.bank>0 && f.g.told.refill);
+  f.me.shieldUntil=-1;
+  f.g.events=[];
+  f.Lessons.announce([]);
+  assert(!f.place());
+  f.advance(f.hold()); f.endToast(); f.advance(f.free());
+  f.Lessons.announce([]);
+  assert.deepEqual(f.announced,[refill,f.FLAVOR.youCharged]);
+  assert.deepEqual(kept.writes,[{youRefill:1}]);
+}
+// A receiver accepting an offer is not a receipt. Hold both receipts over another tick.
+{
+  const kept=device();
+  const f=gold(kept), calls=[];
+  f.toast('News',2800,'','round');
+  f.ctx.Chatter.teach=(me,text,opts)=>{ assert.equal(me,f.me); calls.push({text,opts});return true; };
+  f.step(1);
+  const offered=calls[0];
+  assert.equal(offered.text,refill);
+  f.step(2);
+  assert.deepEqual(kept.writes,[]);
+  offered.opts.shown();
+  offered.opts.shown();
+  assert.deepEqual(kept.writes,[{youRefill:1}]);
+  f.step(3);
+  const pending=calls.at(-1);
+  assert.equal(pending.text,shield);
+  f.step(4);
+  assert.equal(kept.writes.length,1);
+  pending.opts.shown();
+  pending.opts.shown();
+  assert.deepEqual(kept.writes,[{youRefill:1},{youRefill:1,youShield:1}]);
+}
+console.log('Passed retained bank and delayed receipts from a fake receiver.');

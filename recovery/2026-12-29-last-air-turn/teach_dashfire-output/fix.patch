@@ -1,0 +1,119 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 244e08b..bfc0499 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -277,7 +277,7 @@ A flash that runs into what it can't get through (the edge, a hole, a body too t
+ head) gets as far as it can and has failed: it costs `FAIL_LOSS` (5) segments and a longer stun, `FAIL_STUN_TICKS` (6),
+ not a crash's 3 and 4 ("Crashes, not deaths" in `41-crashes.md`). Without the risk, everyone would flash all the time and cautious play would lose.
+ - *The cue:* a bigger bonk, with the stars staying longer.
+-- *The lesson:* your first failed flash, "Too thick! A failed dash costs 5 off your tail."
++- *The lesson:* after the first crash, "A failed dash stuns me longer." A shield can save the tail, but the stun stays.
+ - *The Field guide's Failed dash row:* "Dash into a head, a body too thick, the edge or a hole and it fails: 5 off your
+   tail and a longer stun."
+
+@@ -296,7 +296,7 @@ still crackling on its way isn't put out), and eats food on the way. **The edge,
+ far as and runs into, as a failed flash. It goes when you press, before the plain flash, and leaves the plain flash's
+ rest alone.
+ - *The cue:* gold speed lines with an ember core, and gold and ember flecks.
+-- *The lesson:* your first, "Golden dashes cut bodies two thick and put out fire."
++- *The lesson:* "My golden dash douses log fires." The fires on its path go out. A burn on the snake keeps biting.
+ - *The Field guide's Golden leaf row:* "2 golden dashes: three cells at once, cutting through a body up to 2 thick and
+   putting out every fire. Never at an edge or a hole: you blow up."
+ - *The sound:* a zip, rising fast, and a rush of air; a cut, a snip; blowing up, a boom.
+diff --git a/game/lessons.js b/game/lessons.js
+index d706ae3..c20e90a 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -34,6 +34,7 @@ const Lessons = {
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+     Lessons.goldenApple(me, move.apple);
+     Lessons.stamina(me, move);
++    if (move.dash) Lessons.dashLesson(me, move);
+   },
+
+   // Announcements follow the step's tick increment. In snow a full meal can
+@@ -120,9 +121,11 @@ const Lessons = {
+       if (e.snake !== me) continue;
+       if (e.type === 'eat') Lessons.pickup(move, e);
+       if (['crash', 'cut', 'alight', 'starving'].includes(e.type)) move.hit = true;
++      if (e.type === 'crash' && theGame.told?.crash) move.laterCrash = e;
+       if (e.type === 'singe') move.singe = true;
+       if (e.type === 'fizzle') move.refused = true;
+       if (e.type === 'dash') {
++        move.dash = e;
+         flashedEver = true;
+         if (e.plain) move.spent = true;
+       }
+@@ -595,15 +598,35 @@ const Lessons = {
+     const line = Lessons.refusalLine(e);
+     if (!line) return;
+     Lessons.yieldReading(me);
+-    const { tick, warnedHunger, lastPickupOrHit } = game, length = me.body.length;
++    Lessons.powerLine(me, e, line.key, false, { text: line.text, subject: { x: e.x, y: e.y } });
++  },
++
++  // A failed golden dash has both events. The longer stun holds even
++  // when a shield or the last few segments change what the tail pays.
++  dashLesson(me, move) {
++    const game = theGame;
++    if (move.danger || move.pickup || move.refused || Lessons.pickupHeld() || Lessons.refillPending(me)) return;
++    if (Lessons.controlWaits(game, me) || game.warnedHunger) return;
++    const failed = !!move.laterCrash?.failed;
++    if (!failed && (move.dash.plain || move.hurt)) return;
++    const key = failed ? 'youFlashFailed' : 'youDashFirst';
++    if (!game.told?.[key] && Lessons.learning(key)) Lessons.powerLine(me, move.dash, key, failed);
++  },
++
++  // The move must still be fresh when it first fits. Once seen, let the
++  // player finish reading unless another hit, meal or warning intervenes.
++  powerLine(me, e, key, urgent, options) {
++    const game = theGame;
++    const { tick, warnedHunger, lastPickupOrHit, lastStaminaInterruption } = game, length = me.body.length;
+     let shown = false;
+     const current = () => game === theGame && isMe(me) && me.alive && me.body.length >= length &&
+       game.lastPickupOrHit === lastPickupOrHit && (!game.warnedHunger || game.warnedHunger === warnedHunger) &&
++      (e.type !== 'dash' || game.lastStaminaInterruption === lastStaminaInterruption) &&
+       (shown || (game.tick === tick && game.events.includes(e)));
+-    Lessons.speak(me, line.key, current, () => {
++    Lessons.speak(me, key, current, () => {
+       shown = true;
+-      Lessons.remember(line.key);
+-    }, false, { text: line.text, subject: { x: e.x, y: e.y } });
++      Lessons.remember(key);
++    }, urgent, options);
+   },
+
+   // The ordinary reminder names the forward control on both inputs.
+@@ -894,14 +917,12 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); continue; }
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); continue; }
+-      if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       if (e.type === 'fizzle' && !move.danger) Lessons.refusal(me, e);
+       if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+       if (e.type === 'cut' && e.by === me.id && once('youCutFirst')) return toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+       if (e.type === 'cut' && e.by === me.id) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+       if (e.type === 'crash' && e.air && isMe(e.snake) && once('youBumped')) return toast(FLAVOR.youBumped, 2400, 'warn', 'lesson');
+       if (e.type === 'leap' && e.gold && isMe(e.snake) && once('youGoldFly')) return toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+-      if (e.type === 'crash' && e.failed && once('youFlashFailed')) return toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') flashFrame('kill');
+     }
+@@ -995,7 +1016,7 @@ const Lessons = {
+           if (warn) return `${count}. Holes and edges can kill you.`;
+           return `${count}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`;
+         }, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
+-        youDashFirst: 'Golden dashes cut bodies two thick and put out fire.',
++        youDashFirst: 'My golden dash douses log fires.',
+       }],
+       ['goldcap', 'Golden mushroom', `Up in the rain. The edges wrap round for you, ${secs(TUNE.WRAP_MS)} s a mushroom (up to ${secs(TUNE.WRAP_MAX_MS)}). Going off one opens a blue portal and an orange one: anyone may follow you through, for a moment.`, {
+         youGoldcap: s => `I wrap edge to edge, up to ${s}s.`,
+@@ -1040,7 +1061,7 @@ const Lessons = {
+         youSnipped: name => `Snip. ${name} dashed right through you.`,
+       }],
+       ['failflash', 'Failed dash', `Dash into a head, a body too thick, the edge or a hole and it fails: ${TUNE.FAIL_LOSS} off your tail and a longer stun.`, {
+-        youFlashFailed: 'Too thick! A failed dash costs 5 off your tail.', // (your first failed flash)
++        youFlashFailed: 'A failed dash stuns me longer.',
+       }],
+       ['held', 'Golden powers', 'Gold round a snake: it holds golden powers. Sky dots are golden jumps, ember diamonds golden dashes.'],
+       ['rests', 'Stamina', `The stamina ring round your head: one stamina for jump and dash, full again ${secs(TUNE.STAMINA_MS)} s after it runs dry, sooner the more you eat. The sky notch is a jump’s worth, the ember one a dash’s. Spend it on one and it’s not there for the other. Eat past full and it banks, up to ${TUNE.STAMINA_BANK} bars. Every snake wears its own: grayer and heavy-eyed when it can’t afford either, bright-eyed when it’s full, glowing warm with some banked.`, {

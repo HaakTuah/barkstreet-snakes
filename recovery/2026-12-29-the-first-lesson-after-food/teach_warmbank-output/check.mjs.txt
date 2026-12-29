@@ -1,0 +1,140 @@
+// Reuse the inert recipients and the keyboard, touch and offline copy helpers only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const source=readFileSync(new URL('../teach_snowmeal-output/check.mjs',import.meta.url),'utf8');
+const begin=source.indexOf('assert.equal(process.version'), end=source.indexOf('function setup(');
+assert(begin>0 && end>begin);
+const fixture=source.slice(begin,end)
+  .replace("const key=['youHungry',","const key=['youAlight','youHungry',")
+  .replace('return {press, announce, place, flavor:ctx.FLAVOR};',
+    "return {press,announce,place,flavor:ctx.FLAVOR,held:()=>q.Lessons.voiceHeld?.()||false,counts:()=>structuredClone(Records.kept.load('snake-taught',{}))};");
+const {E,T,D,board,up,part,seededWhile,copy,observe}=runInNewContext(
+  fixture+'\n({E,T,D,board,up,part,seededWhile,copy,observe})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+
+function setup(local) {
+  const tracks=[up(19,18,4),up(8,10,5)];
+  const food=[[12,10],[17,10],[1,2,'mushroom'],[1,3,'mushroom']];
+  const g=seededWhile(42,()=>board(local?tracks.toReversed():tracks,{food,time:38000}));
+  g.tick=340;
+  g.weather={kind:'clear',since:g.time-200,until:g.time+6000};
+  for(const x of [13,16]){
+    const group=++g.fireGroup;
+    g.fires.set(10*T.GRID+x,{from:336,until:336+T.EMBER_FIRE_TICKS,group,ember:true});
+    g.fireGroups.set(group,1);
+  }
+  for(const f of g.food)f.expires=g.tick+(f.kind==='mushroom'?T.MUSHROOM_TICKS:T.APPLE_TICKS)-10;
+  for(const s of g.snakes){
+    assert(s.isPlayer&&!s.autopilot);
+    s.lastAte=g.time-1100;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+    s.eaten=5;
+  }
+  return g;
+}
+function input(g){
+  return runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,TUNE:T,DIRS:D,theGame:g,performance:{now:()=>g.time}});
+}
+function drive(host,local,q,a,b,mode,turn){
+  const swipe=input(host), other=input(local), me=host.snakes[1];
+  return i=>{
+    const dir=({1:'right',[turn]:'down',14:'left',23:'up',31:'right',42:'up'})[i];
+    const jump=mode==='twice'&&i===8 || i===5&&!['straight','dash'].includes(mode);
+    const dash=i===5&&mode==='dash';
+    const rival=({15:'right',18:'down',35:'left'})[i];
+    if(rival){swipe(rival,host.snakes[0]);other(rival,local.snakes[1]);}
+    if(!dir&&!jump&&!dash)return;
+    const before=structuredClone(q), key=dash?'right':dir;
+    a.press(key);b.press(key);
+    assert.deepEqual(structuredClone(q),before);
+    if(jump){E.leap(host,me);E.letGo(host,me);}
+    else swipe(key,me);
+  };
+}
+
+const plans={
+  straight:{turn:7,events:{5:'alight',10:'singe'}},
+  jump:{turn:7,events:{5:'leap'}},
+  dash:{turn:7,events:{5:'dash'}},
+  hit:{turn:9,events:{5:'leap',8:'alight',13:'singe'}},
+  meal:{turn:10,events:{5:'leap',8:'alight',9:'eat',13:'singe'}},
+  twice:{turn:10,events:{5:'leap',8:'leap',9:'eat'}}
+};
+function verifyPlay(host,mode,i){
+  const me=host.snakes[1], events=plans[mode].events;
+  const event=i===4?'eat':events[i];
+  const personal=host.events.filter(e=>e.snake===me);
+  assert.deepEqual(Array.from(personal,e=>e.type),event?[event]:[]);
+  assert.equal(me.bank,i===4 || i>4&&mode==='straight'?T.STAMINA_FOOD_MS:0);
+  if(event==='eat')assert.equal(personal[0].kind,'food');
+  if(event==='leap')assert(!personal[0].gold && me.flight);
+  if(event==='dash')assert(personal[0].plain && !host.fires.has(10*T.GRID+13));
+  if(i===5)assert.equal(E.staminaStep(host,me),({dash:0,straight:3})[mode]??1);
+  if(i===8&&mode==='twice')assert.equal(E.staminaStep(host,me),0);
+  const second=events[9]==='eat';
+  assert.equal(me.eaten,5+Number(i>=4)+Number(second&&i>=9));
+  const loss=Number(!!events[10]&&i>=10 || !!events[13]&&i>=13);
+  assert.equal(me.body.length,5+Number(i>=5)+Number(second&&i>=10)-loss);
+}
+function expected(mode,i,blocked,late,known){
+  if(i<4)return false;
+  if(i===4)return 'youCharged';
+  const bank=blocked?false:'youCharged';
+  if(mode==='jump')return i<40&&bank;
+  if(mode==='straight')return 'youAlight';
+  if(mode==='dash')return 'youStamina';
+  if(i<8)return bank;
+  if(mode==='twice')return known?i===8&&bank:'youStamina';
+  if(known)return false;
+  if(mode==='meal'&&i>=9)return late&&i>=10&&'youAlight';
+  return 'youAlight';
+}
+function route(touch,mode,blocked,late=false,known=false){
+  const host=setup(false), local=setup(true), guest=setup(false);
+  const me=host.snakes[1], q=guest.snakes[1], p=local.snakes[0];
+  assert.equal(copy(host,guest).length,0);
+  const learned=known?{youStamina:2,youAlight:2}:{};
+  const a=observe(local,0,touch,learned), b=observe(guest,1,touch,learned);
+  const press=drive(host,local,q,a,b,mode,plans[mode].turn);
+  const tally={...learned}, history=[];
+  const state=s=>[s.eaten,s.bank,s.burnUntil,s.burnFrom,s.alive,...s.body.flatMap(c=>[c.x,c.y])];
+  let deadline;
+  for(let i=1;i<=(mode==='jump'?42:14);i++){
+    const context=JSON.stringify({touch,mode,blocked,late,known,i});
+    press(i);
+    assert.equal(E.step(host).length,0);
+    assert.equal(E.step(local).length,0);
+    assert.equal(copy(host,guest).length,0);
+    assert.deepEqual(state(me),state(p));
+    assert.deepEqual(state(me),state(q));
+    verifyPlay(host,mode,i);
+    if(i===4)deadline=host.time+3900;
+    if(mode==='jump'&&i>=4)assert.equal(host.time<deadline,i<40);
+    a.announce(); b.announce();
+    for(const screen of [a,b])assert.deepEqual(structuredClone(screen.counts()),tally,context);
+    const cover=(blocked&&i===4)||(late&&i===8);
+    const got=structuredClone(a.place(cover));
+    assert.deepEqual(structuredClone(b.place(cover)),got,context);
+    const held=expected(mode,i,blocked,late,known);
+    assert.equal(a.held(),held,context);
+    assert.equal(b.held(),held,context);
+    const key=!cover&&held||undefined;
+    if(key&&!tally[key]){
+      tally[key]=1;
+      history.push(a.flavor[key]);
+    }
+    assert.deepEqual(got,{key,hunger:false,charged:!!tally.youCharged,tally,alarms:0,history},context);
+  }
+}
+for(const touch of [false,true])for(const blocked of [false,true]){
+  for(const mode of Object.keys(plans))route(touch,mode,blocked);
+  for(const mode of ['hit','twice','meal']){
+    route(touch,mode,blocked,true);
+    route(touch,mode,blocked,false,true);
+  }
+}
+console.log('48 local and guest pairs passed. Two apples, two fires, jump, dash, delayed placement, learned rules and expiry.');

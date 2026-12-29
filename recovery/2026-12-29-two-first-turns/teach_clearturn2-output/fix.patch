@@ -1,0 +1,64 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index c39c20b..cf16343 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -387,7 +387,7 @@ showBubble.voice = {
+
+   // Protect both the moving head and the tiles it will cross, including a turn
+   // waiting on this device. No input leaves this layout.
+-  reserve(s, cell, avoid) {
++  reserve(s, cell, avoid, queue = s.queue) {
+     const mark = (x, y) => taken.push({ x, y, w: cell, h: cell });
+     const tile = p => mark(p.x * cell, p.y * cell);
+     mark(headAt.x - cell / 2, headAt.y - cell / 2);
+@@ -396,20 +396,26 @@ showBubble.voice = {
+     let x = head.x, y = head.y, turn = s.dir;
+     for (let i = 0; i < 3; i++) {
+       mark((head.x + (i + 1) * s.dir.x) * cell, (head.y + (i + 1) * s.dir.y) * cell);
+-      turn = s.queue?.[i] || turn;
++      turn = queue?.[i] || turn;
+       x += turn.x; y += turn.y;
+-      if (s.queue?.length) mark(x * cell, y * cell);
++      if (queue?.length) mark(x * cell, y * cell);
+     }
+     for (const c of avoid || []) tile(c);
+     for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
+     if (this.notice && !banner) taken.push(this.notice);
+   },
+
++  // A guest's board copy omits the queue. Ask again at placement, since
++  // a press can arrive or be replaced while the same line is showing.
++  turns(b) {
++    return b.snake.queue?.length ? b.snake.queue : b.options?.pendingTurns;
++  },
++
+   // Keep a safe side. Prefer one that also fits at the next tick, so the
+   // first step can't immediately flip the bubble to the other side.
+   spot(b, w, h, size, cell, gap) {
+     if (!w || !h || w + CLEAR * 2 > size || h + CLEAR * 2 > size) return null;
+-    const s = b.snake, d = s.queue?.[0] || s.dir;
++    const s = b.snake, d = this.turns(b)?.[0] || s.dir;
+     const clamp = (v, span) => Math.round(Math.max(CLEAR, Math.min(size - CLEAR - span, v)));
+     const candidate = (side, cx, cy) => {
+       const x = clamp(cx + (side === 'left' ? -gap - w : side === 'right' ? gap : -w / 2), w);
+@@ -469,7 +475,7 @@ showBubble.voice = {
+     const me = b.snake;
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+-    this.reserve(me, cell, b.options.avoid);
++    this.reserve(me, cell, b.options.avoid, this.turns(b));
+     const box = this.fit(b, size, cell, gap);
+     taken.length = count;
+     b.box = box;
+diff --git a/game/lessons.js b/game/lessons.js
+index f5b5980..5280d79 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -71,6 +71,7 @@ const Lessons = {
+     const accepted = Chatter.teach(me, text, {
+       key, ms, urgent, still: live, touch: touchFirst, descriptive: key === 'goldHeld',
+       get cue() { return control?.(); },
++      get pendingTurns() { return Lessons.guestTurns.get(me)?.queue; },
+       onHold(held, move) {
+         if (key === 'goldHeld' && move) game.goldPickup[move].offered = game.tick;
+         ownsSlot = held;

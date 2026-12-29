@@ -1,0 +1,129 @@
+// From the candidate checkout. The stillunder adapter supplies inert recipients,
+// input listeners and the ordinary offline tick and apply path for two humans.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const src=readFileSync('../teach_stillunder-output/check.mjs','utf8');
+const start=src.indexOf('assert.equal(process.version'), end=src.indexOf('function scene(');
+assert(start>=0 && end>start);
+const {E,T,D,board,seededWhile,Online,observe,tile,row,part}=runInNewContext(
+  src.slice(start,end)+'\n({E,T,D,board,seededWhile,Online,observe,tile,row,part})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+
+function setup(seat,gold) {
+  const food=[[21,8],[1,2,'mushroom'],[2,2,'mushroom']];
+  if(gold)food.push([23,9,'golden']);
+  const tracks=[row(19,8,6),row(4,20,4)];
+  const make=()=>seededWhile(7,()=>board(seat?tracks.toReversed():tracks,{food,time:100100}));
+  const host=make(), view=seat?make():host;
+  host.tick=950;
+  host.weather={kind:'snow',since:host.time-500,until:host.time+9000};
+  for(const f of host.food)f.expires=host.tick+(f.kind==='mushroom'?T.MUSHROOM_TICKS:f.kind==='golden'?T.GOLDEN_TICKS:T.APPLE_TICKS)-15;
+  for(const s of host.snakes){
+    s.lastAte=host.time-2100;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+    s.eaten=5;
+  }
+  const target=[tile(22,8),tile(23,8)];
+  host.woodpecker={x:22,y:8,target,last:[],strikeAt:host.tick+5,struckAt:-1,restUntil:-1};
+  for(const [x,y] of [[21,9],[21,10],[22,11],[23,11]])host.holes.add(tile(x,y));
+  const copy=()=>Online.apply(view,Online.tick(host,{holesFrom:view.holes.size,tickLen:E.tickMs(host)}),D);
+  if(seat)assert.equal(copy().length,0);
+  return {host,view,target,copy};
+}
+
+function crossing(seat,touch,gold) {
+  const {host,view,target,copy}=setup(seat,gold);
+  const who=host.snakes[seat], me=view.snakes[seat];
+  const device={'snake-taught':{youCharged:2,youRefill:2,youStamina:2}};
+  const screen=observe(view,seat,touch,device,540);
+  const control=runInNewContext(part('game/input.js','function turn(','// A friend sees')+'\n({powerOf,swipeTo})',
+    {Engine:E,theGame:host,TUNE:T,DIRS:D,performance:{now:()=>host.time}});
+  function press(dir) {
+    screen.press(dir);
+    if(!seat)return;
+    if(dir)control.swipeTo(dir,who);
+    else {control.powerOf(who,'leap');control.powerOf(who,'letgo');}
+  }
+  function step(blocked) {
+    assert(host.snakes.every(s=>s.isPlayer&&s.alive&&!s.autopilot));
+    const dying=E.step(host);
+    assert.equal(dying.length,0);
+    screen.announce(seat?copy():dying);
+    assert.equal(view.weather.kind,'snow');
+    assert.deepEqual(structuredClone(who.body),structuredClone(me.body));
+    assert.equal(who.eaten,me.eaten);
+    if(seat)assert.equal(screen.q.Lessons.guestMeals.get(me).pending,who.grow);
+    return screen.layout(blocked);
+  }
+  return {view,me,device,screen,press,step,target};
+}
+
+function reader(me,device,jump,under) {
+  const history=[], receipts={...device['snake-taught']};
+  function check(result,line,key){
+    if(line && history[0]!==line){
+      history.unshift(line);
+      receipts[key]=1;
+    }
+    assert.equal(result.text,line);
+    assert.equal(result.live,line?me.name+': '+line:'');
+    assert.equal(result.log,history.map(text=>me.name+' '+text).join(''));
+    assert.deepEqual(structuredClone(device['snake-taught']),receipts);
+    if(line===jump)for(let y=6;y<=9;y++)assert(!result.covers(23,y));
+    if(line===under)for(const x of [22,23])assert(!result.covers(x,8));
+  }
+  return {check,receipts};
+}
+
+function route(seat,touch,gold,missPeck,missNext) {
+  const {view,me,device,screen,press,step,target}=crossing(seat,touch,gold);
+  const hungry='I need a snack soon.', under='Only my head can fall in.';
+  const jump='I jump holes up to 3 cells wide.'+(touch?' Tap':' Space or click');
+  const shield='At\u00a04+ I may shield my tail once.';
+  const {check,receipts}=reader(me,device,jump,under);
+  const turns={4:'down',6:'right',7:'up'};
+  const meals={2:[[21,8,'food']],7:gold?[[23,9,'golden']]:[]};
+  const blocked={6:missPeck,7:missNext};
+  const key=gold?'youShield':'islandHop', line=gold?shield:jump;
+  for(let i=1;i<=7;i++) {
+    if(turns[i])press(turns[i]);
+    const result=step(blocked[i]);
+    if(i===7)check(result,missNext?'':line,key);
+    const eaten=view.events.filter(e=>e.type==='eat'&&e.snake===me);
+    assert.deepEqual(Array.from(eaten,e=>[e.x,e.y,e.kind]),meals[i]||[]);
+    assert.equal(!!view.warnedHunger,i===1);
+    assert.equal(E.hungerWarning(view,me)<1,i===1);
+    if(i===1)check(result,hungry,'youHungry');
+    if(i>=2&&i<6)check(result,'');
+    if(i===6){
+      const strike=view.events.find(e=>e.type==='peck');
+      assert.deepEqual([...strike.under],[seat]);
+      assert.deepEqual([...strike.cells],target);
+      assert(target.every(k=>view.holes.has(k)));
+      check(result,missPeck?'':under,'youPeckedUnder');
+    }
+  }
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,9]);
+  assert.equal(E.leapIn(view,me),0);
+  check(screen.layout(),line,key);
+  check(screen.layout(),line,key);
+  crossHole(view,me,screen,press,step,device,structuredClone(receipts));
+}
+
+function crossHole(view,me,screen,press,step,device,before) {
+  press();
+  step(false);
+  assert(view.events.some(e=>e.type==='leap'&&e.snake===me&&e.x===23&&e.y===8&&!e.now&&!e.gold));
+  assert(me.flight&&screen.q.Lessons.jumped);
+  step(false);
+  assert.deepEqual([me.alive,!!me.flight,me.body[0].x,me.body[0].y],[true,false,23,7]);
+  assert.deepEqual(structuredClone(device['snake-taught']),before);
+}
+const fits=[[false,false],[false,true],[true,false],[true,true]];
+for(const seat of [0,1])for(const [touch,gold] of fits)
+  for(const [missPeck,missNext] of fits)route(seat,touch,gold,missPeck,missNext);
+console.log('32 snowy crossings passed with an interrupted warning, peck, pickup or jump cue, and a real jump.');

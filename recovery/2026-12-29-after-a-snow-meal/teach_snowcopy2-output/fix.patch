@@ -1,0 +1,25 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 5632570..a465162 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -522,12 +522,16 @@ const Lessons = {
+     }, aiming);
+   },
+
++  ordinaryHungerDue(me, warning) {
++    if (warning.spoken || warning.ordinary || me.autopilot || Lessons.pickupHeld()) return false;
++    if (Lessons.guestMeals.get(me)?.pending) return false;
++    // Each new episode can speak throughout the second round that actually shows it.
++    return theGame.told?.hungry || Lessons.learning('youHungry');
++  },
++
+   ordinaryHunger(me, warning) {
+-    if (warning.spoken || warning.ordinary || me.autopilot || Lessons.pickupHeld()) return;
+-    if (Lessons.guestMeals.get(me)?.pending) return;
++    if (!Lessons.ordinaryHungerDue(me, warning)) return;
+     const game = theGame, { eaten, ateTick } = me;
+-    // Each new episode can speak throughout the second round that actually shows it.
+-    if (!game.told?.hungry && !Lessons.learning('youHungry')) return;
+     // In snow, hunger can return as soon as growth finishes. Retire the
+     // pending pickup offer so hunger gets the first fit, even on that tick.
+     if (game.appleLesson && game.appleLesson.waitFor !== warning) game.appleLesson = { ...game.appleLesson, waitFor: warning };

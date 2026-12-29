@@ -1,0 +1,263 @@
+// Designs 30 and 41. Fire teaches the danger at three and the last chance to eat. Fixed human queues only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture({kept=device(), length=4, wet=false, hungry=false, foodAt=5, row=10, season="normal", start=1}={}) {
+  const one = [Array.from({length}, (_,i)=>[7-i,9]),'right'];
+  const two = [[[21,19],[21,20],[21,21],[21,22]],'up'];
+  const g = seededWhile(1, () => board([one,two], {
+    time:41000, season, food:[[7+foodAt-(row===10?1:0),row],...(season==="normal"?[[1,1]]:[])]
+  }));
+  g.tick = 357;
+  g.weather = {kind:wet?'rain':'clear',since:g.time-1000,until:g.time+8000};
+  g.weatherBag = ['rain','wind'];
+  g.fires.set(9*T.GRID+7+start, {from:g.tick-2,until:g.tick+T.EMBER_FIRE_TICKS-2,ember:true,group:1});
+  g.fireGroups.set(1,1);
+  g.fireGroup = 1;
+  const me = g.snakes[0];
+  for (const s of g.snakes) {
+    s.lastAte=g.time-(s===me&&hungry?8000:1200);
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  const FLAVOR = {weather:{rain:['Rain.']},weatherWatch:{}}, cues=[], lines=[], announced=[], log=[], flashes=[];
+  const ctx = { theGame:g, online:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:(s,text)=>{ lines.push({s,text}); return {style:{},dataset:{},remove(){}}; },
+    addLog:(s,text)=>{assert.equal(s,me);log.push(text);}, Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame:k=>flashes.push(k), landLost:()=>[], newsFree:()=>g.time>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>g.time}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900) => {
+    const b = f.voice.current(f.player(),true,g.time);
+    if (!b) return false;
+    assert.equal(b.snake,me);
+    assert(b.text.length<=32);
+    const cell=size/T.GRID, head=me.body[0];
+    f.taken.length=0;
+    Object.assign(f.headAt,{x:(head.x+.5)*cell,y:(head.y+.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,g.time);
+    else f.voice.hide(g.time);
+    return !!box;
+  };
+  const step = turn => {
+    if (turn) me.queue.push(D[turn]);
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    if (g.tick===369) g.snakes[1].queue.push(D.left);
+    const deaths = E.step(g);
+    assert(!g.events.some(e=>e.type==='crash'));
+    f.Lessons.announce(deaths);
+    return g.events.map(e=>e.type);
+  };
+  return { ...f, log, place, ctx, g, me, FLAVOR, cues, lines, announced, flashes, kept, step };
+}
+const failures=[];
+const ordinary='Fire bites my tail. Fatal at\u00a03.';
+const urgent='At\u00a03, a burn ends me. Eat early!';
+
+// A plain leap commits to three airborne steps. The apple on the fifth is directly below.
+function groundOrAir(jump,shown) {
+  const {g,me,step,place,voice,log} = fixture({length:3,wet:true,row:9});
+  assert.equal(me.grow,0);
+  assert(step().includes('alight'));
+  assert.equal(place(shown?900:140),shown);
+  const offer=voice.lesson;
+  assert.equal(offer.text,urgent);
+  step();
+  if (jump) {
+    E.leap(g,me); E.letGo(g,me); E.leap(g,me);
+  }
+  assert.equal(step().includes('leap'),jump);
+  E.letGo(g,me);
+  if (jump) {
+    assert(me.flight && !me.flight.gold);
+    assert.deepEqual([me.flight.over.length,me.flight.land.x,me.flight.land.y],[2,13,9]);
+    me.queue.push(D.down);
+  }
+  const available=place();
+  const during=voice.lesson?.text;
+  step();
+  assert.equal(me.body[0].x,11);
+  assert.equal(me.body[0].y,9);
+  assert(offer.options.avoid.some(p=>p.x===12 && p.y===9));
+  assert.equal(step().includes('eat'),!jump);
+  assert.equal(me.body[0].x,12);
+  assert.equal(me.grow,jump?0:1);
+  assert.equal(me.body.length,3);
+  assert(!offer.options.still());
+  assert(!place());
+  const events=step();
+  assert.equal(me.alive,!jump);
+  if(jump) {
+    assert.equal(me.fatal,'fire');
+    assert(g.food.some(p=>p.x===12&&p.y===9));
+    assert.equal(me.body[0].x,13);
+    assert.equal(me.queue[0],D.down);
+    assert.equal(me.grow,0);
+  } else {
+    assert(events.includes('singe'));
+    assert.equal(me.grow,0);
+    assert.equal(me.body.length,3);
+    assert.equal(g.tick,me.burnUntil);
+  }
+  if(jump && available && during===urgent) failures.push(shown ? "seen line still orders food in committed flight" : "blocked line first orders food in committed flight");
+  if(!jump) assert(available && during===urgent);
+}
+groundOrAir(false,false);
+groundOrAir(true,false);
+groundOrAir(true,true);
+
+function longDry(golden) {
+  const f=fixture({length:3});
+  const {g,me,step,place,voice,log}=f;
+  if(golden) g.food[0].kind='golden';
+  let bites=0;
+  for(let n=1;n<=(golden?18:12);n++) {
+    const events=step(n===5?'down':null);
+    if(n===1) {
+      assert(events.includes('alight'));
+      assert.equal(me.burnUntil-me.burnFrom,T.BURN_TICKS);
+    }
+    if(n===5) {
+      assert(events.includes('eat'));
+      assert.equal(me.grow,golden?3:1);
+      assert.equal(me.body.length,3);
+    }
+    if(events.includes('singe')) bites++;
+    if(n===6) {
+      assert.equal(me.body.length,3);
+      assert(me.alive);
+    }
+    if(n===7) assert.equal(me.body.length,golden?4:3);
+    place();
+    if(!golden&&n===6) assert.equal(voice.lesson?.text,urgent);
+  }
+  assert.equal(me.eaten,golden?3:1);
+  assert.equal(bites,golden?3:1);
+  assert.equal(me.alive,golden);
+  if(golden) {
+    assert.equal(g.tick,me.burnUntil);
+    assert.equal(me.body.length,3);
+  } else assert.equal(me.fatal,'fire');
+  assert.deepEqual(log,golden?[urgent,ordinary,f.FLAVOR.youAtThree]:[urgent,urgent]);
+}
+longDry(false);
+longDry(true);
+
+function hunger(shown, foodAt=5) {
+  const f=fixture({length:3,hungry:true,wet:true,season:'lean',foodAt});
+  const {g,me,step,place,voice,log,cues,kept,FLAVOR}=f;
+  assert(step().includes('alight'));
+  const warning=g.warnedHunger;
+  const initial=voice.lesson;
+  assert(warning && !warning.spoken);
+  assert.equal(initial.text,urgent);
+  assert.equal(place(shown?900:140),shown);
+  assert.equal(warning.spoken,shown);
+  for(let n=2;n<foodAt;n++) {
+    step();
+    if(!shown) assert(!place(140));
+  }
+  assert(step('down').includes('eat'));
+  assert.equal(me.grow,1);
+  assert.equal(me.body.length,3);
+  assert.equal(me.mealMs,8400);
+  assert.equal(g.warnedHunger,warning);
+  assert(!initial.options.still());
+  initial.options.shown();
+  assert.equal(warning.spoken,shown);
+  assert(!place());
+  for(let n=foodAt+1;n<=6;n++) step();
+  assert(me.alive);
+  assert.equal(me.grow,0);
+  assert.equal(me.body.length,3);
+  assert.equal(g.tick,me.burnUntil);
+  assert(E.hungerWarning(g,me)<1);
+  assert(place());
+  const after=voice.lesson.text;
+  assert.deepEqual(kept.writes,[]);
+  assert.equal(g.warnedHunger===warning,foodAt===5);
+  assert.equal(cues.length,foodAt===5?1:2);
+  assert.equal(after,shown&&foodAt===5?FLAVOR.youAtThree:FLAVOR.youStarvingSmall);
+}
+hunger(true);
+hunger(false);
+hunger(true,4);
+
+function lastMeal(turn) {
+  const {g,me,step,place,voice}=fixture({length:3,wet:true,foodAt:2});
+  me.nextStarve=g.time+E.tickMs(g)/2;
+  me.lastAte=me.nextStarve-T.HUNGER_MS;
+  assert(step().includes('alight'));
+  assert(g.time>=me.nextStarve && g.warnedHunger && place());
+  assert.equal(voice.lesson.text,urgent);
+  assert.equal(step(turn?'down':null).includes('eat'),turn);
+  if(turn) {
+    for(let i=3;i<=6;i++) step();
+    assert(me.alive && me.body.length===3);
+  } else assert.equal(me.fatal,'hunger');
+}
+lastMeal(true);
+lastMeal(false);
+
+function lateMeal() {
+  const {g,me,step,place,voice,log}=fixture({length:3,wet:true,foodAt:6});
+  step();
+  const waiting=voice.lesson;
+  assert.equal(waiting.text,urgent);
+  for(let i=2;i<=5;i++) {
+    assert(!place(140));
+    step();
+  }
+  assert(!waiting.options.still());
+  waiting.options.shown();
+  assert(!g.told?.fireAt);
+  assert(place());
+  assert.deepEqual(log,[ordinary]);
+  assert(step('down').includes('eat'));
+  assert.equal(me.grow,1);
+  assert.equal(me.fatal,'fire');
+  assert(!place());
+}
+lateMeal();
+console.log('Passed rain, food deadline, dry burns, hunger and stale callbacks.');
+assert.deepEqual(failures,[]);

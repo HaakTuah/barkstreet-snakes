@@ -1,0 +1,64 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index ba0d2cc..4ccdc69 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -28,6 +28,37 @@ const Lessons = {
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
++  hunger(me, small) {
++    const game = theGame;
++    const warned = Engine.hungerWarning(game, me) < 1;
++    const first = warned && !game.warnedHunger;
++    game.warnedHunger = warned;
++    if (first) {
++      Sound.play('hungerWarn');
++      if (!small) toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', {
++        still: () => me.alive && me.body.length > TUNE.MIN_LENGTH,
++      });
++    }
++    // A shrink can bring you to three in the middle of the same warning.
++    if (warned && small) Lessons.starving(game, me);
++    return first;
++  },
++
++  starving(game, me) {
++    const key = 'youStarvingSmall';
++    if (game.told?.[key] || me.autopilot || me.ateTick === game.tick) return;
++    const { eaten, ateTick } = me;
++    const still = () => game === theGame && isMe(me) && me.alive && !me.autopilot &&
++      me.body.length <= TUNE.MIN_LENGTH && me.eaten === eaten && me.ateTick === ateTick &&
++      Engine.hungerWarning(game, me) < 1;
++    const text = FLAVOR[key];
++    const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
++    Chatter.teach(me, text, {
++      key, ms, urgent: true, still, avoid: [],
++      shown: () => { if (still()) (game.told ||= {})[key] = true; },
++    });
++  },
++
+   news(dying) {
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+@@ -74,10 +105,8 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      const warned = Engine.hungerWarning(theGame, me) < 1; // (at your smallest, or a shrink from it, starving is the end: a little earlier, and at your smallest sharper)
+-      if (warned && !theGame.warnedHunger) { theGame.warnedHunger = true; Sound.play('hungerWarn'); return toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive }); }
+-      if (!warned) theGame.warnedHunger = false;
+-      if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
++      if (Lessons.hunger(me, small)) return;
++      if (small && !theGame.warnedHunger && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -175,7 +204,7 @@ const Lessons = {
+       }],
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+         youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
+-        youStarvingSmall: 'Starving at\u00a03, with nothing to spare. Eat now.',
++        youStarvingSmall: 'At\u00a03, I need food now.',
+       }],
+     ]],
+     ['Food', [

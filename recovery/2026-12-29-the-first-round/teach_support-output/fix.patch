@@ -1,0 +1,126 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 34dcce0..1f67669 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -222,7 +222,9 @@ a leap now down on it, puts the flier out (it comes down on a body).
+   the pit get a creak and a sag as it nears.
+ - *The lesson:* with another snake across a hole within four cells, your snake says "My bridge goes with that tail."
+   It counts only when the bubble fits, once in each of the first two rounds you see it. When a jump out of
+-  a pocket comes into reach, its cue takes over and leaves the bridge in view.
++  a pocket comes into reach, its cue takes over and leaves the bridge in view. You can jump the hole even
++  if the body across it can’t carry you. A flier, a snake riding over another hole and a tail due to leave
++  before you can crawl onto it don’t count as examples of a bridge.
+ - *The Field guide's Bridges row:* "A snake lying across a hole is a bridge: crawl onto its back there, or land on it
+   from a jump. Get off onto bark before its tail passes, or you fall in."
+ - *The rivals* plan across bridges with the time each cell frees up, use them to reach an island, and never start
+diff --git a/game/banners.js b/game/banners.js
+index 3324f56..9b7d2e4 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -32,13 +32,21 @@ function firstOut(dying) {
+       short: dying.length > 1 ? '' : killer && !killer.alive ? `${who(v)} and ${who(killer, true)} are first out.` : isMe(v) ? 'You’re first out.' : `${v.name} is first out.` }];
+ }
+
+-// Another snake’s body across a hole stays in view even while teaching a jump past it.
+-function bridgeNear(s) {
+-  const h = s.body[0];
+-  return theGame.snakes.flatMap(o => {
+-    if (!o.alive || o === s) return [];
+-    return o.body.filter((c, j) => j > 0 && Math.abs(c.x - h.x) + Math.abs(c.y - h.y) <= 4 &&
+-      theGame.holes.has(c.y * GRID_SIZE + c.x));
++// Keep all these bodies in view. Only teach one that can carry us
++// now or last until we could crawl there (bridgeOver in engine/pits.js).
++function bridgeNear(s, teaching = false) {
++  const h = s.body[0], tile = c => c.y * GRID_SIZE + c.x;
++  const others = theGame.snakes.filter(o => o.alive && o !== s);
++  return others.flatMap(o => {
++    if (teaching && (o.flight || theGame.holes.has(tile(o.body[0])))) return [];
++    const delay = (o.grow || 0) + Math.max(0, o.stunUntil - theGame.tick);
++    return o.body.filter((c, j) => {
++      const distance = Math.abs(c.x - h.x) + Math.abs(c.y - h.y);
++      if (!j || distance > 4 || !theGame.holes.has(tile(c))) return false;
++      if (!teaching) return true;
++      if (o.body.length - j + delay <= distance || others.some(r => tile(r.body[0]) === tile(c))) return false;
++      return !s.body.some((b, i) => i > 0 && tile(b) === tile(c));
++    });
+   });
+ }
+
+diff --git a/game/lessons.js b/game/lessons.js
+index cc02b45..10be055 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -680,7 +680,7 @@ const Lessons = {
+
+   // Leave room for another head to reach the same cell, even across an
+   // edge. A jump can pass above the one flier landing under it.
+-  moveSpace(me, x, y, i, { own, quiet, thick, hole = false, flier, room = quiet ? TUNE.DASH_LENGTH : 0 }) {
++  moveSpace(me, x, y, i, { own, quiet, thick, hole = false, over, flier, room = quiet ? TUNE.DASH_LENGTH : 0 }) {
+     const k = y * TUNE.GRID + x;
+     if (theGame.holes.has(k) !== hole || theGame.fires?.has(k) || theGame.woodpecker?.target?.includes(k)) return false;
+     return theGame.snakes.every(o => {
+@@ -691,7 +691,7 @@ const Lessons = {
+         if (o !== flier && distance <= room) return false;
+       }
+       if (i <= thick && (!own || o === me)) return true;
+-      return !o.body.some(c => c.x === x && c.y === y);
++      return over || !o.body.some(c => c.x === x && c.y === y);
+     });
+   },
+
+@@ -788,16 +788,28 @@ const Lessons = {
+     return Lessons.moveSpace(me, x, y, i, { ...lane, thick: 0 });
+   },
+
++  // A body already across a hole is part of the hurdle. A new
++  // arrival on a clear crossing retires the old hint.
++  coveredHoles(game, path) {
++    const covered = new Set();
++    for (const { x, y } of path) {
++      const k = y * TUNE.GRID + x;
++      if (game.holes.has(k) && game.snakes.some(o => o.alive && o.body.some(c => c.x === x && c.y === y))) covered.add(k);
++    }
++    return covered;
++  },
++
+   // One press waits for a hole. Two over bare log go the full
+   // distance, passing above a flier as it lands on our approach.
+-  jumpPath(game, me, flier) {
++  jumpPath(game, me, flier, covered) {
+     const path = [];
+     let { x, y } = me.body[0], holes = 0;
+     for (;;) {
+       x += me.dir.x; y += me.dir.y;
+       path.push({ x, y });
+-      const hole = !flier && game.holes.has(y * TUNE.GRID + x), room = Math.max(path.length, TUNE.DASH_LENGTH);
+-      if (!Lessons.jumpSpace(me, x, y, path.length, { hole, room, flier })) return;
++      const k = y * TUNE.GRID + x, room = Math.max(path.length, TUNE.DASH_LENGTH);
++      const hole = !flier && game.holes.has(k), over = hole && (!covered || covered.has(k));
++      if (!Lessons.jumpSpace(me, x, y, path.length, { hole, over, room, flier })) return;
+       if (flier) {
+         if (path.length > TUNE.LEAP_REACH) break;
+       } else if (hole) {
+@@ -845,12 +857,13 @@ const Lessons = {
+
+   offerJump(game, me, key, path, flier) {
+     const { tick, lastPickupOrHit } = game, land = path.at(-1);
++    const covered = Lessons.coveredHoles(game, path);
+     let shown = false;
+     const still = () => {
+       if (game !== theGame || !me.alive || !isMe(me) || game.lastPickupOrHit !== lastPickupOrHit) return false;
+       if (!Lessons.jumpReady(game, me) || fliersAhead(me) !== flier) return false;
+       if (flier && !shown && (game.tick !== tick || !newsFree())) return false;
+-      const next = Lessons.jumpPath(game, me, flier)?.at(-1);
++      const next = Lessons.jumpPath(game, me, flier, covered)?.at(-1);
+       if (flier) return !!next;
+       return next?.x === land.x && next.y === land.y;
+     };
+@@ -900,7 +913,7 @@ const Lessons = {
+     if (!me?.alive || me.autopilot || move.danger || !game.holes.size || game.told?.bridge) return false;
+     if (game.lastPickupOrHit === game.tick || game.lastStaminaInterruption === game.tick) return false;
+     if (Lessons.voiceHeld?.() || Lessons.pickupHeld() || Lessons.refillPending(me)) return false;
+-    return Lessons.learning('bridgeFirst') && bridgeNear(me).length > 0;
++    return Lessons.learning('bridgeFirst') && bridgeNear(me, true).length > 0;
+   },
+
+   bridge(me, move) {

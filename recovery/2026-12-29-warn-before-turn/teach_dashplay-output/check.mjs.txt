@@ -1,0 +1,138 @@
+// First dash risk and delayed controls on fixed, human-only pickup sequences.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const read = p => readFileSync(p, 'utf8');
+const requireTool = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name => requireTool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+
+function stage(kinds, {touch=false, hole=false, wrap=false, start=19, spill=[1,1]}={}) {
+  const body = [0,1,2,3].map(i=>[start-i,9]);
+  const food = kinds.flatMap((kind,i)=>kind ? [[start+i+1,9,kind]] : []);
+  const g = seededWhile(1,()=>board([[body,'right'],[[[8,4],[7,4],[6,4],[5,4]],'right']],{food}));
+  for (const f of g.food) {
+    f.expires = 90;
+    if (f.kind==='beetle') f.gold = 1;
+    if (f.kind==='spill') [f.leaps,f.dashes] = spill;
+  }
+  const [me] = g.snakes, lines=[], banners=[];
+  if (hole) g.holes.add(9*T.GRID+23);
+  if (wrap) me.wrapUntil = g.time + T.WRAP_WARN_MS;
+  let hold;
+  const news = runInNewContext(read('game/lessons.js')+'\nLessons.news', {
+    Engine:E, TUNE:T, theGame:g, player:()=>me, isMe:s=>s===me, touchFirst:touch,
+    FLAVOR:{}, flashedEver:false, inWords:String, newsFree:()=>false, pick:xs=>xs[0],
+    flashFrame(){}, Sound:{play(){}},
+    toast(text,ms,kind,level,options={}) {banners.push({text, ...options});},
+    Chatter:{teach(s,text,options) {
+      assert.ok(s===me && options.still() && text.length<=32);
+      lines.push({text,...options});
+      return !(hold?.still() && !options.urgent);
+    }}
+  });
+  function move(input, keep, show=true) {
+    hold=keep;
+    assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    if (input==='dash') E.flash(g,me);
+    if (input==='up') me.queue.push(D.up);
+    E.step(g);
+    const own=Array.from(g.events).filter(e=>e.snake===me);
+    const n=lines.length, b=banners.length;
+    if (me.alive) news([]);
+    assert.ok(lines.length<=n+1 && banners.length<=b+1);
+    const voice=lines[n], cue=banners[b];
+    if (show && voice?.still()) voice.shown();
+    return {voice,cue,own};
+  }
+  return {move,g,me,lines,banners};
+}
+
+const misses=[];
+function expect(ok, why) {
+  if (!ok) misses.push(why);
+}
+
+for (const hole of [false,true]) {
+  const {move,me}=stage(['beetle','leaf'],{hole});
+  const beetle=move();
+  assert.ok(beetle.cue.still());
+  const leaf=move();
+  assert.deepEqual([me.body[0].x,me.leaps,me.dashes],[21,2,2]);
+  assert.ok(leaf.voice.urgent && leaf.voice.still() && leaf.voice.key==='goldRisk');
+  assert.ok(leaf.cue.still());
+  expect(beetle.cue.still(), 'Unused jump instructions lost when leaf adds only dashes before '+(hole?'hole':'edge'));
+  const dead=move('dash');
+  assert.deepEqual(dead.own.map(e=>e.type),['dash','spill','death']);
+  assert.deepEqual([dead.own[0].n,me.fatal],[hole?2:3,'boom']);
+  assert.ok(!leaf.voice.still() && !leaf.cue.still());
+  console.log(leaf.voice.text,'→',me.cause);
+}
+{
+  const {move,me}=stage(['beetle','leaf']);
+  move();
+  const {voice:risk,cue}=move();
+  const turn=move('up',risk);
+  assert.ok(!turn.voice.still() && risk.still() && cue.still());
+  const dash=move('dash',risk);
+  assert.ok(!dash.voice.still() && risk.still() && !cue.still());
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.leaps,me.dashes],[21,5,2,1]);
+  turn.voice.shown();
+  dash.voice.shown();
+  assert.equal(move().voice.text,'My gold — 2 jumps and 1 dash.');
+}
+{
+  const {move,me}=stage(['leaf','spill'],{spill:[0,1]});
+  const {cue}=move();
+  assert.ok(cue.still());
+  const {voice}=move();
+  assert.equal(me.dashes,3);
+  assert.ok(!cue.still() && voice.text.includes('3 dashes'));
+}
+for (const touch of [false,true]) {
+  const {move,me,banners}=stage(['leaf','spill'],{touch,spill:[1,0]});
+  const {cue}=move();
+  assert.ok(cue.still());
+  const second=move();
+  assert.deepEqual([me.leaps,me.dashes],[1,2]);
+  assert.equal(second.voice.key,'goldRisk');
+  move('up',second.voice);
+  assert.match(cue.text,touch?/swipe ahead/:/E or right-click/);
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.leaps,me.dashes],[21,8,1,2]);
+  expect(banners.some(b=>b.text===cue.text && b.still()),'Unused dash instructions lost after jump-only spill, '+(touch?'touch':'keyboard'));
+}
+{
+  const {move,me,g}=stage(['beetle','leaf']);
+  move();
+  const {voice}=move(null,null,false);
+  assert.ok(voice.still() && !g.told?.goldRisk);
+  move('dash');
+  assert.ok(!me.alive && !voice.still());
+  voice.shown();
+  assert.ok(!g.told?.goldRisk);
+}
+{
+  const {move,me,lines,banners,g}=stage([null,'leaf','spill'],{start:18,wrap:true,hole:true,spill:[1,0]});
+  const wrap=move();
+  const leaf=move();
+  assert.ok(leaf.cue.still() && wrap.cue.still());
+  assert.match(leaf.cue.text,/holes/);
+  move();
+  assert.deepEqual([me.body[0].x,me.leaps,me.dashes],[21,1,2]);
+  assert.ok(me.wrapUntil>g.time && wrap.cue.still());
+  expect(banners.some(b=>b.text.includes('holes') && b.still()),'No live dash control behind wrap warning');
+  expect(lines.some(v=>v.key==='goldRisk' && v.still()),'First mixed pickup during wrap warning has no spoken hole caution');
+  const fatal=move('dash');
+  assert.deepEqual(fatal.own.map(e=>e.type),['dash','spill','death']);
+  assert.ok(me.wrapUntil>g.time && me.fatal==='boom');
+  assert.match(me.cause,/woodpecker hole/);
+  console.log('wrap still active →',me.cause);
+}
+console.log('Missed expectations',misses.length);
+for (const miss of misses) console.log(miss);
+if (misses.length) process.exitCode=1;

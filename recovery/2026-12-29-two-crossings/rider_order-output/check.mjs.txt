@@ -1,0 +1,68 @@
+// Check the order of an ordinary crossing, including a landed support.
+// Independent arithmetic model only. No game code, clocks or graphics.
+import assert from 'node:assert/strict'
+assert.equal(process.version, 'v24.22.3')
+const hole = ([x,y]) => x >= 10 && x <= 12 && y >= 10 && y <= 12
+const same = (p,q) => p[0] === q[0] && p[1] === q[1]
+const poses = t => ({
+  R: Array.from({length:3}, (_,i) => [11, 3+t-i]),
+  B: Array.from({length:9}, (_,i) => [9+t-i, 10])
+})
+assert.ok([...poses(0).R, ...poses(0).B].every(p => !hole(p)))
+for (const t of [1,2,3]) assert.ok(hole(poses(t).B[0]))
+assert.ok(!hole(poses(4).B[0]))
+assert.ok(poses(6).B.slice(1,-1).some(p => same(p,poses(7).R[0])))
+assert.ok(poses(7).B.slice(1,-1).some(p => same(p,[10,10])))
+
+function run(order, jumped, expected, expectedBoundary) {
+  const flags = { R: {ml:0}, B: {ml:0} }
+  if (jumped) flags.B.leapUntil = 1 + poses(1).B.length + 3 + 1
+  function record(t) {
+    const body = poses(t)
+    const over = s => +(flags[s].leapUntil > t || flags[s].rideUntil > t || !!flags[s].ml)
+    const live = [...order]
+    const leaping = live.some(over)
+    if (leaping) live.sort((p,q) => over(p)-over(q))
+    // syncStays and predict, limited to two different live, moving humans.
+    for (const s of live) {
+      const h = body[s][0]
+      const cover = live.filter(k => body[k].some(p => same(h,p))).length
+      flags[s].ml = 0
+      if (hole(h) && cover >= 2) flags[s].rideUntil = t + body[s].length + 1
+    }
+    // The two predictions have distinct destinations. No meeting or dash.
+    let up = live.length
+    if (leaping) while (up > 0 && over(live[up-1])) up--
+    const calls = []
+    function pass(start,end) {
+      for (let i=start; i<end; i++) calls.push(live[i])
+    }
+    pass(0,up)
+    if (up < live.length) pass(up, live.length)
+    return [calls.join(''),up]
+  }
+  record(5)
+  record(6)
+  assert.equal(flags.R.rideUntil, undefined)
+  const a = record(7)
+  assert.equal(flags.R.rideUntil, 11)
+  const b = record(7)
+  assert.deepEqual([a[0],b[0]],expected)
+  assert.deepEqual([a[1],b[1]],expectedBoundary)
+  console.log(jumped ? 'jump' : 'prelaid',order,'first / second [order, ground count]',a,b)
+}
+run('RB',false,['RB','BR'],[2,1])
+run('BR',false,['BR','BR'],[2,1])
+run('RB',true, ['RB','RB'],[0,0])
+run('BR',true, ['RB','BR'],[0,0])
+
+// Interpolation of a correct prior prediction, in cells. With half a tick
+// of lead, the rider head includes the support centreline even at alpha 0.
+for (const alpha of [0,1/8,1/2]) {
+  const k = alpha + 0.5
+  const h = 9 + k
+  const x = i => poses(6).B[i][0] + k
+  assert.ok(x(5) <= 11 && x(4) >= 11)
+  assert.ok(10 - h < 0.54)
+  console.log('alpha',alpha,'head to horizontal centreline',10-h)
+}

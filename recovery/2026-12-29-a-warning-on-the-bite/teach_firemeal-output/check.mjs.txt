@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+// Reuse the two human seats, real input and Chatter with inert recipients.
+const source = readFileSync(new URL('../teach_shieldfood-output/check.mjs', import.meta.url), 'utf8');
+const start = source.indexOf('const source='), end = source.indexOf('const view=');
+assert(start > 0 && end > start);
+const fixtures = source.slice(start, end).replace('import.meta.url', 'here');
+const { E, T, D, make, observe, copy, part } = runInNewContext(fixtures+'\n({E,T,D,make,observe,copy,part})',
+  { assert, process, readFileSync, runInNewContext, resolve, createRequire, console, structuredClone, URL, here:import.meta.url });
+
+function hostPress(host) {
+  return runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E, theGame:host, TUNE:T, DIRS:D, performance:{now:()=>host.time}});
+}
+
+function route(touch, own, open) {
+  const options = { spent:true, side:!own, bite:own ? 4 : 5 };
+  const host = make(false, options), local = make(true, options), guest = make(false, options);
+  for (const game of [host, local]) {
+    game.food.push({x:19, y:14, kind:'golden', expires:game.tick+T.GOLDEN_TICKS-10});
+    game.given.add(14*T.GRID+19);
+  }
+  assert.equal(copy(host, guest).length, 0);
+  const a = observe(local, 0, touch, {}), b = observe(guest, 1, touch, {});
+  const press = hostPress(host);
+  for (let i=0; i<=5; i++) {
+    const dir = ['up','right'][i] || (!own && i===5 ? 'down' : null);
+    if (dir) { a.press(dir); b.press(dir); press(dir, host.snakes[1]); }
+    assert.equal(E.step(host).length, 0);
+    assert.equal(E.step(local).length, 0);
+    assert.equal(copy(host, guest).length, 0);
+    const meal = i >= options.bite;
+    for (const [me,other] of [host.snakes.toReversed(), local.snakes, guest.snakes.toReversed()]) {
+      assert.equal(me.eaten, meal ? 6 : 5);
+      assert.equal(other.eaten, i>=4 ? 5+T.GOLDEN_GROWTH : 5);
+    }
+    a.announce(); b.announce();
+    const actual = structuredClone(a.place(i<open));
+    assert.deepEqual(structuredClone(b.place(i<open)), actual, JSON.stringify({touch,own,open,i}));
+    const expected = i<open || i===options.bite ? undefined : meal ? 'youAlight' : 'youAlightSmall';
+    assert.equal(actual.key, expected);
+    assert.equal(guest.warnedHunger.spoken, open < options.bite && i>=open);
+  }
+}
+for (const touch of [false,true]) for (const own of [false,true]) for (const open of [3,4,5]) route(touch,own,open);
+console.log('12 paired simultaneous and consecutive meal routes passed.');
+
+// Keep the rival and all earlier moves identical. Only its decision on six differs.
+function checkShieldMove(i, me, got, screen, guest, turn, dash) {
+  if (i===4) {
+    assert.equal(got.key,'youShield');
+    assert.equal(screen.lessons.fireBite(guest, guest.snakes[2]),406);
+    assert.equal(me.body.length,4);
+  }
+  if (i===5 && turn!==5) assert.equal(me.stunUntil,409);
+  if (i===6 && turn!==5) {
+    assert.equal(me.body.length, dash ? 3 : 4);
+    assert.equal(me.queue[0],D.down);
+  }
+}
+function shield(touch, turn, dash) {
+  const options = { shield:true, size:4, ignition:2, cut:true };
+  const host = make(false, options), guest = make(false, options);
+  assert.equal(copy(host, guest).length, 0);
+  const me = host.snakes[2], screen = observe(guest, 2, touch, {});
+  const press = hostPress(host);
+  const first = [];
+  for (let i=1; i<=7; i++) {
+    const dir = i===1 ? 'right' : i===turn ? 'down' : null;
+    if (dir) { screen.press(dir); press(dir, me); }
+    if (i===6 && dash) E.flash(host, host.snakes[1]);
+    const dying = E.step(host);
+    if (i===7) {
+      assert.equal(me.alive, turn===5 || !dash);
+      if (me.alive) assert(host.events.some(e=>e.snake===me && e.type==='singe'));
+      else assert.equal(me.fatal, 'fire');
+      return first;
+    }
+    assert.equal(dying.length, 0);
+    assert.equal(copy(host, guest).length, 0);
+    screen.announce();
+    const got = structuredClone(screen.place(i<4));
+    if (i<=5) first.push({body:structuredClone(me.body), grow:me.grow, got});
+    checkShieldMove(i, me, got, screen, guest, turn, dash);
+  }
+}
+for (const touch of [false,true]) {
+  const late = shield(touch,6,true);
+  assert.deepEqual(shield(touch,6,false),late);
+  assert.deepEqual(shield(touch,5,true).slice(0,4),late.slice(0,4));
+}
+console.log('Same shield approach, one earlier turn or one later rival dash changed survival.');

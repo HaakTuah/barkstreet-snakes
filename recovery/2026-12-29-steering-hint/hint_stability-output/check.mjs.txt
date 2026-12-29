@@ -1,0 +1,102 @@
+// A clear steering hint stays at its candidate index. Fit and bubble clearance precede rounding.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('game/hud.js', 'utf8');
+const body = source.match(/^function placeSteerHint\(\) \{[\s\S]*?^\}/m)?.[0];
+assert.ok(body, 'Missing placement function');
+const place = Function('env', `"use strict";
+  const { player, boardPx, GRID_SIZE, drawAlpha, Render, hintAt, hintBox, bubbleBoxes, bubbles,
+          steerHintEl, hideSteerHint } = env;
+  let hintSpot = env.previous;
+  ${body}
+  const result = placeSteerHint();
+  return { result, index: hintSpot };`);
+
+let cases = 0;
+const hidden = Symbol('hidden');
+function check(name, options, expected, visits = []) {
+  const { x = 100, y = 100, dy = 0, previous = 0, boxes = [], w = 40, h = 12, boardPx = 200,
+          GRID_SIZE = 20 } = options;
+  const me = Object.hasOwn(options, "me") ? options.me : { alive: true, dir: { y: dy } };
+  const calls = [], hintAt = { x: -1, y: -1 }, hintBox = { x: -33, y: -2, w, h };
+  const bubbles = [];
+  const env = {
+    previous, boardPx, GRID_SIZE, hintAt, hintBox, bubbles, drawAlpha: 0.25,
+    player() { calls.push('player'); return me; },
+    hideSteerHint() { calls.push('hide'); return hidden; },
+    Render: { headPx(snake, alpha, size, out) {
+      assert.equal(snake, me);
+      assert.equal(out, hintAt);
+      calls.push(['head', alpha, size]);
+      Object.assign(out, { x, y });
+    } },
+    bubbleBoxes() {
+      calls.push('boxes');
+      boxes.forEach(([left, top, width = 40, height = 12], i) => bubbles.push({
+        get x() { calls.push(i); return left; }, y: top, w: width, h: height,
+      }));
+    },
+    steerHintEl: { style: { set transform(value) { calls.push([value, hintBox.x, hintBox.y]); } } },
+  };
+  const actual = place(env);
+  if (expected === hidden) {
+    assert.deepEqual(actual, { result: hidden, index: previous }, name);
+    assert.deepEqual(hintBox, { x: -33, y: -2, w, h }, name);
+    assert.deepEqual(calls, ['player', 'hide'], name);
+  } else {
+    const [index, left, top] = expected;
+    assert.deepEqual(actual, { result: undefined, index }, name);
+    assert.deepEqual(hintAt, { x, y }, name);
+    assert.deepEqual(hintBox, { x: left, y: top, w, h }, name);
+    assert.deepEqual(calls, ['player', ['head', 0.25, boardPx], 'boxes', ...visits,
+      [`translate(${left}px, ${top}px)`, left, top]], name);
+  }
+  cases++;
+  return actual.index;
+}
+
+check('absent', { me: undefined, previous: 3 }, hidden);
+check('no player', { me: null, previous: 2 }, hidden);
+check('dead', { me: { alive: false } }, hidden);
+check('no board', { boardPx: 0 }, hidden);
+check('horizontal', {}, [0, 113, 69]);
+check('up', { dy: -1 }, [0, 113, 69]);
+check('down', { dy: 1 }, [0, 113, 119]);
+check('at top threshold', { y: 26 }, [0, 113, 4]);
+check('inside top margin', { y: 25.999 }, [0, 113, 45]);
+check('at bottom threshold', { y: 174, dy: 1 }, [0, 113, 184]);
+check('inside bottom margin', { y: 174.001, dy: 1 }, [0, 113, 143]);
+check('right at limit', { x: 143 }, [0, 156, 69]);
+check('right past limit', { x: 143.001 }, [0, 90, 69]);
+check('left at limit', { x: 57, previous: 1 }, [1, 4, 69]);
+check('left past limit changes index meaning', { x: 56.999, previous: 1 }, [1, 70, 119]);
+check('out of range after moving', { x: 56.999, previous: 3 }, [0, 70, 69]);
+check('round halves', { x: 100.5, y: 100.5 }, [0, 114, 70]);
+check('fractional cell', { x: 99, y: 99, boardPx: 198, w: 41, h: 11 }, [0, 112, 69]);
+check('just enough room', { w: 192, y: 26 }, [0, 4, 4]);
+check('too wide keeps raw height', { w: 193, y: 26, previous: 2, boxes: [[0, 0]] }, [0, 4, -5]);
+check('both sides off left', { x: -14, y: 26 }, [0, -1, -5]);
+check('inverted vertical bounds', { h: 200 }, [0, 113, -4]);
+
+// Log each read of a bubble's x. A bubble to the left may clear on the first read.
+const a = [113, 69], b = [47, 69], c = [113, 119], d = [47, 119];
+check('first blocked', { boxes: [a] }, [1, 47, 69], [0,0, 0,0, 0,0]);
+check('first row blocked', { boxes: [a,b] }, [2, 113, 119], [0,0, 0,0, 0,0,1,1, 0,0,1]);
+const last = check('only last clear', { boxes: [a,b,c] }, [3, 47, 119],
+  [0,0, 0,0, 0,0,1,1, 0,0,1,2,2, 0,0,1,1,2,2]);
+const kept = check('earlier positions reopen', { x: 101, previous: last, boxes: [a] },
+  [3, 48, 119], [0,0]);
+check('cached blocked, first clear', { previous: kept, boxes: [d] }, [0, 113, 69], [0,0, 0]);
+check('all blocked', { previous: 2, boxes: [[0, 0, 200, 200]] }, [0, 113, 69],
+  [0,0, 0,0, 0,0, 0,0, 0,0]);
+check('blocked clamped row', { y: 26, boxes: [[0, 0, 200, 200]] }, [0, 113, 4],
+  [0,0, 0,0, 0,0, 0,0, 0,0]);
+check('left gap', { boxes: [[69,69]] }, [0, 113, 69], [0]);
+check('right gap', { boxes: [[157,69]] }, [0, 113, 69], [0,0]);
+check('upper gap', { boxes: [[113,53]] }, [0, 113, 69], [0,0]);
+check('lower gap', { boxes: [[113,85]] }, [0, 113, 69], [0,0]);
+check('horizontal subpixel overlap', { x: 100.1, boxes: [[157,69]] }, [1, 47, 69], [0,0, 0,0, 0,0]);
+check('vertical subpixel overlap', { y: 100.1, boxes: [[113,85]] }, [1, 47, 69], [0,0, 0,0, 0,0]);
+console.log(`${cases} synthetic placement checks passed`);

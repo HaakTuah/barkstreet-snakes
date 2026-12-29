@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const room = readFileSync('../teach_roomread-output/check.mjs','utf8');
+// Give the inert help recipient visible bounds on the optional touch control.
+const help=process.argv.includes('--visible-help');
+function readFixture(path,encoding) {
+  const s=readFileSync(path,encoding);
+  if(!help||path!=='../teach_redline-output/check.mjs')return s;
+  assert(s.includes('helpEl:{getClientRects:()=>[]}'));
+  return s.replace('helpEl:{getClientRects:()=>[]}',
+    'innerHeight:700,helpEl:{getClientRects:()=>[{}],getBoundingClientRect:()=>({bottom:600})}');
+}
+const names = 'play,square,wetLog,reads,visible,slide,swallow,cap,T';
+const {play,square,wetLog,reads,visible,slide,swallow,cap,T} =
+  runInNewContext(room.slice(room.indexOf('const src='),room.indexOf('function again(')) +
+    '\n({' + names + '})',{assert,readFileSync:readFixture,process,runInNewContext,resolve,createRequire,console,structuredClone});
+const peach={163:'left',175:'up',185:'right',191:'down',201:'left',206:'up'};
+
+function branch(n,long) {
+  const a=2*n;
+  return {...square,173:'down',176:'left',[180+n]:'up',[183+n]:'right',
+   [192+a]:'down',[194+a]:'right',[195+a]:'down',[196+a]:'right',[197+a]:'up',
+   ...(long?{[198+a]:'left',[199+a]:'up',[201+a]:'right',[202+a]:'down'}:{[199+a]:'left'})};
+}
+
+const before=process.argv.includes('--before'),fixed=process.argv.includes('--fixed');
+assert(!(before&&fixed));
+
+function inspect(board,seat,i,n,long) {
+  const s=board.snakes[seat], t=i-2*n;
+  if(i===102)assert(board.events.some(e=>e.type==='eat'&&e.kind==='food'&&e.snake===s));
+  if(i===155)slide(board,seat,18,16,158);
+  if(i===159)swallow(board,seat,18,16,4);
+  if(i===172)slide(board,seat,11,10,175);
+  if(t===186)swallow(board,seat,11,10,5);
+  if(t===195) {
+    assert(board.events.some(e=>e.type==='spat'&&e.snake===s&&e.lx===18&&e.ly===11));
+    assert.equal(cap(board,18,11).slideUntil,i+5);
+  }
+  if(t===197) {
+    assert(board.events.some(e=>e.type==='eat'&&e.kind==='pellet'&&e.snake===s));
+    assert.deepEqual([s.body[0].x,s.body[0].y],[18,12]);
+  }
+  if(!long&&t===198) {
+    slide(board,seat,18,11,i+2);
+    assert.equal(s.body.length,4);
+  }
+  if(long&&t===201)assert.equal(s.body.length,6);
+  if(t===202) {
+    if(long)swallow(board,seat,18,11,5);
+    assert.deepEqual([s.body.length,s.eaten],long?[3,4]:[5,3]);
+  }
+}
+function track(u,i,late,origin) {
+  const {g,q,ctx}=u, f=q.FLAVOR, delivery=!before&&(!late||fixed);
+  if(i===197)assert.deepEqual(Array.from(q.waiting,w=>w.text),[f.youHungry[0],f.youMushroomSpit,f.youSpitWet]);
+  if(i===198) {
+    assert(g.time-origin<T.LESSON_WAIT_MS);
+    assert.equal(q.waiting.length,0);
+    const tail=Array.from(q.bannerLog.slice(-3),e=>[e.text,e.fate]);
+    assert.deepEqual(tail.slice(0,2),[[f.youHungry[0],'stale'],[f.youMushroomSpit,'stale']]);
+    if(late||before)assert(ctx.toastEl.hidden);
+  }
+  const due=late?199:198;
+  if(i<due)return;
+  if(i===due) {
+    assert(g.time-origin<T.LESSON_WAIT_MS);
+    assert.equal(reads(u),Number(delivery),'first usable wet reading before the fork');
+    if(delivery)visible(u);
+    else assert.deepEqual(Array.from(wetLog(u)),['queued','skipped']);
+  }
+  if(i===200&&late&&!delivery)assert(ctx.toastEl.hidden&&q.waiting.length===0);
+  if(delivery)visible(u);
+  assert.equal(reads(u),Number(delivery));
+}
+function fork(seat,touch,n,long) {
+  const end=202+2*n, late=n===2;
+  let origin;
+  play(seat,touch,branch(n,long),peach,end,(u,i)=>{
+    const {g,q,ctx}=u,f=q.FLAVOR;
+    for(const b of new Set([u.host,g]))inspect(b,seat,i,n,long);
+    if(i===153)origin=g.time;
+    if(!touch||help)track(u,i,late,origin);
+    else if(i>=192) {
+      assert.equal(ctx.toastEl.textContent,f.youMushroomSpit);
+      assert.equal(reads(u),0);
+      assert.deepEqual(Array.from(wetLog(u)),['queued']);
+    }
+    if(i!==end)return;
+    const charged=()=>ctx.announcer.writes.filter(t=>t===f.youCharged).length;
+    // Only after the decision, advance the remaining lines to verify the queue order.
+    if(touch&&!help) {
+      assert.deepEqual(Array.from(q.waiting,w=>w.text),[f.youSpitWet,f.youCharged]);
+      q.nextToast();
+    }
+    if(!charged())q.nextToast();
+    assert.equal(charged(),1);
+    assert.equal(ctx.announcer.textContent,f.youCharged);
+    if(touch&&!help)assert.equal(reads(u),0);
+  },true);
+}
+for(const seat of [0,2])for(const touch of (help?[true]:[false,true]))
+  for(const n of [2,1])for(const long of [false,true])fork(seat,touch,n,long);
+console.log(help?'8 additional returns with touch help in view':'16 wet or dry returns on two human seats and both controls');

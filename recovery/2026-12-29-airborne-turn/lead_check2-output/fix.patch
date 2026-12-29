@@ -1,0 +1,20 @@
+diff --git a/render/lead.js b/render/lead.js
+--- a/render/lead.js
++++ b/render/lead.js
+@@ -102,9 +102,12 @@
+-// Round six B: is (x, y) a bridge for s's head, another's body lying over
+-// a pit there (behind its head), still there after the move (as the
+-// game's bridgeAt has it)?
++// Guess from the bodies here now. A flier can land before bridgeAt,
++// but its head over a pit still rules it out then. Another body under
++// the flight could hold the rider up.
+ function bridgeFor(s, x, y) {
+   const k = y * GRID + x;
+   if (!game.holes.has(k) || stays[k] !== 1) return false;
+   const o = snakeAt(x, y);
+-  return !!o && o !== s && o.body.findIndex(c => c.x === x && c.y === y) > 0;
++  if (!o || o === s) return false;
++  const h = o.body[0];
++  if (cover[k] === 1 && o.flight && game.holes.has(h.y * GRID + h.x)) return false;
++  return o.body.findIndex(c => c.x === x && c.y === y) > 0;
+ }

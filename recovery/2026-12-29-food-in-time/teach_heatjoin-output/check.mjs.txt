@@ -1,0 +1,288 @@
+// Step 3. Teach the last meal before fire damage, including mushroom release and committed flight.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,D,T,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,D,T,board,seededWhile})',
+  {require:Object.assign(id=>req(id),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const slice=(file,a,z)=>{
+  const src=read(file), i=src.indexOf(a), j=src.indexOf(z,i);
+  assert(i>=0 && j>i);
+  return src.slice(i,j);
+};
+const talk=(a,z)=>slice('chatter/talk.js',a,z);
+const code=[
+  slice('game/core.js','const player =','const localName ='),
+  slice('game/input.js','function turn(name,','// A direction: steers'),
+  read('game/banners.js'),slice('game/toasts.js','let toastTimer','// (Pops only'), read('game/lessons.js'),
+  'const taken=[], headAt={}, chatGame=theGame;',
+  talk('const COMPACT_CHARS','// Mason'),
+  talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '\n}')+'\n}',
+  talk('showBubble.voice = {','showBubble.position = function'),
+  'const v=showBubble.voice; v.status={}; showBubble.position=()=>{};',
+  '({v,Lessons,swipeTo,taken,headAt,newsFree,toast})'
+].join('\n');
+const row=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const xy=s=>[s.body[0].x,s.body[0].y];
+const aim='youMushroomSpit',wet='youSpitWet',back='youSpatOn';
+function fixture(a,b,food,seat=0,device={}) {
+  const g=seededWhile(1,()=>board([a,b],{time:0,food:[...food,[4,18,'mushroom'],[2,22],[3,22]]}));
+  const [p,q]=g.snakes, me=g.snakes[seat], log=[],writes=[],news=[];
+  const env={theGame:g,online:{seat},DIRS:D,TUNE:T,Engine:E,inWords:String,FLAVOR:{weather:{}},
+    flashFrame(){}, Sound:{play(){}}, GRID_SIZE:T.GRID, inRingReach:()=>false,
+    setTimeout:()=>1,clearTimeout(){},boardPx:0,
+    params:{has:()=>true},document:{querySelector:()=>null},overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(t){news.push(t)}},
+    pick:arr=>arr[0], who:s=>s.name, touchFirst:false, flashedEver:true,
+    Records:{kept:{load:()=>({...device}),save:(k,d)=>{Object.assign(device,d);assert.equal(k,'snake-taught');writes.push({...d});}}},
+    performance:{now:()=>g.time}, chatBoardEl:{},showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(_,text)=>log.push(text),Chatter:{teach:(...args)=>f.v.teach(...args)}};
+  const f=runInNewContext(code,env), {v,Lessons,taken,headAt}=f;
+  function step(fatal=false){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    assert.equal(deaths.length,Number(fatal));
+    Lessons.announce(deaths);
+    return g.events;
+  }
+  function place(blocked=false){
+    const b=v.current(me,true,g.time);
+    if(!b)return null;
+    const [x,y]=xy(me);
+    Object.assign(headAt,{x:(x+.5)*15,y:(y+.5)*15});
+    taken.length=0;
+    if(blocked) taken.push({x:0,y:0,w:360,h:360});
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,182,40,360,15,17.25);
+    b.blocked=!box;
+    if(!box){v.hide(g.time);return null;}
+    v.display(b,box,g.time);
+    return box.side;
+  }
+  const swipe=(s,...dirs)=>dirs.forEach(d=>f.swipeTo(d,s));
+  return {g,p,q,v,step,place,swipe,log,writes,news,env,Lessons,words:env.FLAVOR,newsFree:f.newsFree,toast:f.toast};
+}
+
+const danger='Fire bites my tail. Fatal at\u00a03.';
+const early='At\u00a03, a burn ends me. Eat early!';
+function light(f, x, y, rain=false, hungry=false) {
+  const {g,p,q,env}=f;
+  g.time=41000;
+  g.tick=357;
+  g.weather={kind:rain?'rain':'clear',since:g.time-1000,until:g.time+8000};
+  g.fires.set(y*T.GRID+x,{from:g.tick-2,until:g.tick+T.EMBER_FIRE_TICKS-2,ember:true,group:1});
+  g.fireGroups.set(1,1);
+  g.fireGroup=1;
+  for(const s of [p,q]){
+    s.lastAte=g.time-(hungry && s===p?8000:1200);
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  env.flashedEver=false;
+  return f;
+}
+// Fire on 6 bites on 11. Fire one step earlier bites on 10, the launch itself.
+function launch(timely,steer,blocked,hungry) {
+  const f=light(fixture(row(7,12,6),row(6,15,7),[[8,12,'mushroom'],[14,12],[16,13]]),timely?13:12,12,false,hungry);
+  const {g,p,q,step,swipe,place,v,words,news,writes,log}=f;
+  g.told={charged:true};
+  const caught=timely?6:5;
+  let first,fire;
+  for(let n=1;n<=10;n++){
+    if(n===9 && steer)swipe(p,'down');
+    if(n===10)swipe(p,steer?'right':'down');
+    const events=step(n===10&&!timely);
+    if(n===1){
+      first=v.lesson.options;
+      assert.equal(first.key,hungry?'youStarvingSmall':aim);
+      assert.equal(p.body.length,3);
+    }
+    if(n===caught){
+      assert(events.some(e=>e.type==='alight'));
+      fire=v.lesson;
+      assert.equal(fire.text,timely?early:danger);
+      assert(fire.options.urgent);
+      assert.equal(p.cheek.spitAt,p.burnFrom+(timely?4:5));
+      if(!hungry){
+        assert(!first.still());
+        first.shown();
+      }
+    }
+    if(n===7) assert(g.food.some(o=>o.x===14&&o.y===12) && !p.grow);
+    if(n===9){
+      assert.equal(p.cheek.spitAt,g.tick);
+      assert.equal(v.lesson,fire);
+      assert(fire.options.avoid.some(o=>o.x===16&&o.y===13));
+    }
+    if(n===10){
+      const spit=events.find(e=>e.type==='spit');
+      assert.deepEqual([spit.x,spit.y],steer?[15,13]:[16,12]);
+      assert.equal(q.body.length,steer?3:7);
+      assert(events.some(e=>e.type==='eat'&&e.snake===p&&e.x===16&&e.y===13));
+      assert.equal(p.grow,1);
+      assert.equal(p.alive,timely);
+      if(!timely)assert.equal(p.fatal,'fire');
+      assert(!fire.options.still());
+      fire.options.shown();
+    }
+    assert(!g.told.flashKey);
+    assert.deepEqual(news,[]);
+    place(blocked && n<9);
+  }
+  assert.deepEqual(log,[...blocked?[]:[words[hungry?'youStarvingSmall':aim]],timely?early:danger]);
+  assert.deepEqual(writes,blocked||hungry?[]:[{[aim]:1}]);
+  if(timely){
+    assert(step().some(e=>e.type==='singe'));
+    assert(p.alive && !p.grow && p.body.length===3);
+    assert(!g.told.flashKey && place());
+    assert.equal(v.lesson.text,early);
+  }
+}
+for(const timely of [true,false])for(const steer of [true,false])
+  for(const blocked of [true,false])for(const hungry of [true,false])launch(timely,steer,blocked,hungry);
+console.log('Passed mushroom release, early and late food, steering, hunger and stale receipts.');
+// Recheck a blocked instruction on takeoff. Landing on 6 is too late.
+// A one-hole hop still leaves a turn. Keep the key until both warnings have had their turns.
+function flight(kind, seen) {
+  const f=light(fixture(row(7,9,3),row(5,20,4),[kind==='short'?[11,10]:[12,9]]),8,9,true);
+  const {p,g,step,place,swipe,v,log,writes,news,words}=f;
+  const long=kind==='long', short=kind==='short';
+  if(short){g.holes.add(9*T.GRID+9); p.bank=4000;}
+  g.told={charged:true};
+  for(let n=1;n<=5;n++){
+    if(n===2&&short){E.leap(g,p);E.letGo(g,p);}
+    if(n===3&&long){E.leap(g,p);E.letGo(g,p);E.leap(g,p);}
+    if(n===5&&short)swipe(p,'down');
+    const before=v.lesson;
+    const events=step();
+    if(n===1)assert(events.some(e=>e.type==='alight') && v.lesson.text===early);
+    if(n===2&&short)assert.equal(p.flight.ring.n,1);
+    if(n===3&&long){
+      assert.equal(p.flight.ring.n,3);
+      swipe(p,'down');
+      assert(!before.options.still());
+      before.options.shown();
+      assert.equal(place()!==null,!seen);
+      if(!seen)assert.equal(v.lesson.text,danger);
+    }else if(n<3 || !long)place(!seen);
+    assert(!g.told.flashKey && !news.length);
+    if(n===5)assert.equal(events.some(e=>e.type==='eat'),!long);
+  }
+  const events=step(long);
+  if(long){
+    assert.equal(p.fatal,'fire');
+    assert.equal(p.queue[0],D.down);
+    assert(g.food.some(o=>o.x===12&&o.y===9));
+    assert.deepEqual(log,[seen?early:danger]);
+  }else{
+    assert(events.some(e=>e.type==='singe'));
+    assert(p.alive && p.body.length===3 && p.burnUntil===g.tick);
+    assert(!place(true));
+    assert(!g.told.flashKey && !news.length);
+    assert(place());
+    assert.deepEqual(log,[...seen?[early]:[],words.youAtThree]);
+    step();
+    assert(g.told.flashKey);
+    assert.deepEqual(news,[words.flashKey]);
+    E.flash(g,p);
+    assert(step().some(e=>e.type==='dash'&&e.plain));
+    assert(p.alive);
+  }
+  assert.deepEqual(writes,[]);
+}
+for(const kind of ['long','short','crawl'])for(const seen of [true,false]) flight(kind,seen);
+console.log('Passed committed jump, short hop, last turn, blocked warning and deferred dash.');
+// A new shrink takes away a meal that used to be possible. Either warning spends no small count.
+for(const length of [3,6])for(const seen of [true,false]){
+  const f=light(fixture(row(7,9,length),row(5,20,4),[[9,9,'mushroom'],[12,9]]),8,9,true);
+  const {step,place,p,v,log,writes,g,news}=f;
+  step();
+  const first=v.lesson;
+  assert.equal(first.text,length===3?early:danger);
+  place(!seen);
+  step();
+  assert(p.cheek && p.body.length===3);
+  assert(!first.options.still());
+  first.options.shown();
+  assert.equal(!!place(),length>3||!seen);
+  if(length>3||!seen)assert.equal(v.lesson.text,danger);
+  for(let n=3;n<=6;n++)step(n===6);
+  assert.equal(p.fatal,'fire');
+  assert(g.food.some(o=>o.x===12&&o.y===9));
+  assert.deepEqual(news,[]);
+  assert.deepEqual(writes,length>3&&seen?[{youAlight:1}]:[]);
+}
+console.log('Passed fresh mushroom interrupting a burn and the blocked warning.');
+// After the cost is known a fresh refusal, if still untaught, can explain the failed dash.
+for(const learned of [true,false]){
+  const f=light(fixture(row(7,9,5),row(5,20,4),[],0,learned?{'fizzleFlash.resting':2}:{}),8,9,true);
+  const {step,place,p,v,log,writes,g,news,words,env}=f;
+  env.flashedEver=true;
+  p.restedAt=g.time+T.STAMINA_MS;
+  step();
+  assert(place() && v.lesson.text===danger);
+  const first=v.lesson;
+  E.flash(g,p);
+  assert(step().some(e=>e.type==='fizzle'&&e.why==='resting'));
+  assert(place());
+  assert.equal(v.lesson===first,learned);
+  assert.deepEqual(log,learned?[danger]:[danger,words.fizzleFlash.resting]);
+}
+console.log('Passed the fresh refusal interrupt and a known refusal leaving the fire lesson up.');
+// Queued Down and a real opposing body leave no place for the warning at the corner.
+for(const action of ['jump','dash','crawl']){
+  const rival=[[[21,1],[22,1],[23,1],[23,2],[23,3],[22,3]],'left'];
+  const f=light(fixture(row(22,0,3),rival,[[23,4]]),23,0,true);
+  const {g,p,v,step,swipe,place,writes,log,news,words}=f;
+  g.told={charged:true,atThree:true};
+  p.bank=4000;
+  step();
+  swipe(p,'down');
+  assert.equal(place(),null);
+  assert.equal(v.lesson.text,early);
+  assert(E.flashIn(g,p)===0 && !g.told.flashKey && !g.told.fireAt && !news.length);
+  if(action==='jump')E.leap(g,p);
+  if(action==='dash')E.flash(g,p);
+  step(action!=='jump');
+  if(action!=='jump'){
+    assert.equal(p.fatal,'tiny');
+    continue;
+  }
+  assert(p.flight && p.flight.ring.n===2);
+  step();
+  step();
+  assert.deepEqual(xy(p),[23,3]);
+  assert(step().some(e=>e.type==='eat'&&e.snake===p));
+  assert(!g.told.flashKey && !news.length);
+  assert(step().some(e=>e.type==='singe'));
+  assert(p.alive && p.body.length===3 && p.burnUntil===g.tick);
+  assert.deepEqual(news,[words.flashKey]);
+  E.flash(g,p);
+  assert(step().some(e=>e.type==='dash'&&e.plain));
+  assert(p.alive);
+}
+console.log('Passed the blocked corner with an unspent prompt until the fire went out.');
+const device={youDig:1};
+for(const round of [1,2,3]){
+  const f=light(fixture(row(7,9,4),row(5,20,4),[],0,device),8,9,false,true);
+  const {g,p,v,step,place,writes,log,news,words,env}=f;
+  env.flashedEver=true;
+  f.toast('Shared news',2800,'','round');
+  step();
+  assert(place());
+  assert.equal(v.lesson.text,round===3?words.youHungry:danger);
+  for(let n=2;n<=6;n++)step();
+  assert.equal(p.body.length,3);
+  assert(place() && v.lesson.text===early);
+  assert(g.warnedHunger.spoken);
+  assert.deepEqual(news,['Shared news']);
+  assert.equal(device.youAlight,Math.min(round,2));
+}
+assert.deepEqual(device,{youDig:1,youAlight:2,youHungry:1});
+console.log('Passed two-round counts, hunger, urgent fire in all three rounds and shared news.');

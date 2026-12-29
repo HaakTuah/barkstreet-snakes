@@ -1,0 +1,164 @@
+// Fresh opening. Reuse the inert listeners, board and recipient assertions
+// only. No change to either earlier check or to the opening position.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src = readFileSync(new URL('../teach_afterspit-output/check.mjs',import.meta.url),'utf8');
+const start = src.indexOf('assert.equal(process.version'), end = src.indexOf('function route(');
+assert(start >= 0 && end > start);
+const {setup,turnOthers,steer,checkVoice,checkBox,E,D,full,urgent} = runInNewContext(
+  src.slice(start,end) + '\n({setup,turnOthers,steer,checkVoice,checkBox,E,D,full,urgent})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+const here = (s,x,y) => s.body[0].x === x && s.body[0].y === y;
+function overlap(b) {
+  const [,x,y] = /^translate\((\d+)px, (\d+)px\)$/.exec(b.style.transform).map(Number);
+  const width = Math.min(x+b.offsetWidth,240)-Math.max(x,225);
+  const height = Math.min(y+b.offsetHeight,255)-Math.max(y,240);
+  return Math.max(width,0)*Math.max(height,0);
+}
+function choices(mode) {
+  const turns = {11:'down',19:'left',29:'up',37:'right',47:'down',55:'left',65:'up',73:'right'};
+  if(mode === 'late') return {...turns,83:'down',92:'left'};
+  turns[79] = 'down';
+  turns[mode === 'direct' || mode === 'return' ? 92 : 93] = 'right';
+  if(mode === 'turn') turns[97] = 'up';
+  if(mode === 'return') Object.assign(turns,{97:'down',99:'left',100:'up'});
+  return turns;
+}
+function layOut(u,i,open,interrupt) {
+  if(i < open || (interrupt && i >= 92 && i < 96)) return u.place(true);
+  if(i === open && i === 91) {
+    // First opportunity. Only the right side is safe, over the distant apple.
+    u.api.layout(0,360,u.me,true,{x:80,y:220,w:50,h:40});
+    checkVoice(u,full);
+    checkBox(u,true);
+    u.place(true);
+    assert.equal(u.bubble.style.visibility,'hidden');
+  }
+  if(i === open && i === 97) {
+    // After the spit the direct path leaves the apple two cells behind.
+    assert(here(u.me,17,16));
+    u.api.layout(0,360,u.me,true,{x:255,y:0,w:105,h:360});
+    checkVoice(u,urgent);
+    checkBox(u,true);
+  }
+  const first = i===open && (i===91 || i===97) ? u.status.children : null;
+  u.place();
+  if(first) assert.equal(first,u.status.children);
+}
+function position(u,i,mode,expected) {
+  if(i === 91) {
+    assert(here(u.me,11,16) && u.me.dir === D.down && !u.me.queue.length);
+    checkBox(u,false);
+  }
+  if(mode !== 'turn' && mode !== 'straight') return;
+  if(i === 92) {
+    assert(here(u.me,11,17) && u.g.snakes.some(s=>here(s,3,16)));
+    const area = overlap(u.bubble);
+    assert(area > 0 && area < 225);
+  }
+  if(i === 96) {
+    assert(here(u.me,15,17));
+    checkBox(u,false);
+    // Above is the only possible side but the apple is now adjacent.
+    u.api.layout(0,360,u.me,true,{x:0,y:250,w:360,h:110});
+    assert.equal(u.bubble.style.visibility,'hidden');
+    u.place();
+    checkVoice(u,expected);
+    checkBox(u,false);
+  }
+}
+function beforeTurn(u,i,ready,expected) {
+  if(!ready || i < 92) return;
+  u.place();
+  if(i === 100) return assert.equal(u.bubble.style.visibility,'hidden');
+  checkVoice(u,expected);
+  if(i === 92 || i === 97) checkBox(u,false);
+  if(i === 99) checkBox(u,true);
+}
+function outcome(u,meal,open) {
+  const {me,q,g} = u;
+  assert.equal(me.alive,!!meal);
+  if(meal) assert(me.body.length === 4 && me.eaten === 1 && !me.grow);
+  else assert(me.fatal === 'hunger' && me.cause === 'starved' && !me.eaten);
+  assert.equal(u.logEl.children.length,Number(open < (meal || 102)));
+  assert.equal(u.cues.filter(k=>k==='hungerWarn').length,1);
+  assert(!g.told.atThree);
+  const fates = text => Array.from(q.bannerLog.filter(b=>b.text===text),b=>b.fate);
+  assert.deepEqual(fates(q.FLAVOR.youHungry[0]),['shown']);
+  assert.deepEqual(fates(q.FLAVOR.youMushroomSpit),['queued']);
+  assert.deepEqual(fates(full),[]);
+  assert.deepEqual(fates(urgent),[]);
+}
+function opening(touch,mode,open,interrupt) {
+  const u = setup(touch), {me,g} = u;
+  const apple = g.food.find(f=>f.kind==='food' && f.x===15 && f.y===16);
+  assert(apple && g.went && !g.time && !g.tick && !g.warnedHunger && !g.told && here(me,5,3));
+  const meal = mode === 'turn' ? 97 : mode === 'return' ? 101 : 0;
+  const mushroom = mode === 'late' ? 95 : 87;
+  const expected = open < 96 ? full : urgent;
+  return {u,apple,mode,meal,mushroom,expected,open,interrupt,turns:choices(mode),end:meal || 102};
+}
+function advance(r,i) {
+  const {u,turns,mode,expected,interrupt,meal,mushroom} = r, {me,g} = u;
+  turnOthers(u,i);
+  if(turns[i]) {
+    steer(u,turns[i]);
+    beforeTurn(u,i,r.words && !(interrupt && i===93),expected);
+  }
+  u.step(!meal && i===102);
+  assert(!g.events.some(e=>['crash','dash','leap','cut'].includes(e.type)));
+  const events = g.events.filter(e=>e.snake===me);
+  assert.equal(events.find(e=>e.type==='eat')?.kind,i===mushroom?'mushroom':i===meal?'food':undefined);
+  assert.equal(events.some(e=>e.type==='spit'),mode!=='late' && i===96);
+  if(i===37) {
+    r.warning=g.warnedHunger;
+    assert(me.body.length===4 && r.warning.banner && !r.warning.spoken);
+  }
+  if(i===mushroom) assert(here(me,11,12) && me.cheek && !r.warning.spoken);
+}
+function duringWarning(r,i) {
+  const {u,open,interrupt,mode,apple,turns,warning,expected} = r, {me,g} = u;
+  layOut(u,i,open,interrupt);
+  assert.equal(g.warnedHunger,warning);
+  assert.equal(warning.spoken,i>=open);
+  assert.equal(!!me.cheek,i<96 || mode==='late');
+  assert(me.body.length===3 && !me.eaten && g.food.includes(apple));
+  if(i===95 && turns[92]==='right') assert(here(me,15,16));
+  if(i<open || (interrupt && i>=92 && i<96)) assert.equal(u.bubble.style.visibility,'hidden');
+  else {
+    checkVoice(u,expected);
+    // The recipient replaces its children on every write, even equal text.
+    r.words ??= u.status.children;
+    position(u,i,mode,expected);
+  }
+  if(r.words) assert.equal(u.status.children,r.words);
+}
+function route(touch,mode,open=87,interrupt=false) {
+  const r = opening(touch,mode,open,interrupt), {u,apple,meal,mushroom,end} = r, {me,g} = u;
+  for(let i=1;i<=102;i++) {
+    advance(r,i);
+    if(i<mushroom || i>=end) u.place();
+    else duringWarning(r,i);
+    if(i<Math.max(open,mushroom)) assert(!u.status.textContent && !u.logEl.children.length);
+    if(i===meal) {
+      assert(here(me,15,16) && !g.food.includes(apple) && me.ateTick===g.tick-1);
+      assert(me.eaten===1 && me.grow===1 && E.hungerWarning(g,me)>=1);
+    }
+    if(i>=end) assert(!g.warnedHunger && !u.bubble && !u.status.textContent);
+  }
+  outcome(u,meal,open);
+}
+for(const touch of [false,true]) {
+  for(const mode of ['turn','straight','direct','return','late']) route(touch,mode);
+  route(touch,'turn',87,true);
+  route(touch,'straight',91);
+  route(touch,'turn',92);
+  route(touch,'turn',95);
+  route(touch,'turn',96);
+  route(touch,'direct',97);
+  route(touch,'return',102);
+}
+console.log('Passed 12 fresh openings per control. Full and ordinary warnings, placement, fallback, resumption and retirement.');

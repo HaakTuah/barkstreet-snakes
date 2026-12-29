@@ -1,0 +1,169 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 6d41b80..ebb7dca 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -19,6 +19,7 @@ const Lessons = {
+   announce(dying) {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+     if (player() && dying.includes(player())) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
++      Lessons.wrapStatus = null;
+       theGame.warnedHunger = null;
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+@@ -35,11 +36,16 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
++  readingMs(text) {
++    return Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
++  },
++
+   atThree(me, key, still, shown) {
+     const game = theGame, text = FLAVOR[key];
+-    const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
++    const ms = Lessons.readingMs(text);
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
++    if (!live()) return;
++    const accepted = Chatter.teach(me, text, {
+       key, ms, urgent: key === 'youStarvingSmall', still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+@@ -48,6 +54,7 @@ const Lessons = {
+       },
+       shown: () => { if (live()) shown(); },
+     });
++    if (accepted && Lessons.wrapStatus) Lessons.wrapStatus.request = null;
+   },
+
+   lastLife(me, warning) {
+@@ -91,11 +98,94 @@ const Lessons = {
+     return first;
+   },
+
++  // Keep one claim through no-fit retries. The first visible placement
++  // spends it, but its deadline still applies while it's on screen.
++  wrapRequest(wrap, key) {
++    const { game, me, until, seconds } = wrap;
++    const ending = key === 'wrapEnding';
++    const text = ending ? FLAVOR.wrapEnding : FLAVOR.youGoldcap(seconds);
++    const ms = Lessons.readingMs(text);
++    const still = () => {
++      if (state !== 'running' || theGame !== game || !isMe(me) || !me.alive || me.autopilot) return false;
++      if (Lessons.wrapStatus !== wrap || wrap.request !== request || me.wrapUntil !== until) return false;
++      const left = until - game.time;
++      if (ending) return left > 0 && left <= TUNE.WRAP_WARN_MS;
++      return left > TUNE.WRAP_WARN_MS && (wrap.spoken === key || left >= TUNE.WRAP_WARN_MS + ms);
++    };
++    const request = {
++      key, text, ms, urgent: true, still,
++      get avoid() {
++        const { x, y } = me.body[0], far = TUNE.GRID - 1;
++        return [{ x: 0, y }, { x: far, y }, { x, y: 0 }, { x, y: far }];
++      },
++      shown() { if (still()) wrap.spoken = key; },
++    };
++    return request;
++  },
++
++  mealDanger(me, warned) {
++    return me?.alive && warned && me.body.length <= TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me);
++  },
++
++  // A blocked warning needs its turn even before its first placement.
++  wrapReserved() {
++    if (Lessons.mealDanger(player(), theGame.warnedHunger)) return true;
++    const wrap = Lessons.wrapStatus;
++    const line = wrap?.request;
++    return !!line?.still() && (line.key === 'wrapEnding' || wrap.spoken !== line.key);
++  },
++
++  currentWrap(me) {
++    const game = theGame;
++    if (!me?.alive || !(me.wrapUntil > game.time)) {
++      Lessons.wrapStatus = null;
++      return null;
++    }
++    const until = me.wrapUntil;
++    let wrap = Lessons.wrapStatus;
++    if (wrap?.game !== game || wrap.me !== me || wrap.until !== until) {
++      wrap = Lessons.wrapStatus = { game, me, until };
++    }
++    if (me.autopilot) {
++      wrap.request = null;
++      return null;
++    }
++    return wrap;
++  },
++
++  wrapVoice(me, danger) {
++    const wrap = Lessons.currentWrap(me);
++    if (!wrap) return;
++    const game = theGame, left = wrap.until - game.time;
++    if (game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
++      wrap.seconds = Math.ceil(left / 1000);
++    }
++    const key = left <= TUNE.WRAP_WARN_MS ? 'wrapEnding' : 'youGoldcap';
++    if (danger || key === wrap.spoken || (key === 'youGoldcap' && !wrap.seconds)) return;
++    if (wrap.request?.key !== key) wrap.request = Lessons.wrapRequest(wrap, key);
++    if (wrap.request.still()) Chatter.teach(me, wrap.request.text, wrap.request);
++  },
++
++  // Urgent speech competes before a banner can end this tick's news.
++  // Ordinary hunger and the crash reminder keep their place after round news.
++  prepareVoice(me) {
++    const game = theGame;
++    const warned = me?.alive && Engine.hungerWarning(game, me) < 1;
++    if (!warned || game.warnedHunger?.id !== me.id) game.warnedHunger = null;
++    const small = me?.alive && me.body.length <= TUNE.MIN_LENGTH;
++    const danger = Lessons.mealDanger(me, warned);
++    const first = danger && Lessons.hunger(me, small, warned);
++    Lessons.wrapVoice(me, danger);
++    return () => {
++      if (danger) return first;
++      if (small && Lessons.wrapReserved()) return false;
++      return Lessons.hunger(me, small, warned);
++    };
++  },
++
+   news(dying) {
+     const me = player();
+-    // Even a tick taken by higher-priority news can separate two warnings.
+-    const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+-    if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
++    const hunger = Lessons.prepareVoice(me);
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -137,10 +227,7 @@ const Lessons = {
+         if (small) once('atThree');
+         return toast(small ? FLAVOR.youCrashToThree : pick(FLAVOR.youCrash), 3000, 'warn', 'lesson', { still: () => me.alive });
+       }
+-      const wrapLeft = me.wrapUntil - theGame.time;
+-      if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+-      if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      if (Lessons.hunger(me, small, warned)) return;
++      if (hunger()) return;
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -179,7 +266,7 @@ const Lessons = {
+       if (e.type === 'eat' && e.gold) { flashFrame('gold', true); return toast(FLAVOR.youGoldBeetle(e.snake.leaps), 3000, 'gold', 'lesson'); }
+       if (e.type === 'eat' && e.kind === 'spill') { flashFrame('gold', true); return toast(FLAVOR.youSpill(e.snake), 2800, 'gold', 'lesson'); }
+       if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
++      if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); continue; }
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+@@ -283,8 +370,8 @@ const Lessons = {
+         youDashFirst: 'Golden dashes cut bodies two thick and put out fire.',
+       }],
+       ['goldcap', 'Golden mushroom', `Up in the rain. The edges wrap round for you, ${secs(TUNE.WRAP_MS)} s a mushroom (up to ${secs(TUNE.WRAP_MAX_MS)}). Going off one opens a blue portal and an orange one: anyone may follow you through, for a moment.`, {
+-        youGoldcap: s => `A golden mushroom: ${s} seconds with no edges.`,
+-        wrapEnding: s => [`The edges are back in ${s} seconds.`, `Edges back in ${s} seconds.`],
++        youGoldcap: s => `I wrap edge to edge, up to ${s}s.`,
++        wrapEnding: 'My edges are coming back.',
+         portalFollow: 'Anyone can follow you through a portal, for a moment.', // (round six B, part 5: the first time anyone follows anyone through a portal)
+       }],
+       ['spill', 'Spilled powers', `Knocked out (never just bumped), a snake drops the golden jumps and dashes it held where its head fell: a gold coin with its pips round it. Grab it before it fades and they’re yours, up to ${TUNE.LEAP_MAX} of each.`, {

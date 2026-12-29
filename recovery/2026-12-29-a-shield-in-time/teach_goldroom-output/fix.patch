@@ -1,0 +1,51 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 8c3c0e4..a861d20 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -167,6 +167,15 @@ const Lessons = {
+     });
+   },
+
++  // “Still wet” can start through the last slide move. Count from the
++  // landing, even if the mushroom moves or another snake takes it.
++  wetSlide() {
++    const game = theGame, landed = game.tick;
++    toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson', {
++      obsolete: () => game.tick - landed >= TUNE.OWN_SPIT_TICKS,
++    });
++  },
++
+   tiring(e) {
+     return (e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0;
+   },
+@@ -318,7 +327,7 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
+-      if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
++      if (e.type === 'spat' && e.lx != null && once('spitWet')) return Lessons.wetSlide();
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if (Lessons.tiring(e) && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+diff --git a/game/toasts.js b/game/toasts.js
+index 4449a3f..636d873 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -148,6 +148,8 @@ function placeToast() {
+ // spawns. opts: { quiet } (shown, not said: something else says it),
+ // { still } (when false, a visible lesson fades and a queued one is
+ // skipped, calling opts.skipped only if it has never been shown),
++// { obsolete } (a waiting lesson can no longer start or hold a place,
++// but a visible one can finish its reading),
+ // { follows } (a lesson that goes with the banner just before it: it
+ // waits from when that one comes up), { phone } (its words on a phone
+ // held upright, one line), { short } (its fewest words there, for when
+@@ -229,7 +231,7 @@ toast.expired = w => w.level === 'lesson' && theGame && theGame.time - w.at > TU
+ toast.skip = function (w) {
+   if (toast.expired(w)) {
+     logBanner(w.text, w.level, 'stale');
+-  } else if (w.opts.still && !w.opts.still()) {
++  } else if (w.opts.obsolete?.() || w.opts.still && !w.opts.still()) {
+     w.opts.skipped?.();
+     logBanner(w.text, w.level, 'skipped');
+   } else return false;

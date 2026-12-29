@@ -1,0 +1,64 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 666f89b..cbc3683 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -955,3 +955,3 @@ const Lessons = {
+     // or a missed jump, but never a warning about harm or a pickup.
+-    const replace = Lessons.jumpHeld(true) || Lessons.voiceHeld?.() === 'bridgeFirst';
++    const replace = Lessons.jumpHeld(true) || ['bridgeFirst', 'youPeckedUnder'].includes(Lessons.voiceHeld?.());
+     return Lessons.speak(me, key, still, () => {
+@@ -995,6 +995,18 @@ const Lessons = {
+   bridgeDue(game, me, move) {
+-    if (!me?.alive || me.autopilot || move.danger || !game.holes.size || game.told?.bridge) return false;
++    if (!me?.alive || me.autopilot || move.danger || !game.holes.size) return false;
+     if (game.lastPickupOrHit === game.tick || game.lastStaminaInterruption === game.tick) return false;
+-    if (Lessons.voiceHeld?.() || Lessons.pickupHeld() || Lessons.refillPending(me)) return false;
+-    return Lessons.learning('bridgeFirst') && bridgeNear(me, true).length > 0;
++    return !Lessons.voiceHeld?.() && !Lessons.pickupHeld() && !Lessons.refillPending(me);
++  },
++
++  // A peck under us explains why our body survived. Keep that patch
++  // clear, and let a blocked line wait only while we're still across it.
++  peckedUnder(game, me) {
++    if (game.told?.peckedUnder) return;
++    const strike = game.events.find(e => e.type === 'peck' && e.under?.includes(me.id));
++    if (!strike?.cells || !Lessons.learning('youPeckedUnder')) return;
++    const tile = c => c.y * TUNE.GRID + c.x;
++    const patch = new Set(strike.cells.filter(k => game.holes.has(k)));
++    const subject = Array.from(patch, k => ({ x: k % TUNE.GRID, y: Math.floor(k / TUNE.GRID) }));
++    const across = () => !game.holes.has(tile(me.body[0])) && me.body.some((c, i) => i && patch.has(tile(c)));
++    if (across()) return { subject, across };
+   },
+@@ -1004,9 +1016,18 @@ const Lessons = {
+     if (!Lessons.bridgeDue(game, me, move)) return;
+-    const { tick, lastPickupOrHit, lastStaminaInterruption } = game;
+-    // Only a reading already seen can finish after that step.
+-    let shown = false;
++    const { lastPickupOrHit, lastStaminaInterruption } = game;
+     const current = () => game === theGame && isMe(me) && me.alive && !me.flight &&
+       me.stunUntil <= game.tick && !game.warnedHunger && game.lastPickupOrHit === lastPickupOrHit &&
+-      game.lastStaminaInterruption === lastStaminaInterruption && (shown || game.tick === tick);
+-    Lessons.speak(me, 'bridgeFirst', current, () => {
++      game.lastStaminaInterruption === lastStaminaInterruption;
++    const under = Lessons.peckedUnder(game, me);
++    if (!under) return Lessons.nearbyBridge(game, me, current);
++    Lessons.speak(me, 'youPeckedUnder', () => current() && under.across(),
++      () => Lessons.remember('youPeckedUnder', 'peckedUnder'), false, under);
++  },
++
++  nearbyBridge(game, me, current) {
++    if (game.told?.bridge || !Lessons.learning('bridgeFirst') || !bridgeNear(me, true).length) return;
++    // Only a reading already seen can finish after that step.
++    const { tick } = game;
++    let shown = false;
++    Lessons.speak(me, 'bridgeFirst', () => current() && (shown || game.tick === tick), () => {
+       shown = true;
+@@ -1381,3 +1402,2 @@ const Lessons = {
+       if (e.type === 'through' && newsFree() && once('portalFollow')) return toast(FLAVOR.portalFollow, 2600, 'gold', 'lesson'); // (round six B, part 5: the first time anyone follows anyone through a portal)
+-      if (e.type === 'peck' && me?.alive && e.under?.includes(me.id) && once('peckedUnder')) return toast(FLAVOR.youPeckedUnder, 2800, 'bird', 'lesson'); // (struck under your body: a bridge, not a cut)
+       if (e.type === 'death' && e.snake.fatal === 'cut' && newsFree() && once('neckCut')) return toast(FLAVOR.neckCut, 2400, 'warn', 'lesson'); // (the first neck cut you see, anyone's)
+@@ -1542,3 +1562,3 @@ const Lessons = {
+       ['bridge', 'Bridges', 'A snake lying across a hole is a bridge: crawl onto its back there, or land on it from a jump. Get off onto bark before its tail passes, or you fall in.', {
+-        youPeckedUnder: 'Pecking under you! Only your head can fall in.', // (a body over a fresh hole bridges it)
++        youPeckedUnder: 'Only my head can fall in.',
+         bridgeFirst: 'My bridge goes with that tail.',

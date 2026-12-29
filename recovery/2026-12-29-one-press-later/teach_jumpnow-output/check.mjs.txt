@@ -1,0 +1,165 @@
+// Replay the authored controls and ordinary callbacks, never advance the voice by hand.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const read=path=>readFileSync(path,'utf8');
+const wet=read('../teach_wetread-output/check.mjs');
+const prefix=wet.slice(wet.indexOf('const src='),wet.indexOf('const before='));
+const files={
+  '../teach_redline-output/check.mjs':read('../teach_redline-output/check.mjs')
+    .replace('class Element {','class Element { classList={toggle(){}};')
+    .replace('Render:{},','Render:{},flashFrame(){},')
+    .replace('bannerLog})','bannerLog,hurdleAhead})')
+};
+const {setup,controls,ask,moves,press,jump,E} = runInNewContext(
+  prefix+'\n({setup,controls,ask,moves,press,jump,E})',
+  {assert,readFileSync:(file,...rest)=>files[file]??readFileSync(file,...rest),runInNewContext,
+    resolve,createRequire,process,console,structuredClone});
+const fixed=process.argv.includes('--fixed');
+const cases=[
+  {second:155},{death:156},{second:154,death:157},{second:156},
+  {test:150,death:156},{test:151},
+  {avoid:true,second:155},{fed:true,second:155},{fed:true,avoid:true,second:155},
+  {fed:true,avoid:true,second:155,deny:null}
+];
+const at=s=>[s.body[0].x,s.body[0].y];
+const short='At\u00a03, I need food now.', full='At\u00a03, I must eat once I’ve spat.';
+const snack='I need a snack soon.', dash='I needed more stamina to dash.';
+const aim='My turns aim my spit at heads.', early='Too soon. My jump waits 5 moves.';
+const misses=[];
+function line(u,want) {
+  assert.equal(u.bubble.style.visibility,'');
+  assert.equal(u.bubble.textContent,want);
+  assert.equal(u.status.textContent,u.me.name+': '+want);
+  assert.equal(u.logEl.children[0].textContent,u.me.name+' '+want);
+}
+function askForMove(u,i,r,keys){
+  if(i===99)press(u,'down');
+  const denied=ask(u,i,r,keys);
+  if([93,r.test,r.second].includes(i)){
+    jump(u);
+    assert.equal(u.host.snakes[u.me.id].leapNow,Number(i===154));
+  }
+  return denied||i===99;
+}
+function checkEvents(u,i,r,denied) {
+  if(!r.fed&&!r.avoid)moves(u,i,denied);
+  for(const board of [u.host,u.g]){
+    const s=board.snakes[u.me.id];
+    assert(s.alive);
+    const own=board.events.filter(e=>e.snake===s);
+    const has=key=>own.some(e=>e.type===key);
+    assert.equal(own.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'),denied);
+    foodEvents(own,s,i,r,u.me.id);
+    assert.equal(has('leap'),i===r.launch);
+    if(i===158)assert.deepEqual([...at(s),!!s.flight],[21,16,false]);
+  }
+}
+function foodEvents(own,s,i,r,seat) {
+    if(i===102||i===r.bite)assert(own.some(e=>e.type==='eat'&&e.kind==='food'));
+    if(i===r.bite)assert.deepEqual(at(s),[seat?23:20,22]);
+    if(i===139)assert.deepEqual([...at(s),s.dir.y],[14,12,-1]);
+    if(i===142)assert.equal(own.some(e=>e.type==='eat'&&e.kind==='mushroom'),!r.avoid);
+    if(i===151)assert.equal(own.some(e=>e.type==='spit'),!r.avoid);
+    if(i===153)assert.equal(own.some(e=>e.type==='spat'&&e.lx===18&&e.ly===16),!r.avoid);
+}
+function warnings(u,i,r){
+  const {g,me,q}=u;
+  if(i===98){
+    assert.equal(me.leapArmed,97);
+    assert(E.leapIn(g,me)>0);
+    line(u,short);
+  }
+  if(i===102)assert(!g.warnedHunger);
+  if(i===140&&r.deny)line(u,r.fed?dash:snack);
+  if(i===142&&!r.avoid)line(u,r.fed?aim:full);
+  if(i===144&&!r.avoid)line(u,full);
+  if(!r.avoid&&i===153){
+    assert(g.warnedHunger.fullSpoken);
+    assert(g.food.some(f=>f.x===18&&f.y===16&&q.Lessons.ownWet(g,me,f)));
+    assert(!me.cheek);
+    line(u,full);
+  }
+  if(i===155&&!r.avoid){
+    assert.deepEqual([...at(me),me.eaten],[18,16,r.fed?2:1]);
+    assert(g.food.some(f=>f.x===18&&f.y===16&&q.Lessons.ownWet(g,me,f)));
+  }
+}
+function decision(u,i,r) {
+  const {g,q,me}=u;
+  if(i!==154||r.launch===154)return;
+
+  assert.deepEqual([...at(me),...at(g.snakes[3])],[17,16,19,16]);
+  assert.equal(me.body.length,r.avoid?(r.fed?5:4):3);
+  assert.equal(me.leapArmed,r.test+4);
+  assert.equal(E.leapIn(g,me),0);
+  assert(q.hurdleAhead(me,8));
+  const shown=u.bubble?.textContent===early;
+  if(fixed&&r.test===149) {
+    if(!shown)misses.push([me.id,u.ctx.touchFirst,r.second,r.fed,r.avoid]);
+    else line(u,early);
+  }else observed(u,r,shown);
+  assert.equal(!!g.told.leapEarly,shown);
+  if(process.argv.includes('--trace'))console.log(me.id,u.ctx.touchFirst,r.test,r.second,me.body.length,u.status.textContent);
+}
+function observed(u,r,shown){
+  const {g,q,me}=u;
+  assert.equal(!!q.Lessons.mealDanger(me,g.warnedHunger),!r.avoid);
+  assert.equal(q.Lessons.jumpReady(g,me),!!(r.avoid&&r.fed));
+  assert.equal(shown,!!(r.fed&&r.avoid&&!r.deny));
+  line(u,!r.avoid?full:!r.fed?snack:r.deny?dash:early);
+}
+function checkResult(u,r,alarms) {
+  const {ctx,q,me,g,host}=u;
+  const p=host.snakes[me.id];
+  assert.deepEqual(alarms,!r.fed?[37,140]:r.avoid?[37]:[37,r.bite+25]);
+  if(r.death){
+    assert(!p.alive&&!me.alive);
+    assert.deepEqual([p.fatal,p.killerId],['tiny',3]);
+    if(r.death===157)assert.equal(p.cause,'came down on Peach');
+  }
+  const tallies={youStamina:1,youHungry:1};
+  if(r.fed&&r.deny)tallies['fizzleFlash.resting']=1;
+  if(r.fed&&!r.avoid)tallies.youMushroomSpit=1;
+  if(g.told.leapEarly)tallies.leapEarly=1;
+  assert.deepEqual(structuredClone(ctx.Records.kept.load('snake-taught',{})),tallies);
+  assert(!g.told.leapNothing&&!g.told.youSpitWet);
+  assert(q.bannerLog.every(b=>b.text!==early));
+}
+function steering(seat,r){
+  const keys=controls(seat,{});
+  if(r.fed){
+    r.bite=seat?118:119;
+    Object.assign(keys,{108:null,114:null,125:null,130:null,136:'up'});
+    Object.assign(keys,seat
+      ? {104:'right',112:'down',119:'left',129:'up',135:'right'}
+      : {106:'right',111:'down',120:'left',128:'up',134:'right'});
+  }
+  if(r.avoid)Object.assign(keys,{142:'down',143:'left',144:null,145:'down'});
+  return keys;
+}
+function play(seat,touch,route) {
+  const r={test:149,deny:140,...route};
+  r.launch=r.second===154?154:r.death?null:156;
+  const u=setup(touch,seat,true), {g}=u, alarms=[];
+  assert(g.went&&!g.tick&&!g.time&&!g.told&&!g.warnedHunger&&g.season==='normal');
+  const keys=steering(seat,r);
+  for(let i=1;i<=158;i++){
+    const denied=askForMove(u,i,r,keys);
+    u.step(i===115?2:Number(i===r.death));
+    if(i===r.death)break;
+    checkEvents(u,i,r,denied);
+    if(u.cues.filter(k=>k==='hungerWarn').length>alarms.length)alarms.push(i);
+    u.place();
+    warnings(u,i,r);
+    decision(u,i,r);
+  }
+  checkResult(u,r,alarms);
+}
+for(const seat of [0,2])for(const touch of [false,true])for(const r of cases){
+  try{play(seat,touch,r);}catch(e){console.error(seat,touch,r);throw e;}
+}
+assert.equal(misses.length,0,'Missing Too soon at 154 before the choice on '+misses.length+' paths.');
+console.log(cases.length*4,'fresh paths passed',fixed?'fixed':'observed');

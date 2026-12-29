@@ -1,0 +1,366 @@
+diff --git a/game/banners.js b/game/banners.js
+index 9aebff012ac8c6e8346c147169b9afacdd0a2602..cc1779d9eeda9518711a5bd5b7494fb1c1883945 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -73,9 +73,6 @@ function islandNear(s) {
+ }
+ const SIDES4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+-// In a pocket smaller than you (less free log you can crawl to than your
+-// length), with your own body one thick within a flash ahead, free log
+-// beyond it, and at least 3 left in front of the cut?
+ // A rival in the air coming down on the line ahead of you, within LEAP_REACH + 1 cells: a leap now could meet it (see leapNow).
+ function fliersAhead(me) {
+   const h = me.body[0], d = me.dir;
+@@ -88,35 +85,28 @@ function ringsInReach(s) {
+   const h = s.body[0];
+   return theGame.snakes.filter(o => o !== s && o.alive && o.flight?.ring && inRingReach(h, o.flight.ring)); // (see render/jumps.js)
+ }
++// A coil with room to follow your tail out is no pocket.
+ function tailToDrop(s) {
+-  const G = GRID_SIZE, h = s.body[0], taken = new Set();
+-  for (const o of theGame.snakes) if (o.alive) for (const c of o.body) taken.add(c.y * G + c.x);
++  const G = GRID_SIZE, h = s.body[0], len = s.body.length;
+   const blocked = k => theGame.holes.has(k) || !!theGame.fires?.has(k);
+-  const out = (x, y) => x < 0 || y < 0 || x >= G || y >= G;
+-  // (your own body counts as free where its tail will have left by the time
+-  // your head could crawl there: a coil you can crawl out of is no pocket)
+-  const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j])), len = s.body.length;
+-  const reach = new Map([[h.y * G + h.x, 0]]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  for (let q = 0; q < todo.length && free < len; q++) {
+-    const k = todo[q], x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
++  const out = (x, y) => Math.min(x, y) < 0 || Math.max(x, y) >= G;
++  // Only our own tail counts as free by the time the head could crawl there.
++  const opens = new Map(s.body.map((c, j) => [c.y * G + c.x, len - j]));
++  for (const o of theGame.snakes) {
++    if (o.alive && o !== s) o.body.forEach(c => opens.set(c.y * G + c.x, Infinity));
++  }
++  const reach = new Map([[h.y * G + h.x, 0]]);
++  for (const [k, distance] of reach) {
++    const x = k % G, y = (k - x) / G, d = distance + 1;
+     for (const [dx, dy] of SIDES4) {
+       const nx = x + dx, ny = y + dy, n = ny * G + nx;
+       if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
+-      if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
+-      reach.set(n, d); todo.push(n); free++;
++      if (d < (opens.get(n) || 0)) continue;
++      reach.set(n, d);
++      if (reach.size > len) return false; // The starting tile was already in reach.
+     }
+   }
+-  if (free >= s.body.length) return false;
+-  for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
+-    x += s.dir.x; y += s.dir.y;
+-    if (out(x, y)) return false;
+-    const j = s.body.findIndex(c => c.x === x && c.y === y);
+-    if (j < 0) { if (blocked(y * G + x) || taken.has(y * G + x)) return false; continue; }
+-    const bx = x + s.dir.x, by = y + s.dir.y;
+-    return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken.has(by * G + bx);
+-  }
+-  return false;
++  return true;
+ }
+
+ // Is there something to hop on your line, within n cells (a body, a hole, fire)?
+diff --git a/game/lessons.js b/game/lessons.js
+index 78f4587cb288ef188797bf7ab03aa2ac4e80d204..178538693cb84114d3dd629d061c5124152ad467 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -68,6 +68,7 @@ const Lessons = {
+       onHold(held, move) {
+         if (move) game.goldPickup[move].offered = game.tick;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
++        if (urgent && ['youSnipped', 'youAtThree'].includes(key)) Lessons.lossHeld = held;
+         if (key === 'goldRisk') Lessons.dashHeld = held;
+         if (key === 'goldHeld') Lessons.countHeld = held;
+       },
+@@ -116,6 +117,7 @@ const Lessons = {
+     const move = {};
+     for (const e of theGame.events) {
+       if (e.type === 'spat' && e.hit === me.id) { move.hit = true; move.shot = 'youSpatOn'; }
++      if (e.type === 'cut' && e.by != null) Lessons.noteCut(move, me, e);
+       if (e.snake !== me) continue;
+       if (e.type === 'eat') Lessons.pickup(move, e);
+       if (['crash', 'cut', 'alight', 'starving'].includes(e.type)) move.hit = true;
+@@ -134,6 +136,35 @@ const Lessons = {
+     return move;
+   },
+
++  // A personal loss matters more than a self-cut, then a cut we made
++  // through someone else. A single dash can cut more than one snake.
++  noteCut(move, me, e) {
++    if (e.snake === me && e.by !== me.id) move.loss = e;
++    else if (e.by === me.id && (!move.cut || e.snake === me)) move.cut = e;
++  },
++
++  learnedCut(key) {
++    return theGame.told?.[key] || !Lessons.learning(key);
++  },
++
++  cutLine(me, cut) {
++    const game = theGame, { tick } = game, hit = cut.by !== me.id;
++    const key = hit ? 'youSnipped' : cut.snake === me ? 'youDropTail' : 'youCutFirst';
++    if (!hit && Lessons.learnedCut(key)) return;
++    const { lastPickupOrHit } = game;
++    // A blocked description belongs to this move. Once seen, a second
++    // hit still needs its own reaction even at exactly the same loss.
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive &&
++      (shown || game.tick === tick) && game.lastPickupOrHit === lastPickupOrHit &&
++      !Lessons.fireDanger(game, me);
++    const text = hit ? FLAVOR.youSnipped(cut.lost) : FLAVOR[key];
++    return Lessons.speak(me, key, current, () => {
++      shown = true;
++      if (!hit) Lessons.remember(key);
++    }, hit, { text, subject: cut });
++  },
++
+   pickup(move, e) {
+     move.pickup = true;
+     if (Lessons.goldMeal(e)) (move.grab ||= {})[e.kind] = true;
+@@ -177,7 +208,7 @@ const Lessons = {
+   },
+
+   bindingDue(me, dash) {
+-    if (Lessons.controlWaits(theGame, me)) return false;
++    if (Lessons.controlWaits(theGame, me) || Lessons.lossHeld?.()) return false;
+     if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) && (!touchFirst || Lessons.forwardClear(me));
+     return !Lessons.jumped && !(me.leapArmed >= theGame.tick);
+   },
+@@ -327,7 +358,7 @@ const Lessons = {
+     return true;
+   },
+
+-  lastLife(me, warning) {
++  lastLife(me, warning, cut = false) {
+     const game = theGame;
+     const { eaten, ateTick } = me;
+     const current = () => game === theGame && isMe(me) && me.alive &&
+@@ -341,7 +372,7 @@ const Lessons = {
+       Lessons.yieldReading(me);
+       // A busy voice can refuse this line. Only its first visible placement counts.
+       return Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+-        () => { (game.told ||= {}).atThree = true; });
++        () => { (game.told ||= {}).atThree = true; }, cut);
+     }
+   },
+
+@@ -605,16 +636,58 @@ const Lessons = {
+     }, false, { text: line.text, subject: { x: e.x, y: e.y } });
+   },
+
++  // Keep nearby rival heads clear, even across an edge.
++  // Behind the first square we want bare log.
++  dashSpace(me, x, y, first, own) {
++    const k = y * GRID_SIZE + x;
++    if (theGame.holes.has(k) || theGame.fires?.has(k) || theGame.woodpecker?.target?.includes(k)) return false;
++    return theGame.snakes.every(o => {
++      if (!o.alive) return true;
++      if (o !== me) {
++        const dx = Math.abs(o.body[0].x - x), dy = Math.abs(o.body[0].y - y);
++        if (Math.min(dx, GRID_SIZE - dx) + Math.min(dy, GRID_SIZE - dy) <= TUNE.DASH_LENGTH) return false;
++      }
++      if (first && (!own || o === me)) return true;
++      return !o.body.some(c => c.x === x && c.y === y);
++    });
++  },
++
++  // The same example for a binding and a tail lesson. A golden charge
++  // goes first, so a clear second square alone is not enough.
++  dashLane(me, own) {
++    const n = me.dashes > 0 ? TUNE.DASH_LENGTH : TUNE.FLASH_LENGTH;
++    const wrap = me.wrapUntil - theGame.time;
++    if (wrap > 0 && wrap <= TUNE.WRAP_WARN_MS) return false;
++    let { x, y } = me.body[0];
++    for (let i = 1; i <= n; i++) {
++      x += me.dir.x; y += me.dir.y;
++      if (wrap > 0) {
++        x = (x + GRID_SIZE) % GRID_SIZE;
++        y = (y + GRID_SIZE) % GRID_SIZE;
++      } else if (Math.min(x, y) < 0 || Math.max(x, y) >= GRID_SIZE) return false;
++      if (!Lessons.dashSpace(me, x, y, i === 1, own)) return false;
++      if (own && i === 1) {
++        const j = me.body.findIndex(c => c.x === x && c.y === y);
++        if (j < TUNE.MIN_LENGTH || j + n >= me.body.length) return false;
++      }
++    }
++    return true;
++  },
++
++  steadyDash(game, me) {
++    if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
++    return !Lessons.controlWaits(game, me) && Engine.flashIn(game, me) === 0;
++  },
++
+   // The ordinary reminder names the forward control on both inputs.
+   // A dash pressed during a jump waits for the landing. A plain jump
+   // has its ring fixed. Leave a golden flight to finish steering first.
+-  plainDashReady(game, me) {
+-    if (Lessons.controlWaits(game, me)) return false;
+-    if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
+-    if (Engine.flashIn(game, me) || !Lessons.forwardClear(me)) return false;
+-    if (!Lessons.dashRoom(game, me, me.body[0])) return false;
++  dashReady(game, me, own = false) {
++    if (!Lessons.steadyDash(game, me) || !Lessons.forwardClear(me)) return false;
+     const flight = me.flight;
+-    return !flight || !flight.gold && flight.ring && Lessons.dashRoom(game, me, flight.ring);
++    if (!flight) return Lessons.dashLane(me, own);
++    return !own && !me.dashes && !flight.gold && flight.ring &&
++      Lessons.dashRoom(game, me, me.body[0]) && Lessons.dashRoom(game, me, flight.ring);
+   },
+
+   dashRoom(game, me, from) {
+@@ -625,15 +698,49 @@ const Lessons = {
+     return x >= 0 && x < TUNE.GRID && y >= 0 && y < TUNE.GRID;
+   },
+
++  pocketReading(game, me) {
++    return !me.queue?.length && me.heldReverse?.tick !== game.tick &&
++      !me.flight && Lessons.steadyDash(game, me) && Lessons.dashLane(me, false);
++  },
++
++  pocket(game, me) {
++    const { tick, lastPickupOrHit } = game;
++    if (game.told?.youDropTail || game.warnedHunger || me.flight) return;
++    if (Lessons.learnedCut('dropTail') || !Lessons.dashReady(game, me, true) || !tailToDrop(me)) return;
++    // A blocked opportunity expires on the next move. After placement
++    // the general rule can finish over open ground.
++    let shown = false;
++    const current = () => {
++      if (game !== theGame || !me.alive || !isMe(me) || game.warnedHunger) return false;
++      if (game.tick === tick) return Lessons.dashReady(game, me, true);
++      return shown && game.lastPickupOrHit === lastPickupOrHit && Lessons.pocketReading(game, me);
++    };
++    Lessons.speak(me, 'dropTail', current, () => {
++      shown = true;
++      Lessons.remember('dropTail');
++    });
++  },
++
++  // A collected charge has its own cue and deadline. Don't duplicate
++  // that control or extend a missed cue with the routine reminder.
++  flashHint(me) {
++    const game = theGame;
++    if (!isMe(me) || !me.alive || me.autopilot || flashedEver || game.time < 6000) return false;
++    if (me.dashes && game.goldPickup?.dash) return false;
++    if (Lessons.mealDanger(me, game.warnedHunger) || Lessons.lossHeld?.()) return false;
++    return Lessons.dashReady(game, me);
++  },
++
+   // A fresh warning or an unseen bank lesson gets this turn, even
+   // when its bubble cannot fit. Leave the ordinary key for later.
+-  dashPrompt(me, move, plain, once) {
++  dashPrompt(me, move, once) {
+     const game = theGame;
+-    if (game.time < 6000 || game.told?.flashKey || flashedEver) return false;
+-    if (move.danger || move.hit || move.refused || Lessons.bankPending(me) || Lessons.pickupHeld()) return false;
++    if (!me?.alive || me.autopilot || move.danger || move.hit || move.refused) return false;
++    if (Lessons.bankPending(me) || Lessons.pickupHeld()) return false;
++    Lessons.pocket(game, me);
++    if (game.told?.flashKey) return false;
+     const { lastPickupOrHit } = game;
+-    const still = () => game === theGame && plain() && !flashedEver &&
+-      game.lastPickupOrHit === lastPickupOrHit && Lessons.plainDashReady(game, me);
++    const still = () => game === theGame && game.lastPickupOrHit === lastPickupOrHit && Lessons.flashHint(me);
+     if (!still()) return false;
+     once('flashKey');
+     toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still });
+@@ -760,6 +867,17 @@ const Lessons = {
+       Lessons.goldLine(p, true);
+       return true;
+     }
++    return Lessons.pickupOrCut(me, move, p, wrap);
++  },
++
++  pickupOrCut(me, move, p, wrap) {
++    if (move.loss && !move.grab) {
++      // Don't repeat a missed pickup count over a fresh injury. A first
++      // warning at three still goes first, including while it can't fit.
++      if (me.body.length <= TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me) && !theGame.told?.atThree) return false;
++      if (Lessons.cutLine(me, move.loss)) return true;
++    }
++    if (!move.pickup && Lessons.lossHeld?.()) return true;
+     if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
+     return Lessons.pickupCount(p, move);
+   },
+@@ -794,17 +912,19 @@ const Lessons = {
+     const danger = me?.alive && !me.autopilot && Lessons.urgent(me, move);
+     const busy = Lessons.pickupVoice(me, danger, move);
+     move.danger = danger || busy;
+-    if (!me?.alive || me.autopilot || move.danger || Lessons.feeding(game, me)) return;
++    if (!me?.alive || me.autopilot || move.danger) return;
+     Lessons.reminders(game, me, move);
+   },
+
+   reminders(game, me, move) {
+-    if (me.body.length <= TUNE.MIN_LENGTH) {
++    const feeding = Lessons.feeding(game, me);
++    if (!feeding && me.body.length <= TUNE.MIN_LENGTH) {
+       // The first crash banner already covers the danger at three.
+       if (!game.told?.crash && game.events.some(e => e.type === 'crash' && e.snake === me)) return;
+-      move.danger = Lessons.lastLife(me, game.warnedHunger);
+-    } else if (game.warnedHunger) move.danger = Lessons.ordinaryHunger(me, game.warnedHunger);
+-    if (!move.danger && !me.cheek) Lessons.wet(me);
++      move.danger = Lessons.lastLife(me, game.warnedHunger, !!move.loss);
++    } else if (!feeding && game.warnedHunger) move.danger = Lessons.ordinaryHunger(me, game.warnedHunger);
++    if (!move.danger && !move.loss && move.cut) move.danger = Lessons.cutLine(me, move.cut);
++    if (!move.danger && !feeding && !me.cheek) Lessons.wet(me);
+   },
+
+   news(dying, me, move) {
+@@ -890,29 +1010,23 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); continue; }
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       if (e.type === 'fizzle' && !move.danger) Lessons.refusal(me, e);
+-      if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+-      if (e.type === 'cut' && e.by === me.id && once('youCutFirst')) return toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+-      if (e.type === 'cut' && e.by === me.id) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
++      if (e.type === 'cut' && e.by === me.id && e.snake !== me && Lessons.learnedCut('youCutFirst')) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+       if (e.type === 'crash' && e.air && isMe(e.snake) && once('youBumped')) return toast(FLAVOR.youBumped, 2400, 'warn', 'lesson');
+       if (e.type === 'leap' && e.gold && isMe(e.snake) && once('youGoldFly')) return toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+       if (e.type === 'crash' && e.failed && once('youFlashFailed')) return toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+-      if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') flashFrame('kill');
+     }
+     const refill = move.apple || Lessons.refillPending(me);
+     const promptFree = () => !refill && newsFree();
+     if (!refill && Lessons.goldCue(me)) return; // A larger announcement or the other power took the earlier slot.
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    const plain = () => me?.alive && isMe(me) && !me.autopilot && !me.dashes;
+-    if (plain() && promptFree() && Lessons.dashPrompt(me, move, plain, once)) return;
++    if (promptFree() && Lessons.dashPrompt(me, move, once)) return;
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+     }
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && promptFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+-    // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+-    if (plain() && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson', { still: plain });
+     // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 1 && promptFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+@@ -1022,16 +1136,17 @@ const Lessons = {
+       }],
+       ['flash', 'Dash', `${touchFirst ? 'A swipe the way you’re going' : 'E, Shift, a right-click on the log or the key you’re going'}: two cells in a blink, for ${share(TUNE.DASH_STAMINA_MS)} of your stamina.`, {
+         // Your flash, ready and never used yet: the key, once a round (until you've flashed).
+-        flashKey: touchFirst ? 'Your dash is ready: swipe the way you’re going.' : 'Your dash is ready: E, Shift, or the key you’re going.', // (what it does is the Field guide's: a lesson is 60 characters at most)
++        flashKey: touchFirst ? 'A fresh swipe ahead dashes.' : 'E or Shift dashes. So does a fresh press ahead.', // (what it does is the Field guide's: a lesson is 60 characters at most)
+         // (A flash has nowhere to go only over a crash: straight back in, or blown up at the edge or a hole.)
+         fizzleFlash: { resting: 'I needed more stamina to dash.', landing: 'I couldn’t dash that way.' },
+       }],
+       ['cut', 'Cuts', 'A dash cuts through a body one thick when there’s free log beyond it, and the part behind falls to beads. Leave fewer than 3 in front and that snake is out. You can cut your own body, to drop your tail and fit a pocket. A body along the edge, or against a hole or another body, can’t be cut from that side.', {
+-        youCutFirst: 'A dash cuts through a thin body.', // (round six B: your first cut)
++        youCutFirst: 'My dash can cut a thin body.', // (round six B: your first cut)
+         neckCut: 'Snip! Too short to go on.', // (the first neck cut you see: a cut that left a snake fewer than 3 in front)
+-        dropTail: 'Dash through your own tail to drop it.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
+-        youDropTail: 'Tail dropped: lighter, and out of the pocket.', // (your first own cut)
+-        youSnipped: name => `Snip. ${name} dashed right through you.`,
++        dropTail: 'My dash can snip my tail.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
++        youDropTail: 'My dash snipped my tail.', // (your first own cut)
++        youSnipped: lost => Number.isInteger(lost) && lost > 0 && lost <= TUNE.GRID ** 2
++          ? `Ow! A dash took ${lost} off my tail.` : 'Ow! A dash cut my tail.',
+       }],
+       ['failflash', 'Failed dash', `Dash into a head, a body too thick, the edge or a hole and it fails: ${TUNE.FAIL_LOSS} off your tail and a longer stun.`, {
+         youFlashFailed: 'Too thick! A failed dash costs 5 off your tail.', // (your first failed flash)

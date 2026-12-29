@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const src=readFileSync('../teach_nextmeal-output/check.mjs','utf8');
+const fixture=src.slice(src.indexOf('const src ='),src.indexOf('function run('))
+  .replace('bannerLog,nextToast','bannerLog,nextToast,waiting')
+  .replace("126:'right',130:'down',134:'left',138:'up',142:'right',146:'down',150:'left',154:'up'","125:'right',142:'down',155:'right',156:'down'");
+const {setup,controls,ask,moves,place,press,E,T,D,urgent,full}=runInNewContext(
+  fixture+'\n({setup,controls,ask,moves,place,press,E,T,D,urgent,full})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone});
+function jump(u) {
+  const p=u.host.snakes[u.me.id],sent=u.sent();
+  if(u.ctx.touchFirst)u.finger();
+  else {u.key(' ','Space');u.fire('keyup',{key:' ',code:'Space'});}
+  if(u.ctx.online) {
+    assert.equal(u.sent(),sent+2);
+    E.leap(u.host,p);
+    E.letGo(u.host,p);
+  }
+  assert.equal(p.leapArmed,u.host.tick+T.LEAP_WINDOW);
+}
+const before=process.argv.includes('--before'), fixed=process.argv.includes('--fixed');
+assert(!(before&&fixed));
+function checkMove(u,i,r){
+  for(const board of [u.g,u.host]) {
+    const p=board.snakes[u.me.id],other=board.snakes[3];
+    if(i===r.test+5)assert.equal(p.leapArmed,i-1);
+    if(i===154) {
+      assert.deepEqual([p.body[0].x,p.body[0].y,other.body[0].x,other.body[0].y],[17,16,19,16]);
+      assert.equal(p.body.length,3);
+    }
+    if(i===155)assert(other.body.some(c=>c.x===19&&c.y===16));
+    if(i===156)assert(board.events.some(e=>e.snake===p&&e.type==='leap'));
+    if(i===158)assert.deepEqual([p.body[0].x,p.body[0].y,!!p.flight],[21,16,false]);
+  }
+}
+function play(seat,touch,r) {
+  const u=setup(touch,seat,true),{host,me,g,q}=u;
+  u.status.writes=[];
+  const keys=controls(seat,r),voices=[],log=[],slots=[],alarms=[],clock=[];
+  assert(g.went&&!g.tick&&!g.time&&!g.told&&!g.warnedHunger);
+  for(let i=1;i<=158;i++) {
+    const n=q.bannerLog.length;
+    if(i===r.extra)press(u,i===99?'down':'up');
+    const denied=ask(u,i,r,keys);
+    if(i===r.jump||i===r.test||i===155&&!r.die)jump(u);
+    const death=i===156&&!!r.die;
+    u.step(i===115?2:Number(death));
+    if(death){
+      const p=host.snakes[seat];
+      assert(!me.alive&&!p.alive);
+      assert.deepEqual([p.fatal,p.killerId],['tiny',3]);
+      break;
+    }
+    moves(u,i,denied||i===r.extra);
+    checkMove(u,i,r);
+    if(u.cues.filter(k=>k==='hungerWarn').length>alarms.length)alarms.push(i);
+    clock[i]=g.time;
+    slots[i]=Array.from(q.waiting.filter(b=>b.level==='lesson'),b=>b.text);
+    assert(slots[i].length<=3);
+    place(u,i,r,voices);
+    for(const b of q.bannerLog.slice(n))log.push([i,b.text,b.fate]);
+  }
+  assert.deepEqual(alarms,[37,140]);
+  assert.deepEqual(Array.from(voices.at(-1)),[r.open||142,me.name+': '+(r.open?urgent:full)]);
+  assert.equal(u.ctx.Records.kept.load('snake-taught',null),null);
+  const when=(text,outcome)=>log.filter(([,t,k])=>t===text&&k===outcome).map(([i])=>i);
+  if(process.argv.includes('--trace'))console.log(seat,touch,r,log.filter(([i])=>i>=97));
+  return {when,slots,clock,told:g.told,f:q.FLAVOR};
+}
+function checkStale(seat,touch,r){
+  const {when,slots,clock,told,f}=play(seat,touch,r);
+  const first=r.early?102:r.extra, expired=first<=102;
+  const refusal=f.fizzleFlash.resting, hunger=f.youHungry[0];
+  assert.deepEqual(when(f.leapNothing,'shown'),[touch?118:124]);
+  assert.deepEqual(when(refusal,'queued'),[first]);
+  assert.deepEqual(when(hunger,'queued'),[37,140]);
+  assert.deepEqual(slots[152],[refusal,hunger,f.youMushroomSpit]);
+  assert.equal(clock[153]-clock[first]>T.LESSON_WAIT_MS,first===99);
+  assert.equal(clock[154]-clock[first]>T.LESSON_WAIT_MS,expired);
+  const wet=!before&&(!r.open||fixed&&expired);
+  const tooEarly=!before&&(!!r.open||fixed&&expired);
+  assert.deepEqual(when(f.youSpitWet,wet?'queued':'dropped'),[153]);
+  assert.deepEqual(when(f.leapEarly,tooEarly?'queued':'dropped'),[154]);
+  assert(told.leapEarly&&told.spitWet);
+  if(fixed&&expired)assert(when(refusal,'stale').some(i=>i<=154));
+  if(!fixed)assert(slots[154].includes(refusal));
+  if(r.drain===154) {
+    assert.deepEqual(when(f.youMushroomSpit,'shown'),[154]);
+    assert.deepEqual(when(f.leapEarly,'shown'),tooEarly?[154]:[]);
+    if(!fixed)assert.deepEqual(when(refusal,'stale'),[154]);
+  } else {
+    assert.deepEqual(when(f.leapEarly,'shown'),[]);
+    assert.deepEqual(when(f.youSpitWet,'shown'),[]);
+  }
+}
+function checkNeighbors(seat,touch,test,open){
+  const {when,slots,f,told}=play(seat,touch,{test,open,deny:140,drain:159});
+  const old=[f.fizzleFlash.resting,f.youHungry[0],f.youMushroomSpit];
+  assert.deepEqual(slots[151],old);
+  const first=test===147?152:153;
+  const room=!before&&!(open>=first);
+  assert.deepEqual(when(f.youHungry[0],'skipped').filter(i=>i>=140),room?[first]:[]);
+  if(test===147)assert.deepEqual(when(f.leapNothing,room?'queued':'dropped'),[152]);
+  if(test===148)assert(!told.leapNothing&&!told.leapEarly);
+  if(test===149)assert.deepEqual(when(f.leapEarly,'dropped'),[154]);
+  assert.deepEqual(when(f.youSpitWet,room&&test!==147?'queued':'dropped'),[153]);
+}
+const cases=[{extra:99},{extra:99,die:true},{extra:99,drain:154},{extra:99,open:153},{early:true},{extra:105}];
+for(const seat of [0,2])for(const touch of [false,true]) {
+  for(const r of cases)checkStale(seat,touch,{jump:93,test:149,deny:140,drain:159,...r});
+  for(const j of [147,148,149])checkNeighbors(seat,touch,j);
+  checkNeighbors(seat,touch,148,153);
+}
+console.log(before?'parent':fixed?'fixed':'reproduced','40 human paths');

@@ -1,0 +1,23 @@
+diff --git a/render/lead.js b/render/lead.js
+--- a/render/lead.js
++++ b/render/lead.js
+@@ -102,9 +102,15 @@
+-// Round six B: is (x, y) a bridge for s's head, another's body lying over
+-// a pit there (behind its head), still there after the move (as the
+-// game's bridgeAt has it)?
++// A sole flier can support a crossing on landing only if its current
++// head is over bark. A plain jump with cells left stays up unless
++// another flier bumps it down. Allow for a third snake jumping now.
+ function bridgeFor(s, x, y) {
+   const k = y * GRID + x;
+   if (!game.holes.has(k) || stays[k] !== 1) return false;
+   const o = snakeAt(x, y);
+-  return !!o && o !== s && o.body.findIndex(c => c.x === x && c.y === y) > 0;
++  if (!o || o === s) return false;
++  if (cover[k] === 1 && o.flight) {
++    const h = o.body[0], f = o.flight;
++    if (game.holes.has(h.y * GRID + h.x)) return false;
++    if (f.gold === 0 && f.over.length && !game.snakes.some(p => p.alive && p !== s && p !== o)) return false;
++  }
++  return o.body.findIndex(c => c.x === x && c.y === y) > 0;
+ }

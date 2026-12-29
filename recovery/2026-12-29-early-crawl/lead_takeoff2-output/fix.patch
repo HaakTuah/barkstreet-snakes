@@ -1,0 +1,26 @@
+diff --git a/render/lead.js b/render/lead.js
+index c60ee4c..3056e46 100644
+--- a/render/lead.js
++++ b/render/lead.js
+@@ -206,6 +206,21 @@ function meetings() {
+       const q = anim.get(live[j]);
+       if (q.mv && !q.ml && q.mx === p.mx && q.my === p.my) { p.mv = q.mv = 0; p.mg = q.mg = 0; }
+     }
++    // Check the crawl after meetings so a hold never releases another head.
++    if (p.mv && missingBridge(live[i], p.mx, p.my)) p.mv = p.mg = 0;
++  }
++  function missingBridge(s, x, y) {
++    const k = y * GRID + x;
++    if (cover[k] !== 1 || !game.holes.has(k)) return false;
++    // The first move after a stun can turn itself. A lifted body can hide
++    // a valid landing from hopsTo, even with a flash pressed too.
++    if (s.stunUntil === game.tick || s.flight || asksJump(s) || asksFlash(s)) return false;
++    const o = snakeAt(x, y);
++    if (!o?.flight) return false;
++    const h = o.body[0];
++    if (game.holes.has(h.y * GRID + h.x)) return true; // (even on landing: see bridgeAt)
++    // A plain jump with a step left stays up unless a third snake bumps it down.
++    return live.length === 2 && o.flight.gold === 0 && o.flight.over.length > 0;
+   }
+ }
+ // Easing out of a wrong guess. Nothing drawn ever jumps: when where a

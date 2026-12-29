@@ -1,0 +1,148 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index ad8a835..b3a0459 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -384,14 +384,23 @@ showBubble.voice = {
+     return fallback;
+   },
+
+-  place(alpha, size, me, now, cell, gap, playing, hint) {
++  current(me, playing, now) {
+     const b = this.lesson;
+     if (!b) return;
+     if (!playing) return this.hide(now);
+     if (b.snake !== me || !me.alive || !b.options.still() || this.left(b, now) <= 0) return this.drop();
++    return b;
++  },
++
++  place(b, alpha, size, now, cell, gap, hint) {
++    readBanner(size);
++    taken.length = 0;
++    if (banner) taken.push(banner);
++    if (hint) taken.push(hint);
++    if (!b) return;
++    const me = b.snake;
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+-    if (hint) taken.push(hint);
+     this.reserve(me, cell, b.options.avoid);
+     if (!b.w || b.size !== size || b.compact !== compact) {
+       b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+@@ -423,11 +432,12 @@ showBubble.voice = {
+   }
+ };
+
+-showBubble.position = function (b, x, y, w, h) {
++showBubble.position = function (b, x, y, w, h, hint = null) {
+   // A rival with no free side may still land here after a nudge or glide.
+   const r = showBubble.voice.lesson?.box;
+   if (b !== showBubble.voice.lesson) {
+-    const covered = r && x < r.x + r.w && r.x < x + w && y < r.y + r.h && r.y < y + h;
++    const over = box => box && x < box.x + box.w && box.x < x + w && y < box.y + box.h && box.y < y + h;
++    const covered = over(r) || over(hint);
+     if (!!covered !== !!b.covered) {
+       b.el.style.visibility = covered ? 'hidden' : '';
+       b.covered = !!covered;
+@@ -452,19 +462,20 @@ showBubble.position = function (b, x, y, w, h) {
+ // one for a moment (or its own has run out of room), and then glides there.
+ // Nor does it cover the banner or an older bubble: a side that would has no
+ // room, and with no side clear, it's nudged out of the way (gliding too).
+-// keepClear: your snake, if you're playing: a bubble near your head fades.
++// Usually the hint yields to the rivals just placed. A live lesson needs
++// the final notice first, so rivals must then yield to the hint as well.
+ const SIDE_DELAY = 450, GLIDE_MS = 110, CLEAR = 4; // (CLEAR: px between a bubble and what it keeps out of)
+ let lastLayout = 0;
+-function layout(alpha, boardPx, keepClear = null, playing = true, hint = null) {
+-  if ((!chatBubbles.size && !showBubble.voice.lesson) || !boardPx) { lastLayout = 0; return; }
++function layout(alpha, boardPx, keepClear = null, playing = true, notices = null) {
++  const settle = typeof notices === 'function' ? notices : null;
++  if ((!chatBubbles.size && !showBubble.voice.lesson) || !boardPx) { lastLayout = 0; settle?.(); return; }
+   const now = performance.now();
++  const lesson = showBubble.voice.current(keepClear, playing, now);
++  const hint = lesson && (settle ? settle() : notices);
+   const glide = lastLayout ? 1 - Math.exp(-Math.min(64, now - lastLayout) / GLIDE_MS) : 1;
+   lastLayout = now;
+   const cellPx = boardPx / window.TUNING.GRID, gap = cellPx * 0.75 + 6; // (6: room for the tail)
+-  readBanner(boardPx);
+-  taken.length = 0;
+-  if (banner) taken.push(banner);
+-  showBubble.voice.place(alpha, boardPx, keepClear, now, cellPx, gap, playing, hint);
++  showBubble.voice.place(lesson, alpha, boardPx, now, cellPx, gap, hint);
+   for (const [id, b] of chatBubbles) {
+     if (now > b.until || (!b.snake.alive && !b.at)) { b.el.remove(); chatBubbles.delete(id); continue; }
+     if (b.at) { headAt.x = (b.at.x + 0.5) * cellPx; headAt.y = (b.at.y + 0.5) * cellPx; } // (last words: where it went out)
+@@ -513,16 +524,23 @@ function layout(alpha, boardPx, keepClear = null, playing = true, hint = null) {
+     // (where it's going, not where it's got to: newer bubbles keep clear of that)
+     b.box.x = inX(headAt.x + tx); b.box.y = inY(headAt.y + ty); b.box.w = w; b.box.h = h;
+     taken.push(b.box);
+-    let near = false;
+-    if (keepClear?.alive) {
+-      const mine = window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine);
+-      near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
+-    }
+-    if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
+-    showBubble.position(b, x, y, w, h);
++    showBubble.dim(b, keepClear, alpha, boardPx, cellPx, x, y);
++    showBubble.position(b, x, y, w, h, hint);
+   }
++  if (!lesson) settle?.();
+ }
+
++// A bubble near the player's head fades.
++showBubble.dim = function (b, keepClear, alpha, boardPx, cellPx, x, y) {
++  const { w, h } = b;
++  let near = false;
++  if (keepClear?.alive) {
++    const mine = window.SnakeRender.headPx(keepClear, alpha, boardPx, headMine);
++    near = Math.abs(mine.x - x - w / 2) < w / 2 + cellPx * 1.5 && Math.abs(mine.y - y - h / 2) < h / 2 + cellPx * 1.5;
++  }
++  if (near !== b.near) { b.el.classList.toggle('near', near); b.near = near; }
++};
++
+ // Is this box clear of the banner and the bubbles placed so far?
+ function free(x, y, w, h) {
+   for (const r of taken) if (x < r.x + r.w + CLEAR && r.x < x + w + CLEAR && y < r.y + r.h + CLEAR && r.y < y + h + CLEAR) return false;
+diff --git a/game/core.js b/game/core.js
+index 76c413b..f503301 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -336,9 +336,7 @@ function onFrame(now) {
+     Render.setLead(leadAt);
+     Render.frame(drawAlpha, boardClock);
+     birdSounds();
+-    const hint = steerHintOn && (placeSteerHint(), hintBox);
+-    toastFade(); // (settle the notice before a lesson reserves its space)
+-    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player(), state === 'running', hint);
++    Chatter.layout(drawAlpha, boardPx, state === 'over' ? null : player(), state === 'running', placeNotices);
+     dirty = state === 'running' || state === 'countdown' || Render.particles > 0 || Render.holding();
+   }
+   perf.record(performance.now() - t0, tickCost);
+diff --git a/game/hud.js b/game/hud.js
+index b4f75d3..9ff3466 100644
+--- a/game/hud.js
++++ b/game/hud.js
+@@ -362,6 +362,7 @@ function placeSteerHint() {
+ function bubbleBoxes() {
+   bubbles.length = 0;
+   for (const el of boardEl.querySelectorAll('.bubble')) {
++    if (el.style.visibility === 'hidden') continue;
+     const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform);
+     if (!m) continue;
+     let size = bubbleSize.get(el);
+diff --git a/game/toasts.js b/game/toasts.js
+index 12f6eb7..16ff08d 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -73,6 +73,12 @@ function toastFade() {
+   toastSlot = slot;
+   if (moved && !reducedMQ.matches) toastEl.animate?.(SHIFT, { duration: 140, easing: 'ease-out' }); // (it comes up in its new place, rather than blinking there)
+ }
++// The banner makes way for the steering hint. A speaking lesson needs both boxes settled.
++function placeNotices() {
++  if (steerHintOn) placeSteerHint();
++  toastFade();
++  return steerHintOn && hintBox;
++}
+ // The banner showing, put where it goes (and moved, if the screen's turned
+ // since): above the board, its words on one line as big as fit the title
+ // row across (no smaller than BANNER_MIN_FONT of its own size, then cut

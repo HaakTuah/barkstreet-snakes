@@ -1,0 +1,62 @@
+// A clear steering hint stays beside the head as the opposite side starts or stops fitting.
+// Supply game/hud.js on stdin. Only the placement arithmetic and transform run.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const hud = readFileSync(0, 'utf8');
+const start = hud.indexOf('  const c = boardPx / GRID_SIZE', hud.indexOf('function placeSteerHint()'));
+const end = hud.indexOf('\n}', start);
+const init = hud.match(/let hintSpot[^;]*;/)[0], reset = hud.match(/  hintSpot = [^;]+;\n  placeSteerHint/)[0].split('\n')[0];
+assert.ok(start > 0 && end > start);
+const controls = new Function(`"use strict"; ${init}
+  const GRID_SIZE = 24, steerHintEl = {style:{}}, bubbleBoxes = () => {};
+  return (x, y, bubbles=[], fresh=false, width=110, boardPx=384, dir=0) => {
+    const me = {dir:{y:dir}}, hintBox = {w:width,h:20}, hintAt = {x,y};
+    if (fresh) { ${reset} }
+    ${hud.slice(start,end)}
+    return steerHintEl.style.transform;
+  };`)();
+const bubble = (x,y,w=96,h=25) => [{x,y,w,h}];
+let count=0;
+function expect(tag,px,py,...input) {
+  let visits=0;
+  const boxes=input[2] ?? [];
+  input[2]={every(test) { visits++; return boxes.every(test); }};
+  const got=controls(...input);
+  if (visits>4) { console.log(tag,'excess bubble passes',visits); process.exitCode=1; }
+  count++;
+  if (got !== `translate(${px}px, ${py}px)`) {
+    console.log(tag, 'expected',px,py,'got',got);
+    process.exitCode=1;
+  }
+}
+expect('guest opening',165,278,296,328,[],true);
+expect('right still unavailable',119,278,250,328);
+expect('right now available',117,278,248,328);
+expect('show again',269,278,248,328,[],true);
+expect('right no longer available',119,278,250,328);
+expect('speech',45,6,176,56,bubble(284,13),true);
+expect('speech moved down',117,6,248,56,bubble(284,77));
+expect('left still clear',119,6,250,56,bubble(284,79));
+expect('blocked old left',269,278,248,328,bubble(117,278),true);
+expect('both blocked above',269,358,248,328,bubble(0,278,384),true);
+expect('preferred direction flips',269,6,248,56,[],false,110,384,1);
+expect('only lower left',119,358,250,328,bubble(119,278),true);
+expect('keep lower left with both',117,358,248,328);
+expect('keep lower left when right lost',119,358,250,328);
+expect('blocked lower left',117,278,248,328,bubble(117,358));
+expect('blocked all',119,278,250,328,bubble(0,0,384,384));
+expect('clear again',269,278,248,328);
+expect('clamp first row',119,4,250,43,[],true);
+expect('no fit raw row',4,-9,120,26,[],true,233,240);
+expect('fit restored',269,278,248,328);
+expect('wide left lower',4,86,194,56,bubble(4,6),true,170);
+expect('wide right lower',209,86,188,56,[],false,170);
+expect('right at exact margin',176,85,163,120,[],true,60,240);
+expect('right past margin',90,85,163.01,120,[],false,60,240);
+expect('back inside',90,85,163,120,[],false,60,240);
+expect('gap exactly four',133,85,120,120,bubble(197,85),true,60,240);
+expect('gap just under',47,85,120,120,bubble(196.99,85),false,60,240);
+expect('lower left obstructed next',119,358,250,328,bubble(119,278),true);
+expect('all blocked on opening',269,278,248,328,bubble(0,0,384,384));
+console.log(count,'transform checks');

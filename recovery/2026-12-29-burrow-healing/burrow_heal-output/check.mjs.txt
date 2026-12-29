@@ -1,0 +1,94 @@
+// Guard drawHeals' drawing order, trajectories and removal rules using synthetic data only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('render/burrows.js', 'utf8');
+const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8').trimEnd().split('\n');
+assert.equal(patch.filter(line => line.startsWith('@@')).length, 1);
+const hunk = patch.slice(patch.findIndex(line => line.startsWith('@@')) + 1);
+const side = omit => hunk.filter(line => !line.startsWith(omit)).map(line => line.slice(1)).join('\n');
+const old = side('+'), edit = side('-');
+assert.ok(source.includes(old) !== source.includes(edit));
+const HEAL_MS = 1100, SCAR_MS = 20000;
+assert.ok(source.includes('HEAL_MS = 1100, SCAR_MS = 20000'));
+
+function isolate(text) {
+  const start = text.indexOf('function drawHeals(now) {');
+  const end = text.indexOf('\n}', start);
+  assert.ok(start > 0 && end > start);
+  return new Script('"use strict";\n' + text.slice(start, end + 2) + '\ndrawHeals(now)');
+}
+const before = isolate(source.replace(edit, old));
+const after = isolate(source.replace(old, edit));
+const CELL = 13.5, SPRITE = 2.5, k = 1.75;
+function record(script, rows, reduced, burrows) {
+  const calls = [], heals = rows.slice();
+  let alpha = 1;
+  const ctx = {
+    set globalAlpha(v) { alpha = v; calls.push(['alpha', v]); },
+    setTransform(...args) { calls.push(['transform', ...args]); },
+    drawImage(...args) { calls.push(['image', alpha, ...args]); }
+  };
+  function rim(op) {
+    return (...args) => { calls.push([op, alpha, ...args]); ctx.globalAlpha = 1; };
+  }
+  script.runInNewContext({
+    now: 0, heals, reduced, game: {burrows}, ctx, HEAL_MS, SCAR_MS, CELL, SPRITE, k,
+    shakeX: -2, shakeY: 3, shutBase: rim('base'), shutMoss: rim('rim'),
+    healPlugSprite: () => 'plug', healMossSprite: v => 'moss' + v,
+    healScarSprite: v => 'scar' + v, burrowSprite: v => 'hole' + v
+  }, {contextCodeGeneration: {strings: false, wasm: false}});
+  assert.equal(alpha, 1);
+  return {calls, heals};
+}
+
+const cracks = Object.freeze({c: 'cracks', X: -7, Y: 13, k});
+const row = (age, grown, cs, v = 'A') => Object.freeze({x: 3, y: 5, at: -age, key: 23, v, grown, cs});
+function compare(rows, reduced, burrows) {
+  const expected = record(before, rows, reduced, burrows);
+  const actual = record(after, rows, reduced, burrows);
+  assert.deepEqual(actual, expected);
+  return actual;
+}
+
+const ages = [-1, 0, 1, 219, 220, 221, 439, 440, 441, 604, 605, 606, 659, 660, 661,
+  1099, 1100, 1101, 1375, 21100 - 1, 21100, 21101];
+for (const reduced of [false, true]) {
+  for (const grown of [0, 0.625, 1]) {
+    for (const age of ages) {
+      const h = row(age, grown, cracks);
+      const {calls, heals} = compare([h], reduced, undefined);
+      const alive = age >= 0 && age < HEAL_MS + SCAR_MS;
+      assert.deepEqual(heals, alive ? [h] : []);
+      if (!alive) { assert.deepEqual(calls, []); continue; }
+      const layers = calls.filter(([kind]) => kind !== 'alpha' && kind !== 'transform')
+        .map(([kind, , sprite]) => kind === 'image' ? sprite : kind);
+      if (age >= HEAL_MS) {
+        assert.deepEqual(layers, ['scarA']);
+        if (age === HEAL_MS) assert.equal(calls[0][1], 0);
+        continue;
+      }
+      const expected = grown ? ['cracks', 'base', 'plug', 'rim'] : ['cracks', 'holeA', 'plug'];
+      if (reduced || age > 220) expected.push('mossA');
+      assert.deepEqual(layers, expected);
+      if (age === 0) {
+        const [, opacity, , , , width] = calls.find(call => call[2] === 'plug');
+        assert.equal(opacity, grown && !reduced ? 0 : 1);
+        assert.equal(width, CELL * SPRITE * (grown || reduced ? 1 : 0.3));
+      }
+    }
+  }
+}
+
+const same = [{x: 3, y: 5}], near = [{x: 3, y: 4}, {x: 2, y: 5}];
+assert.deepEqual(compare([row(1100)], false, same), {calls: [], heals: []});
+assert.equal(compare([row(1100)], false, near).heals.length, 1);
+assert.equal(compare([row(1099)], false, same).heals.length, 1);
+const first = row(350, 0, undefined, 'B'), last = row(800, 0.5, {...cracks, k: 1}, 'C');
+const mixed = compare([first, row(-1), row(21100), last], false, []);
+assert.deepEqual(mixed.heals, [first, last]);
+assert.deepEqual(mixed.calls.filter(c => c[0] === 'image').map(c => c[2]),
+  ['plug', 'mossC', 'holeB', 'plug', 'mossB']);
+console.log('PASS  drawHeals call order, numeric arguments, motion modes, scar replacement and expiry');

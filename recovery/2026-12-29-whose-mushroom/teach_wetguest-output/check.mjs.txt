@@ -1,0 +1,126 @@
+// The paired fixture uses real input and Chatter, and offline gameplay copies.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const source=readFileSync(new URL('../teach_aimreply-output/check.mjs',import.meta.url),'utf8');
+const start=source.indexOf('const source='), end=source.indexOf('const fixed=');
+assert(start>0 && end>start);
+const fixture=source.slice(start,end).replace('import.meta.url','url')
+  .replace("[[...meal,'mushroom'],[4,18,'mushroom'],[2,22],[3,22]]","[...meal,[2,22],[3,22]]")
+  .replace('const fixture=source.slice(start,end)',`const fixture=source.slice(start,end)
+    .replace('function layout()', 'function layout(block)')
+    .replace('q.toastFade();return null;', 'q.toastFade();return block ? {x:0,y:0,w:360,h:360} : null;')
+    .replace('Render:{}','Render:{},flashFrame(){}')`);
+const {setup,row,D,head,T}=runInNewContext(fixture+'\n({setup,row,D,head,T})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone,URL,url:import.meta.url});
+const wet='I slide over my wet mushroom.';
+function pair(touch,route,prior) {
+  const food=[[8,10,'mushroom']];
+  let rival=row(15,17,8,'left');
+  if(route==='only')food.length=0;
+  if(['taken','later','return'].includes(route))rival=row(19,route==='taken'?18:19,5,'left');
+  if(route==='roll')food.push([14,11]);
+  if(route==='return')food.push([14,10],[14,9]);
+  if(route==='both'||route==='only')food.push([14,17,'mushroom']);
+  else if(route==='split'){rival=row(14,23,8);food.push([14,22,'mushroom']);}
+  else food.push([4,18,'mushroom']);
+  const learner=row(7,10,route==='only'?5:8);
+  const devices=[0,1].map(()=>({'snake-taught':{youMushroomSpit:2,...(prior?{youSpitWet:prior}:{})}}));
+  return setup(touch,learner,rival,food,devices);
+}
+function steer(f,route){
+  const {tick:t}=f.host;
+  if(route==='return')aimBack(f,t);
+  if(route==='split'&&t===0)f.move('up');
+  if(t===1){f.press('up');f.press('left');}
+  if(t===4)f.press('down');
+  if(t===6)f.press('right');
+  if(t===9){f.press('up');f.press('right');}
+  if(route==='split'){if(t===12)f.move('right');}
+  else if(['taken','later','return'].includes(route)){
+    if(t===5)f.move('up');
+    if(t===(route==='taken'?12:13))f.move('right');
+  }else if(t===12)f.move('up');
+}
+// After swallowing the learner's wet shot, the other player shoots it
+// back at an apple. The roll puts it right on the old tile.
+function aimBack(f,t){
+  if(t===13)f.press('up');
+  if(t===16)f.press('left');
+  if(t===19)f.move('up');
+  if(t===20)f.move('left');
+}
+function outcome(game,seat,route){
+  const t=game.tick,me=game.snakes[seat],other=game.snakes[1-seat];
+  if(t===2)assert.deepEqual([...head(me)],[8,9]);
+  if(t===9)assert.deepEqual([...head(me)],[9,11]);
+  const shot=game.events.find(e=>e.snake===me&&e.type==='spat');
+  if(route!=='only'&&t===12){
+    assert.deepEqual([shot.x,shot.y,shot.lx,shot.ly,shot.hit,shot.power],
+      [14,11,14,route==='roll'?12:11,-1,4]);
+    assert.deepEqual([...head(me)],[11,10]);
+  }else assert(!shot);
+  if(['both','only','split'].includes(route)&&t===12){
+    const second=game.events.find(e=>e.snake===other&&e.type==='spat');
+    assert.deepEqual([second.lx,second.ly],route==='split'?[14,9]:[1,17]);
+  }
+  if(route==='return'&&t===24){
+    const back=game.events.find(e=>e.type==='spat'&&e.snake===other);
+    assert.deepEqual([back.x,back.y,back.lx,back.ly,back.power],[14,10,14,11,5]);
+    assert(game.food.some(item=>item.x===14&&item.y===11&&item.slideUntil===29));
+  }
+  const eat=['later','return'].includes(route)?13:['taken','split'].includes(route)?12:Infinity;
+  if(t===eat) {
+    const event=game.events.find(e=>e.snake===other&&e.type==='eat');
+    assert.deepEqual([event.x,event.y,event.kind],[14,11,'mushroom']);
+    assert.equal(other.cheek.power,4);
+  }
+  return route!=='only'&&t>=12&&t<eat&&t<17;
+}
+function observe(f,seat,route,clearAt,prior,first){
+  const g=seat?f.view:f.local,me=g.snakes[seat],t=g.tick;
+  const reader=seat?f.guest:f.solo;
+  const before=structuredClone([g.snakes,g.food]);
+  const state=reader.layout(t<clearAt);
+  const clear=reader.q.Lessons.keepClear(g,me);
+  assert.deepEqual(structuredClone([g.snakes,g.food]),before);
+  const detail=JSON.stringify({seat,t,route,clearAt,prior,state});
+  const credit=first<=t;
+  assert.equal(state.text===wet,credit,detail);
+  assert.equal(state.live,credit?me.name+': '+wet:'',detail);
+  assert.equal(state.log,credit?me.name+' '+wet:'',detail);
+  assert.equal(!!g.told.youSpitWet,credit,detail);
+  assert.equal(f.devices[seat]['snake-taught'].youSpitWet||0,prior+Number(credit),detail);
+  // The host has actual ownership. Adjacent food is independently protected.
+  for(const food of f.host.food.filter(item=>item.slideUntil)){
+    const local=g.food.find(item=>item.x===food.x&&item.y===food.y);
+    assert.equal(local.slideUntil,t===24?29:17);
+    assert.equal(local.spitBy,seat?undefined:1-food.spitBy);
+    const adjacent=Math.abs(food.x-me.body[0].x)+Math.abs(food.y-me.body[0].y)===1;
+    assert.equal(clear.includes(local),adjacent||food.spitBy===1&&t<17,detail);
+  }
+}
+function play(touch,route,clearAt,prior=0){
+  const f=pair(touch,route,prior);
+  let first=Infinity;
+  while(f.host.tick<(route==='return'?24:18)){
+    steer(f,route);
+    f.step();
+    const t=f.host.tick;
+    if(t===2||t===10)assert.deepEqual([...f.me.queue],[t===2?D.left:D.right]);
+    const fresh=outcome(f.host,1,route);
+    const own=f.host.food.filter(item=>item.spitBy===1&&item.slideUntil>t);
+    assert.equal(own.length,Number(fresh));
+    if(fresh&&t>=clearAt&&prior<2)first=Math.min(t,first);
+    for(const seat of [0,1]){
+      assert.equal(outcome(seat?f.view:f.local,seat,route),fresh);
+      observe(f,seat,route,clearAt,prior,first);
+    }
+  }
+}
+const cases=[['return',13],['only',12],['taken',12],['split',12],['later',13],['both',12],
+  ['roll',13],['delay',16,1],['delay',17],['both',12,2]];
+for(const touch of [false,true])for(const args of cases)play(touch,...args);
+console.log(cases.length*2,'paired routes with two humans, tight turns, wet reservations and personal receipts passed.');

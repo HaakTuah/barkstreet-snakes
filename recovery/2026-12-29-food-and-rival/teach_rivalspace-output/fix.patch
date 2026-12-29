@@ -1,0 +1,43 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index cf16343..b04672e 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -400,9 +400,11 @@ showBubble.voice = {
+       x += turn.x; y += turn.y;
+       if (queue?.length) mark(x * cell, y * cell);
+     }
++    const pathEnd = taken.length;
+     for (const c of avoid || []) tile(c);
+     for (const other of chatGame.snakes) if (other !== s && other.alive) tile(other.body[0]);
+     if (this.notice && !banner) taken.push(this.notice);
++    return pathEnd;
+   },
+
+   // A guest's board copy omits the queue. Ask again at placement, since
+@@ -475,12 +477,15 @@ showBubble.voice = {
+     const me = b.snake;
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+-    this.reserve(me, cell, b.options.avoid, this.turns(b));
++    const pathEnd = this.reserve(me, cell, b.options.avoid, this.turns(b));
+     const box = this.fit(b, size, cell, gap);
+-    taken.length = count;
++    // While the lesson shows, a rival must leave the same path clear.
++    // Its other constraints (subjects and other heads) are the lesson's alone.
++    taken.length = box ? pathEnd : count;
+     b.box = box;
+     b.blocked = !box;
+     if (!box) return this.hide(now);
++    box.path = taken.slice(count);
+     taken.push(box);
+     this.display(b, box, now);
+   },
+@@ -509,7 +514,7 @@ showBubble.position = function (b, x, y, w, h, hint = null) {
+   const r = showBubble.voice.lesson?.box;
+   if (b !== showBubble.voice.lesson) {
+     const over = box => box && x < box.x + box.w && box.x < x + w && y < box.y + box.h && box.y < y + h;
+-    const covered = over(r) || over(hint);
++    const covered = over(r) || over(hint) || r?.path.some(over);
+     if (!!covered !== !!b.covered) {
+       b.el.style.visibility = covered ? 'hidden' : '';
+       b.covered = !!covered;

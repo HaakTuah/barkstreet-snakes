@@ -1,0 +1,115 @@
+// Design 30, The first seconds. A direction that starts or wakes play retires the steering hint while YOU remains.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const input = read(process.argv[2] === '--stdin' ? 0 : 'game/input.js');
+const lines = (file, a, b) => read(file).split('\n').slice(a - 1, b).join('\n');
+const source = [
+  lines('game/core.js', 242, 247), lines('game/hud.js', 314, 333),
+  lines('game/round.js', 77, 220),
+  input.slice(0, input.indexOf('// Swipes and taps,')), input.slice(input.indexOf('function napNow()')),
+  'const snapshot = () => [state, steerHintOn, !!theGame.steered, youHideAt, waking];',
+].join('\n');
+const dirs = { right:{x:1,y:0}, up:{x:0,y:-1}, left:{x:-1,y:0}, down:{x:0,y:1} };
+const noop = () => {};
+function fixture() {
+  const log = [], p = {isPlayer:true,alive:true,queue:[],dir:dirs.right,body:[{x:2,y:1},{x:1,y:1}]};
+  let keydown, you = false;
+  const classes = new Set(), hint = {classList:{add:k=>classes.add(k), remove:k=>classes.delete(k)}};
+  const context = vm.createContext({
+    theGame:{withPlayer:true,tick:0,snakes:[p]}, state:'ready', online:null,
+    TUNE:{QUEUE:3,YOU_MS:3500,YOU_AFTER_STEER_MS:600,COUNTDOWN_BEAT:350,HOST_DELAY_MAX:150},
+    performance:{now:()=>0}, DIRS:dirs, FLAVOR:{steerHint:'steer',startOverText:noop}, pick:noop,
+    window:{}, document:{addEventListener:(event,f)=>{if(event==='keydown') keydown=f}},
+    $:()=>hint, hintSpot:0, placeSteerHint:noop, reducedMQ:{matches:true}, nameInput:{},
+    pickerEl:{hidden:true}, recordsEl:{hidden:true}, overlay:{classList:{contains:()=>true},querySelector:()=>({focus:noop})},
+    Render:{pressed:()=>log.push('press'),showYou:on=>{you=on; log.push(on?'YOU':'off')}},
+    Engine:{flash:()=>log.push('flash')}, Sound:{unlock:noop,play:noop}, Lessons:{atGo:()=>log.push(p.queue.length ? 'Go turned' : 'Go')},
+    Chatter:{clearBubbles:noop}, updateControls:noop, buildOpponents:noop, hideCard:noop, showCard:noop,
+    toast:noop, hideToast:noop, flashFrame:noop, say:noop, toastEl:{hidden:true}, waiting:[], touchFirst:false,
+    hosting:()=>context.online?.role==='host', guesting:()=>context.online?.role==='guest',
+    pendingCard:null, napOver:null, toastKind:null, toastLevel:null, toastOpts:null, planSent:false,
+    waking:false, youHideAt:0, log,
+  });
+  vm.runInContext(source, context);
+  return {p,log,context,
+    key:(key,repeat=false)=>keydown({key,code:key==='w'?'KeyW':key,target:{},repeat,preventDefault:noop}),
+    snapshot:()=>{ const [state,on,steered,deadline,waking]=vm.runInContext('snapshot()',context);
+      assert.equal(on, classes.has('on')); assert.equal(waking,false);
+      return [state,on,steered,you,deadline]; },
+    room:role=>{context.online={role,seat:0,room:{rtt:()=>0,send:m=>log.push(m.t+' '+m.d)}}},
+  };
+}
+// Wait through the countdown or resume without steering. A lesson is still owed.
+for (const nap of [false,true]) {
+  const f=fixture(); f.key('Enter');
+  if (nap) { f.key('p'); f.key('p'); }
+  for (let i=0;i<(nap?1:3);i++) f.context.beat();
+  assert.deepEqual(f.snapshot(),['running',true,false,true,3500]);
+  assert.deepEqual(f.p.queue,[]);
+}
+const failures = [];
+for (const [scenario, keys, prior, expectedCalls, deadline] of [
+  ['start', [], 'ready', ['press','YOU','Go turned'], 600],
+  ['countdown', ['Enter'], 'countdown', ['press','YOU','Go turned'], 600],
+  ['running', ['Enter','Enter'], 'running', ['press'], 600],
+  ['before Go nap', ['Enter','p'], 'paused', ['YOU','press','YOU','Go turned'], 600],
+  ['after Go nap', ['Enter','Enter','p'], 'paused', ['press'], 600],
+  ['keep playing', ['Enter','Enter','r'], 'paused', ['press'], 3500],
+]) {
+  const f=fixture();
+  for (const key of keys) f.key(key);
+  assert.deepEqual(f.snapshot(),[prior,!!keys.length,false,!!keys.length,keys[1]==='Enter'?3500:0]);
+  f.log.length=0;
+  f.key(scenario==='before Go nap'?'w':'ArrowUp');
+  assert.deepEqual(f.p.queue,[dirs.up]);
+  assert.deepEqual(f.log,expectedCalls);
+  const [s,on,steered,you,at]=f.snapshot();
+  assert.deepEqual([s,you,at],['running',true,deadline]);
+  if (on || !steered) failures.push({scenario,on,steered});
+}
+for (const role of ['host','guest']) {
+  for (const start of ['countdown','running']) {
+    const f=fixture(); f.key('Enter'); if(start==='running') f.key('Enter');
+    f.room(role); f.log.length=0; f.key('ArrowUp');
+    assert.deepEqual(f.snapshot(),[start,false,true,true,start==='running'?600:0]);
+    assert.deepEqual(f.log,role==='guest'?['press',start==='running'?'swipe up':'turn up']:['press']);
+    assert.deepEqual(f.p.queue,role==='guest'?[]:[dirs.up]);
+  }
+}
+for (const state of ['over','lobby','ready','paused']) {
+  const f=fixture(); f.context.state=state;
+  if (state==='ready'||state==='paused') f.room('guest');
+  const before=f.snapshot(); f.key('ArrowUp');
+  assert.deepEqual(f.snapshot(),before); assert.deepEqual(f.p.queue,[]); assert.deepEqual(f.log,[]);
+}
+for (const ignored of ['repeat','out','watch']) {
+  const f=fixture(); f.key('Enter');
+  if(ignored==='out') f.p.alive=false;
+  if(ignored==='watch') f.p.isPlayer=false;
+  const before=f.snapshot(); f.log.length=0; f.key('ArrowUp',ignored==='repeat');
+  assert.deepEqual(f.snapshot(),before); assert.deepEqual(f.p.queue,[]); assert.deepEqual(f.log,[]);
+}
+for (const key of ['ArrowRight','ArrowLeft']) {
+  const f=fixture(); f.key('Enter'); f.key(key);
+  assert.deepEqual(f.p.queue,[]); assert.equal(!!f.p.heldReverse,key==='ArrowLeft');
+  assert.deepEqual(f.snapshot(),['running',false,true,true,600]);
+}
+// A fresh direction is heard even if turn() adds nothing. Distinguish this from a dropped key.
+const empty=[];
+for (const keys of [[],['Enter','p'],['Enter','Enter','p']]) {
+  for (const key of ['ArrowRight','ArrowLeft']) {
+    const f=fixture(); for (const k of keys) f.key(k);
+    f.key(key);
+    assert.deepEqual(f.p.queue,[]); assert.equal(!!f.p.heldReverse,key==='ArrowLeft');
+    assert.equal(f.log.includes('flash'),false);
+    const [state,on,steered,you,at]=f.snapshot();
+    assert.deepEqual([state,you,at],['running',true,600]);
+    assert.equal(on,!steered); empty.push(on);
+  }
+}
+console.log('Hint after same or reverse direction at start and on waking',empty);
+console.log('Stale steering hints after a queued turn',failures);
+assert.deepEqual(failures,[]);

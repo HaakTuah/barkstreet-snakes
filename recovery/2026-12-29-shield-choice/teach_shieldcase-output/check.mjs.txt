@@ -1,0 +1,142 @@
+// Entry 4. Challenge first-fit words and the escape a refill buys. Run in the staged checkout.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {board,E,T,D} = runInNewContext(read('tools/rules/00-setup.js')+'\n({board,E,T,D})',
+  {require:Object.assign(k=>req(k),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const src = read('chatter/talk.js');
+function slice(start,end) {
+  const a=src.indexOf(start), b=src.indexOf(end,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+const model = [slice('const COMPACT_CHARS','\n'),slice('const SIDE_DELAY','\n'),
+  slice('function free(', '\n}')+'\n}',slice('showBubble.voice = {','showBubble.position = function'),
+  'const Chatter = showBubble.voice; Chatter.status = {}; Chatter'].join('\n');
+function setup(cells,dir,food,other=[[[4,17],[3,17],[2,17]],'right']) {
+  const g=board([[cells,dir],other],{food}), [me]=g.snakes;
+  const log=[], banners=[], headAt={}, taken=[], FLAVOR={weather:{}};
+  const showBubble=Object.assign(()=>({style:{},dataset:{},remove(){}}),{position(){}});
+  const ctx = {showBubble,chatBoardEl:{},chatGame:g,theGame:g,Engine:E,TUNE:T,headAt,taken,FLAVOR,
+    performance:{now:()=>g.time},addLog:(s,t)=>log.push([t,s.body.length]),player:()=>me,isMe:s=>s===me,
+    pick:a=>a[0],toast:t=>banners.push(t),inWords:String,newsFree:()=>false,landLost:()=>[],touchFirst:false,
+    flashFrame(){},flashedEver:true,Sound:{play(){}}};
+  const v=runInNewContext(lessonText+'\n'+model,ctx);
+  function move() {
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    ctx.dying=E.step(g);
+    runInNewContext('Lessons.announce(dying)',ctx);
+  }
+  function fit() {
+    const b=v.current(me,true,g.time);
+    if(!b) return false;
+    const h=me.body[0];
+    Object.assign(headAt,{x:15*(h.x+0.5),y:15*(h.y+0.5)});
+    taken.length=0;
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,140,30,360,15,17.25);
+    b.blocked=!box;
+    if(!box) {v.hide(g.time);return false;}
+    v.display(b,box,g.time);
+    return true;
+  }
+  return {g,me,v,log,banners,FLAVOR,move,fit};
+}
+
+// Optional earlier staged lessons from standard input, same fixture and actions.
+let lessonText;
+if (process.argv.includes('--compare')) {
+  lessonText=read(0);
+  const {g,me,banners,move,fit}=setup([[9,10],[8,10],[7,10]],'right',[[10,10,'golden']]);
+  for(const [x,y] of [[11,10],[10,9],[10,11]]) g.holes.add(y*T.GRID+x);
+  me.restedAt=T.STAMINA_MS;
+  move();
+  assert(!fit());
+  assert.deepEqual(banners,['Golden apple: full stamina and a shield for one bump.']);
+  E.leap(g,me);
+  move(); move();
+  assert(me.alive&&me.body[0].x===12&&me.shieldUntil>g.time);
+  console.log('Earlier banner offered, same jump landed');
+}
+lessonText=read('game/lessons.js');
+// No space at pickup. On the first safe turn the actual body grows. Test every subsequent fit.
+{
+  const {g,me,v,log,FLAVOR,move,fit}=setup([[22,0],[22,1],[22,2]],'up',[[23,0,'golden']],[[[20,1],[20,2],[20,3]],'up']);
+  me.queue.push(D.right);
+  move();
+  assert.equal(me.body.length,3);
+  me.queue.push(D.down);
+  g.snakes[1].queue.push(D.left);
+  assert(!fit()&&!g.told?.shield);
+  for(let n=0;n<3;n++){move();fit();}
+  assert.equal(log.length,1);
+  assert(log[0][1]>3 && g.told.shield);
+  assert.equal(log[0][0],FLAVOR.youShieldSmall);
+  console.log('First fit',log);
+  me.queue.push(D.right);
+  move();
+  assert(g.events.some(e=>e.snake===me&&e.type==='crash'&&e.shield&&e.lost===0));
+  assert(me.alive&&me.stunUntil>g.tick&&me.shieldUntil<g.time);
+  assert(!fit()&&!v.lesson);
+}
+// Three holes leave a jump as a way out. The same press after ordinary food fails when tired.
+for(const [kind,turn,jump] of [['golden',null,false],['golden','up',false],['golden','down',false],['golden',null,true],['food',null,true]]){
+  const {g,me,move,fit,log,banners}=setup([[9,10],[8,10],[7,10]],'right',[[10,10,kind]]);
+  for(const [x,y] of [[11,10],[10,9],[10,11]]) g.holes.add(y*T.GRID+x);
+  me.restedAt=T.STAMINA_MS;
+  assert(E.leapIn(g,me)>0 && E.flashIn(g,me)>0);
+  move();
+  assert.equal(me.body.length,3);
+  assert.equal(E.leapIn(g,me)===0,kind==='golden');
+  if(kind==='golden'){
+    assert(E.flashIn(g,me)===0 && me.bank===T.GOLDEN_GROWTH*T.STAMINA_FOOD_MS);
+    assert(fit() && log.length===1 && banners.length===0);
+    assert(!/stamina|full|jump/i.test(log[0][0]));
+  }
+  if(turn) me.queue.push(D[turn]);
+  if(jump) E.leap(g,me);
+  move();
+  if(jump&&kind==='golden'){
+    assert(g.events.some(e=>e.type==='leap'&&e.snake===me&&!e.gold));
+    move();
+    assert(me.alive&&me.shieldUntil>g.time&&!me.flight);
+    assert.deepEqual([me.body[0].x,me.body[0].y],[12,10]);
+    console.log('Escaped by plain jump',log);
+  } else assert(!me.alive&&me.fatal==='tiny');
+}
+// Shield still live, but the only room comes from dropping one segment.
+{
+  const {g,me,v,log,move,fit}=setup([[22,0],[22,1],[23,1],[23,2]],'up',[[23,0,'golden']]);
+  me.queue.push(D.right);
+  move();
+  const offer=v.lesson, until=me.shieldUntil;
+  assert(offer.options.still() && me.body.length===4);
+  move();
+  assert(g.events.some(e=>e.snake===me&&e.type==='crash'&&!e.shield&&e.lost===1));
+  assert(me.alive&&me.body.length===3 && me.shieldUntil===until && until>g.time);
+  assert(!fit()&&!v.lesson&&!g.told.shield&&!log.length);
+  console.log('First crash to three retained shield, dropped pending line');
+}
+// Normals above three. A visible lesson clears on expiry. An unseen one expires unspent.
+for(const visible of [false,true]) {
+  const {g,me,log,v,move,fit,FLAVOR}=setup([[9,10],[8,10],[7,10],[6,10]],'right',[[10,10,'golden']]);
+  move();
+  const offer=v.lesson;
+  g.time=me.shieldUntil-1;
+  assert(offer.options.still());
+  if(visible) {
+    assert(fit());
+    assert.deepEqual(log,[[FLAVOR.youShield,4]]);
+  }
+  g.time=me.shieldUntil;
+  assert(!fit()&&!v.lesson);
+  offer.options.shown();
+  assert.equal(!!g.told?.shield,visible);
+  assert.equal(log.length,Number(visible));
+}
+console.log('Passed pending and visible expiry');

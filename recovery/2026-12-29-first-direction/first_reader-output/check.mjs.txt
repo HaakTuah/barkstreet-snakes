@@ -1,0 +1,88 @@
+// Topic 30. A first steering press that also starts or resumes play must dismiss the steering hint.
+// Run from the clean review checkout. Only the pinned controller branches are used with fake inputs.
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
+import assert from 'node:assert/strict'
+assert.equal(process.version,'v24.22.3')
+const read = path => readFileSync(path,'utf8')
+const patch = read('../first_steer-output/fix.patch')
+assert.equal(createHash('sha256').update(patch).digest('hex'),'e51035886ea909fe1faea9eb3d4b2b692bcd2b40588652d65f367cd92417c8a2')
+const lines = (file,a,b) => read('game/'+file+'.js').split('\n').slice(a-1,b).join('\n')
+const input = (a,b) => lines('input',a,b)
+const base = [input(6,102),input(137,145),input(176,241),input(273,295),input(320,361),
+  lines('round',77,159),lines('round',193,220),lines('hud',314,317)].join('\n')
+const hunk = patch.trimEnd().split('\n').slice(3)
+const side = omit => hunk.filter(l=>l[0]!==omit).map(l=>l.slice(1)).join('\n')
+assert.equal(side('+'),input(84,92))
+const candidate = base.replace(side('+'),()=>side('-'))
+const noop=()=>{}, DIRS={up:{x:0,y:-1},right:{x:1,y:0},left:{x:-1,y:0}}
+const TUNE={QUEUE:3,YOU_AFTER_STEER_MS:600,YOU_MS:3500,SWIPE_MIN_PX:12,SWIPE_CELLS:.5,SWIPE_AXIS:1.5,SWIPE_SURE:2,CARD_MASH_MS:350,CARD_TAP_MS:500}
+function record(source,state,action,mode='') {
+  let hint = ['countdown','running','paused'].includes(state) && mode!=='expired'
+  const p={alive:mode!=='dead',body:[],dir:DIRS.right,queue:[]}
+  const calls=[], listeners={}, theGame={withPlayer:true,tick:0,went:state==='running'||state==='paused'&&mode!=='before'}
+  const target={closest:s=>action==='button'&&s.startsWith('button')||action==='field'&&s.startsWith('input')}
+  const s={state,DIRS,TUNE,theGame,player:()=>p,playerAlive:()=>p.alive,performance:{now:()=>1},
+    youHideAt:theGame.went&&hint?3501:0,waking:false,napOver:null,napToast:null,askingStartOver:mode==='quick',startOverFromNap:false,
+    online:['host','guest'].includes(mode)?{room:{send:m=>calls.push(m.t+'-'+m.d)}}:null,
+    hosting:()=>mode==='host',guesting:()=>mode==='guest',hostPress:f=>{calls.push('host');f(p)},
+    Render:{pressed:d=>calls.push('press-'+d.x+','+d.y),showYou:b=>calls.push('YOU-'+b)},
+    showSteerHint:()=>{hint=true},hideSteerHint:()=>{hint=false},Engine:{flash:()=>calls.push('flash')},
+    window:{},document:{addEventListener:(name,f)=>{listeners[name]=f}},Sound:{unlock:noop,play:noop},
+    recordsEl:{hidden:mode!=='records'},pickerEl:{hidden:mode!=='picker'},nameInput:{},pendingCard:null,cardShownAt:-Infinity,
+    canvasEl:{contains:()=>action==='canvas'||action==='short'},boardPx:320,GRID_SIZE:32,clearTimeout:noop,setTimeout:noop,
+    FLAVOR:{},pick:noop,say:noop,updateControls:noop,buildOpponents:noop,showCard:noop,hideCard:noop,
+    reducedMQ:{matches:true},Lessons:{atGo:noop},flashFrame:noop,toast:noop,hideToast:noop}
+  runInNewContext(source,s)
+  const e={target,preventDefault:noop}
+  if (['canvas','card','button','short'].includes(action)) {
+    const touch=clientY=>({...e,changedTouches:[{identifier:1,clientX:0,clientY}]})
+    listeners.touchstart(touch(40))
+    listeners.touchmove(touch(action==='short'?39:0))
+  } else listeners.keydown({...e,key:action,code:action==='w'?'KeyW':'',repeat:mode==='repeat',ctrlKey:mode==='ctrl'})
+  return {state:s.state,steered:!!theGame.steered,hint,calls,queue:p.queue.map(d=>d.y),held:p.heldReverse?.dir.x,you:s.youHideAt}
+}
+function compare(state,action,mode='') {
+  const a=record(base,state,action,mode), b=record(candidate,state,action,mode)
+  const accepted=a.calls.some(c=>c.startsWith('press-'))
+  const changed=['ready','paused'].includes(state)&&accepted
+  assert.deepEqual(b,changed?{...a,steered:true,hint:false}:a)
+  return [a,b]
+}
+for (const state of ['ready','paused','countdown','running','lobby','over']) {
+  for (const mode of ['repeat','ctrl','records','picker','dead']) assert.equal(compare(state,'ArrowUp',mode)[1].steered,false)
+  for (const action of ['field','short']) assert.equal(compare(state,action)[1].steered,false)
+  for (const action of ['card','button']) assert.equal(compare(state,action)[1].steered,['running','countdown'].includes(state))
+  for (const mode of ['host','guest']) {
+    const b=compare(state,'ArrowUp',mode)[1]
+    assert.equal(b.state,state)
+    assert.deepEqual(b.calls,['countdown','running'].includes(state)?['press-0,-1',mode==='host'?'host':state==='running'?'swipe-up':'turn-up']:[])
+  }
+}
+for (const [state,mode] of [['ready',''],['paused','before'],['paused',''],['paused','quick'],['paused','expired'],['running',''],['countdown','']]) {
+  for (const action of ['ArrowUp','w','canvas']) {
+    const [a,b]=compare(state,action,mode)
+    assert.deepEqual(b.queue,[-1])
+    assert.equal(a.hint,['ready','paused'].includes(state)&&mode!=='expired')
+    assert.equal(b.hint,false)
+    if(action==='ArrowUp') console.log(state,mode||'ordinary',a.hint,'->',b.hint,b.calls.join(' '))
+  }
+  const back=compare(state,'ArrowLeft',mode)[1],ahead=compare(state,'ArrowRight',mode)[1]
+  assert.equal(back.held,-1)
+  assert.deepEqual(back.queue,[])
+  assert.deepEqual(ahead.queue,[])
+  assert.equal(ahead.calls.includes('flash'),state==='running')
+}
+console.log('Synthetic branch comparisons passed')
+for (const state of ['over','lobby']) assert.deepEqual(compare(state,'ArrowUp')[1].calls,[])
+for (const state of ['ready','paused','countdown','running']) {
+  const b=compare(state,'ArrowUp')[1]
+  assert.equal(b.state,'running')
+  assert.equal(b.you,601)
+  assert.equal(b.steered,true)
+}
+assert.equal(compare('paused','ArrowUp','quick')[1].you,3501)
+assert.equal(compare('paused','ArrowUp','expired')[1].you,0)
+assert.equal(compare('paused','ArrowUp','dead')[1].state,'running')
+console.log('Deadline and transition checks passed')

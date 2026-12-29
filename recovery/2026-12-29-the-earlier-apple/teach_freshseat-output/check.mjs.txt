@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const src = readFileSync('../teach_redline-output/check.mjs','utf8');
+const fixture = src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('const tracks={\n  full:'));
+const {setup,start,press,outside,clear,E,T,D,urgent,full,apple} = runInNewContext(
+  fixture+'\n({setup,start,press,outside,clear,E,T,D,urgent,full,apple})',
+  {assert,readFileSync,process,runInNewContext,resolve,createRequire,console,structuredClone});
+
+// All directions are fresh keyboard presses or swipes from Go. Nothing forces or drains the banners.
+const near = g => g.food.some(f=>f.kind==='food' && f.x===10 && f.y===1);
+const seen = u => u.bubble?.style.visibility==='';
+const own = (u,type) => u.g.events.find(e=>e.snake===u.me && e.type===type);
+const at = (s,x,y) => assert.deepEqual([s.body[0].x,s.body[0].y],[x,y]);
+function shown(u,line) {
+  assert(seen(u));
+  assert.equal(u.bubble.textContent,line);
+  assert.equal(u.status.textContent,u.me.name+': '+line);
+  assert.equal(u.logEl.firstElementChild.textContent,u.me.name+' '+line);
+  clear(u,u.me.body[0].x,u.me.body[0].y);
+}
+function beforeApple(u){
+  shown(u,urgent);
+  const [,x,y]=/^translate\((\d+)px, (\d+)px\)$/.exec(u.bubble.style.transform).map(Number);
+  const cell=360/T.GRID;
+  const width=Math.min(11*cell,x+u.bubble.offsetWidth)-Math.max(10*cell,x);
+  const height=Math.min(2*cell,y+u.bubble.offsetHeight)-Math.max(cell,y);
+  assert(width<=0 || height<=5);
+}
+function opening(seat,touch,chat,early) {
+  const u=setup(touch,seat,chat), {me,g,q}=u;
+  const keys={...start(seat),28:'up',36:'right',44:'down',52:'left',60:'up',[early?72:76]:'right'};
+  assert(g.went);
+  assert.equal(g.tick,0);
+  assert.equal(g.season,'normal');
+  assert(near(g));
+  assert(apple(g));
+  u.status.writes=[];
+  const first=seat===0?72:touch||early?77:74;
+  for(let i=1;i<=78;i++){
+    step(u,keys[i]);
+    if(i===1)assert(own(u,'dash').plain);
+    if(i===37)assert.equal(g.warnedHunger.id,seat);
+    if(i===71){
+      at(me,5,0);
+      assert(own(u,'crash'));
+      assert.equal(me.body.length,3);
+      assert.equal(u.bubble,undefined);
+    }
+    if(i<first)assert.deepEqual(u.status.writes,[]);
+    if(i===first)shown(u,urgent);
+    if(i>=77)beforeApple(u);
+  }
+  at(me,8,0);
+  const fate = text=>q.bannerLog.filter(b=>b.text===text).map(b=>b.fate).join(',');
+  assert.equal(fate(q.FLAVOR.youStamina),'queued,shown');
+  assert.equal(fate(q.FLAVOR.youHungry[0]),touch?'queued,skipped':'queued,shown');
+  assert.equal(fate(q.FLAVOR.youCrashToThree),'queued,shown');
+  return u;
+}
+function step(u,way){
+  outside(u,u.g.tick+1);
+  if(way)press(u,way);
+  u.step();
+  u.place();
+}
+function approach(u,dash){
+  step(u,dash?'right':null);
+  if(dash)assert(own(u,'dash'));
+  else{
+    beforeApple(u);
+    step(u);
+  }
+  at(u.me,10,0);
+  assert(near(u.g));
+  assert(!seen(u));
+  assert.equal(u.me.eaten,0);
+}
+function finish(u,save,mouth) {
+  const {me,host,g}=u, p=host.snakes[me.id];
+  assert.equal(me.alive,save);
+  assert.equal(me.eaten,+save);
+  if(save){
+    assert.equal(own(u,'eat').kind,'food');
+    assert.equal(p.ateTick,g.tick-1);
+    assert.equal(p.grow,1);
+  }else assert.equal(p.fatal,'hunger');
+  assert(!g.warnedHunger && !seen(u));
+  assert.equal(u.status.textContent,'');
+  const entries=mouth?[urgent,full]:[urgent];
+  assert.deepEqual(u.status.writes,entries.map(line=>me.name+': '+line));
+  assert.deepEqual(Array.from(u.logEl.children,c=>c.textContent),entries.reverse().map(line=>me.name+' '+line));
+  assert.equal(u.cues.filter(c=>c==='hungerWarn').length,1);
+}
+function nearby(u,dash,save){
+  approach(u,dash);
+  step(u,save?'down':null);
+  if(save){
+    at(u.me,10,1);
+    assert(!near(u.g));
+    finish(u,true,false);
+    step(u);
+    assert.equal(u.me.body.length,4);
+  }else{
+    at(u.me,11,0);
+    assert(near(u.g));
+    assert.equal(u.me.eaten,0);
+    assert(u.g.warnedHunger);
+  }
+}
+function lastTurn(u,mouth,save){
+  const {me,g,host,q}=u, p=host.snakes[me.id];
+  at(me,15,17);
+  assert(apple(g) && me.dir===D.right);
+  assert(host.time>=p.nextStarve && E.flashIn(host,p)>0);
+  outside(u,102);
+  press(u,'right');
+  if(save){
+    press(u,'up');
+    assert.equal(p.queue[0],D.up);
+    if(u.ctx.online)assert.equal(q.Lessons.guestTurns.get(me).queue[0],D.up);
+  }
+  u.place();
+  shown(u,mouth?full:urgent);
+  clear(u,15,16);
+  for(let j=1;j<=3;j++){
+    clear(u,15+j,17);
+    if(save)clear(u,15,17-j);
+  }
+  u.step(!save);
+  u.place();
+  assert.equal(own(u,'fizzle').why,'resting');
+  assert.equal(!!own(u,'spit'),mouth);
+  assert.equal(apple(g),!save);
+  at(me,save?15:16,save?16:17);
+  finish(u,save,mouth);
+}
+function deadline(u,mouth,save){
+  approach(u,false);
+  const keys=mouth?{82:'down',96:'down',97:'down',98:'right',101:'right'}
+    :{82:'down',91:'right',92:'down',96:'down',97:'down',99:'right'};
+  for(let i=81;i<=101;i++){
+    step(u,keys[i]);
+    if(i===81)at(u.me,11,0);
+    if(i===82)at(u.me,11,1);
+    if(i>=84)shown(u,mouth && i>=93?full:urgent);
+    if(mouth && i===93)assert.equal(own(u,'eat').kind,'mushroom');
+    if(i===96)assert(own(u,'dash').plain);
+    if(i===97 || mouth && i===101)assert.equal(own(u,'fizzle').why,'resting');
+    assert.equal(!!u.me.cheek,mouth && i>=93);
+    assert.equal(u.me.eaten,0);
+  }
+  lastTurn(u,mouth,save);
+}
+function replay(seat,touch){
+  for(const save of [false,true]){
+    nearby(opening(seat,touch,true,false),false,save);
+    nearby(opening(seat,touch,false,true),true,save);
+    for(const mouth of [false,true])deadline(opening(seat,touch,true,false),mouth,save);
+  }
+}
+for(const seat of [0,2])for(const touch of [false,true]){
+  try { replay(seat,touch); }
+  catch(e){console.error({seat,touch});throw e;}
+}
+console.log('32 paths passed. Near apple 81 or dash to 80. Later apple 102 or hunger with and without a full mouth.');

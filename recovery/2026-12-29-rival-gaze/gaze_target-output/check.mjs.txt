@@ -1,0 +1,94 @@
+// Rival gaze keeps target priority, first ties and the queued-press override.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const cell = (x, y, kind, gold) => ({ x, y, kind, gold });
+const snake = (head, tail, size = 1) => ({ alive: true, body: size === 1 ? [head] : [head, ...Array(size - 2), tail] });
+const me = snake(cell(10, 10), cell(10, 11), 9);
+const site = cell(10, 5);
+me.memory = { victimId: 1, lureId: 2, modelId: 3, site };
+const victim = snake(cell(19, 10), cell(16, 6), 8);
+const lure = snake(cell(10, 4), cell(10, 12), 8);
+const model = snake(cell(10, 15), cell(10, 9), 7);
+const dead = snake(cell(9, 10), cell(9, 10), 8);
+dead.alive = false;
+const close = cell(8, 8), tied = cell(12, 12);
+const heads = [me, dead, snake(cell(10, 10)), snake(cell(10, 13)), snake(close), snake(tied)];
+const food = cell(12, 8, 'beetle'), cap = cell(14, 10, 'goldcap');
+const board = { snakes: [...heads, victim, lure, model], food: [
+  cell(10, 11, 'mushroom'), cell(10, 10, 'leaf'), cell(10, 13, 'beetle'), food, cell(8, 8, 'leaf'), cap
+] };
+let snakeLists = 0, foodLists = 0;
+const game = {
+  get snakes() { snakeLists++; return board.snakes; },
+  get food() { foodLists++; return board.food; }
+};
+let lookups = 0, presses = 0, randomCalls = 0, queued = null;
+const ctx = {
+  game, GRID: 20, frameDt: 16.7, T: { GLANCE_EASE: 0.18 },
+  findById(id) { lookups++; return [null, victim, lure, model][id]; },
+  queuedOf() { presses++; return queued; },
+  Math: Object.assign(Object.create(Math), { random() { return [0.5, 0.25, 0.75][randomCalls++]; } })
+};
+const { focusOf, updateGaze } = runInNewContext(
+  readFileSync('render/gaze.js', 'utf8') + '\n({focusOf, updateGaze})', ctx);
+const state = { gx: 0, gy: 0, tdx: -1, tdy: 0, near: 6, wanderAt: 5, wx: 7, wy: 3 };
+let checks = 0;
+function targets(expected, ...roles) {
+  for (const role of roles) {
+    assert.strictEqual(focusOf(me, role, state, 5), expected, role);
+    checks++;
+  }
+}
+
+targets(food, 'gobbler', 'drab', 'player');
+targets(board.food[4], 'star');
+targets(close, 'mason', 'ghost', 'metagamer', 'desperado', 'joker', 'other');
+targets(lure.body.at(-1), 'creeper');
+targets(victim.body[0], 'sniper', 'sovereign', 'mute', 'colonist');
+targets(lure.body[0], 'vulture');
+targets(model.body[0], 'copycat');
+assert.deepEqual([lookups, snakeLists, foodLists], [6, 7, 4]);
+
+const spot = focusOf(me, 'wildcard', state, 5);
+assert.deepEqual([spot.x, spot.y, randomCalls], [7, 3, 0]);
+assert.strictEqual(focusOf(me, 'wildcard', state, 6), spot);
+assert.deepEqual([spot.x, spot.y, state.wanderAt, randomCalls], [5, 15, 1706, 3]);
+for (const power of [cap, cell(14, 10, 'leaf'), cell(14, 10, 'spill'), cell(14, 10, 'beetle', true)]) {
+  board.food = [food, power, cell(6, 10, 'leaf')];
+  targets(power, 'star');
+}
+assert.deepEqual([snakeLists, foodLists], [7, 8]);
+board.food = [food];
+targets(close, 'star');
+board.food = [];
+targets(null, 'player', 'gobbler', 'drab');
+victim.alive = lure.alive = model.alive = false;
+targets(site, 'colonist');
+assert.deepEqual([snakeLists, foodLists], [8, 12]);
+me.memory.site = null;
+targets(close, 'creeper', 'sniper', 'sovereign', 'mute', 'colonist', 'vulture', 'copycat');
+
+queued = { x: 0, y: 1 };
+const before = lookups;
+assert.deepEqual([snakeLists, foodLists], [16, 12]);
+updateGaze(me, 'sniper', state, 9);
+assert.deepEqual([state.gx, state.gy, state.near, lookups, presses], [0, 0.5, 6, before, 1]);
+assert.deepEqual([snakeLists, foodLists], [16, 12]);
+queued = null;
+state.gy = 0;
+updateGaze(me, 'ghost', state, 9);
+const ease = 1 - (1 - 0.18);
+assert.deepEqual([state.gx, state.gy, state.near], [-2 / Math.sqrt(8) * ease, -2 / Math.sqrt(8) * ease, Math.sqrt(8)]);
+board.snakes = [me, dead];
+targets(null, 'star', 'creeper', 'ghost');
+state.gx = state.gy = 0;
+updateGaze(me, 'ghost', state, 9);
+assert.deepEqual([state.gx, state.gy, state.near], [-ease, 0, 99]);
+ctx.game = null;
+updateGaze(me, 'sniper', state, 9);
+assert.deepEqual([lookups, presses, randomCalls], [before, 3, 3]);
+assert.deepEqual([snakeLists, foodLists], [22, 13]);
+console.log(checks + ' target identities passed, plus wandering, press, easing, distance and idle checks.');

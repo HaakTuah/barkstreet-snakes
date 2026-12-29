@@ -1,0 +1,69 @@
+diff --git a/game/input.js b/game/input.js
+index 8ebc231..bb8809f 100644
+--- a/game/input.js
++++ b/game/input.js
+@@ -91,7 +91,7 @@ function steerTo(name, swipe = false) {
+     // Online the countdown runs its course; presses go to the host's game.
+     if (state !== 'countdown' && state !== 'running') return;
+     heard();
+-    if (guesting()) online.room.send({ t: press === swipeTo ? 'swipe' : 'turn', d: name });
++    if (guesting()) { online.room.send({ t: press === swipeTo ? 'swipe' : 'turn', d: name }); Lessons.heardTurn(name); }
+     else hostPress(me => press(name, me));
+     return;
+   }
+diff --git a/game/lessons.js b/game/lessons.js
+index 10be055..4b7c251 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -19,6 +19,7 @@ const Lessons = {
+   announce(dying) {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+     const me = player();
++    Lessons.followTurn(theGame, me);
+     if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       if (!me.autopilot) Lessons.readPowers(me); // A fatal swipe still used the control.
+       Lessons.wrapStatus = Lessons.foodHeld = Lessons.dashHeld = Lessons.countHeld = theGame.goldPickup = null;
+@@ -831,7 +832,43 @@ const Lessons = {
+     return false;
+   },
+
++  // A guest sees the move but not their own remaining queue. Apply the
++  // ordinary turn rules only to a private copy of the presses we heard.
++  guestTurns: new WeakMap(),
++  heardTurn(name) {
++    const me = player(), old = Lessons.guestTurns.get(me);
++    const { body, dir, stunUntil } = me;
++    const input = { body, dir, stunUntil, queue: old?.queue || [], heldReverse: old?.heldReverse };
++    turn(name, input);
++    const { queue, heldReverse } = input;
++    Lessons.trackTurn(me, { queue, heldReverse, missed: old?.missed || 0 });
++  },
++
++  // The board before a step tells us if it can take a ground turn.
++  // A plain jump follows its heading even on the step that lands.
++  trackTurn(me, input) {
++    const { tick } = theGame;
++    if (!input.queue.length && input.heldReverse?.tick !== tick) return Lessons.guestTurns.delete(me);
++    input.tick = tick;
++    input.waiting = !!me.flight || me.stunUntil > tick;
++    Lessons.guestTurns.set(me, input);
++  },
++
++  // A matching heading can also arrive during a golden flight.
++  // Give up on an unmatched press after a full queue of chances.
++  followTurn(game, me) {
++    const input = Lessons.guestTurns.get(me);
++    if (!input || input.tick === game.tick) return;
++    if (input.queue[0] === me.dir) {
++      input.queue.shift();
++      input.missed = 0;
++    } else if (!input.waiting) input.missed++;
++    if (input.missed >= TUNE.QUEUE || me.autopilot || !guesting()) Lessons.guestTurns.delete(me);
++    else Lessons.trackTurn(me, input);
++  },
++
+   jumpReady(game, me) {
++    if (Lessons.guestTurns.has(me)) return false;
+     if (me.queue?.length || me.heldReverse?.tick === game.tick || me.flight || me.leaps) return false;
+     if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
+     return !game.warnedHunger && !Lessons.controlWaits(game, me) && Engine.leapIn(game, me) === 0;

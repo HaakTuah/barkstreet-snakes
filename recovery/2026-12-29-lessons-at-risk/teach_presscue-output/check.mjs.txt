@@ -1,0 +1,256 @@
+// Inert speech recipients. One fixed human press at a time, no play loop.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+const local = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','function swipeTo','// The way a snake'),
+  part('game/input.js','function power(kind)','// A jump asked'),
+  read('game/lessons.js'),
+  '({player,power,swipeTo,Lessons})'
+].join('\n');
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+function setup(kind, touch, start=10, init=()=>{}) {
+  const cells=[0,1,2,3].map(i=>[start-i,9]);
+  const g=seededWhile(1,()=>board([[cells,'right'],[[[6,4],[5,4],[4,4],[3,4]],'right']],{food:[[start+1,9,kind]]}));
+  const [me]=g.snakes;
+  g.food[0].expires=90;
+  if(kind==='beetle') g.food[0].gold=1;
+  init(g,me);
+  const body=new Element('body'), boardEl=new Element('board'), logEl=new Element('log');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  runInNewContext(speech,{window,ZH:{},document:{body,createElement:tag=>new Element(tag)},
+    performance,addEventListener(){},ResizeObserver: class { observe(){} }});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const banners=[],ctx={
+    theGame:g,online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{},landLost:()=>[],newsFree:()=>false,inWords:String,
+    pick:xs=>xs[0],flashFrame(){},Sound:{play(){}},toast:(text,ms,kind,level,opts)=>banners.push({text,...opts}),
+    performance,Chatter:api
+  };
+  const {Lessons,power,swipeTo}=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,hint);
+  const step=input=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    if(input==='swipe') swipeTo('right');
+    else if(input) power(input);
+    Lessons.announce(E.step(g));
+  };
+  return {g,me,ctx,power,swipeTo,Lessons,banners,api,step,place,status:body.firstElementChild,logEl,get bubble(){return boardEl.firstElementChild}};
+}
+for(const [kind,touch,label] of [
+  ['beetle',false,'Jump control · Space or click'], ['beetle',true,'Jump control · Tap'],
+  ['leaf',false,'Dash control · E or right-click'], ['leaf',true,'Dash control · Swipe ahead']
+]) {
+  const u=setup(kind,touch);
+  u.step();
+  u.place();
+  assert(u.bubble.textContent.endsWith(label),u.bubble.textContent);
+  assert.equal(u.banners.length,0);
+  assert.equal(u.logEl.firstElementChild.textContent,u.me.name+' '+u.bubble.textContent);
+  assert.equal(u.status.textContent,u.me.name+': '+u.bubble.textContent);
+  assert.equal(u.bubble.attributes['aria-hidden'],'true');
+  u.step();u.place();
+  assert.equal(u.logEl.children.length,1);
+  assert.equal(u.banners.length,0);
+}
+console.log('Descriptive key, mouse and touch labels fit once. Matching status and log, no banner.');
+function singleBanner(u,rx) {
+  const found=u.banners.filter(b=>rx.test(b.text));
+  assert.equal(found.length,1);
+  assert(found[0].still());
+  return found[0];
+}
+for(const kind of ['leaf','beetle']) {
+  const rx=kind==='leaf'? /E or right-click/ : /Space or a click/;
+  for(const mode of ['oversized','blocked','refused','no-layout']) {
+    const u=setup(kind,false);
+    if(mode==='refused') {
+      const real=u.api.teach;
+      u.api.teach=()=>false;
+      u.step();
+      u.api.teach=real;
+      singleBanner(u,rx);
+    } else {
+      u.step();
+      if(mode==='oversized') {
+        commandWidth=353;
+        u.place();
+        commandWidth=150;
+        assert(u.bubble.textContent && !u.bubble.textContent.includes('control'));
+      } else if(mode==='blocked') {
+        u.place(blocked);
+        assert(!u.status.textContent && !u.logEl.children.length);
+      }
+    }
+    for(let j=0;j<2;j++){ u.step(); u.place(); }
+    assert.equal(u.logEl.children.length,1);
+    assert(!u.status.textContent.includes('control') && !u.bubble.textContent.includes('control'));
+    singleBanner(u,rx);
+  }
+}
+console.log('Banner fallback once after no layout, rejection, full obstruction or insufficient room for the label.');
+for(const [start,hole] of [[19,null],[10,12],[10,13],[10,14]]) {
+  const u=setup('leaf',true,start,g=>{if(hole!=null) g.holes.add(9*T.GRID+hole);});
+  u.step();u.place();
+  assert(!u.bubble.textContent.includes('control'));
+  assert.match(singleBanner(u,/swipe ahead/).text,/Never at edges or holes/);
+}
+{
+  const u=setup('leaf',true,10,(g,s)=>{s.wrapUntil=1900;});
+  u.step();u.place();
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.wrapDash);
+  singleBanner(u,/swipe ahead/);
+}
+{
+  const u=setup('leaf',true);
+  u.step(); u.place();
+  const mark=u.bubble.firstElementChild.firstElementChild.firstElementChild;
+  assert.equal(mark.className,'swipe');
+  assert.equal(mark.style.transform,'rotate(0rad)');
+  u.me.queue.push(D.up,D.left);
+  u.place();
+  assert.equal(mark.style.transform,'rotate('+Math.PI+'rad)');
+  u.me.queue.length=0;
+  u.place();
+  const said=u.logEl.firstElementChild.textContent;
+  u.g.holes.add(9*T.GRID+14);
+  u.place();
+  assert(!u.status.textContent.includes('control'));
+  assert(!u.bubble.textContent.includes('control'));
+  assert.equal(u.logEl.firstElementChild.textContent,said);
+  assert.match(u.status.textContent,/Mind holes & edges/);
+  assert.match(u.bubble.textContent,/Mind holes & edges/);
+  u.step(); u.place();
+  assert.equal(u.banners.length,0);
+}
+console.log('Nearby holes, rim, expiry, queued swipe direction and live withdrawal.');
+for(const input of ['swipe','flash','leap']){
+  const u=setup(input==='leap'?'beetle':'leaf',input==='swipe');
+  u.step(); u.place();
+  if(input==='swipe')u.swipeTo('right');
+  else u.power(input);
+  u.place();
+  assert(!u.status.textContent.includes('control'),input);
+  assert(!u.bubble.textContent.includes('control'));
+  u.step(); u.place();
+  assert(!u.banners.some(b=>/Space|right-click|swipe ahead/.test(b.text)));
+}
+for(const first of ['beetle','leaf']) for(const touch of [false,true]){
+  const u=setup(first,touch,19,g=>g.holes.add(9*T.GRID+23));
+  u.step();u.place(blocked);
+  const kind=first==='leaf'?'beetle':'leaf';
+  u.g.food.push({x:21,y:9,kind,gold:kind==='beetle'?1:0,expires:90});
+  u.step();u.place(blocked);
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.goldRisk);
+  const jump=singleBanner(u,/long jump/),dash=singleBanner(u,/golden dash/);
+  u.step(touch?'swipe':'flash');u.place();
+  assert.equal(u.me.fatal,'boom');
+  assert(u.ctx.flashedEver);
+  assert(!u.bubble && !u.status.textContent && !u.logEl.children.length);
+  assert(!jump.still() && !dash.still());
+  const next=setup('leaf',touch);
+  u.api.reset(next.g);
+  u.ctx.theGame=next.g;
+  u.Lessons.announce(E.step(next.g));
+  u.api.layout(0,360,next.me,true);
+  assert(!u.bubble.textContent.includes('control'));
+  assert.equal(u.banners.length,2);
+}
+console.log('Use while shown. Both pickup orders before a fatal first swipe or key. No next-round repeat.');
+// A queued banner has not been displayed. Fresh placement or a new
+// at-cap pickup must not claim it a second time while it is still valid.
+for(const kind of ['beetle','leaf']){
+  const u=setup(kind,false,10,(g,s)=>{s[kind==='leaf'?'dashes':'leaps']=1;});
+  u.step(); u.place(blocked);
+  u.step(); u.place(blocked);
+  const queued=singleBanner(u,kind==='leaf'?/right-click/:/Space/);
+  assert.equal(u.status.textContent,'');
+  u.g.food.push({x:13,y:9,kind,gold:kind==='beetle'?1:0,expires:90});
+  u.step(); u.place();
+  assert(queued.still());
+  assert.equal(u.banners.length,1);
+  assert(!u.status.textContent.includes('control'));
+  assert(!u.bubble.textContent.includes('control'));
+  assert.equal(u.logEl.children.length,1);
+}
+console.log('Unplaced banner survives an at-cap pickup and regained space, with no second control.');
+// A delivered dash control does not count as the first mixed hazard.
+// A later edge interruption preserves both risks while the jump banner is queued.
+{
+  const u=setup('leaf',true);
+  u.step();u.place();
+  assert.match(u.status.textContent,/Dash control/);
+  u.g.food.push({x:12,y:9,kind:'beetle',gold:1,expires:90});
+  u.step();u.place();
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.goldRisk);
+  assert(u.g.told.goldRisk);
+  assert.equal(u.banners.filter(b=>b.text.includes('swipe')).length,0);
+  const queued=singleBanner(u,/Tap/);
+  u.me.wrapUntil=u.g.time+T.WRAP_WARN_MS;
+  u.step();u.place();
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.wrapDash);
+  assert(!u.g.told.goldRisk);
+  assert(queued.still());
+  function advance(time) {
+    u.g.tick++;
+    u.g.time=time;
+    u.g.events=[];
+    u.Lessons.announce([]);
+    u.place();
+  }
+  advance(u.me.wrapUntil);
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.goldRisk);
+  assert(u.g.told.goldRisk);
+  advance(u.g.time+4199);
+  assert.equal(u.bubble.textContent,u.ctx.FLAVOR.goldRisk);
+  advance(u.g.time+1);
+  assert.match(u.bubble.textContent,/My gold/);
+  assert(queued.still());
+  assert(!u.status.textContent.includes('control'));
+  assert.equal(u.banners.length,1);
+}
+console.log('A visible control does not spend the later warning. After interruption both hazards regain the full hold.');

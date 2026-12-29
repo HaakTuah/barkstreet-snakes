@@ -1,0 +1,198 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index ba0d2cc..9d13631 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -3,14 +3,22 @@
+ // which one gets the banner depends on everything else that happened that tick.
+ const Lessons = {
+   atGo() {
++    let lesson = '';
+     if (guesting() && online.seat < 0) toast(FLAVOR.watchingFirst, 3000);
+-    else if (touchFirst && theGame.withPlayer && !powersTold && (!helpEl.getClientRects().length || helpEl.getBoundingClientRect().bottom > innerHeight + 0.5)) { powersTold = true; toast(FLAVOR.powersFirst, 3000, 'you', 'lesson'); } // (the help under the board isn't shown, or isn't wholly on the screen; how to steer is beside YOU. A lesson's banner, not Go!'s big one: it fits, and keeps out of the heads' way)
+-    else toast(pick(theGame.withPlayer && online?.seat !== -1 ? FLAVOR.go : FLAVOR.goWatch), 1300, 'go');
++    else if (touchFirst && theGame.withPlayer && !powersTold && (!helpEl.getClientRects().length || helpEl.getBoundingClientRect().bottom > innerHeight + 0.5)) {
++      powersTold = true;
++      lesson = FLAVOR.powersFirst;
++      // Say it with Go. The banner keeps these options if it returns after a nap.
++      const opts = { quiet: true };
++      toast(lesson, 3000, 'you', 'lesson', opts);
++      opts.quiet = false;
++    } else toast(pick(theGame.withPlayer && online?.seat !== -1 ? FLAVOR.go : FLAVOR.goWatch), 1300, 'go');
+     const season = theGame.season; // (2i: a lean or plentiful round says so, and its rule the first time)
+     if (FLAVOR.season[season]) {
+       toast(pick(FLAVOR.season[season]), 2800, season, 'round');
+       if (!seasonsTold.has(season)) { seasonsTold.add(season); toast(FLAVOR.seasonRule(season), 3200, season, 'lesson', { follows: true }); }
+     }
++    return lesson;
+   },
+
+   // Banners for the big moments of a round (one per tick, most important
+@@ -22,12 +30,49 @@ const Lessons = {
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+       return;
+     }
++    // A swipe can dash on the same tick that stamina or a warning takes the banner.
++    if (!flashedEver && theGame.events.some(e => e.type === 'dash' && isMe(e.snake))) flashedEver = true;
++    if (playerAlive()) Lessons.checkWarnings();
+     Lessons.news(dying);
+     // Sudden death's trickle (once a round): round news that waits its turn,
+     // after whatever this tick said.
+     if (theGame.events.some(e => e.type === 'lastApples')) toast(FLAVOR.lastApples, 2800, '', 'round');
+   },
+
++  atThree: () => playerAlive() && player().body.length <= TUNE.MIN_LENGTH,
++  hungry: () => playerAlive() && Engine.hungerWarning(theGame, player()) < 1,
++  hungerLine(text = '') {
++    if (Lessons.atThree()) return FLAVOR.youStarvingSmall;
++    return text && text !== FLAVOR.youStarvingSmall ? text : pick(FLAVOR.youHungry);
++  },
++
++  // An old warning must release its place before this tick's news, even
++  // if hunger returns before the queue advances. A change of size alone
++  // changes the advice but keeps the same alarm and place in line.
++  checkWarnings() {
++    if (theGame.warnedHunger) theGame.warnedHunger = Lessons.hungry();
++    for (let i = waiting.length - 1; i >= 0; i--) {
++      const w = waiting[i], still = w.opts.still;
++      if (still !== Lessons.hungry && still !== Lessons.atThree) continue;
++      if (!still()) {
++        waiting.splice(i, 1);
++        logBanner(w.text, w.level, 'skipped');
++      } else if (still === Lessons.hungry) w.text = Lessons.hungerLine(w.text);
++    }
++    if (toastOpts.still !== Lessons.hungry || toastEl.hidden || toastEl.classList.contains('leaving')) return;
++    if (!theGame.warnedHunger) return hideToast(true);
++    const text = Lessons.hungerLine(bannerText);
++    if (text !== bannerText) showToast(text, 2800, toastKind, toastLevel, toastOpts);
++  },
++
++  warnHunger() {
++    if (theGame.warnedHunger || !Lessons.hungry()) return false;
++    theGame.warnedHunger = true;
++    Sound.play('hungerWarn');
++    toast(Lessons.hungerLine(), 2800, 'warn', 'lesson', { still: Lessons.hungry });
++    return true;
++  },
++
+   news(dying) {
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+@@ -65,7 +110,7 @@ const Lessons = {
+     }
+     const newsOnce = key => newsFree() && once(key); // (news that can't show now waits for its next chance, not spent on nothing)
+     if (me?.alive) {
+-      const small = me.body.length <= TUNE.MIN_LENGTH;
++      const small = Lessons.atThree();
+       // Your first crash: the rule, first (landing at 3, the lesson says so too).
+       if (theGame.events.some(e => e.type === 'crash' && e.snake === me) && once('crash')) {
+         if (small) once('atThree');
+@@ -74,10 +119,8 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      const warned = Engine.hungerWarning(theGame, me) < 1; // (at your smallest, or a shrink from it, starving is the end: a little earlier, and at your smallest sharper)
+-      if (warned && !theGame.warnedHunger) { theGame.warnedHunger = true; Sound.play('hungerWarn'); return toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => me.alive }); }
+-      if (!warned) theGame.warnedHunger = false;
+-      if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: () => me.alive && me.body.length <= TUNE.MIN_LENGTH });
++      if (Lessons.warnHunger()) return;
++      if (small && theGame.time > 1000 && once('atThree')) return toast(pick(FLAVOR.youAtThree), 2600, 'warn', 'lesson', { still: Lessons.atThree });
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -123,7 +166,6 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+-      if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+       if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
+@@ -137,7 +179,8 @@ const Lessons = {
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    const needsDashKey = () => me?.alive && !flashedEver && Engine.flashIn(theGame, me) === 0;
++    if (theGame.time >= 6000 && needsDashKey() && newsOnce('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still: needsDashKey });
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+diff --git a/game/round.js b/game/round.js
+index 5ded07d..444816c 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -82,6 +82,7 @@ function start({ aiOnly = !theGame.withPlayer, going = false } = {}) {
+     return;
+   }
+   if (state !== 'ready' || aiOnly !== !theGame.withPlayer) newGame({ aiOnly, personas: state === 'ready' ? lineUp(aiOnly) : null, chosen: state === 'ready' && theGame.chosen });
++  napToast = null;
+   waking = false;
+   speed = watchSpeed = 1; // every round starts at normal speed (watching, you can speed it up again)
+   start.countdown();
+@@ -135,8 +136,8 @@ function go() {
+     waking = false;
+     state = 'running';
+     hideCard();
+-    hideToast(true);
+-    if (napToast) { const { text, kind, level, opts, rest } = napToast; napToast = null; if (text) toast(text, 2800, kind, level, opts); for (const w of rest) toast(w.text, w.ms, w.kind, w.level, w.opts); } // (in turn, after the beat's fade and a breather)
++    resume.banners();
++    hideToast(true); // (in turn, after the beat's fade and a breather)
+     lastFrame = 0; // (acc as it was: the board carries on from the very moment it stopped)
+     updateControls();
+     return;
+@@ -150,20 +151,24 @@ function go() {
+   markYou(playerAlive());
+   youHideAt = performance.now() + TUNE.YOU_MS;
+   Sound.play('go');
+-  Lessons.atGo();
++  const lesson = Lessons.atGo();
+   flashFrame('go');
+   acc = 0;
+   lastFrame = 0;
+   updateControls();
+-  say(theGame.withPlayer ? 'Go.' : 'And they’re off.');
++  const cue = theGame.withPlayer ? 'Go.' : 'And they’re off.';
++  say(lesson ? `${cue} ${lesson}` : cue);
+ }
+
+ function pause() {
+   if (state !== 'running' || online) return; // no napping online: the round goes on for everyone
+   if (pendingCard && !playerAlive()) return; // (your death's card is on its way: it comes up as it would, not under a nap)
+   state = 'paused';
++  if (!waking) { // (a nap during Ready… still owes the banners from the first nap)
++    const showing = !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked';
++    napToast = { text: showing ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() };
++  }
+   waking = false;
+-  napToast = { text: !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked' ? bannerText : '', kind: toastKind, level: toastLevel, opts: toastOpts, rest: waiting.slice() }; // (the banner showing and those waiting, back on waking, each for its whole time)
+   napOver = !overlay.classList.contains('hidden') && shownCard?.reward ? shownCard : null; // your death card: back on waking
+   Chatter.clearBubbles();
+   showCard({
+@@ -206,6 +211,10 @@ function resume() {
+   if (quick && theGame.went) {
+     state = 'running';
+     hideCard();
++    if (playerAlive()) {
++      resume.banners();
++      nextToast();
++    }
+     lastFrame = 0;
+     updateControls();
+     return;
+@@ -219,6 +228,16 @@ function resume() {
+   beat();
+ }
+
++// The interrupted banner gets its whole turn back. Those already waiting
++// keep their places and ages, even when all three lesson slots were full.
++resume.banners = () => {
++  if (!napToast) return;
++  const { text, kind, level, opts, rest } = napToast;
++  napToast = null;
++  if (text) waiting.push({ text, ms: 2800, kind, level, opts, at: theGame.time });
++  waiting.push(...rest);
++};
++
+ function youDied() {
+   const p = player();
+   const reward = newGame.rounds.get(theGame);

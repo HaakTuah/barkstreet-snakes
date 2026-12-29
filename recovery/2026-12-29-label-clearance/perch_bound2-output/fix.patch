@@ -1,0 +1,25 @@
+diff --git a/render/bird-perch.js b/render/bird-perch.js
+index b27a71fe..c20152a6 100644
+--- a/render/bird-perch.js
++++ b/render/bird-perch.js
+@@ -160,15 +160,15 @@ function perchFor(tx, ty) {
+   // of a spot near the screen's edge, if there's any such place on the
+   // middle's side, though further off: flying in from the outer side to
+   // strike there, its wings would beat past the screen's edge)
+-  // (and clear of the row's words, 2k+, those level with it: between two
+-  // buttons, or over a gap or the chatter's empty end, the nearest such
+-  // place, as with the moss. It never shrinks for them: where no place
+-  // at its size clears them all, it perches as it would without them)
++  // Avoid words level with the bird too. Where no place at its size
++  // clears them all, it perches as it would without them.
+   const hang = side === 'ledge' ? boardRect.hang.map(([l, r]) => [(l - boardRect.x) / sc - gap, (r - boardRect.x) / sc + gap]) : [];
+   const ys = [boardRect.y + (p.y + BIRD_BOX[1] * s * BU - e) * sc, boardRect.y + (p.y + (BIRD_BOX[3] + CROUCH) * s * BU + e) * sc];
+   const words = side === 'ledge' ? boardRect.words.filter(w => w.bottom > ys[0] && w.top < ys[1]).map(w => [(w.left - boardRect.x) / sc, (w.right - boardRect.x) / sc]) : []; // (its box keeps its outline and the gap off them)
+   const box = f => (f > 0 ? [BIRD_BOX[0] * s * BU - e, BIRD_BOX[2] * s * BU + e] : [-BIRD_BOX[2] * s * BU - e, -BIRD_BOX[0] * s * BU + e]);
+-  const clearOf = off => (x, [a, b]) => x + a >= -room.left - 1e-6 && x + b <= SIZE + room.right + 1e-6 && off.every(([l, r]) => x + b <= l || x + a >= r);
++  const roundoff = 4 * Number.EPSILON * SIZE; // Both ends of an exact gap can round inward in board units.
++  const clearOf = off => (x, [a, b]) => x + a >= -room.left - 1e-6 && x + b <= SIZE + room.right + 1e-6 &&
++    off.every(([l, r]) => x + b <= l + roundoff || x + a >= r - roundoff);
+   const onScreen = f => (f > 0 ? tx - FLIGHT_BACK * BU >= -room.left : tx + FLIGHT_BACK * BU <= SIZE + room.right); // (its wings, flying in to strike facing that way)
+   const place = off => { // (where it stands if that's clear, else the nearest place beside one that is)
+     const fits = clearOf(off);

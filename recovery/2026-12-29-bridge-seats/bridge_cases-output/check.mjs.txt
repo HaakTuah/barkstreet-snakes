@@ -1,0 +1,105 @@
+// A snake across a pit is a bridge. Does swapping seat order change survival?
+// Run with Node 24.22.3 from the pinned game checkout. The last assertion is the open question.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import vm from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const require = createRequire(import.meta.url);
+const gameFiles = require(resolve('tools/game-files.js'));
+const seeded = require(resolve('tools/seeded.js'));
+const math = Object.create(Math);
+math.random = seeded(1);
+const ctx = vm.createContext({ window: {}, Math: math, console });
+for (const filename of gameFiles(process.cwd())) {
+  vm.runInContext(readFileSync(filename, 'utf8'), ctx, {filename});
+}
+const E = ctx.window.SnakeEngine;
+assert.equal(E.GRID, 24);
+
+function board(x, head, length, riderSeat = 0, riderY = 11) {
+  math.random = seeded(1);
+  const g = E.createGame({
+    humans: [{name:'P0'}, {name:'P1'}], personas: [], season:'normal',
+    acts: [70000, 100000, 120000]
+  });
+  assert.equal(g.snakes.length, 2);
+  assert.ok(g.snakes.every((s,i) => s.id === i && s.isPlayer && !s.autopilot));
+  const r = g.snakes[riderSeat], b = g.snakes[1 - riderSeat];
+  r.body = Array.from({length:4}, (_,i) => ({x, y:riderY+i}));
+  b.body = Array.from({length}, (_,i) => ({x:head-i, y:10}));
+  r.dir = E.DIRS.up;
+  b.dir = E.DIRS.right;
+  g.food = [];
+  g.given = new Set();
+  g.holes.clear();
+  g.holes.add(10 * E.GRID + x);
+  return {g,r,b,x};
+}
+
+function step(label, {g,r,b,x}) {
+  assert.ok(g.snakes.every(s => s.alive && !s.flight && !s.autopilot && s.isPlayer &&
+    s.nextStarve > g.time && s.shieldUntil <= g.time));
+  g.food = [];
+  g.given.clear();
+  const tick = g.tick;
+  E.step(g);
+  assert.equal(g.tick, tick + 1);
+  assert.ok(g.holes.has(10 * E.GRID + x));
+  function state(s) {
+    const head = s.body[0];
+    const crash = g.events.find(e => e.snake === s && e.type === 'crash');
+    const death = g.events.find(e => e.snake === s && e.type === 'death');
+    assert.equal(!!death, !s.alive);
+    const outcome = death ? s.fatal + '/' + s.cause : crash ? crash.cause + '/lost ' + crash.lost : 'clear';
+    return [head.x,head.y,s.body.length,s.alive,outcome];
+  }
+  const result = {rider:state(r), bridge:state(b)};
+  console.log(label, JSON.stringify(result));
+  return result;
+}
+
+const live = (x,y,n) => [x,y,n,true,'clear'];
+const rim = x => [x,11,3,true,'hit a woodpecker hole/lost 1'];
+const fall = x => [x,10,4,false,'hole/fell into a woodpecker hole'];
+const tiny = [23,10,3,false,'tiny/hit the edge'];
+
+const crossing = board(10,12,4);
+assert.deepEqual(step('enter',crossing), {rider:live(10,10,4),bridge:live(13,10,4)});
+assert.deepEqual(step('exit',crossing), {rider:live(10,9,4),bridge:live(14,10,4)});
+assert.ok(crossing.r.body.some(c => c.x === 10 && c.y === 10));
+
+const leaving = board(10,13,4);
+leaving.b.stunUntil = leaving.g.tick;
+assert.deepEqual(step('tip leaves at stun expiry',leaving), {rider:rim(10),bridge:live(14,10,4)});
+const growing = board(10,13,4);
+growing.b.grow = 1;
+assert.deepEqual(step('growing tip',growing), {rider:live(10,10,4),bridge:live(14,10,5)});
+const held = board(10,13,4);
+held.b.stunUntil = held.g.tick + 1;
+assert.deepEqual(step('stunned bridge',held), {rider:live(10,10,4),bridge:live(13,10,4)});
+const stranded = board(10,13,4,0,10);
+stranded.r.stunUntil = stranded.g.tick + 1;
+assert.deepEqual(step('stunned rider',stranded), {rider:fall(10),bridge:live(14,10,4)});
+
+assert.deepEqual(step('neck survives',board(22,23,4)), {
+  rider:live(22,10,4),bridge:[23,10,3,true,'hit the edge/lost 1']
+});
+const neck0 = step('neck rider first',board(22,23,3));
+const neck1 = step('neck bridge first',board(22,23,3,1));
+assert.deepEqual(neck0, {rider:fall(22),bridge:tiny});
+assert.deepEqual(neck1,neck0);
+
+const tip0 = step('tip rider first',board(21,23,3));
+const tip1 = step('tip bridge first',board(21,23,3,1));
+assert.deepEqual(tip0.bridge,tiny);
+assert.deepEqual(tip1.bridge,tiny);
+// Diagnostic only. The game can use ids as indexes, so this is separate
+// from the two normal boards above. Neither destination hits a body wall.
+const reversed = board(21,23,3);
+reversed.g.snakes.reverse();
+const orderOnly = step('tip bridge first with original ids',reversed);
+assert.deepEqual(orderOnly,tip1);
+assert.deepEqual(tip0.rider,tip1.rider,'An identical straight approach to a dying tip should give the same rider outcome in either seat');

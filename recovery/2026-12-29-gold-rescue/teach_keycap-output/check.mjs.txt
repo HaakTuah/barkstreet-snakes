@@ -1,0 +1,120 @@
+// Run from the candidate checkout. No browser, input handlers, game loop or storage.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return this.textContent === words ? 80 : commandWidth; }
+  get offsetHeight() { return this.textContent === words ? 20 : 44; }
+}
+const body = new Element('body'), boardEl = new Element('board'), logEl = new Element('log');
+const window = { TUNING: { GRID: 16 }, SnakeRender: {
+  headPx(me, _, size, out) {
+    out.x = (me.body[0].x + 0.5) * size / 16;
+    out.y = (me.body[0].y + 0.5) * size / 16;
+  }
+}};
+const stub = { window, ZH: {}, document: { body, createElement: tag => new Element(tag) },
+  performance: { now: () => 1 }, addEventListener() {}, ResizeObserver: class { observe() {} } };
+runInNewContext(['chatter/talk.js', 'chatter/moments.js'].map(f => readFileSync(f, 'utf8')).join('\n'), stub);
+const api = window.SnakeChatter;
+api.init({ boardEl, logEl });
+const status = body.firstElementChild;
+const me = { name: 'Green', alive: true, body: [{x: 7, y: 7}], dir: {x:1,y:0}, queue: [], color: '#ffffff' };
+const words = 'I found gold.';
+let cue, shown, commandWidth;
+function offer(move, touch, width = 140) {
+  api.reset({snakes: [me]});
+  cue = move; shown = 0; commandWidth = width;
+  assert.ok(api.teach(me, words, { key: 'pickup', touch, get cue() { return cue; }, ms: 3000,
+    still: () => true, shown: () => shown++ }));
+  return boardEl.firstElementChild;
+}
+const place = hint => api.layout(0, 320, me, true, hint);
+const blocked = {x:0,y:0,w:320,h:320};
+function expectLine(b, label = '') {
+  assert.equal(b.style.visibility, '');
+  assert.equal(b.attributes['aria-hidden'], 'true');
+  assert.equal(b.textContent, words + label);
+  assert.equal(logEl.firstElementChild.textContent, 'Green ' + words + label);
+  assert.equal(status.textContent, 'Green: ' + words + label);
+  assert.equal(logEl.children.length, 1);
+  assert.equal(shown, 1);
+}
+for (const [move, touch, label] of [
+  ['jump', false, ' Space or click'], ['dash', false, ' E or right-click'],
+  ['jump', true, ' Tap'], ['dash', true, ' Swipe ahead'],
+]) {
+  const b = offer(move, touch);
+  place(blocked);
+  assert.equal(shown, 0);
+  assert.equal(status.textContent, '');
+  assert.equal(logEl.children.length, 0);
+  place();
+  expectLine(b, label);
+  const mark = b.firstElementChild.firstElementChild.firstElementChild;
+  assert.equal(mark.tag, touch ? 'i' : 'kbd');
+  if (touch) assert.equal(mark.className, move === 'jump' ? 'tap' : 'swipe');
+  if (touch && move === 'dash') {
+    const right = mark.style.transform;
+    assert.equal(right, 'rotate(0rad)');
+    me.queue = [{x:0, y:1}, {x:-1, y:0}];
+    place();
+    assert.equal(mark.style.transform, 'rotate(' + Math.PI + 'rad)');
+    me.queue = [];
+    place();
+    assert.equal(mark.style.transform, right);
+  }
+  place();
+  expectLine(b, label);
+  cue = null;
+  place();
+  assert.equal(b.textContent, words);
+  assert.equal(status.textContent, 'Green: ' + words);
+  assert.equal(logEl.firstElementChild.textContent, 'Green ' + words + label);
+  assert.equal(shown, 1);
+}
+for (const move of [null, undefined, 'hazard', '<b>jump</b>']) {
+  const b = offer(move, false);
+  place();
+  expectLine(b);
+}
+const waiting = offer('dash', true);
+place(blocked);
+cue = null;
+place();
+expectLine(waiting);
+const unknown = offer('jump', undefined);
+place();
+expectLine(unknown);
+const small = offer('jump', true, 313);
+place();
+expectLine(small);
+const snug = offer('dash', false, 312);
+place();
+expectLine(snug, ' E or right-click');
+const shift = offer('jump', false);
+place({x:0,y:78,w:320,h:3}); // Four pixels of clearance exactly.
+assert.equal(shift.dataset.side, 'above');
+place({x:0,y:79,w:320,h:3}); // Above fits words alone, but the taller cue must go below.
+assert.equal(shift.dataset.side, 'below');
+expectLine(shift, ' Space or click');
+console.log('Personal controls, withdrawals, log, status and placement passed');

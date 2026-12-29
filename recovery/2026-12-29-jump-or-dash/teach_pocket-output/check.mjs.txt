@@ -1,0 +1,258 @@
+// A pocket lesson must never ask for a lethal dash. Exercise actual presses and visible receipts.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/banners.js'), read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(g, seat=0, kept=device(), touchFirst=false) {
+  const me = g.snakes[seat];
+  const FLAVOR = {weather:{}}, announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:{seat}, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst, flashedEver:false,
+    Sound:{play(){}}, Records:{kept}, chatBoardEl:{},
+    showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, GRID_SIZE:T.GRID,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/T.GRID) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/T.GRID;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  function move(dasher) {
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    if (dasher != null) {
+      if(dasher===seat) ctx.flashedEver=true;
+      E.flash(g,g.snakes[dasher]);
+      assert.equal(g.snakes[dasher].flashArmed,g.tick);
+    }
+    const dying = E.step(g);
+    now = g.time;
+    f.Lessons.announce(dying);
+    return dying;
+  }
+  return {...f,g,me,move,ctx,kept,FLAVOR,log,announced,place};
+}
+const fromLeft = (x=8,y=10)=>[Array.from({length:5},(_,i)=>[x-i,y]),'right'];
+
+const pocket=[[[7,10],[6,10],[6,9],[6,8],[7,8],[8,8],[9,8],[9,9],[9,10],[9,11],[9,12],[9,13],[9,14]],'right'];
+const line = 'My dash can snip my tail.';
+const hole = (g,x,y) => g.holes.add(y*T.GRID+x);
+function setup(mode='clear', kept, touch=false, rival=fromLeft(5,16)) {
+  const g=board([pocket,rival],{time:2400});
+  const f=fixture(g,0,kept,touch);
+  hole(g,8,9); hole(g,8,11);
+  if (mode==='bridge') hole(g,9,10);
+  if (mode==='gold-hole'||mode==='plain-short') hole(g,11,10);
+  if (mode.startsWith('gold')) f.me.dashes=1;
+  assert.equal(f.move().length,0);
+  return f;
+}
+const noPrompt = f => {
+  assert(!f.announced.includes(f.FLAVOR.dropTail));
+  assert(!f.place());
+  assert(!f.g.told?.dropTail);
+  assert.equal(f.kept.writes.length,0);
+};
+for (const mode of ['bridge','gold-hole','clear','gold-clear','plain-short']) {
+  const unsafe=mode==='gold-hole'||mode==='bridge';
+  for (const jump of unsafe?[false,true]:[false]) {
+    const f=setup(mode), {g,me}=f;
+    if (unsafe) noPrompt(f);
+    else {
+      assert.deepEqual(f.announced,[]);
+      assert(f.place());
+      assert.deepEqual(f.log,[line]);
+      assert.equal(f.voice.status.textContent,'P0: '+line);
+      assert.equal(f.voice.lesson.options.key,'dropTail');
+      assert(line.length<=32);
+      assert.equal(f.me.body[0].x,8);
+      assert.deepEqual(f.kept.writes,[{dropTail:1}]);
+    }
+    if (jump) {
+      E.leap(g,me); E.letGo(g,me);
+      assert.equal(E.step(g).length,0);
+      assert(me.flight);
+      assert.equal(E.step(g).length,0);
+      assert(me.alive && me.body[0].x===10);
+      continue;
+    }
+    const deaths=f.move(0);
+    assert.equal(deaths.length,Number(unsafe));
+    if(unsafe) {
+      assert.equal(me.cause,mode==='bridge'?'bit itself':'dashed into a woodpecker hole and blew up');
+    } else {
+      const cut=g.events.find(e=>e.type==='cut');
+      assert.equal(cut.snake,me);
+      assert.equal(cut.by,0);
+      assert.equal(cut.lost,mode==='gold-clear'?2:3);
+      assert.equal(me.body[0].x,mode==='gold-clear'?11:10);
+      assert(me.alive);
+      assert(!f.place());
+    }
+  }
+}
+
+// Offer through the same in-memory device for three rounds. A refused or
+// blocked first placement earns nothing, a redisplay never counts twice.
+{
+  const kept=device({youHungry:1});
+  for(const round of [1,2,3]){
+    const f=setup('clear',kept,true);
+    if(round===3){
+      assert(!f.place());
+      assert(!f.g.told?.dropTail);
+      break;
+    }
+    assert(!f.place(100));
+    assert(!f.g.told?.dropTail);
+    assert.equal(kept.writes.length,round-1);
+    assert(f.place(360));
+    assert(f.g.told.dropTail);
+    assert.equal(f.voice.status.textContent,'P0: '+line);
+    f.voice.hide(f.g.time);
+    f.Lessons.announce([]);
+    assert(f.place(360));
+    assert.deepEqual(f.log,[line]);
+    assert.equal(kept.writes.length,round);
+    assert.deepEqual(kept.writes.at(-1),{youHungry:1,dropTail:round});
+  }
+  assert.equal(kept.writes.length,2);
+}
+
+// Changes while waiting and after first display. A blocked opportunity
+// never spends a round even if it looked safe before another press.
+for (const [name,change] of Object.entries({
+  turn:({me})=>me.queue.push(D.up),
+  jump:({me,g})=>E.leap(g,me),
+  pressed:({me,g})=>E.flash(g,me),
+  stun:({me,g})=>me.stunUntil=g.tick+1,
+  rest:({me,g})=>me.restedAt=g.time+T.STAMINA_MS,
+  flight:({me})=>me.flight={},
+  autopilot:({me})=>me.autopilot=true,
+  watch:({ctx})=>ctx.online.seat=-1,
+  rival:({g})=>g.snakes[1].body[0]={x:10,y:9},
+  body:({g})=>g.snakes[1].body.push({x:10,y:10}),
+  bridge:({g})=>hole(g,9,10),
+  gap:({g})=>hole(g,10,10),
+  fire:({g})=>g.fires.set(10*T.GRID+10,{}),
+  length:({me})=>me.body.length=11,
+  charges:({g,me})=>{hole(g,11,10);me.dashes++;},
+  spent:({g,me})=>{me.dashes=0;me.restedAt=g.time+T.STAMINA_MS;},
+  next:({g})=>g.tick++
+})) {
+  for(const visible of [false,true]) {
+    const f=setup(name==='spent'?'gold-clear':'clear');
+    assert.equal(f.place(visible?360:100),visible);
+    change(f);
+    assert(!f.place(),name);
+    assert(!f.voice.lesson,name);
+    assert.equal(f.voice.status.textContent,'');
+    assert.equal(f.log.length,Number(visible),name);
+    assert.equal(f.kept.writes.length,Number(visible),name);
+    assert.equal(!!f.g.told?.dropTail,visible,name);
+  }
+}
+
+// Remove the sides of the pocket before arrival. A free coil needs no suggestion.
+{
+  const g=board([pocket,fromLeft(5,16)],{time:2400});
+  const f=fixture(g);
+  assert.equal(f.move().length,0);
+  noPrompt(f);
+}
+// On the same press, a waiting turn points the dash straight into a hole.
+{
+  const f=setup('gold-clear');
+  assert(f.place());
+  f.me.queue.push(D.up);
+  assert(!f.place());
+  assert.equal(f.move(0).length,1);
+  assert.equal(f.me.cause,'dashed into a woodpecker hole and blew up');
+}
+// A rival can reach the landing even when the lane is still empty.
+for (const y of [5,6]) {
+  const rival=[[[10,y],[10,y-1],[10,y-2],[10,y-3],[10,y-4]],'down'];
+  const f=setup('clear',undefined,false,rival);
+  const other=f.g.snakes[1];
+  other.dashes=1;
+  assert.equal(f.place(),y===5);
+  E.flash(f.g,other);
+  f.move(0);
+  assert.equal(f.g.events.filter(e=>e.type==='crash').length,y===5?0:2);
+}
+
+// A competing warning gets its own turn. The pocket advice cannot spend
+// a receipt or stop the player choosing a dash.
+{
+  const g=board([pocket,fromLeft(5,16)],{time:6100});
+  const f=fixture(g);
+  f.ctx.flashedEver=true;
+  hole(g,8,9); hole(g,8,11);
+  f.move();
+  assert(f.place());
+  assert.deepEqual(f.log,[f.FLAVOR.youHungry]);
+  assert.deepEqual(f.kept.writes,[{youHungry:1}]);
+  assert(!g.told?.dropTail);
+  assert.equal(f.move(0).length,0);
+  assert(g.events.some(e=>e.type==='cut' && e.by===0 && e.snake===f.me));
+}
+// Next to an edge the golden continuation has no log under it.
+for (const gold of [false,true]) {
+  const dx=T.GRID-11;
+  const g=board([[pocket[0].map(([x,y])=>[x+dx,y]),'right'],fromLeft(5,16)],{time:2400});
+  const f=fixture(g);
+  hole(g,8+dx,9); hole(g,8+dx,11);
+  f.me.dashes=Number(gold);
+  f.move();
+  assert.equal(f.place(),!gold);
+  assert(!f.announced.includes(f.FLAVOR.dropTail));
+  assert.equal(f.move(0).length,Number(gold));
+  if (gold) assert.equal(f.me.cause,'dashed into the edge and blew up');
+  else assert.equal(f.me.body[0].x,T.GRID-1);
+}
+console.log('Pocket controls, lethal presses, safe jumps, two visible receipts, warnings, rival contests and withdrawal passed.');

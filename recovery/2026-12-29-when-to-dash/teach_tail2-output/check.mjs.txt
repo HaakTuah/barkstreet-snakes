@@ -1,0 +1,429 @@
+// Design 30. A real cut teaches on first placement. Each fresh hit speaks, except when last life takes priority.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  part('game/input.js','function turn(', '// A direction: steers'),
+  read('game/banners.js'), read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,toastFade,turn,swipeTo,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(g, seat=0, kept=device(), touchFirst=false) {
+  const me = g.snakes[seat];
+  const FLAVOR = {weather:{}}, cues = [], lines = [], announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:{seat}, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst, flashedEver:false, DIRS:D, lastSwipe:null,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:(s,text)=>{ lines.push({s,text}); return {style:{},dataset:{},remove(){}}; },
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, GRID_SIZE:T.GRID,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/24) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/24;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  function move(dasher) {
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    if (dasher != null) {
+      if (dasher===seat) ctx.flashedEver=true;
+      E.flash(g,g.snakes[dasher]);
+      assert.equal(g.snakes[dasher].flashArmed,g.tick);
+    }
+    const dying = E.step(g);
+    now = g.time;
+    f.Lessons.announce(dying);
+    return dying;
+  }
+  return {...f,g,me,move,ctx,kept,FLAVOR,log,announced,place};
+}
+const fromLeft = (x=8,y=10)=>[Array.from({length:5},(_,i)=>[x-i,y]),'right'];
+const up = (y=3)=>[Array.from({length:14-y},(_,i)=>[9,y+i]),'up'];
+const self = ()=>[[[8,10],[7,10],[7,9],[7,8],[8,8],[9,8],[9,9],[9,10],[9,11],[9,12],[9,13]],'right'];
+const cut = g => g.events.find(e=>e.type==='cut');
+const rivalLine = 'My dash can cut a thin body.';
+const selfLine = 'I can dash to drop my tail.';
+const hitLine = n=>'Ow! A dash took '+n+' off my tail.';
+function attack(kept, own, attempt) {
+  const g=board(own ? [self(),fromLeft(5,16)] : [fromLeft(),up()]);
+  const f=fixture(g,0,kept), {me,log,voice,announced,move,place,ctx}=f;
+  const before = kept.writes.length;
+  const key=own?'youDropTail':'youCutFirst', text=own?selfLine:rivalLine;
+  if (attempt==='repeat') me.bank=T.DASH_STAMINA_MS;
+  assert.equal(move(0).length,0);
+  const e=cut(g);
+  assert.equal(e.by,0);
+  assert.equal(e.snake,g.snakes[Number(!own)]);
+  assert.equal(e.lost,own?3:4);
+  assert.equal(e.snake.body.length,own?8:7);
+  assert(g.food.some(p=>p.kind==='pellet'&&p.owner===e.snake.id&&p.x===9&&p.y===11));
+  if (attempt==='repeat') {
+    assert(!place());
+    assert.deepEqual(Array.from(f.bannerLog,b=>b.text),own?[]:['Snip! You cut P1 in two.']);
+    return;
+  }
+  const o=voice.lesson?.options;
+  assert.equal(o?.key,key);
+  assert(!o.urgent && o.still() && !place(110));
+  assert(o.avoid.some(p=>p.x===9&&p.y===10));
+  assert(!g.told?.[key] && kept.writes.length===before);
+  if (attempt==='lost') move();
+  if (attempt==='watch') ctx.online.seat=-1;
+  if (attempt==='auto') me.autopilot=true;
+  if (attempt==='new') ctx.theGame=board([fromLeft(),up()]);
+  if (attempt!=='see') {
+    assert(!o.still() && !place());
+    o.shown();
+    assert.equal(kept.writes.length,before);
+    return;
+  }
+  assert(place() && place());
+  assert.deepEqual(log,[text]);
+  o.shown();
+  assert(g.told[key] && kept.writes.length===before+1);
+  assert.deepEqual(announced,[f.FLAVOR.youStamina]);
+  me.queue.push(D.down); move();
+  me.queue.push(D.left); move();
+  assert(g.events.some(e=>e.snake===me && e.type===(own?'squash':'eat')));
+  assert.equal(me.grow,own?0:1);
+  move();
+  assert.equal(me.body.length,own?8:6);
+}
+const kept=device({youHungry:1});
+for (const own of [false,true]) {
+  for (const attempt of ['lost','watch','auto','new','see','see','repeat']) attack(kept,own,attempt);
+}
+assert.deepEqual(kept.writes.at(-1),{youHungry:1,youCutFirst:2,youDropTail:2});
+function hitTwice(blocked) {
+  // One rival passes under the other. Each reaches a different part of our body.
+  const g=board([fromLeft(),up(),fromLeft(7,7)],{time:6100});
+  g.snakes[1].lastAte=5900;
+  g.snakes[1].nextStarve=5900+T.HUNGER_MS;
+  const f=fixture(g,1,kept), {me,log,voice,announced,move,place}=f;
+  const before=kept.writes.length;
+  assert.equal(move(0).length,0);
+  assert.equal(cut(g).lost,4);
+  assert.equal(me.body.length,7);
+  const first=voice.lesson;
+  assert(first.options.urgent && first.text===hitLine(4));
+  assert.equal(place(blocked?110:900),!blocked);
+  assert.equal(move(2).length,0);
+  assert.equal(cut(g).lost,2);
+  assert.equal(me.body.length,5);
+  assert(!first.options.still());
+  assert(place() && place());
+  assert.deepEqual(log,blocked?[hitLine(2)]:[hitLine(4),hitLine(2)]);
+  assert.deepEqual(announced,[]);
+  assert.equal(kept.writes.length,before);
+  assert.equal(voice.lesson.options.ms,4200);
+}
+hitTwice(false);
+hitTwice(true);
+
+function lastLife(mode) {
+  const g=board([fromLeft(),up(7)],{time:6100,food:mode==='feed'?[[9,6,'food']]:[]});
+  const f=fixture(g,1), {me,log,voice,announced,move,place,FLAVOR}=f;
+  if(mode==='full'){
+    me.lastAte=5900;
+    me.nextStarve=5900+T.HUNGER_MS;
+  }
+  assert.equal(move(0).length,0);
+  assert.equal(cut(g).lost,4);
+  assert.equal(me.body.length,3);
+  assert(!g.told?.flashKey);
+  assert(place());
+  if(mode==='feed') {
+    assert.equal(me.grow,1);
+    assert.deepEqual(log,[hitLine(4)]);
+    assert(voice.lesson.options.urgent);
+    move();
+    assert.equal(me.body.length,4);
+    assert(place() && !g.told?.flashKey);
+  } else {
+    assert.deepEqual(log,[mode==='full'?FLAVOR.youAtThree:FLAVOR.youStarvingSmall]);
+    assert.deepEqual(announced,[]);
+    move();
+    assert(!g.told?.flashKey);
+  }
+  assert.deepEqual(f.kept.writes,[]);
+}
+for (const mode of ['feed','full','hungry']) lastLife(mode);
+
+{
+  // Grow out of last life and get cut back to three in the same round.
+  const g=board([[[[3,9],[2,9],[1,9],[0,9]],'right'],up(11)],{time:6100,food:[[9,9,'golden']]});
+  const f=fixture(g,1);
+  f.me.lastAte=5900; f.me.nextStarve=5900+T.HUNGER_MS;
+  f.move();
+  assert(f.place() && g.told.atThree);
+  f.move();
+  assert(!f.place() && f.me.grow===3);
+  for(let n=0;n<3;n++) f.move();
+  assert.equal(f.me.body.length,6);
+  assert.equal(f.move(0).length,0);
+  assert.equal(f.me.body.length,3);
+  assert.equal(cut(g).lost,3);
+  assert(f.place());
+  assert.deepEqual(f.log,[f.FLAVOR.youAtThree,hitLine(3)]);
+}
+function lethal(seat) {
+  const g=board([fromLeft(),up(8)]);
+  g.firstBlood=true;
+  const f=fixture(g,seat);
+  const dying=f.move(0);
+  assert.equal(dying.length,1);
+  assert.equal(dying[0].fatal,'cut');
+  assert(!cut(g));
+  assert.equal(f.voice.lesson,null);
+  assert.deepEqual(f.announced,seat<0?[f.FLAVOR.neckCut]:[]);
+}
+lethal(-1);
+lethal(1);
+{
+  const g=board([fromLeft(),up(6)]);
+  g.snakes[1].grow=1;
+  g.snakes[0].dashes=1;
+  const f=fixture(g);
+  assert.equal(f.move(0).length,0);
+  assert.equal(cut(g).lost,4);
+  assert.equal(g.snakes[1].body.length,5);
+  assert.equal(g.snakes[0].dashes,0);
+  assert(f.place());
+  assert.deepEqual(f.announced,[f.FLAVOR.youDashFirst]);
+  assert.deepEqual(f.log,[rivalLine]);
+  assert.equal(f.FLAVOR.youSnipped(T.GRID**2).length,32);
+  assert.equal(f.FLAVOR.youSnipped(), 'Ow! A dash cut my tail.');
+}
+{
+  const g=board([fromLeft(),up(7)],{time:6100});
+  const f=fixture(g,1);
+  f.me.lastAte=5900; f.me.nextStarve=5900+T.HUNGER_MS;
+  f.move();
+  assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+}
+{
+  const short=up(5);
+  short[0].length=7;
+  const g=board([fromLeft(),short]);
+  g.holes.add(11*T.GRID+9);
+  const f=fixture(g);
+  assert.equal(f.move(0).length,0);
+  assert.equal(cut(g).lost,2);
+  assert(!g.food.some(p=>p.kind==='pellet'));
+  assert(f.place());
+  assert.deepEqual(f.log,[rivalLine]);
+}
+function fed(s, time){
+  s.lastAte=time;
+  s.nextStarve=time+T.HUNGER_MS;
+}
+
+// A U-shaped rival crosses the same lane twice. Two golden dashes in a row cut it twice.
+for (const seat of [0,1]) {
+  const bend=[[[9,5],[9,6],[9,7],[9,8],[9,9],[9,10],[9,11],[8,11],[7,11],[6,11],[6,10],[6,9],[6,8],[6,7]],'up'];
+  const g=board([fromLeft(5),bend],{time:2500});
+  g.snakes[0].dashes=2;
+  const f=fixture(g,seat);
+  let first;
+  for (const length of [10,6]) {
+    assert.equal(f.move(0).length,0);
+    assert.equal(cut(g).lost,4);
+    assert.equal(cut(g).snake,g.snakes[1]);
+    assert.equal(cut(g).by,0);
+    assert.equal(g.snakes[1].body.length,length);
+    assert(f.place());
+    if (!first) first=f.voice.lesson;
+  }
+  if (seat===0) {
+    assert.deepEqual(f.log,[rivalLine]);
+    assert.deepEqual(Array.from(f.waiting,w=>w.text),['Snip! You cut P1 in two.']);
+    assert.deepEqual(f.kept.writes,[{youCutFirst:1}]);
+  } else {
+    assert(!first.options.still());
+    assert.deepEqual(f.log,[hitLine(4),hitLine(4)]);
+    assert.deepEqual(f.kept.writes,[]);
+  }
+}
+
+// The key is legitimate on the preceding move. Does it withdraw after an eight-segment loss?
+for (const press of [true,false]) {
+  const g=board([fromLeft(7,5),up(3)],{time:6100});
+  const f=fixture(g,1);
+  fed(f.me,6000);
+  f.move(); f.toastFade();
+  assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+  f.move(0); f.toastFade();
+  assert.equal(cut(g).lost,8);
+  assert.equal(f.me.body.length,3);
+  assert.equal(f.me.body[0].y,1);
+  assert(f.place());
+  assert.deepEqual(f.log,[f.FLAVOR.youAtThree]);
+  assert(!f.Lessons.flashHint(f.me));
+  assert.equal(f.ctx.toastEl.textContent,f.FLAVOR.flashKey);
+  assert.equal(f.hold(),0,'The dash binding must fade before the next choice.');
+  if (!press) f.me.queue.push(D.right);
+  const deaths=f.move(press?1:null);
+  assert.equal(deaths.length,Number(press));
+  if (press) assert.equal(deaths[0].cause,'hit the edge');
+  else assert(f.me.alive && f.me.body[0].x===10);
+}
+
+function blockSides(g) {
+  g.holes.add(9*T.GRID+8);
+  g.holes.add(11*T.GRID+8);
+}
+
+// After the prior warning, the dash binding can reach the player again.
+for (const attempt of ['dash','jump','up','down','straight','four']) {
+  const short=fromLeft(7,10);
+  short[0].length=attempt==='four'?4:3;
+  const g=board([short,up(6)],{time:6100});
+  const f=fixture(g);
+  fed(f.me,6000);
+  f.me.dashes=1;
+  f.me.restedAt=15200;
+  g.told={atThree:true};
+  blockSides(g);
+  f.move();
+  assert(!f.place());
+  assert.equal(E.flashIn(g,f.me),0);
+  assert(E.leapIn(g,f.me)>0);
+  if(attempt==='four') {
+    assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+    continue;
+  }
+  assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+  assert(g.told.flashKey && !f.ctx.flashedEver);
+  assert(!/ready|safe/i.test(f.FLAVOR.flashKey));
+  if(attempt==='jump') E.leap(g,f.me);
+  if(D[attempt]) f.me.queue.push(D[attempt]);
+  const deaths=f.move(attempt==='dash'?0:null);
+  assert.equal(deaths.length,Number(attempt!=='dash'));
+  if(attempt==='dash') {
+    assert(f.me.alive && f.me.body[0].x===11);
+    assert.equal(cut(g).lost,3);
+    assert.equal(f.me.body.length,3);
+    assert(f.place());
+    assert.deepEqual(f.log,[rivalLine]);
+  }
+}
+
+// A cut leaving more than three must also invalidate an earlier key.
+{
+  const g=board([fromLeft(7,8),up(3)],{time:6100});
+  const f=fixture(g,1);
+  fed(f.me,6000);
+  f.move(); f.toastFade();
+  assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+  assert(f.hold()>0);
+  f.move(0); f.toastFade();
+  assert.equal(cut(g).lost,5);
+  assert(f.me.body.length>T.MIN_LENGTH && f.place());
+  assert.deepEqual(f.log,[hitLine(5)]);
+  assert.equal(f.hold(),0);
+}
+
+// Start just before the key would be taught. The warning must have
+// actually been placed, then given its reading interval.
+{
+  const short=fromLeft(5);
+  short[0].length=3;
+  const g=board([short,fromLeft(5,18)],{time:5900});
+  const f=fixture(g);
+  fed(f.me,5800);
+  f.move();
+  assert(!f.place(110));
+  f.move();
+  assert(f.place() && g.told.atThree);
+  assert(!f.Lessons.flashHint(f.me));
+  f.move();
+  assert.deepEqual(f.announced,[]);
+}
+
+// Withdrawal while the binding is already visible, including before a move.
+for(const input of ['turn','dash','watch','autopilot']) {
+  const g=board([fromLeft(),fromLeft(8,18)],{time:6100});
+  const f=fixture(g);
+  fed(f.me,6000);
+  f.move(); f.toastFade();
+  assert(f.hold()>0);
+  if (input==='turn') f.turn('up');
+  if (input==='dash') f.swipeTo('right');
+  if (input==='watch') f.ctx.online.seat=-1;
+  if (input==='autopilot') f.me.autopilot=true;
+  f.toastFade();
+  assert.equal(f.hold(),0);
+}
+
+// Observe the same real press before and after the turn guard.
+// The simulated last touch also blocks a fresh swipe until after its lift.
+for(const touch of [false,true]) {
+  const g=board([fromLeft(8,15),fromLeft(5,19)],{time:6100});
+  const f=fixture(g,0,device(),touch);
+  fed(f.me,6000);
+  f.swipeTo('up');
+  if(touch) f.ctx.lastSwipe={dir:'up',turn:true,up:0};
+  f.move();
+  assert.equal(f.me.dir,D.up);
+  f.swipeTo('up');
+  assert.equal(f.me.flashArmed,-1);
+  assert.deepEqual(f.announced,[]);
+  f.move(); f.move();
+  if (touch) {
+    assert.deepEqual(f.announced,[]);
+    f.ctx.lastSwipe.up=g.time;
+    f.move();
+    assert.deepEqual(f.announced,[]);
+    f.move(); f.move();
+  }
+  assert.deepEqual(f.announced,[touch?'A fresh swipe ahead dashes.':'E or Shift dashes. So does a fresh press ahead.']);
+  f.swipeTo('up');
+  assert.equal(f.me.flashArmed,g.tick);
+  f.toastFade();
+  assert.equal(f.hold(),0);
+  const y=f.me.body[0].y;
+  f.move();
+  assert.equal(f.me.body[0].y,y-2);
+}
+console.log('Passed cut and growth cases, equal and distinct losses, stale key withdrawal, danger priority, a sole escape and guarded turns.');

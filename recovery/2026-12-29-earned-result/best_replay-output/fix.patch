@@ -1,0 +1,26 @@
+diff --git a/game/cards.js b/game/cards.js
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -36,13 +36,16 @@ function showCard(card) {
+   badgeEl.hidden = true;
+   nameRow.hidden = true;
+   if (reward && reward.entryId) {
+-    if (reward.newBest && !reward.celebrated) {
+-      reward.celebrated = true;
+-      Sound.play('best');
+-      Render.celebrate();
+-      flashFrame('win', true);
++    if (reward.newBest && reward.result) {
++      if (!reward.celebrated) {
++        reward.celebrated = true;
++        Sound.play('best');
++        Render.celebrate();
++        flashFrame('win', true);
++      }
++      badgeEl.textContent = FLAVOR.newBest(reward.result.eaten);
++      badgeEl.hidden = false;
+     }
+-    if (reward.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
+     const rank = yourRank(reward.entryId);
+     if (rank.overall && (rank.overall <= 3 || reward.newBest)) {
+       nameRank.textContent = Records.hasName() ? `Hall of Fame #${rank.overall}, as ${Records.getName()}.` : `Hall of Fame #${rank.overall}. ${CARVE}`;

@@ -1,0 +1,51 @@
+// A fading face must finish and unwind before any live-only overlay. No canvas or game.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+assert.equal(process.version,'v24.22.3');
+const text = readFileSync('render/bodies.js','utf8');
+const start = text.indexOf('const blinking = dead ||'), end = text.indexOf('\n}\nconst DASH', start);
+assert.ok(start > 0 && end > start);
+const code = new Script('(function(){ "use strict"; '+text.slice(start,end)+'\n})()');
+const pairs = [[0,0],[0,2],[2,0],[1,2]];
+let count = 0;
+for (const dead of [true,false]) for (const role of ['self','friend','star','copy','plain']) for (const [leaps,dashes] of pairs) {
+  const log = [], hook = (name,result) => (...args) => { log.push([name,...args]); return result; };
+  const self = role==='self', player = self || role==='friend', star = role==='star', copy = role==='copy';
+  const turn = -Math.PI/2, tilt = self ? -.3 : copy || star ? .2 : 0, lean = dead ? 0 : tilt;
+  const s = new Proxy({id:self ? 1:2,leaps,dashes,stunUntil:copy ? 4:5}, {get(obj,key){assert.ok(!dead);return obj[key];}});
+  const a = {blinkUntil:player ? 72:71,nextBlink:71,star,hc:0,hs:-1,gx:.6,gy:-.8,face:.35,turn,
+    bump:.25,swell:.5,squash:.5,growl:true,isPlayer:player,offs:copy};
+  const ctx = new Proxy({}, {get:(_,key)=>hook(key),set:(_,key,x)=>{log.push([key,x]);return true;}});
+  const env = {a,s,ctx,dead,now:71,game:dead ? null:{tick:5},viewerId:1,look:role,color:'c',
+    pts:[-3,8],rad:[4],STAR_TIP:1.5,TAU:2*Math.PI,CELL:8,reduced:player,deadNow:null,
+    headCos:null,headSin:null,gazeX:null,gazeY:null,starFace:()=>.35,leanOf:()=>tilt,
+    costumeChange:()=>copy ? 0:-1,starsOff:()=>3};
+  for (const name of ['updateGaze','queuedOf','drawStarHead','staminaFace','drawPlayerFace','drawFace',
+    'drawChange','drawGrowl','drawPips','drawRests','drawShield','star']) env[name]=hook(name);
+  assert.equal(code.runInNewContext(env),undefined);
+  const face = (star ? .35:turn)+lean, scale = 1.1*1.25*1.5, blink = dead || player;
+  const calls = dead ? [] : [['updateGaze',s,role,a,71],['queuedOf',s,a]];
+  if (star) calls.push(['drawStarHead',s,a,71,dead]);
+  calls.push(['save'],['translate',-3,8],['rotate',face],['scale',scale*.89,scale*1.06],['staminaFace',a,'c']);
+  calls.push(player ? ['drawPlayerFace',s,a,71,blink] : copy && !dead ?
+    ['drawChange',s,a,role,'c',blink,0] : ['drawFace',s,role,'c',blink,a]);
+  if (!dead) calls.push(['drawGrowl',a,71]);
+  calls.push(['restore']);
+  if (!dead && leaps+dashes) calls.push(['drawPips',-3,8,Math.PI/2,star?6:4,.5,leaps,dashes,!copy]);
+  if (!dead && self) calls.push(['drawRests',s,a,71]);
+  if (!dead) calls.push(['drawShield',s,a,71]);
+  if (!dead && !copy) {
+    calls.push(['fillStyle','#fffbea'],['strokeStyle','rgba(58,38,20,0.85)'],['lineWidth',1.3]);
+    for (let i=0;i<3;i++) {
+      const t=(player ? 0:71/240)+i*2*Math.PI/3;
+      calls.push(['star',-3+Math.cos(t)*4.4,11+Math.sin(t)*1.44,1.76],['stroke']);
+    }
+  }
+  assert.deepEqual(log,calls);
+  assert.equal(env.deadNow,dead);
+  assert.ok(Math.abs(env.gazeX-Math.cos(Math.atan2(-.8,.6)-face))<1e-14);
+  assert.ok(Math.abs(env.gazeY-Math.sin(Math.atan2(-.8,.6)-face))<1e-14);
+  count++;
+}
+console.log(count,'synthetic traces matched');

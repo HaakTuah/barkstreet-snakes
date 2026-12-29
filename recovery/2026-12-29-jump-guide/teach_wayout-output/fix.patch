@@ -1,0 +1,48 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index a216b20..2117bfe 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -759,6 +759,12 @@ const Lessons = {
+     return x >= 0 && x < TUNE.GRID && y >= 0 && y < TUNE.GRID;
+   },
+
++  jumpSpace(me, x, y, i, lane = {}) {
++    if (Math.min(x, y) < 0 || Math.max(x, y) >= TUNE.GRID) return false;
++    if (theGame.woodpecker?.fall?.includes(y * TUNE.GRID + x)) return false;
++    return Lessons.moveSpace(me, x, y, i, { ...lane, thick: 0 });
++  },
++
+   // One press waits for a hole. Two over bare log go the full
+   // distance, passing above a flier as it lands on our approach.
+   jumpPath(game, me, flier) {
+@@ -766,21 +772,23 @@ const Lessons = {
+     let { x, y } = me.body[0], holes = 0;
+     for (;;) {
+       x += me.dir.x; y += me.dir.y;
+-      if (Math.min(x, y) < 0 || Math.max(x, y) >= TUNE.GRID) return;
+-      const k = y * TUNE.GRID + x;
+-      if (game.woodpecker?.fall?.includes(k)) return;
+       path.push({ x, y });
+-      const hole = !flier && game.holes.has(k), room = Math.max(path.length, TUNE.DASH_LENGTH);
+-      if (!Lessons.moveSpace(me, x, y, path.length, { hole, room, flier, thick: 0 })) return;
++      const hole = !flier && game.holes.has(y * TUNE.GRID + x), room = Math.max(path.length, TUNE.DASH_LENGTH);
++      if (!Lessons.jumpSpace(me, x, y, path.length, { hole, room, flier })) return;
+       if (flier) {
+-        if (path.length > TUNE.LEAP_REACH) return path;
++        if (path.length > TUNE.LEAP_REACH) break;
+       } else if (hole) {
+         if (++holes > TUNE.LEAP_REACH) return;
+       } else {
+-        if (holes) return path;
++        if (holes) break;
+         if (path.length > TUNE.LEAP_WINDOW || game.food.some(f => f.x === x && f.y === y)) return;
+       }
+     }
++    // Leave a crawl off the landing. The cell behind will be our neck.
++    for (const [dx, dy] of SIDES4) {
++      if (dx === -me.dir.x && dy === -me.dir.y) continue;
++      if (Lessons.jumpSpace(me, x + dx, y + dy, path.length + 1)) return path;
++    }
+   },
+
+   jumpReady(game, me) {

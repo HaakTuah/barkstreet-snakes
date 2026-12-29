@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+// Use nextmeal's seed, controls, two boards and event checks. Observe the queue before placement.
+const source=readFileSync('../teach_nextmeal-output/check.mjs','utf8');
+const playback=source.slice(source.indexOf('const src ='),source.indexOf('for(const r of recipes)'))
+  .replace("138:'left',144:'down'","138:'left',144:'down',148:'right'")
+  .replace('bannerLog,nextToast','bannerLog,nextToast,waiting')
+  .replace('const w=u.status.writes.length;', 'observe(u,i); const w=u.status.writes.length;');
+let slots;
+function observe(u,i) {
+  const lessons=u.q.waiting.filter(b=>b.level==='lesson');
+  assert(lessons.length<=3);
+  slots.set(i,Array.from(lessons,b=>b.text));
+}
+const context={assert,readFileSync,process,runInNewContext,resolve,createRequire,console,structuredClone,observe};
+const {run,urgent,full}=runInNewContext(playback+'\n({run,urgent,full})',{...context});
+const before=process.argv.includes('--before');
+const cases=[[139,142],[140,150],[140,151],[140,152],[140,153],[140,154],[141,142],[140,154,true]];
+for(const seat of [0,2])for(const touch of [false,true])for(const [deny,open,early] of cases) {
+  slots=new Map();
+  const {u,voices,alarms,entries}=run(seat,touch,{deny,open,early,wet:true,drain:154});
+  const f=u.q.FLAVOR, refusal=f.fizzleFlash.resting, hunger=f.youHungry[0], aim=f.youMushroomSpit, wet=f.youSpitWet;
+  const where=(text,fate)=>Array.from(entries.filter(([,t,k])=>t===text&&k===fate),([i])=>i);
+  assert.deepEqual(Array.from(alarms),[37,140]);
+  assert.equal(voices.length,2);
+  assert.deepEqual(Array.from(voices.at(-1)),[open,u.me.name+': '+(open<151?full:urgent)]);
+  assert.deepEqual(where(refusal,'queued'),[early?102:deny]);
+  assert.deepEqual(where(hunger,'queued'),[!early&&deny===140?141:140]);
+  assert.deepEqual(where(aim,'queued'),[142]);
+  const queued=early?[hunger,aim]:deny===141?[hunger,refusal,aim]:[refusal,hunger,aim];
+  assert.deepEqual(slots.get(152),queued);
+  const freed=!before&&!early&&open<153;
+  const admit=freed||!!early;
+  assert.deepEqual(where(wet,'dropped'),admit?[]:[153]);
+  assert.deepEqual(where(hunger,'skipped'),[freed?153:154]);
+  assert.deepEqual(where(hunger,'shown'),[]);
+  assert.deepEqual(where(wet,'queued'),admit?[153]:[]);
+  assert.deepEqual(slots.get(153),freed?[refusal,aim,wet]:early?[hunger,aim,wet]:queued);
+  assert.deepEqual(where(aim,'shown'),[154]);
+  assert.deepEqual(where(wet,'shown'),admit?[154]:[]);
+  assert.equal(where(refusal,'shown').length,1);
+  assert.equal(u.ctx.Records.kept.load('snake-taught',null),null);
+}
+console.log(before?'before':'fixed',cases.length*4,'wet landings and crossings');
+
+// Leave the recipient's banner callbacks inert until a manual drain on 103.
+const manual=playback.replace("const src = readFileSync('../teach_redline-output/check.mjs','utf8');",
+  "const src = readFileSync('../teach_redline-output/check.mjs','utf8').replace('for(const [fn, due] of timers)','for(const [fn, due] of [])');");
+const held=runInNewContext(manual+'\nrun',{...context});
+for(const seat of [0,2])for(const touch of [false,true]) {
+  slots=new Map();
+  const {u,entries}=held(seat,touch,{deny:140,early:true,wet:true,drain:103});
+  const f=u.q.FLAVOR, hunger=f.youHungry[0], refusal=f.fizzleFlash.resting;
+  assert.deepEqual(slots.get(101),[f.youStamina,hunger,f.youCrashToThree]);
+  const events=Array.from(entries.filter(([i,t])=>i<=103&&(t===hunger||t===refusal)),e=>Array.from(e));
+  assert.deepEqual(events,before?[[102,refusal,'dropped'],[103,hunger,'stale']]:
+    [[102,hunger,'stale'],[102,refusal,'queued'],[103,refusal,'shown']]);
+}
+console.log('4 expiry controls passed');

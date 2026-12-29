@@ -1,0 +1,203 @@
+// Run in the disposable checkout with the hunger lesson applied. No UI or round loop.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+
+const read = path => readFileSync(path, 'utf8');
+function excerpt(path, from, to) {
+  const text = read(path), start = text.indexOf(from), end = text.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, path);
+  return text.slice(start, end);
+}
+const requireTool = createRequire(resolve('tools/game-files.js'));
+const setup = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,T,D,seededWhile})', {
+  require: Object.assign(name => requireTool(name), {main:{path:resolve('tools')}}),
+  process:{argv:[]}, console,
+});
+const {E,T,D} = setup;
+const offers = [], banners = [], sounds = [];
+const box = {
+  Engine:E, TUNE:T, FLAVOR:{}, online:null, touchFirst:false, flashedEver:true,
+  state:'running', streak:0, streakAt:-1e9, scoreEl:null, youHideAt:0, EAT_CUES:{},
+  newsFree:()=>false, inWords:String, pick:lines=>lines[0], landLost:()=>[],
+  toast:(text,ms,kind,level,opts)=>banners.push({text,level,...opts}),
+  Sound:{play:name=>sounds.push(name),weather:()=>{}},
+  at:()=>({}), bump:()=>{}, flashFrame:()=>{},
+  Chatter:{teach:(snake,text,cue)=>{offers.push({snake,text,...cue});return true;}},
+};
+runInNewContext(excerpt('game/core.js','const player =','const localName ='),box);
+const lesson = runInNewContext(read('game/lessons.js')+'\nLessons',box);
+const recordSound = runInNewContext(excerpt('game/round.js','function sounds(', 'let onField =')+'\nlet onField=false; sounds',box);
+
+function stage({time=11900,x=8,length=3,food=[[9,9]],tick=99}={}) {
+  offers.length=banners.length=sounds.length=0;
+  box.online=null;
+  const body=Array.from({length},(_,i)=>[x-i,10]);
+  const g=setup.seededWhile(1,()=>setup.board([[body,'right'],[[[18,16],[18,17],[18,18]],'up']],{time,food}));
+  g.tick=tick;
+  const [me,other]=g.snakes;
+  Object.assign(other,{lastAte:time,nextStarve:time+T.HUNGER_MS});
+  box.theGame=g;
+  return {g,me,other};
+}
+function move({g}, dir) {
+  assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+  if(dir) g.snakes[0].queue.push(D[dir]);
+  const wasAlive=g.snakes[0].alive;
+  const dying=E.step(g);
+  recordSound(dying,wasAlive);
+  lesson.announce(dying);
+  return dying;
+}
+const warnings=()=>sounds.filter(s=>s==='hungerWarn').length;
+for(const turn of [true,false]) {
+  const b=stage(), {me,g}=b;
+  // Match starvation exactly to the second move, keeping the full meal interval.
+  me.nextStarve = g.time + E.tickMs(g);
+  me.lastAte = me.nextStarve - T.HUNGER_MS;
+  move(b);
+  assert.equal(g.time,me.nextStarve);
+  assert.equal(me.body[0].x,9);
+  assert.ok(me.alive);
+  assert.equal(offers.length,1,'a player at three gets an urgent offer');
+  const cue=offers[0];
+  assert.ok(cue.urgent && cue.still() && cue.snake===me);
+  cue.shown();
+  const at=g.time, dying=move(b,turn?'up':null);
+  assert.equal(me.alive,turn);
+  assert.equal(dying.includes(me),!turn);
+  assert.equal(me.eaten,turn?1:0);
+  if(turn) {
+    assert.equal(me.lastAte,at);
+    assert.equal(me.ateTick,g.tick-1);
+    assert.ok(me.nextStarve>g.time);
+  } else assert.equal(me.cause,'starved');
+  assert.ok(!cue.still());
+  assert.equal(offers.length,1);
+  assert.equal(warnings(),1);
+  console.log(turn?'up':'straight',at,me.alive,me.eaten,me.cause,sounds,banners.map(b=>b.text));
+}
+
+const calm=stage({time:3000,tick:24,food:[[11,9]]});
+assert.equal(E.hungerWarning(calm.g,calm.me),1);
+move(calm);
+assert.equal(offers.length,1);
+assert.equal(offers[0].ms,3900);
+assert.ok(calm.me.nextStarve-calm.g.time>offers[0].ms);
+console.log('onset',calm.g.time,calm.me.nextStarve-calm.g.time);
+offers[0].shown();
+move(calm);
+move(calm);
+move(calm,'up');
+assert.equal(calm.me.eaten,1);
+assert.ok(calm.me.alive && !offers[0].still());
+assert.equal(offers.length,1);
+assert.equal(warnings(),1);
+
+const snow=stage({time:50000,tick:429}), {g,me}=snow;
+Object.assign(g.weather,{kind:'snow',since:49500,until:57000});
+Object.assign(me,{lastAte:39000,nextStarve:51000});
+move(snow);
+assert.equal(offers.length,1);
+const pending=offers[0];
+move(snow,'up');
+assert.ok(me.alive && me.eaten===1);
+assert.ok(!pending.still());
+assert.equal(warnings(),1);
+assert.equal(me.ateTick,g.tick-1);
+assert.equal(me.body.length,T.MIN_LENGTH);
+assert.ok(E.hungerWarning(g,me)<1 && me.grow>0);
+const stale = offers.filter(c=>c.still()).length;
+console.log('snow meal',me.ateTick,g.tick,me.body.length,me.grow,E.hungerWarning(g,me),offers.map(c=>c.still()),sounds);
+move(snow);
+assert.equal(me.body.length,4);
+assert.ok(!offers.some(c=>c.still()));
+console.log('snow next',me.body.length,offers.map(c=>c.still()),sounds);
+
+// Priority can delay the first lesson until a meal, while the cold keeps the warning band active.
+const deferred=stage({time:50000,tick:429});
+Object.assign(deferred.g.weather,{kind:'snow',since:49500,until:57000});
+Object.assign(deferred.me,{lastAte:39000,nextStarve:51000,wrapUntil:51000});
+move(deferred);
+assert.equal(offers.length,0);
+assert.equal(warnings(),0);
+move(deferred,'up');
+assert.ok(deferred.me.alive && deferred.me.eaten===1);
+const afterWrap=offers.filter(c=>c.still()).length;
+console.log('snow meal after wrap warning',afterWrap,sounds);
+
+const crossing=stage({length:4,food:[[10,9]]});
+move(crossing);
+assert.equal(banners[0]?.text,box.FLAVOR.youHungry[0]);
+assert.equal(offers.length,0);
+move(crossing);
+assert.equal(crossing.me.body.length,3);
+assert.ok(!banners[0].still());
+assert.ok(offers[0]?.still());
+assert.equal(warnings(),1);
+console.log('shrink',crossing.me.nextStarve-crossing.g.time,sounds);
+move(crossing,'up');
+assert.equal(crossing.me.eaten,1);
+assert.ok(crossing.me.alive && !offers[0].still());
+move(crossing);
+assert.equal(crossing.me.body.length,4);
+assert.equal(warnings(),1);
+console.log('after shrink, meal and growth',banners.map(b=>[b.text,b.still?.()]),sounds);
+
+const ordinary=stage({time:6000,tick:49,length:4});
+move(ordinary);
+const first= banners[0];
+move(ordinary,'up');
+assert.ok(ordinary.me.alive && ordinary.me.eaten===1 && E.hungerWarning(ordinary.g,ordinary.me)>=1);
+console.log('ordinary banner still eligible after meal',first.still(),sounds);
+
+const crash=stage({time:6000,tick:49,length:4,x:T.GRID-1});
+move(crash);
+assert.equal(crash.me.body.length,T.MIN_LENGTH);
+assert.equal(banners[0]?.text,box.FLAVOR.youCrashToThree);
+assert.equal(offers.length,0);
+assert.equal(warnings(),0);
+move(crash);
+assert.ok(offers[0].still());
+assert.equal(warnings(),1);
+
+const wrap=stage({time:11000,tick:90});
+wrap.me.wrapUntil=12000;
+move(wrap);
+assert.equal(banners[0]?.text,box.FLAVOR.wrapEnding(2)[0]);
+assert.equal(offers.length,0);
+assert.equal(warnings(),0);
+move(wrap);
+assert.ok(offers[0].still());
+assert.equal(warnings(),1);
+console.log('crash and wrap preceded hunger, which returned next step');
+
+const seats=stage({time:6000,tick:49});
+Object.assign(seats.other,{lastAte:0,nextStarve:T.HUNGER_MS});
+box.online={seat:-1};
+move(seats);
+assert.equal(warnings(),0);
+assert.equal(offers.length,0);
+box.online.seat=0;
+move(seats);
+assert.equal(offers[0].snake,seats.me);
+box.online.seat=1;
+assert.ok(!offers[0].still());
+offers[0].shown();
+move(seats);
+assert.equal(offers[1].snake,seats.other);
+assert.ok(offers[1].still());
+offers[1].shown();
+box.online.seat=0;
+assert.ok(!offers[1].still());
+move(seats);
+console.log('seats after return', offers.map(o=>o.snake.id),warnings(),seats.g.told);
+const prior=offers[0];
+const fresh=stage({time:6000,tick:49});
+assert.ok(!offers.length && !prior.still());
+move(fresh);
+assert.equal(offers.length,1);
+assert.equal(warnings(),1);
+assert.deepEqual([stale,afterWrap],[0,0],'fresh starvation warning still offered on the same tick as an apple in snow');

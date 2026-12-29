@@ -1,0 +1,140 @@
+// Run from the candidate checkout. Reuse only the inert recipients, real
+// input listeners and ordinary offline board copy of the stillunder fixture.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+const src = readFileSync('../teach_stillunder-output/check.mjs','utf8');
+assert.equal(createHash('sha256').update(src).digest('hex'),'c695c183b87db1fec2e8a5c0ef469926468905b2a23911a650c3f43828b073dc');
+const fixture = src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('function scene('));
+const {E,T,D,board,seededWhile,Online,observe,tile,row,part} = runInNewContext(
+  fixture+'\n({E,T,D,board,seededWhile,Online,observe,tile,row,part})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+
+// Bend round the mark onto a small piece at the edge. One of the two
+// marked cells is under the body. The other lies directly ahead or behind.
+function scene(seat,touch,pocket,when) {
+  const learner=row(19,8,6), other=row(4,20,4), device={};
+  const target=[tile(22,8),tile(pocket?23:21,8)];
+  const food=[[1,1],[2,1],[1,2,'mushroom'],[2,2,'mushroom']];
+  const host=seededWhile(7,()=>board(seat?[other,learner]:[learner,other],{food,time:100100}));
+  host.tick=950;
+  host.weather.until=110000;
+  for(const s of host.snakes) {
+    s.lastAte=host.time-1200;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  host.woodpecker={x:22,y:8,target,last:[],strikeAt:host.tick+when-1,struckAt:-1,restUntil:-1};
+  if(pocket)for(const [x,y] of [[21,9],[21,10],[22,11],[23,11]])host.holes.add(tile(x,y));
+  const who=host.snakes[seat];
+  who.restedAt=host.time+T.STAMINA_MS-T.JUMP_STAMINA_MS+6.5*E.tickMs(host);
+  const view=seat?seededWhile(7,()=>board([other,learner],{food,time:host.time})):host;
+  const copy=()=>Online.apply(view,Online.tick(host,{holesFrom:view.holes.size,tickLen:E.tickMs(host)}),D);
+  if(seat)copy();
+  const me=view.snakes[seat], screen=observe(view,seat,touch,device,540);
+  const control=runInNewContext(part('game/input.js','function turn(','// A friend sees')+'\n({powerOf,swipeTo})',
+    {Engine:E,theGame:host,DIRS:D,TUNE:T,performance:{now:()=>host.time}});
+  function press(dir) {
+    screen.press(dir);
+    if(!seat)return;
+    if(dir)control.swipeTo(dir,who);
+    else {control.powerOf(who,'leap');control.powerOf(who,'letgo');}
+  }
+  function step(i,blocked) {
+    assert(host.snakes.every(s=>s.isPlayer&&s.alive&&!s.autopilot));
+    const dying=E.step(host);
+    assert.equal(dying.length,0);
+    screen.announce(seat?copy():dying);
+    for(const game of [host,view]) {
+      const e=game.events.find(e=>e.type==='peck');
+      assert.equal(!!e,i===when);
+      if(!e)continue;
+      assert.deepEqual([...e.cells],target);
+      assert.deepEqual([...e.under],[seat]);
+      assert(target.every(k=>game.holes.has(k)));
+      assert.equal(game.snakes[seat].body.length,6);
+    }
+    assert.equal(E.leapIn(host,who),E.leapIn(view,me));
+    return screen.layout(blocked);
+  }
+  return {screen,step,press,view,who,me,device,target};
+}
+
+function route(seat,touch,pair,pocket,when,blocked=false,retry=true) {
+  const {screen,step,press,view,who,me,device,target}=scene(seat,touch,pocket,when);
+  const turns={4:'down',6:'right',7:'up'};
+  let result;
+  for(let i=1;i<=7;i++) {
+    if(turns[i])press(turns[i]);
+    if(i===2||pair&&i===1)press();
+    if(i===7)assert.equal(who.leapArmed,view.tick);
+    result=step(i,i===when&&blocked);
+    assert.equal(E.leapIn(view,me)>0,i<7);
+    assert(!view.events.some(e=>['leap','fizzle','crash'].includes(e.type)));
+    if(i>=2)assert.equal(!!who.leapNow,pair);
+    if(i===when&&blocked) {
+      assert.equal(result.text+result.log+result.live,'');
+      assert.equal(device['snake-taught'],undefined);
+    }
+    if(i===6&&when===6&&!blocked)assert.equal(result.text,'Only my head can fall in.');
+  }
+  assert.equal(me.leapArmed,view.tick-1);
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,9]);
+  assert(!screen.q.Lessons.jumped);
+  const explanation='Only my head can fall in.';
+  const key=pocket?'islandHop':pair?'youPeckedUnder':'leapNothing';
+  const hint=pocket?'I jump holes up to 3 cells wide.':touch?'I need two taps on bare bark.':'I need two presses on bare bark.';
+  const words=key==='youPeckedUnder'?explanation:hint+(touch?' Tap':' Space or click');
+  const readBefore=when===6&&!blocked;
+  const name=me.name;
+  const credits=()=> {
+    assert.equal(device['snake-taught']?.[key],1);
+    assert.equal(!!view.told?.peckedUnder,readBefore||key==='youPeckedUnder');
+    assert.equal(!!view.told?.leapNothing,key==='leapNothing');
+    assert.equal(!!view.told?.islandHop,pocket);
+    assert(!view.told?.leapEarly);
+    assert.equal(device['snake-taught']?.youPeckedUnder||0,Number(readBefore||key==='youPeckedUnder'));
+    assert.equal(device['snake-taught']?.leapNothing||0,Number(key==='leapNothing'));
+    assert.equal(device['snake-taught']?.islandHop||0,Number(pocket));
+  };
+  for(let n=0;n<2;n++) {
+    result=screen.layout();
+    assert.equal(result.text,words);
+    assert.equal(result.live,name+': '+words);
+    assert.equal(result.log,name+' '+words+(readBefore?name+' '+explanation:''));
+    assert.equal(screen.banner(),'');
+    credits();
+    for(let y=6;y<=9;y++)assert(!result.covers(23,y));
+    if(key==='youPeckedUnder')for(const k of target)assert(!result.covers(k%T.GRID,8));
+  }
+  if(!pocket)return;
+  if(!retry) {
+    step(8);
+    assert(view.events.some(e=>e.snake===me&&e.type==='crash'));
+    assert(!screen.q.Lessons.jumped&&view.told.crash&&me.body.length<6);
+    assert.match(screen.banner(),/crash/i);
+    credits();
+    return;
+  }
+  press();
+  assert.equal(who.leapNow,0);
+  assert.equal(screen.layout().text,'');
+  step(8);
+  assert(view.events.some(e=>e.snake===me&&e.type==='leap'&&e.x===23&&e.y===8&&!e.now&&!e.gold));
+  assert(me.flight&&screen.q.Lessons.jumped);
+  step(9);
+  assert(me.alive&&!me.flight);
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,7]);
+  credits();
+}
+for(const seat of [0,1])for(const touch of [false,true])for(const pair of [false,true]) {
+  route(seat,touch,pair,true,7,false,false);
+  for(const blocked of [false,true]) {
+    route(seat,touch,pair,false,7,blocked);
+    route(seat,touch,pair,true,7,blocked);
+    route(seat,touch,pair,true,6,blocked);
+  }
+}
+console.log('48 peck and expiry routes passed with keyboard and touch on both boards, plus eight crashes without a fresh press.');

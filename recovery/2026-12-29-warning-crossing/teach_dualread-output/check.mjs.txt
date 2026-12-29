@@ -1,0 +1,275 @@
+// A first dash can kill across a wrapped rim. Check warning handoffs and independent cue receipts.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+const speech = [
+  part('chatter/talk.js','const COMPACT_CHARS',';')+';',
+  part('chatter/talk.js','showBubble.voice = {','\nshowBubble.position ='),
+  part('chatter/talk.js','function clearBubbles','const lastWordsUp'),
+  '({voice:showBubble.voice,clearBubbles})'
+].join('\n');
+const local = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','function swipeTo','// The way a snake'),
+  part('game/input.js','function power(kind)','// A jump asked'),
+  read('game/lessons.js'),
+  '({player,power,swipeTo,Lessons})'
+].join('\n');
+
+function setup(start, food=[], {touch=false, wrap=0, hole, jump=0, dash=0, spill=[1,0]}={}) {
+  const body=[0,1,2,3].map(i=>[start-i,9]);
+  const g=seededWhile(1,()=>board([[body,'right'],[[[6,4],[5,4],[4,4],[3,4]],'right']],{food}));
+  const [me]=g.snakes;
+  // Place a second beetle only on its own tick, before it can flee.
+  let lateBeetle;
+  Object.assign(me,{wrapUntil:wrap,leaps:jump,dashes:dash});
+  if(hole!=null) g.holes.add(9*T.GRID+hole);
+  for(const f of g.food) {
+    f.expires=90;
+    if(f.kind==='beetle') f.gold=1;
+    if(f.kind==='spill') [f.leaps,f.dashes]=spill;
+  }
+  if(g.food[1]?.kind==='beetle') lateBeetle=g.food.pop();
+  const banners=[], spoken=[], offers=[], reserved=[];
+  const u={g,me,banners,spoken,offers,now:0};
+  const ctx=u.ctx={
+    theGame:g,online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{},landLost:()=>[],newsFree:()=>false,inWords:String,
+    pick:xs=>xs[0],flashFrame(){},Sound:{play(){}},toast:(text,ms,kind,level,opts)=>banners.push({text,...opts}),
+    chatBoardEl:true,chatBubbles:new Map(),performance:{now:()=>u.now},addLog:(snake,text)=>spoken.push(text),
+    showBubble:Object.assign(()=>({style:{},dataset:{},remove(){}}),{position(){}}),
+    chatGame:g,taken:reserved,headAt:{},banner:null
+  };
+  const {voice,clearBubbles}=runInNewContext(speech,ctx);
+  voice.status={};
+  ctx.Chatter={teach(s,text,opts){
+    assert(opts.still() && text.length<=32);
+    const accepted=voice.teach(s,text,opts);
+    offers.push([opts.key,accepted]);
+    return accepted;
+  }};
+  const {Lessons,player,power,swipeTo}=runInNewContext(local,ctx);
+  u.current=()=>voice.current(player(),ctx.state==='running',u.now);
+  u.announce=(dying=[])=>{Lessons.announce(dying); return u.current();};
+  u.move=input=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    if(input==='swipe') swipeTo('right');
+    if(input==='up') me.queue.push(D.up);
+    if(input==='flash'||input==='leap') power(input);
+    if(lateBeetle && g.tick===1) g.food.push(lateBeetle);
+    const before=g.time, dying=E.step(g);
+    u.now+=g.time-before;
+    return u.announce(dying);
+  };
+  u.place=(fits=true)=>{
+    const b=u.current();
+    assert(b);
+    b.blocked=!fits;
+    if(fits) voice.display(b,{side:'above'},u.now);
+    else voice.hide(u.now);
+    return b;
+  };
+  u.reserves=(x,y)=>{
+    const head=me.body[0];
+    Object.assign(ctx.headAt,{x:head.x+0.5,y:head.y+0.5});
+    reserved.length=0;
+    voice.reserve(me,1,u.current().options.avoid);
+    return reserved.some(p=>p.x===x&&p.y===y);
+  };
+  u.pause=ms=>{
+    ctx.state='paused';
+    clearBubbles(false,'pause');
+    u.now+=ms;
+    assert(!u.current());
+    ctx.state='running';
+  };
+  return u;
+}
+
+// The game can omit an ordinary reminder request during an urgent hold.
+for(const wrap of [false,true]) {
+  const u=setup(10);
+  u.me.body.pop();
+  Object.assign(u.me,{lastAte:0,nextStarve:12000,wrapUntil:wrap?9000:0});
+  u.g.time=3120;
+  const first=u.announce();
+  assert.equal(first.options.key,'youStarvingSmall');
+  u.place();
+  u.now+=120;
+  u.g.time+=120;
+  u.g.tick++;
+  assert.equal(u.announce(),first);
+  u.place(false);
+  u.pause(20000);
+  u.g.tick++;
+  u.g.time+=120;
+  assert.equal(u.announce(),first);
+  assert.equal(u.place(),first);
+  assert.equal(first.el.style.visibility,'');
+  assert.deepEqual(u.offers,[['youStarvingSmall',true]]);
+  assert.deepEqual(u.spoken,[first.text]);
+  const rest=first.options.ms-120;
+  assert.equal(rest,3780);
+  u.now+=rest-1;
+  u.g.time+=rest-1;
+  assert.equal(u.current(),first);
+  u.now++; u.g.time++;
+  assert(!u.current());
+  u.g.tick++;
+  const next=u.announce();
+  assert.equal(next.options.key,wrap?'wrapEnding':'youAtThree');
+  u.place();
+  assert.deepEqual(u.spoken,[first.text,next.text]);
+}
+console.log('Urgent warning survives obstruction and pause. One receipt, 3780 ms left. Next opening goes to the rim or reminder.');
+
+// Exercise both orderings, the live control path and a death before a delayed receipt.
+for(const touch of [false,true]) for(const first of ['beetle','leaf']) {
+  const other=first==='beetle'?'leaf':'beetle';
+  const u=setup(19,[[20,9,first],[21,9,other]],{touch,hole:23});
+  const before=u.move();
+  u.place(false);
+  const risk=u.move();
+  assert.equal(risk.options.key,'goldRisk');
+  assert(!before.options.still());
+  before.options.shown();
+  assert(!u.g.told?.goldRisk);
+  const jump=u.banners.find(b=>b.text.includes('long jump'));
+  const dash=u.banners.find(b=>b.text.includes('golden dash'));
+  assert(jump.still() && dash.still());
+  assert.match(jump.text,touch?/Tap/:/Space or a click/);
+  assert.match(dash.text,touch?/swipe ahead/:/E or right-click/);
+  assert(u.reserves(23,9));
+  u.place(false);
+  u.move(touch?'swipe':'flash');
+  assert.equal(u.me.fatal,'boom');
+  assert(!u.current() && !risk.options.still() && !jump.still() && !dash.still());
+  risk.options.shown();
+  assert(!u.g.told?.goldRisk && !u.spoken.length);
+  assert.equal(u.ctx.flashedEver,!touch);
+  const next=setup(10,[[11,9,'leaf']],{touch});
+  u.ctx.theGame=next.g;
+  const prev=u.banners.length;
+  u.announce(E.step(next.g));
+  assert.equal(next.me.dashes,2);
+  const repeated=u.banners.slice(prev).some(b=>b.still?.() && b.text.includes('golden dashes'));
+  assert.equal(repeated,touch);
+  console.log(first,touch?'swipe':'key','death, repeats control on next leaf',repeated);
+}
+for(const action of ['swipe','flash','leap']) {
+  const u=setup(10,[[11,9,'leaf'],[12,9,'beetle']],{hole:action==='leap'?13:undefined});
+  u.move(); u.place();
+  const risk=u.move();
+  u.place();
+  const [dash,jump]=u.banners;
+  assert(dash.still() && jump.still());
+  u.move(action);
+  assert(u.me.alive && u.g.events.some(e=>e.snake===u.me && e.type===(action==='leap'?'leap':'dash')));
+  assert.equal(dash.still(),action==='leap');
+  assert.equal(jump.still(),action!=='leap');
+  assert.equal(u.current(),risk);
+}
+console.log('Independent jump and dash controls, both pickup orders and delayed post-death receipts checked.');
+
+// The wrapped head reaches column 1 in two dash cells even from 23.
+// Compare a nearby straight hole, the seam, and the second and third cells across it.
+for(const [start,hole] of [[19,22],[22,0],[22,1],[22,2]]) {
+  const u=setup(start,[[start+1,9,'leaf']],{wrap:1900,hole});
+  const warning=u.move();
+  assert.equal(warning.options.key,'wrapDash');
+  const protectedTile=u.reserves(hole,9);
+  u.place(false);
+  assert(!u.spoken.length && !u.g.told?.goldRisk);
+  u.move('flash');
+  assert.equal(u.me.fatal,'boom');
+  assert.match(u.me.cause,/woodpecker hole/);
+  assert(u.g.time<u.me.wrapUntil);
+  const distance=u.g.events.find(e=>e.snake===u.me && e.type==='dash').n;
+  assert.equal(distance,(hole-(start+1)+T.GRID)%T.GRID);
+  assert.equal(protectedTile,start===19 || hole===0);
+  assert(!warning.options.still());
+  warning.options.shown();
+  assert(!u.g.told?.goldRisk);
+  console.log('Head',start+1,'fatal hole',hole,'dash cell',distance,'reserved',protectedTile);
+}
+
+// When the ordinary first dash warning just beat the threshold, check the shorter handoff.
+for(const placed of [false,true]) {
+  const u=setup(18,[[19,9,'beetle'],[20,9,'leaf']],{hole:23});
+  u.me.wrapUntil=T.WRAP_WARN_MS+2*E.tickMs(u.g)+1;
+  u.move();
+  const warning=u.move();
+  assert.equal(warning.options.key,'goldRisk');
+  u.place(placed);
+  const before=u.me.wrapUntil-u.g.time;
+  const end=u.move();
+  assert(before>2000 && u.me.wrapUntil-u.g.time<=2000);
+  assert.equal(end.options.key,placed?'wrapEnding':'wrapDash');
+  assert(!warning.options.still());
+  warning.options.shown();
+  assert.equal(!!u.g.told?.goldRisk,placed);
+  u.place();
+  console.log('Warning shown',placed,'window transition',before,u.me.wrapUntil-u.g.time,'reading budget',warning.options.ms,'now',end.text);
+  u.move('flash');
+  assert(u.me.fatal==='boom' && u.me.wrapUntil>u.g.time);
+}
+
+// If the rim was actually shown first, try the same two pickups with and without a placement.
+for(const placed of [false,true]) {
+  const u=setup(18,[[20,9,'leaf'],[21,9,'spill']],{hole:23,wrap:2000});
+  const edge=u.move();
+  u.place(placed);
+  const risk=u.move();
+  assert.equal(risk.options.key,placed?'goldRisk':'wrapDash');
+  assert(!edge.options.still());
+  edge.options.shown();
+  u.place(false);
+  u.move();
+  const current=u.current();
+  assert(current.text.includes('holes') || current.text.includes('Holes'));
+  assert(u.banners[0].still());
+  u.place();
+  assert.equal(u.spoken.length,placed?2:1);
+  u.move('swipe');
+  assert(!u.me.alive && !u.banners[0].still() && !current.options.still());
+}
+console.log('Late placement and interruption handoffs checked.');
+
+// A surviving turn lets the information after the deadline be inspected separately.
+for(const shown of [false,true]) {
+  const u=setup(18,[[19,9,'beetle'],[20,9,'leaf']],{hole:23});
+  u.me.wrapUntil=T.WRAP_WARN_MS+2*E.tickMs(u.g)+1;
+  u.move();
+  const first=u.move();
+  assert.equal(first.options.key,'goldRisk');
+  u.place(shown);
+  const edge=u.move();
+  u.place();
+  assert.equal(edge.options.key,shown?'wrapEnding':'wrapDash');
+  u.move('up');
+  assert(u.me.alive && u.me.body[0].y===8);
+  u.now+=u.me.wrapUntil-u.g.time;
+  u.g.time=u.me.wrapUntil;
+  u.g.tick++;
+  u.g.events=[];
+  const after=u.announce();
+  assert(!edge.options.still());
+  edge.options.shown();
+  assert.equal(after.options.key,shown?'goldHeld':'goldRisk');
+  u.place();
+  console.log('Surviving turn, first placement',shown,'at deadline',after.text);
+}

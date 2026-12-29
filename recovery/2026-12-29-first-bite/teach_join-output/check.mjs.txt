@@ -1,0 +1,286 @@
+// Run from a checkout with both changes applied, using Node 24.22.3.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+const read = file => readFileSync(file, 'utf8');
+const between = (file, start, end) => {
+  const src = read(file);
+  const a = src.indexOf(start), b = src.indexOf(end, a);
+  assert(a >= 0 && b > a, file);
+  return src.slice(a, b);
+};
+const tuning = read('tuning.js');
+const hunger = between('engine/core.js', 'const hungerRate =', 'const mealLasts =');
+const players = between('game/core.js', 'const player =', 'const localName =');
+const lessons = read('game/lessons.js');
+const talk = read('chatter/talk.js');
+const api = read('chatter/moments.js').split('\n').slice(369).find(x => x.startsWith('window.SnakeChatter = '));
+assert(api);
+const key = 'youStarvingSmall';
+const side = 360;
+const row = (x, y) => ({ x, y });
+const right = row(1, 0), up = row(0, -1);
+const make = (id, x, y) => ({
+  id, name: id ? 'Grey' : 'Mint', color: '#358833', alive: true, isPlayer: !id,
+  body: [row(x, y), row(x - 1, y), row(x - 2, y)], queue: [], dir: right,
+  eaten: 0, ateTick: -1, lastAte: 0, nextStarve: 12000, wrapUntil: 0,
+});
+function fixture() {
+  const me = make(0, 11, 11), rival = make(1, 19, 19);
+  const game = { snakes: [me, rival], weather: { kind: 'clear' }, time: 3100, tick: 26, events: [] };
+  const spoken = [], banners = [], alarms = [], hooks = [], clock = { now: 1 };
+  function element(tag) {
+    return {
+      tag, attrs: {}, children: [], style: { setProperty(k,v) { this[k] = v; } }, dataset: {},
+      offsetWidth: 124, offsetHeight: 36,
+      setAttribute(k,v) { this.attrs[k] = v; },
+      classList: { contains: () => false, toggle() {} }, closest: () => null,
+      append(...nodes) { for (const n of nodes) this.appendChild(n); },
+      appendChild(n) { this.children.push(n); if (typeof n !== 'string') n.parent = this; },
+      prepend(n) { this.children.unshift(n); n.parent = this; },
+      remove() { const a = this.parent.children; a.splice(a.indexOf(this), 1); },
+      set textContent(v) { this.children = [v]; if (!v) this.children = []; if (this.attrs.role === 'status' && v) spoken.push(v); },
+      get textContent() { return this.children.map(n => n.textContent ?? n).join(''); }
+    };
+  }
+  const board = element('board'), log = element('ul'), body = element('body'), banner = element('toast');
+  banner.hidden = true;
+  board.querySelector = () => banner;
+  let changed;
+  class Observer { constructor(fn) { this.fn = fn; } observe(el) { if (el === banner) changed = this.fn; } }
+  const world = {
+    window: { SnakeRender: { headPx(s, alpha, size, out) {
+      const head = s.body[0], cell = size / world.window.TUNING.GRID;
+      return Object.assign(out, row((head.x + 0.5) * cell, (head.y + 0.5) * cell));
+    } } },
+    ZH: {}, update() {}, document: { createElement: element, body },
+    addEventListener() {}, ResizeObserver: Observer, MutationObserver: Observer, performance: { now: () => clock.now },
+    theGame: game, online: null, touchFirst: false, flashedEver: true, FLAVOR: { lastApples: 'Last apples.' },
+    landLost: () => [], newsFree: () => false, inWords: String, pick: a => a[0], flashFrame() {},
+    Sound: { play: name => alarms.push(name) }, toast: (...args) => banners.push(args),
+  };
+  const { Chatter, Lessons, player, Engine } = runInNewContext([
+    tuning, 'const T = window.TUNING, TUNE = T;', hunger,
+    'const Engine = {hungerWarning, suddenDeath: () => false, seasonApples: () => 1};',
+    talk, api, 'const Chatter = window.SnakeChatter;', players, lessons, '({ Chatter, Lessons, player, Engine })'
+  ].join('\n'), world);
+  Chatter.init({ boardEl: board, logEl: log });
+  Chatter.reset(game);
+  Chatter.onBubble(() => hooks.push('bubble'));
+  Chatter.onSpeak(() => hooks.push('speak'));
+  // There is no storage in this context.
+  Chatter.setEnabled(false);
+  const layout = (size = side) => Chatter.layout(1, size, player());
+  const offer = () => Lessons.announce([]);
+  const obstruct = (hidden = false, y = 0, h = side) => {
+    Object.assign(banner, { hidden, offsetLeft: side / 2, offsetTop: y, offsetWidth: side, offsetHeight: h });
+    changed();
+  };
+  return { me, rival, game, clock, world, board, log, status: body.children[0], spoken, banners, alarms, hooks,
+    Chatter, Lessons, Engine, layout, offer, obstruct, cue: world.FLAVOR[key] };
+}
+function rect(el) {
+  const [,x,y] = /^translate\((\d+)px, (\d+)px\)$/.exec(el.style.transform);
+  return { x: +x, y: +y, w: el.offsetWidth, h: el.offsetHeight };
+}
+function clear(a, b) {
+  assert(a.x + a.w <= b.x || a.y + a.h <= b.y || b.x + b.w <= a.x || b.y + b.h <= a.y);
+}
+function delivered(f) {
+  const { game, cue, me, board, status, log, spoken, hooks } = f;
+  assert.equal(game.told?.[key], true);
+  assert.equal(board.children.length, 1);
+  const [el] = board.children;
+  assert.equal(el.style.visibility, '');
+  assert.equal(el.textContent, cue);
+  assert(cue.length <= 32 && cue.includes('I '));
+  assert.equal(el.attrs['aria-hidden'], 'true');
+  assert.equal(status.attrs.role, 'status');
+  assert.equal(status.attrs['aria-live'], 'polite');
+  assert.equal(status.textContent, me.name + ': ' + cue);
+  assert.deepEqual(spoken, [status.textContent]);
+  assert.equal(log.children.length, 1);
+  assert.equal(log.textContent, me.name + ' ' + cue);
+  assert.deepEqual(hooks, []);
+}
+{
+  const f = fixture();
+  const { game, me, clock, board, offer, layout, obstruct, status, alarms, banners, Chatter } = f;
+  game.time = 3000;
+  offer(); layout();
+  assert.equal(board.children.length, 0);
+  assert.equal(alarms.length, 0);
+  assert.equal(banners.length, 1);
+  game.time++;
+  obstruct();
+  offer(); layout();
+  const [waiting] = board.children;
+  assert.equal(waiting.style.visibility, 'hidden');
+  clock.now += 6000;
+  offer(); layout();
+  assert.equal(game.told?.[key], undefined);
+  assert.equal(f.spoken.length + f.log.children.length, 0);
+  assert.equal(board.children[0], waiting);
+  me.queue = [up, right];
+  obstruct(true);
+  layout(); delivered(f);
+  const box = rect(waiting);
+  assert(box.x >= 4 && box.y >= 4 && box.x + box.w <= side - 4 && box.y + box.h <= side - 4);
+  const cx = 11.5 * 15, cy = 11.5 * 15;
+  assert(Math.hypot(Math.max(0, box.x-cx, cx-box.x-box.w), Math.max(0, box.y-cy, cy-box.y-box.h)) < 30);
+  for (const [x,y] of [[11,11],[12,11],[13,11],[14,11],[11,10],[12,10],[13,10]]) clear(box,{ x:x*15, y:y*15, w:15, h:15 });
+  Chatter.setEnabled(true); Chatter.setEnabled(false);
+  game.tick++;
+  clock.now += 3899;
+  offer(); layout(); delivered(f);
+  clock.now += 2;
+  layout(); offer(); layout();
+  assert.equal(board.children.length, 0);
+  assert.equal(status.textContent, '');
+  assert.equal(f.spoken.length, 1);
+  assert.equal(banners.length, 1);
+  assert.deepEqual(alarms, ['hungerWarn']);
+}
+console.log('Threshold, deferred fit, queued turn, accessible delivery, chatter toggle and once-only expiry passed.');
+for (const invalidate of [
+  f => { f.me.alive = false; },
+  f => { f.me.autopilot = true; },
+  f => { f.me.body.push(row(8,11)); },
+  f => { f.me.lastAte = f.game.time; f.me.nextStarve += f.game.time; },
+  f => { f.me.eaten++; },
+  f => { f.me.ateTick = f.game.tick - 1; },
+  f => { f.world.online = { seat: -1 }; },
+  f => { f.world.theGame = { ...f.game }; },
+  f => f.Chatter.clearBubbles(true),
+]) for (const pending of [true, false]) {
+  const f = fixture();
+  f.obstruct(!pending);
+  f.offer(); f.layout();
+  assert.equal(f.board.children.length, 1);
+  invalidate(f);
+  f.obstruct(true);
+  f.layout();
+  assert.equal(f.board.children.length, 0);
+  assert.equal(f.status.textContent, '');
+  assert.equal(f.spoken.length, pending ? 0 : 1);
+  assert.equal(f.game.told?.[key], pending ? undefined : true);
+}
+{
+  const f = fixture();
+  f.world.online = { seat: -1 };
+  f.offer(); f.layout();
+  assert.equal(f.board.children.length + f.alarms.length, 0);
+  f.world.online = { seat: 0 };
+  f.offer(); f.layout(); delivered(f);
+  f.world.theGame = { ...f.game, told: {}, warnedHunger: false };
+  f.Chatter.reset(f.world.theGame);
+  assert.equal(f.board.children.length + f.log.children.length + f.status.textContent.length, 0);
+  f.offer(); f.layout();
+  assert.equal(f.spoken.length, 2);
+  assert.equal(f.log.children.length, 1);
+}
+console.log('Pending and delivered invalidation, spectator exclusion and new round passed.');
+{
+  const f = fixture();
+  const {game, me, banners, alarms, offer, layout} = f;
+  game.time = 8000;
+  me.body.push(row(8,11));
+  offer(); layout();
+  assert.equal(banners.length, 1);
+  assert.equal(banners[0][4].still(), true);
+  assert.equal(f.board.children.length, 0);
+  me.body.pop();
+  game.tick++;
+  game.events = [{type: 'lastApples'}];
+  offer(); layout(); delivered(f);
+  assert.equal(banners[0][4].still(), false);
+  assert.equal(banners.length, 2);
+  assert.equal(banners[1][3], 'round');
+  assert.deepEqual(alarms, ['hungerWarn']);
+}
+for (const cause of ['crash', 'wrap']) {
+  const f = fixture();
+  if (cause === 'wrap') f.me.wrapUntil = f.game.time + 1000;
+  else f.game.events = [{ type:'crash', snake:f.me }];
+  f.offer(); f.layout();
+  assert.equal(f.banners.length, 1);
+  assert.equal(f.board.children.length + f.alarms.length, 0);
+  f.game.tick++;
+  f.game.events = [];
+  f.offer(); f.layout(); delivered(f);
+  assert.equal(f.banners.length, 1);
+  assert.deepEqual(f.alarms, ['hungerWarn']);
+}
+console.log('Shrink, last-apples news, crash and wrap priority passed.');
+{
+  const f = fixture();
+  const { board, Chatter, game, me, rival, layout } = f;
+  const opts = { key: 'fixture', ms: 2400, still: () => true, shown() {}, avoid: [] };
+  assert.equal(Chatter.teach(me, 'x'.repeat(33), opts), false);
+  assert.equal(Chatter.teach(me, 'Low.', opts), true);
+  assert.equal(Chatter.teach(me, 'Other.', { ...opts, key:'other' }), false);
+  f.offer(); layout(); delivered(f);
+  assert.equal(Chatter.teach(me, 'Low.', opts), false);
+  rival.body[0] = row(13,11);
+  Chatter.setEnabled(true);
+  Chatter.replay(rival, 'Here.');
+  layout();
+  const [lesson, other] = board.children;
+  assert.equal(lesson.style.visibility, '');
+  assert.equal(other.style.visibility, '');
+  clear(rect(lesson), rect(other));
+  const { x,y,w,h } = rect(lesson);
+  f.obstruct(false, y, h);
+  layout();
+  assert.equal(lesson.style.visibility, '');
+  clear(rect(lesson), {x,y,w,h});
+  assert.equal(f.spoken.length, 1);
+  assert.equal(f.log.children.length, 2);
+  assert.deepEqual(f.hooks, ['bubble']);
+  me.alive = false;
+  f.Lessons.announce([me]); layout();
+  assert.equal(board.children.length, 1);
+  assert.equal(board.children[0], other);
+  assert.equal(f.status.textContent, '');
+  assert.equal(game.firstBlood, true);
+}
+console.log('Urgent takeover, rival separation, banner relocation and death passed.');
+// Timing and overlap probes. Report behaviour separately from the assertions above.
+{
+  const f = fixture();
+  const {game, me, clock, offer, layout, board, spoken} = f;
+  offer(); layout(); delivered(f);
+  const block = [make(1,11,9), make(2,11,13), make(3,8,11)];
+  game.snakes = [me, ...block];
+  clock.now += 20;
+  layout();
+  assert.equal(board.children[0].style.visibility, 'hidden');
+  clock.now += 900;
+  layout();
+  game.snakes = [me, f.rival];
+  layout(); delivered(f);
+  clock.now = 3902;
+  layout(); offer(); layout();
+  assert.equal(spoken.length, 1);
+  console.log('After a 900 ms interruption, still visible just beyond the original hold:', board.children.length === 1);
+}
+{
+  const f = fixture();
+  f.game.time = 3000;
+  f.offer();
+  f.game.time = 3100;
+  f.game.tick++;
+  f.offer(); f.layout(); delivered(f);
+  console.log('Earlier length-three banner still eligible during the hunger voice:', f.banners[0][4].still());
+}
+{
+  const f = fixture();
+  f.game.weather.kind = 'snow';
+  f.game.time = 50180;
+  f.game.tick = 431;
+  Object.assign(f.me, { lastAte:50000, nextStarve:62000, ateTick:430, eaten:1, grow:1 });
+  f.game.events = [{ type:'eat', kind:'apple', snake:f.me }];
+  assert(f.Engine.hungerWarning(f.game,f.me) < 1);
+  f.offer(); f.layout();
+  console.log('Completed snowy meal with growth pending. Voice and alarm counts:', f.spoken.length, f.alarms.length);
+}

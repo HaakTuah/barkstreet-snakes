@@ -1,0 +1,71 @@
+// Exercise the standalone lesson words only. No game imports or delivery code.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const proposal = readFileSync(new URL('lines.js', import.meta.url), 'utf8');
+const { ownLines: own, coachLines: coach, ownCues, ownLineMs } =
+  runInNewContext(`"use strict";\n${proposal}\n({ ownLines, coachLines, ownCues, ownLineMs })`);
+assert.equal(typeof ownLineMs, 'function');
+assert.equal(Object.keys(own).length, 39);
+assert.equal(Object.keys(coach).length, 3);
+assert.deepEqual({ ...ownCues }, { steerHint: 'turn', powersFirst: 'jump', flashKey: 'dash',
+  youGoldFly: 'holdJump', leapNow: 'pressJumpTwice', islandHop: 'jump', dropTail: 'dash' });
+
+const cases = [];
+for (const [key, value] of Object.entries({ ...own, ...coach })) {
+  if (typeof value === 'string') cases.push([key, value]);
+}
+for (const key of ['fizzle', 'fizzleFlash']) {
+  for (const why of ['landing', 'resting']) cases.push([key, own[key][why]]);
+  assert.notEqual(own[key].landing, own[key].resting);
+}
+for (const key of ['youSnipped', 'youSpatOn']) {
+  const text = own[key]('!'.repeat(16));
+  assert.equal(text, own[key]('X'));
+  cases.push([key, text]);
+}
+for (const n of [1, 2, 3]) {
+  const flight = own.youGoldBeetle(n), dash = own.youLeaf(n);
+  assert.ok(flight.includes(n + ' free golden ' + (n === 1 ? 'jump.' : 'jumps.')));
+  assert.ok(dash.includes(n + ' golden ' + (n === 1 ? 'dash.' : 'dashes.')));
+  assert.match(dash, /bark/);
+  assert.doesNotMatch(dash, /no edges|no holes/i);
+  cases.push(['youGoldBeetle', flight], ['youLeaf', dash]);
+}
+for (const leaps of [0, 1, 2, 3]) for (const dashes of [0, 1, 2, 3]) {
+  if (!leaps && !dashes) continue;
+  const text = own.youSpill(Object.freeze({ leaps, dashes }));
+  assert.match(text, /\bgold(?:en)?\b/);
+  assert.equal(text.match(/(\d) (?:golden )?jumps?\b/)?.[1] ?? '0', String(leaps));
+  assert.equal(text.match(/(\d) (?:golden )?dash(?:es)?\b/)?.[1] ?? '0', String(dashes));
+  assert.equal(text.includes('jumps'), leaps > 1);
+  assert.equal(text.includes('dashes'), dashes > 1);
+  cases.push(['youSpill', text]);
+}
+for (let s = 12; s <= 20; s++) {
+  const wrap = own.youGoldcap(s);
+  assert.ok(wrap.includes(s + ' seconds'));
+  cases.push(['youGoldcap', wrap]);
+}
+assert.match(own.wrapEnding(2), /2 seconds or less/);
+cases.push(['wrapEnding', own.wrapEnding(2)]);
+
+assert.equal(own.youStarvingSmall, 'At\u00a03, I need food now.');
+for (const key of ['youCrashToThree', 'youAtThree']) assert.match(own[key], /At\u00a03.*crash.*out/);
+assert.match(own.youShield, /can.*tail.*once/);
+assert.match(own.youSpatOn('X'), /Hit!.*steer.*back/);
+assert.match(own.youGoldFly, /steer.*held golden jump/);
+assert.match(own.bridgeFirst, /bridge.*tail/);
+assert.match(own.ringRace, /block.*ring/);
+assert.doesNotMatch(own.youRingRaced, /steer|turn/);
+assert.equal(cases.length, 70);
+for (const [key, text] of cases) {
+  assert.ok(text.length <= 32, key);
+  assert.match(text, /\b(I|[Mm]y|me)\b/, key);
+  assert.match(text, /[.…]$/, key);
+  assert.doesNotMatch(text, /\b(you\w*|space|shift|tap|swipe|click|WASD|E)\b|[\n\r]|^\s|\s\s/iu, key);
+  const surprise = ['youCrash', 'youCrashToThree', 'youAlight', 'youBumped', 'youSnipped', 'youSpatOn'];
+  assert.ok(text.split('!').length <= (surprise.includes(key) ? 2 : 1), key);
+}
+console.log('Checked', cases.length, 'standalone cases. Longest', Math.max(...cases.map(([, text]) => text.length)), 'characters.');

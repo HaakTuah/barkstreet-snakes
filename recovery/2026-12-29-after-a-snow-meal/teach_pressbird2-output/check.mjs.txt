@@ -1,0 +1,106 @@
+// Run from the candidate checkout. Reuse the same two boards and listeners,
+// starting one cell further along the route, during a four-move recovery.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+const src=readFileSync('../teach_pressbird-output/check.mjs','utf8');
+assert.equal(createHash('sha256').update(src).digest('hex'),'9b00cf4633a999aa45f68f28b31c1d40ea75d9ca30f3348ade172d6819b1b1ce');
+const setup=src.slice(src.indexOf('const src ='),src.indexOf('function route('))
+  .replace('row(19,8,6)','row(20,8,6)')
+  .replace('who.restedAt=', 'who.stunUntil=host.tick+T.STUN_TICKS; who.restedAt=')
+  .replace('6.5*E.tickMs(host)','9.5*E.tickMs(host)');
+const {scene,E,T}=runInNewContext(setup+'\n({scene,E,T})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone,createHash});
+
+function route(seat,touch,second,when,pocket,blocked) {
+  const {me,who,view,press,screen,step,device}=scene(seat,touch,pocket,when);
+  const turns={7:'down',9:'right',10:'up'};
+  const under='Only my head can fall in.';
+  const cue=touch?' Tap':' Space or click';
+  const single=(touch?'I need two taps on bare bark.':'I need two presses on bare bark.')+cue;
+  const hop='I jump holes up to 3 cells wide.'+cue;
+  const expiry=me.stunUntil+T.LEAP_WINDOW;
+  const credit=k=>device['snake-taught']?.[k]||0;
+  const seen=when===9&&!blocked;
+  function check(line,older='') {
+    for(let n=0;n<2;n++) {
+      const {text,log,live,covers}=screen.layout();
+      assert.equal(text,line);
+      assert.equal(live,me.name+': '+line);
+      assert.equal(log,me.name+' '+line+(older?me.name+' '+older:''));
+      assert.equal(screen.banner(),'');
+      if(line===hop)for(let y=6;y<=9;y++)assert(!covers(23,y));
+      if(line===under)for(const x of [21,22])assert(!covers(x,8));
+    }
+  }
+  for(let i=1;i<=10;i++) {
+    if(i===1||i===second) {
+      assert(view.tick<=me.stunUntil);
+      if(i===second)assert.equal(me.leapArmed,expiry);
+      press();
+      assert.equal(who.leapArmed,expiry);
+      assert.equal(!!who.leapNow,i===second);
+    }
+    if(turns[i])press(turns[i]);
+    const result=step(i,blocked&&i>=when);
+    assert.equal(me.leapArmed,expiry);
+    assert.equal(E.leapIn(view,me)>0,i<10);
+    assert(!view.events.some(e=>['crash','leap','fizzle'].includes(e.type)));
+    if(i<=4)assert.equal(me.body[0].x,20);
+    if(i===5)assert.equal(me.body[0].x,21);
+    if(i===9&&seen)assert.equal(result.text,under);
+    if(blocked&&i>=when)assert.equal(result.text+result.live+result.log,'');
+  }
+  assert.equal(view.tick,expiry+1);
+  assert.deepEqual([me.body[0].x,me.body[0].y],[23,9]);
+  assert(!screen.q.Lessons.jumped);
+  assert(!view.told?.leapEarly);
+  if(pocket) {
+    check(hop,seen?under:'');
+    assert.equal(credit('islandHop'),1);
+    assert.equal(credit('youPeckedUnder'),Number(seen));
+    assert.equal(credit('leapNothing'),0);
+    press();
+    assert.equal(who.leapNow,0);
+    assert.equal(screen.layout().text,'');
+    step(11);
+    assert(view.events.some(e=>e.type==='leap'&&e.snake===me&&e.x===23&&e.y===8&&!e.now&&!e.gold));
+    step(12);
+    assert.deepEqual([me.body[0].x,me.body[0].y],[23,7]);
+    assert(me.alive&&!me.flight&&screen.q.Lessons.jumped);
+    return;
+  }
+  if(!blocked) {
+    check(second?under:single);
+    assert.equal(credit('youPeckedUnder'),Number(!!second));
+    assert.equal(credit('leapNothing'),Number(!second));
+    return;
+  }
+  // Let the blocked strike go by. A new single immediately after the
+  // double's expiry has a wait of its own and still earns the two-press hint.
+  press();
+  assert.equal(who.leapNow,0);
+  assert.equal(who.leapArmed,expiry+1+T.LEAP_WINDOW);
+  for(let i=11;i<=16;i++){
+    if(i===13)press('left');
+    const result=step(i,i<16);
+    assert(!view.events.some(e=>['crash','leap','fizzle'].includes(e.type)));
+    if(i<16)assert.equal(result.text+result.live+result.log,'');
+  }
+  assert.deepEqual([me.body[0].x,me.body[0].y],[19,7]);
+  check(single);
+  assert(view.told.leapNothing&&!view.told.peckedUnder);
+  assert.equal(credit('leapNothing'),1);
+  assert.equal(credit('youPeckedUnder'),0);
+}
+for(const seat of [0,1])for(const touch of [false,true])for(const second of [3,5,0]) {
+  route(seat,touch,second,10,false,false);
+  route(seat,touch,second,10,true,false);
+  route(seat,touch,second,9,true,false);
+  route(seat,touch,second,9,true,true);
+  if(second)route(seat,touch,second,10,false,true);
+}
+console.log('56 recovery routes passed across both seats and controls, including eight fresh singles after expired doubles.');

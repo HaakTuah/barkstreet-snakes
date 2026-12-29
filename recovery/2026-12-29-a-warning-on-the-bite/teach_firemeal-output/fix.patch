@@ -1,0 +1,16 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 5db4f7e..17ca3d3 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -586,9 +586,9 @@ const Lessons = {
+
+   fireLine(game, me, small, bite) {
+     const early = small && Lessons.canEatBefore(game, me, bite);
+-    const { burnFrom, ateTick } = me;
++    const { burnFrom, eaten, ateTick } = me;
+     const current = () => game === theGame && isMe(me) && me.alive && me.burnFrom === burnFrom &&
+-      me.ateTick === ateTick && (me.body.length <= TUNE.MIN_LENGTH) === small &&
++      me.eaten === eaten && me.ateTick === ateTick && (me.body.length <= TUNE.MIN_LENGTH) === small &&
+       (small || game.fireInterrupted !== burnFrom) && Lessons.fireBite(game, me) !== null &&
+       (!early || Lessons.canEatBefore(game, me, bite));
+     return Lessons.speak(me, early ? 'youAlightSmall' : 'youAlight', current,

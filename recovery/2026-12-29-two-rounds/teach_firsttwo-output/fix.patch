@@ -1,0 +1,138 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 0b5f907..fc2f95b 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,7 +35,7 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  atThree(me, key, still, shown) {
++  speak(me, key, still, shown) {
+     const game = theGame, text = FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+@@ -59,36 +59,49 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.atThree(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+-      Lessons.atThree(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
++      Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+         () => { (game.told ||= {}).atThree = true; });
+     }
+   },
+
++  taughtKey: 'snake-taught',
++  taught: null,
++  readTaught() {
++    const data = Records.kept.load(Lessons.taughtKey, {});
++    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
++    return Object.fromEntries(Object.entries(data).filter(([, n]) => n === 1 || n === 2));
++  },
++
+   ordinaryHunger(me, warning) {
+-    // A skip at three leaves room to warn again if a meal in snow keeps us hungry.
+-    if (warning.spoken || warning.banner) return;
+-    warning.banner = true;
+-    const game = theGame;
+-    const current = () => game === theGame && isMe(me) && me.alive &&
+-      game.warnedHunger === warning && !warning.spoken && Engine.hungerWarning(game, me) < 1;
+-    const skipped = () => { if (current()) warning.banner = false; };
+-    toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => current() && me.body.length > TUNE.MIN_LENGTH, skipped });
++    if (warning.spoken || warning.ordinary || me.autopilot) return;
++    const game = theGame, { ateTick } = me;
++    // Each new episode can speak throughout the second round that actually shows it.
++    const taught = Lessons.taught ||= Lessons.readTaught();
++    if (taught.youHungry === 2 && !game.told?.hungry) return;
++    const current = () => game === theGame && isMe(me) && me.alive && me.ateTick === ateTick &&
++      game.warnedHunger === warning && !warning.spoken && me.body.length > TUNE.MIN_LENGTH &&
++      Engine.hungerWarning(game, me) < 1;
++    Lessons.speak(me, 'youHungry', current, () => {
++      warning.ordinary = true;
++      if (game.told?.hungry) return;
++      (game.told ||= {}).hungry = true;
++      taught.youHungry = (taught.youHungry || 0) + 1;
++      Records.kept.save(Lessons.taughtKey, taught);
++    });
+   },
+
+   hunger(me, small, warned) {
+     const game = theGame;
+-    if (Lessons.feeding(game, me)) return false;
+-    const first = warned && !game.warnedHunger;
+-    if (first) {
+-      game.warnedHunger = { id: me.id, spoken: false, banner: false };
++    if (Lessons.feeding(game, me)) return;
++    if (warned && !game.warnedHunger) {
++      game.warnedHunger = { id: me.id, spoken: false, ordinary: false };
+       Sound.play('hungerWarn');
+     }
+     if (small) Lessons.lastLife(me, game.warnedHunger);
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+-    return first;
+   },
+
+   news(dying) {
+@@ -140,7 +153,7 @@ const Lessons = {
+       const wrapLeft = me.wrapUntil - theGame.time;
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+-      if (Lessons.hunger(me, small, warned)) return;
++      Lessons.hunger(me, small, warned);
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -237,7 +250,7 @@ const Lessons = {
+         youAtThree: 'At\u00a03, a crash knocks me out.',
+       }],
+       ['basic-hunger', 'Hunger', `A hungry snake grows thin, then growls; one gone pale is shrinking. At ${TUNE.MIN_LENGTH} it starves. Your bar is under your name.`, {
+-        youHungry: ['Your tummy is rumbling. Time for a snack.', 'Getting peckish… find food soon.'],
++        youHungry: 'I need a snack soon.',
+         youStarvingSmall: 'At\u00a03, I need food now.',
+       }],
+     ]],
+diff --git a/game/toasts.js b/game/toasts.js
+index 92a4ee4..5e41c5b 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -146,8 +146,8 @@ function placeToast() {
+ // front of the line). While a card is up, only round news. Screen readers
+ // hear round news and lessons (and the weather), not the chatter of
+ // spawns. opts: { quiet } (shown, not said: something else says it),
+-// { still } (when false, a visible lesson fades and a queued one is
+-// skipped, calling opts.skipped only if it has never been shown),
++// { still } (a lesson is shown only while this still holds: waiting,
++// it's let go; showing, it fades early),
+ // { follows } (a lesson that goes with the banner just before it: it
+ // waits from when that one comes up), { phone } (its words on a phone
+ // held upright, one line), { short } (its fewest words there, for when
+@@ -177,8 +177,7 @@ function toast(text, ms = 2800, kind = '', level = 'news', opts = {}) {
+ function showToast(text, ms, kind, level, opts) {
+   const now = performance.now(), hold = kind === 'go' || level === 'asked' ? ms : readMs(text);
+   clearTimeout(toastTimer); clearTimeout(leaveTimer); leaveTimer = 0;
+-  toastLevel = level; toastKind = kind; bannerText = text;
+-  toastOpts = opts.skipped ? { ...opts, skipped: null } : opts; // (a note or a nap can queue a shown banner again)
++  toastLevel = level; toastKind = kind; toastOpts = opts; bannerText = text;
+   toastHold = now + hold;
+   freeAt = toastHold + TUNE.BANNER_FADE_MS + TUNE.BANNER_BREATHE_MS;
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)
+@@ -210,13 +209,14 @@ function endToast() {
+   }
+   hideToast(true);
+ }
+-// Expiry takes precedence over a skip, so stale lessons cannot requeue.
++// The first waiting banner that may still show: a lesson whose moment has
++// passed, or that no longer holds, is let go.
+ function nextToast() {
+   toastTimer = 0;
+   while (waiting.length) {
+     const w = waiting.shift();
+     if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) { logBanner(w.text, w.level, 'stale'); continue; }
+-    if (w.opts.still && !w.opts.still()) { w.opts.skipped?.(); logBanner(w.text, w.level, 'skipped'); continue; }
++    if (w.opts.still && !w.opts.still()) { logBanner(w.text, w.level, 'skipped'); continue; }
+     return showToast(w.text, w.ms, w.kind, w.level, w.opts);
+   }
+ }

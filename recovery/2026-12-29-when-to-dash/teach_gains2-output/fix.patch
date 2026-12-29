@@ -1,0 +1,76 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 01c29b91a0c8bcb876cdc132f87e75c5ccaf2111..8f3b266bf4ed297ad0b531e9b9123395949e1989 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -47,8 +47,8 @@ const Lessons = {
+   },
+
+   // Keep nearby holes visible for a dash warning, whichever way you turn.
+-  dashHoles(game, me, reach = TUNE.DASH_LENGTH) {
+-    const head = me.body[0], cells = [];
++  dashHoles(game, me, reach = TUNE.DASH_LENGTH, head = me.body[0]) {
++    const cells = [];
+     const distance = d => me.wrapUntil > game.time ? Math.min(d, TUNE.GRID - d) : d;
+     for (const tile of game.holes || []) {
+       const x = tile % TUNE.GRID, y = Math.floor(tile / TUNE.GRID);
+@@ -148,18 +148,17 @@ const Lessons = {
+   },
+
+   bindingDue(me, dash) {
+-    if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) && Lessons.swipeClear(me);
++    if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) && (!touchFirst || Lessons.forwardClear(me));
+     return !Lessons.jumped && !(me.leapArmed >= theGame.tick);
+   },
+
+-  // A swipe sees the last queued direction, a dash takes the first.
+-  // Wait out turns and the repeated-swipe guards, including a held finger.
+-  swipeClear(me) {
+-    if (!touchFirst) return true;
++  // The key ahead and a swipe see the last queued direction. A dash
++  // takes the first. Wait out turns and the extra guard on a held swipe.
++  forwardClear(me) {
+     if (me.queue?.length || me.heldReverse?.tick === theGame.tick) return false;
+     const now = performance.now();
+     if (me.turnedAt && now - me.turnedAt.at < TUNE.POWER_AFTER_TURN_MS) return false;
+-    if (typeof lastSwipe === 'undefined' || !lastSwipe?.turn) return true;
++    if (!touchFirst || typeof lastSwipe === 'undefined' || !lastSwipe?.turn) return true;
+     return lastSwipe.up && now - lastSwipe.up >= TUNE.POWER_AFTER_TURN_MS;
+   },
+
+@@ -467,6 +466,25 @@ const Lessons = {
+     }, false, { text: line.text, subject: { x: e.x, y: e.y } });
+   },
+
++  // The ordinary reminder names the forward control on both inputs.
++  // A dash pressed during a jump waits for the landing. A plain jump
++  // has its ring fixed. Leave a golden flight to finish steering first.
++  plainDashReady(game, me) {
++    if (me.stunUntil >= game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
++    if (Engine.flashIn(game, me) || !Lessons.forwardClear(me)) return false;
++    if (!Lessons.dashRoom(game, me, me.body[0])) return false;
++    const flight = me.flight;
++    return !flight || !flight.gold && flight.ring && Lessons.dashRoom(game, me, flight.ring);
++  },
++
++  dashRoom(game, me, from) {
++    const reach = TUNE.FLASH_LENGTH;
++    if (Lessons.dashHoles(game, me, reach, from).length) return false;
++    if (me.wrapUntil > game.time) return me.wrapUntil - game.time > TUNE.WRAP_WARN_MS;
++    const x = from.x + reach * me.dir.x, y = from.y + reach * me.dir.y;
++    return x >= 0 && x < TUNE.GRID && y >= 0 && y < TUNE.GRID;
++  },
++
+   // A fresh warning or an unseen bank lesson gets this turn, even
+   // when its bubble cannot fit. Leave the ordinary key for later.
+   dashPrompt(me, move, plain, once) {
+@@ -474,8 +492,8 @@ const Lessons = {
+     if (game.time < 6000 || game.told?.flashKey || flashedEver) return false;
+     if (move.danger || move.hit || move.refused || Lessons.bankPending(me) || Lessons.pickupHeld()) return false;
+     const { lastPickupOrHit } = game;
+-    const still = () => game === theGame && plain() && !flashedEver && Engine.flashIn(game, me) === 0 &&
+-      game.lastPickupOrHit === lastPickupOrHit && !Lessons.dashHoles(game, me, TUNE.FLASH_LENGTH).length;
++    const still = () => game === theGame && plain() && !flashedEver &&
++      game.lastPickupOrHit === lastPickupOrHit && Lessons.plainDashReady(game, me);
+     if (!still()) return false;
+     once('flashKey');
+     toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still });

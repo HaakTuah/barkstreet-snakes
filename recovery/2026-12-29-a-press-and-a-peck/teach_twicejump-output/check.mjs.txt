@@ -1,0 +1,108 @@
+// Run from the candidate tree. Keep the original scripts and scenarios intact.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext, runInContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+function pinned(path,hash){
+ const src=readFileSync(path,'utf8');
+ assert.equal(createHash('sha256').update(src).digest('hex'),hash);
+ return src;
+}
+pinned('../teach_openmeal-output/check.mjs','cfffe5b98c8c83b83cbf9e99240707cf9a56928e30ebbc900d6df1bff64a7452');
+const base=pinned('../teach_recharge-output/check.mjs','fcd30fe172663fb6d472b08d9649727cefc5881dff1bb29a22be3452afb8ca40');
+const from=base.indexOf('const read ='),to=base.indexOf("console.log('Replayed 48");
+const old='const taught=!late&&(!double||seat===2);';
+assert(from>0&&to>from&&base.split(old).length===2);
+const source=base.slice(from,to).replace(old,'const taught=!late&&!double;');
+const {fixture,device,others,act,voice,count,board,seededWhile,history,E}=runInNewContext(
+ source+'\n({fixture,device,others,act,voice,count,board,seededWhile,history:()=>[dash,shared],E})',
+ {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+console.log('48 controls passed with equal single-press credit and silence on expired doubles.');
+
+// A held second tap that becomes a swipe takes the pending jump back.
+// Use the existing listener's hold callback directly. No clock or timer test.
+function withdraw(u){
+ const move=(type,y)=>u.fire(type,{changedTouches:[{identifier:7,clientX:120,clientY:y}]});
+ assert(u.me.leapArmed>=u.g.tick);
+ u.ctx.tickLen=E.tickMs(u.g);
+ move('touchstart',120);
+ runInContext('held(swipes.get(7))',u.ctx);
+ assert(u.who.leapNow&&u.who.jumpHeld);
+ move('touchmove',150);
+ move('touchend',150);
+ assert.equal(u.who.leapArmed,-1);
+}
+function play(touch,seat,records,moves,pair,cancel=false){
+ const u=fixture(touch,seat,records), old=count(u,'leapNothing');
+ const path=seat?{9:'up',13:'right',19:'up'}:{9:'down',15:'left',19:'up',27:'right'};
+ const line=touch?'I need two taps on bare bark. Tap':'I need two presses on bare bark. Space or click';
+ const log=history();
+ for(let i=1;i<=29;i++){
+   others(u,i);
+   if(path[i])u.input(path[i]);
+   if(i===1)u.input(seat?'left':'right');
+   if(i===2)u.input('dash');
+   if(i===24&&cancel)withdraw(u);
+   for(const move of moves)if(i===move){
+     const armed=u.me.leapArmed;
+     u.input('jump');
+     if(seat)assert.equal(u.me.leapArmed,armed);
+     assert.equal(u.who.jumpHeld,0);
+   }
+   if(i===24){
+     assert.equal(u.who.leapArmed,28);
+     assert.equal(!!u.who.leapNow,pair);
+   }
+   const ev=act(u,i);
+   if(i>2)assert(!ev.some(e=>['leap','fizzle'].includes(e.type)));
+   if(i>=24)assert.equal(u.me.leapArmed,28);
+   if(i===28)assert(E.leapIn(u.g,u.me)>0);
+ }
+ assert.equal(E.leapIn(u.g,u.me),0);
+ assert(!u.q.Lessons.jumped);
+ if(!pair)log.unshift(line);
+ for(let repeat=0;repeat<2;repeat++){
+   u.place();
+   voice(u,pair?'':line,log);
+   assert.equal(count(u,'leapNothing'),old+Number(!pair));
+   assert.equal(!!u.g.told?.leapNothing,!pair);
+   assert(!u.q.bannerLog.some(b=>b.text.includes('bare bark')));
+ }
+}
+for(const touch of [false,true])for(const seat of [0,2]){
+ const records=device();
+ play(touch,seat,records,[24,24],true);
+ play(touch,seat,records,[24],false);
+ play(touch,seat,device(),[19,24],true);
+ play(touch,seat,device(),[18,24],false);
+ play(touch,seat,device(),[17,18,24],false);
+ if(touch)play(touch,seat,device(),[23,24],false,true);
+}
+console.log('22 fresh controls passed, including expiry, re-arm, a new round, lift and withdrawal.');
+// A press in the air just before landing cannot pair with a new one on the ground.
+for(const touch of [false,true])for(const seat of [0,2]){
+ const fly=[[[3,8],[3,7],[3,6],[3,5]],'down'];
+ const away=y=>[[[4,y],[3,y],[2,y],[1,y]],'right'];
+ const host=seededWhile(7,()=>board(seat?[away(1),away(19),fly,away(22)]:[fly,away(19),away(1),away(22)],{food:[[20,3],[20,13],[20,21]]}));
+ const u=fixture(touch,seat,device(),host);
+ for(let i=1;i<=10;i++){
+   if(i===1){u.input('right');u.input('jump');u.input('jump');}
+   if(i===4){
+     assert(u.who.flight);
+     u.input('jump');
+     assert.equal(u.who.leapArmed,-1);
+   }
+   if(i===5){
+     assert(!u.who.flight);
+     u.input('jump');
+     assert(!u.who.leapNow&&u.who.leapArmed===9);
+   }
+   act(u,i);
+ }
+ assert(u.q.Lessons.jumped);
+ assert.equal(count(u,'leapNothing'),1,'single after landing, seat '+seat);
+ assert.equal(u.status.textContent,u.me.name+': '+u.q.FLAVOR.leapNothing);
+}
+console.log('4 first singles after landing passed, without a redundant control.');

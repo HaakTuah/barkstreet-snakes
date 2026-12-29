@@ -1,0 +1,47 @@
+// Fixed geometry and call traces for edge pips. No game code or graphics.
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const close = (a,b) => assert.ok(Math.abs(a-b)<1e-10);
+const trace = (cost,keep) => {
+  const fit = cost.indexOf(0);
+  if (!keep || fit === 0) return [1,0,false];
+  if (fit > 0) return [fit+1,fit,true];
+  return [cost.length+1,cost.indexOf(Math.min(...cost)),true];
+};
+assert.deepEqual(trace([3,1,0,0],true),[3,2,true]);
+assert.deepEqual(trace([1,1,2],true),[4,0,true]);
+function edge(x,back,leaps,dashes,keep,expected) {
+  const n = leaps+dashes, radius = n>2 ? 32 : 23.68, reach = (32*(n>2 ? .12 : .14)+2.3)*1.5;
+  const pitch = n>2 ? .44 : .78, gap = leaps*dashes ? (n>2 ? .35 : .6) : 0;
+  const first = Math.cos(back)*368 - Math.sin(back)*(384-x) >= 0 ? 1 : -1;
+  const turns = [0,...Array.from({length:62},(_,i)=>[(i+1)*first*.05,-(i+1)*first*.05]).flat()];
+  const arcs = turns.map(turn => {
+    const points = Array.from({length:n},(_,i)=>{
+      const a = back+turn+((n-1+gap)/2-i-(i<leaps?0:gap))*pitch;
+      return [x+radius*Math.cos(a),16+radius*Math.sin(a),a,i<leaps?'L':'D'];
+    });
+    const [dx,dy] = [0,1].map(k=>Math.max(0,reach+1-Math.min(...points.map(p=>p[k]))));
+    return {points,dx,dy,cost:dx+dy};
+  });
+  const calls = trace(arcs.map(a=>a.cost),keep);
+  assert.deepEqual(calls,expected);
+  const {points,dx,dy} = arcs[calls[1]];
+  assert.equal(points.map(p=>p[3]).join(''),'L'.repeat(leaps)+'D'.repeat(dashes));
+  if (back===Math.PI/4) assert.equal(arcs[7].cost,arcs[8].cost);
+  if (keep) for (const [px,py] of points) assert.ok(Math.min(px+dx,py+dy,768-px-dx,768-py-dy)>=reach+.99999);
+  if (leaps && dashes) close(points[leaps-1][2]-points[leaps][2],pitch*(1+gap));
+  const bottom = Math.max(...points.map(p=>p[1]))+dy+reach;
+  console.log(points.map(p=>p[3]).join(''),calls,'turn',turns[calls[1]],'shift',keep?dx:0,keep?dy:0);
+  return bottom;
+}
+assert.ok(64*Math.sin(.594/2) - 6.14 - 9.21 > 3.37);
+const up = -Math.PI/2;
+edge(192,up,1,0,true,[56,55,true]);
+edge(576,up,1,0,true,[56,55,true]);
+edge(16,up,1,1,false,[1,0,false]);
+edge(192,Math.PI/2,0,2,true,[1,0,false]);
+edge(16,up,1,1,true,[80,79,true]);
+edge(16,Math.PI/4,3,3,true,[126,7,true]);
+const low = edge(16,up,3,3,true,[126,85,true]);
+close(low+32*.42-16,66.32187433627831);
+assert.ok(16-32*.72 < 32*.42 && low+2*32*.42 < 768);

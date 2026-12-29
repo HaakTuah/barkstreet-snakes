@@ -1,0 +1,18 @@
+--- a/style/base.css
++++ b/style/base.css
+@@ -388,7 +388,14 @@
+   .scoreboard .chip b { display: none; }
+   .scoreboard .chip { padding-inline: 3px; }
+   .scoreboard .pow { flex-shrink: 0; min-width: min-content; }
+-  .scoreboard .chip:not(.wrap) ~ .chip.wrap { display: none; } /* (with other powers, the wrap gives way: it shows on the board, as the gold shimmer) */
++  .scoreboard .chip:not(.wrap) ~ .chip.wrap { display: none; }
++  /* Put your loop between the actions so two shakes can't meet. The
++     three chips and gaps take 36 px. Keep room for the outer strokes
++     inside the clip, using the gap after You. */
++  .scoreboard .pow:has(> .wrap.mine) { margin-inline-start: -4px; padding-inline: 2.25px 1.75px; gap: 1.5px; }
++  .scoreboard .pow:has(> .wrap.mine) > .chip.mine { display: inline-flex; padding-inline: 1px; }
++  .scoreboard .pow:has(> .wrap.mine) > .chip.mine svg { width: 9px; }
++  .scoreboard .pow:has(> .wrap.mine) > .flash { order: 1; }
+   .scoreboard li.leader .len::before { display: none; } /* (the leader's gold ring says it) */
+   .scoreboard .name { font-size: 0.86rem; }
+ }

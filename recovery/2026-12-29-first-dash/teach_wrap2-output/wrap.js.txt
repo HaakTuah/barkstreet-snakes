@@ -1,0 +1,98 @@
+// Personal entries for ownLines. The pickup describes the rounded total at that event.
+const wrapLines = {
+  youGoldcap: seconds => `My wrap at pickup was about ${seconds}s.`,
+  wrapEnding: 'My edges are coming back.',
+};
+
+function wrapLesson() {
+  const game = theGame, me = player();
+  if (!me?.alive || me.autopilot) return null;
+  const until = me.wrapUntil, left = until - game.time;
+  if (!(left > 0)) return null;
+  const ending = left <= TUNE.WRAP_WARN_MS;
+  if (!ending && !game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) return null;
+
+  const key = ending ? 'wrapEnding' : 'youGoldcap';
+  const text = ending ? wrapLines.wrapEnding : wrapLines.youGoldcap(Math.round(left / 1000));
+  const ms = ownLineMs(text);
+  return {
+    key, text, player: me, subject: me, event: me.id + '/' + until,
+    still(placed = false) {
+      if (theGame !== game || player() !== me || !me.alive || me.autopilot || me.wrapUntil !== until) return false;
+      const remaining = until - game.time;
+      if (ending) return remaining > 0 && remaining <= TUNE.WRAP_WARN_MS;
+      // A first fit needs room for the hold before the warning. A visible line yields at the warning.
+      return remaining > TUNE.WRAP_WARN_MS && (placed || remaining >= TUNE.WRAP_WARN_MS + ms);
+    },
+    get avoid() {
+      const { x, y } = me.body[0], far = TUNE.GRID - 1;
+      return [{ x: 0, y }, { x: far, y }, { x, y: 0 }, { x, y: far }];
+    },
+  };
+}
+
+// One controller for the visit. Share state and selected with the rest of the personal voice.
+function wrapVoice(memory, shared, running) {
+  let pickup, active, attempt = 0;
+
+  function cancel() {
+    if (active && shared.selected === active.receipt) shared.selected = null;
+    active = null;
+  }
+
+  function deliver(c, receipt, urgent) {
+    const previous = shared.selected, prior = active, game = theGame;
+    const request = { c, receipt, still };
+    let placed = null;
+    function still() {
+      if (!running() || active !== request || game !== theGame) return false;
+      if (!placed) return receipt.ready(shared.state, player(), shared.selected);
+      const me = player();
+      return placed === shared.state && me === c.player && me.alive && !me.autopilot && c.still(true);
+    }
+    function shown() {
+      if (placed || !still()) return;
+      const next = receipt.shown(shared.state, player(), shared.selected);
+      if (next === shared.state) return;
+      placed = shared.state = next;
+      shared.selected = null;
+      if (c === pickup) pickup = null;
+    }
+
+    shared.selected = receipt;
+    active = request;
+    // A cancelled request can still own its old chatter key until layout.
+    if (Chatter.teach(c.player, c.text, {
+      key: c.key + '/' + ++attempt, urgent, ms: ownLineMs(c.text), still, shown,
+      get avoid() { return c.avoid || []; },
+    })) return true;
+    shared.selected = previous;
+    active = prior;
+    return false;
+  }
+
+  function tick(lastChance = null, inventory = null) {
+    if (!running()) return false;
+    if (active && !active.still()) cancel();
+    if (pickup && !pickup.still()) pickup = null;
+    const current = wrapLesson();
+    if (current?.key === 'youGoldcap' && current.event !== pickup?.event) pickup = current;
+    const warning = current?.key === 'wrapEnding' ? current : null;
+    const held = active?.c;
+    if (!lastChance && held?.key === 'youStarvingSmall') lastChance = held;
+
+    for (const c of [lastChance, warning, pickup, inventory]) {
+      if (!c || c.player !== player()) continue;
+      if (held?.key === c.key && held.event === c.event) {
+        // Only urgent conditions keep priority after the first placement.
+        if (shared.selected === active.receipt || c === warning || c === lastChance) return true;
+        continue;
+      }
+      const receipt = memory.offer(shared.state, c);
+      if (receipt) return deliver(c, receipt, c !== inventory);
+    }
+    return false;
+  }
+
+  return { tick, cancel, reset() { cancel(); pickup = null; } };
+}

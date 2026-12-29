@@ -1,0 +1,335 @@
+// Inert inputs and recipients adapted from teach_readyagain and teach_napread.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+
+const rules = {window:{},console,Math:Object.create(Math)};
+for(const f of req('./game-files.js')('.'))runInNewContext(read(f),rules);
+const {SnakeEngine:E,TUNING:T}=rules.window,D=E.DIRS;
+const humans=['Green','Pear','Orange','Peach'].map((name,i)=>({name,color:['#4ade80','#da4e80','#ff9900','#ffbbaa'][i]}));
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  flags = new Set(); classList = { toggle:(k,v)=>v ? this.flags.add(k) : this.flags.delete(k) };
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.writes?.push(x); this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return this.className==='bubble lesson' ? 140 : 80; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+
+const chatterCode = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const parent=process.argv.includes("--parent"),fixed=process.argv.includes("--fixed");
+assert.deepEqual(process.argv.slice(2),parent?["--parent"]:fixed?["--fixed"]:[]);
+const local=[
+  part('game/core.js','const inWords =','  intro:'),
+  part('game/core.js','  rivals: [','  deathTitle:'),part('game/core.js','  weather: {','  weatherWatch:'),
+  part('game/core.js','  season: {','  seasonMark:'),read('game/core.js').split('\n').slice(126,129).join('\n'),
+  part('game/core.js','  startOver:','  friendWin:'),'};',
+  part('game/core.js','const hosting =','let acc ='),
+  part('game/core.js','const player =','// Which part of the soundtrack'),
+  read('game/core.js').slice(read('game/core.js').indexOf('function tick()')),
+  part('game/hud.js','function markYou(','// Level with the YOU label'),
+  read('game/friends.js').split('\n').slice(399,416).join('\n'),
+  part('game/input.js','const KEYS =','muteBtn.addEventListener'),
+  read('game/input.js').slice(read('game/input.js').indexOf('function napNow()')),
+  read('game/toasts.js'),read('game/banners.js'),read('game/lessons.js'),
+  part('game/round.js','newGame.rounds =',"// A round's rivals"),
+  part('game/round.js','function start(','function youDied()'),
+  '({player,toastFade,swipeTo,newGame,go,start,beat,waiting,nextToast,endToast,level:()=>toastLevel,tick,FLAVOR,hostTick,hint:()=>steerHintOn,saved:()=>napToast})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  const clicks=[];
+  el.addEventListener=(type,fn)=>{if(type==='click')clicks.push(fn)};
+  el.contains=target=>target===el;
+  el.click=()=>clicks.forEach(fn=>fn({target:el,detail:0}));
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const source=read('online.js').split('\n');
+const section=(first,last)=>source.slice(first-1,last).join('\n');
+const Online=runInNewContext([section(102,102),section(108,116),section(142,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+function copy(g,guest) {
+  return Online.apply(guest,Online.tick(g,{holesFrom:guest.holes.size,tickLen:E.tickMs(g)}),D);
+}
+function listener(inputs,ctx,touch){
+  const {canvasEl,startBtn,pauseBtn,watchBtn}=ctx;
+  return function press(action){
+    const target=!touch?canvasEl:action==='start'?startBtn:action==='pause'?pauseBtn:action==='secondary'?watchBtn:canvasEl;
+    const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target,preventDefault(){},...data}));
+    if(touch){
+      ctx.document.elementFromPoint=()=>target;
+      const finger=(type,x,y)=>fire(type,{changedTouches:[{identifier:3,clientX:120+x,clientY:120+y}]});
+      const dir=D[action],x=dir?dir.x*50:0,y=dir?dir.y*50:0;
+      finger('touchstart',0,0);
+      if(dir)finger('touchmove',x,y);
+      finger('touchend',x,y);
+    }else{
+      const key={flash:'e',start:'Enter',pause:'p',tap:' ',down:'ArrowDown',right:'ArrowRight',up:'ArrowUp',left:'ArrowLeft'}[action];
+      const code=key===' '?'Space':key==='e'?'KeyE':key;
+      fire('keydown',{key,code,repeat:false});
+      fire('keyup',{key,code});
+    }
+  }
+}
+function device(role,touch){
+  const seat=Number(role==='guest'),size=576;
+  let sent=0;
+  const online=role?{role,seat,room:{send(){sent++},broadcast(){},rtt:()=>0}}:null;
+  let ctx; const performance={now:()=>ctx?.theGame?.time??0};
+  const records={};
+  runInNewContext(read('records.js'),{window:records});
+  const Records=records.SnakeRecords;
+  Records.undeal=()=>{};
+  assert.equal(Records.kept.isKept(),false);
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=size/2;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+    return h;
+  }}};
+  const inputs={};
+  const document={body,addEventListener:(type,fn)=>(inputs[type]??=[]).push(fn),createElement:tag=>new Element(tag),querySelector:()=>null};
+  runInNewContext(chatterCode,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+
+  assert(api.isEnabled());api.onSpeak(()=>assert.fail("shared speech"));
+  const startBtn=receiver(),pauseBtn=receiver(),watchBtn=receiver(),hint=receiver();
+  for(const b of [startBtn,pauseBtn,watchBtn])b.closest=q=>q.startsWith('button:not')?b:null;
+  ctx={
+    startBtn,pauseBtn,watchBtn,cardActions:null,noted:null,
+    $:id=>{assert.equal(id,'steer-hint');return hint},hintSpot:0,placeSteerHint(){},
+    checkAway(){},dangerOf:()=>0,sounds(){},Online,
+    theGame:undefined,online,state:'ready',Engine:E,TUNE:T,DIRS:D,Records,Chatter:api,document,boardEl,overlay,canvasEl,
+    window,performance,announcer,toastEl,boardPx:size,GRID_SIZE:T.GRID,youHideAt:0,
+    touchFirst:touch,flashedEver:false,powersTold:false,seasonsTold:new Set(),helpEl:{},innerHeight:100,
+    pick:xs=>xs[0],params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null,setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true},
+    pinnedActs:null,SnakeAI:{POOL:[]},planSent:false,waking:false,shownCard:null,napOver:null,
+    flashFrame(){},Sound:{weather(){},play(){},unlock(){}},Render:{setGame(){},setViewer(){},showYou(){},onTick(){}},
+    updateControls(){},
+    showCard(card){ctx.shownCard=card;ctx.cardActions=card.actions;overlay.classList.remove('hidden');qHide()},hideCard(){ctx.shownCard=null;ctx.cardActions=null;overlay.classList.add('hidden')},
+    leadWanted:()=>0,buildTags(){},buildOpponents(){},updateHud(){}
+  };
+  overlay.querySelector=q=>q==='.card'?{focus(){}}:null;
+  const q=runInNewContext(local,ctx);
+  const qHide=runInNewContext('hideToast',ctx);
+  const press=listener(inputs,ctx,touch),key=listener(inputs,ctx,false);
+  function silentChatter(){
+    api.layout(0,size,q.player(),true,()=>{q.toastFade();return false});
+    assert.equal(body.textContent,'');
+    assert.equal(logEl.children.length,0);
+    assert.deepEqual(structuredClone(Records.kept.load('snake-taught',{})),{});
+  }
+  return {role,seat,touch,press,key,ctx,q,hint,sent:()=>sent,silentChatter};
+}
+const stamina='One stamina: jump or dash, your choice.';
+function board(d,bottom,seed=12){
+  const {ctx,q,seat}=d;
+  ctx.helpEl.getClientRects=()=>bottom==null?[]:[{}];
+  ctx.helpEl.getBoundingClientRect=()=>({bottom});
+  ctx.announcer.writes=[];
+  rules.Math.random=()=>seed/4294967296;
+  q.newGame({humans,personas:[]});
+  const g=ctx.theGame;
+  assert.equal(g.seed,seed);
+  assert.equal(g.season,'normal');
+  assert.equal(q.player(),g.snakes[seat]);
+  assert(g.snakes.every(s=>s.isPlayer && s.alive && !s.autopilot && s.body.length===4));
+  ctx.state=d.role?'countdown':'ready';
+  return g;
+}
+function opening(touch,seed){
+  const d=device(null,touch),{ctx,press}=d;
+  board(d,100,seed);
+  assert.equal(ctx.state,'ready');
+  assert.deepEqual(ctx.announcer.writes,[]);
+  press('start');
+  assert.equal(ctx.state,'countdown');
+  assert.equal(ctx.powersTold,false);
+  assert.deepEqual(ctx.announcer.writes,[]);
+  press('start');
+  assert.equal(ctx.state,'running');
+  assert.equal(ctx.powersTold,false);
+  assert.deepEqual(ctx.announcer.writes,['Go.']);
+  return d;
+}
+function advance(d,events=[]){
+  const {ctx,q}=d;
+  assert.equal(ctx.state,'running');
+  q.tick();
+  assert.deepEqual(Array.from(ctx.theGame.events,e=>[e.type,e.snake?.id]),events);
+  assert(ctx.theGame.snakes.every(s=>s.alive && !s.autopilot));
+  q.toastFade();
+}
+function pending(d,expected){
+  assert.deepEqual(Array.from(d.q.waiting,w=>w.text),expected);
+}
+const clockwise=['right','down','left','up'];
+const refusal='Your dash needs a moment.';
+function resumeAt(d,quick){
+  const {ctx,q,key,press,touch}=d;
+  if(quick){
+    key('start');
+    assert.equal(ctx.shownCard.secondary,'Keep going');
+    if(touch)press('secondary');else key('pause');
+  }else{
+    press('pause');
+    press('start');
+    q.beat();
+    q.nextToast();
+  }
+  assert.equal(ctx.state,'running');
+  assert.deepEqual(ctx.announcer.writes,['Go.',stamina,'Awake.',stamina]);
+}
+const route={1:'up',2:'right',20:['right','down'],24:'left',26:'down',30:'right',32:'down',36:'left',47:'up',54:'left',60:'down',66:'right'};
+function drive(d,stop,retry){
+  const {ctx,q,press}=d,g=ctx.theGame;
+  while(g.tick<stop){
+    const n=g.tick+1;
+    if(g.tick && g.tick%4===0)for(const s of g.snakes.slice(1))q.swipeTo(clockwise[(s.id+g.tick/4)%4],s);
+    if(route[n])for (const action of [route[n]].flat())press(action);
+    if(retry && n===23)press('down');
+    const events={20:['dash'],22:['eat'],23:retry?['fizzle']:[],31:['spit','spat','eat']};
+    advance(d,(events[n]??[]).map(type=>[type,0]));
+    if(n===11)q.endToast();
+    checkMeal(g,q,n,retry);
+  }
+}
+function checkMeal(g,q,n,retry){
+    if(n===22)assert.equal(g.events[0].kind,'mushroom');
+    if(n===23 && retry)assert.equal(g.events[0].why,'resting');
+    if(n===31)assert.equal(g.events[2].kind,'food');
+    if(n>=22)assert.equal(!!q.player().cheek,n<31);
+    assert.equal(q.player().body.length,n>=22 && n<32?3:4);
+    const hungry=n>=25 && n<31 || n>=68;
+    assert.equal(!!g.warnedHunger,hungry);
+    assert.equal(E.hungerWarning(g,q.player())<1,hungry);
+}
+function reentry(touch,quick,retry,stop){
+  const d=opening(touch,552),{ctx,q}=d,g=ctx.theGame;
+  const old=q.FLAVOR.youStarvingSmall,fresh=q.FLAVOR.youHungry[0];
+  drive(d,25,retry);
+  pending(d,[q.FLAVOR.youAtThree[0],...(retry?[refusal]:[]),old]);
+  const at=g.time;
+  drive(d,36,retry);
+  const wetQueued=q.waiting.some(w=>w.text===q.FLAVOR.youSpitWet);
+  if(!retry || !fixed)assert.equal(wetQueued,!retry);
+  assert.equal(q.player().eaten,1);
+  assert.equal(ctx.flashedEver,!parent);
+  resumeAt(d,quick);
+  if(retry){
+    drive(d,44,retry);
+    q.endToast();q.nextToast();
+    assert.equal(ctx.announcer.textContent,refusal);
+  }
+  drive(d,stop,retry);
+  assert(g.time-at<T.LESSON_WAIT_MS);
+  q.endToast();q.nextToast();
+  const prior=['Go.',stamina,'Awake.',stamina,...(retry?[refusal]:[])];
+  const stale=parent || (!fixed && stop>=68);
+  const wet=q.FLAVOR.youSpitWet;
+  const lines=[...(stale?[old]:[]),...(wetQueued?[wet]:[]),...(stop>=68 && (retry||fixed)?[fresh]:[])];
+  assert.deepEqual(ctx.announcer.writes,[...prior,...lines.slice(0,1)]);
+  pending(d,lines.slice(1));
+  for(const [i,line] of lines.entries()){
+    if(i){q.endToast();q.nextToast()}
+    assert.equal(ctx.toastEl.textContent,line);
+    assert.equal(ctx.announcer.textContent,line);
+  }
+  pending(d,[]);
+  d.silentChatter();
+}
+for(const touch of [true,false])for(const quick of [false,true])for(const retry of [false,true])
+  for(const stop of [67,68])reentry(touch,quick,retry,stop);
+console.log('16 re-entry routes passed');
+function paired(touch,early){
+ const host=device('host',touch),guest=device('guest',!touch);
+ const g=board(host,100,552),view=board(guest,100,552);
+ assert.equal(copy(g,view).length,0);
+ host.q.go();
+ function other(dir){
+   const sent=guest.sent();
+   guest.press(dir);
+   assert.equal(guest.sent(),sent+1);
+   host.q.swipeTo(dir,g.snakes[1]);
+ }
+ function steer(n){
+   if(early && (n===1 || n===3))other("down");
+   if(n===52){host.press('right');other('down')}
+   if(n<=3)host.press(['','up','right','down'][n]);
+   else if(n<51 && (n-3)%4===0)host.press(clockwise[(1+(n-3)/4)%4]);
+   if(!early && n===37)other('down');
+   if(n>1 && (n-1)%4===0){
+     const quarter=(n-1)/4;
+     other(clockwise[(quarter+1)%4]);
+     for(const s of g.snakes.slice(2))host.q.swipeTo(clockwise[(quarter+s.id)%4],s);
+   }
+ }
+ function checkPair(n){
+   const events={3:[['eat',0]],37:[['dash',1]],52:[['dash',0],['fizzle',1]]};
+   if(early){events[1]=[["dash",1]];events[3]=[["fizzle",1],["eat",0]];events[37]=[]}
+   advance(host,events[n]??[]);
+   guest.q.hostTick(Online.tick(g,{holesFrom:view.holes.size,tickLen:E.tickMs(g)}));
+   guest.q.toastFade();
+   if(n===12)for(const d of [guest,host]){d.q.endToast();d.q.nextToast()}
+   if(n===42)host.q.endToast();
+   assert.equal(guest.ctx.flashedEver,!parent && (early||n>=37));
+   assert.equal(host.ctx.flashedEver,!parent && n===52);
+   if(n===3){
+     pending(host,[host.q.FLAVOR.youCharged]);
+     pending(guest,early?[stamina,refusal]:[]);
+     assert.equal(host.q.player().bank,300);
+   }
+   if(n===29&&early){guest.q.endToast();guest.q.nextToast()}
+   if(n===37){
+     assert(E.hungerWarning(view,guest.q.player())<1);
+     assert(E.hungerWarning(g,host.q.player())>=1);
+     if(early)pending(guest,[guest.q.FLAVOR.youHungry[0]]);
+     else assert.equal(guest.ctx.announcer.textContent,guest.q.FLAVOR.youHungry[0]);
+   }
+   if(n===50)assert.deepEqual(host.ctx.announcer.writes,['Go.',host.q.FLAVOR.youCharged,host.q.FLAVOR.flashKey]);
+ }
+ for(let n=1;n<=52;n++){steer(n);checkPair(n)}
+ assert.equal(g.events[1].why,'resting');
+ pending(host,[stamina]);
+ assert.equal(host.ctx.toastEl.classList.contains('leaving'),!parent);
+ pending(guest,early?[guest.q.FLAVOR.youHungry[0]]:[refusal]);
+ for(const d of [host,guest]){d.q.endToast();d.q.nextToast();d.silentChatter()}
+ assert.equal(host.ctx.announcer.textContent,stamina);
+ assert.equal(guest.ctx.announcer.textContent,early?guest.q.FLAVOR.youHungry[0]:refusal);
+}
+for(const touch of [true,false])for(const early of [true,false])paired(touch,early);
+console.log('4 paired routes passed');

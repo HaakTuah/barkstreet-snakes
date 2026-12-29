@@ -1,0 +1,100 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index fbc5760..ab5a325 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -214,8 +214,8 @@ a leap now down on it, puts the flier out (it comes down on a body).
+ - *The cue:* a body over a pit is drawn as a bridge, and a head on another's back rides on top of it, with its shadow
+   on the back below (`03-the-snake-as-a-character.md`, "Bridges and jumps you can see"). The tail end's last cells over
+   the pit get a creak and a sag as it nears.
+-- *The lesson:* the first time a snake lies across a pit near you, "A snake across a hole is a bridge, until its tail
+-  passes."
++- *The lesson:* with another snake across a hole within four cells, your snake says "My bridge goes with that tail."
++  It counts only when the bubble fits, once in each of the first two rounds you see it.
+ - *The Field guide's Bridges row:* "A snake lying across a hole is a bridge: crawl onto its back there, or land on it
+   from a jump. Get off onto bark before its tail passes, or you fall in."
+ - *The rivals* plan across bridges with the time each cell frees up, use them to reach an island, and never start
+diff --git a/game/lessons.js b/game/lessons.js
+index a766845..4c192e7 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,6 +35,7 @@ const Lessons = {
+     Lessons.goldenApple(me, move.apple);
+     Lessons.stamina(me, move);
+     if (move.dash) Lessons.dashLesson(me, move);
++    Lessons.bridge(me, move);
+   },
+
+   // Announcements follow the step's tick increment. In snow a full meal can
+@@ -79,7 +80,7 @@ const Lessons = {
+         if (key === 'goldHeld') Lessons.countHeld = held;
+       },
+       get avoid() {
+-        const cells = Lessons.keepClear(game, me, subject);
++        const cells = Lessons.keepClear(game, me, subject, key);
+         if (key === 'ringRace') {
+           for (const flier of game.snakes) if (flier.alive && flier.flight?.ring) cells.push(flier.flight.ring);
+         }
+@@ -94,12 +95,13 @@ const Lessons = {
+
+   // Read at placement. A meal one turn away, a wet mushroom and the dotted
+   // line must stay in sight. A shot can wrap but never uses a portal.
+-  keepClear(game, me, subject) {
++  keepClear(game, me, subject, key) {
+     const head = me.body[0];
+     const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1 ||
+       (f.spitBy === me.id && game.tick < f.slideUntil)) || [];
+     if (me.flight) cells.push(landingOf(me));
+     if (subject) cells.push(subject);
++    if (key === 'bridgeFirst') cells.push(...Lessons.dashHoles(game, me, 4)); // the holes within bridgeNear’s reach
+     if (me.cheek) Lessons.keepAimClear(game, me, cells);
+     return cells;
+   },
+@@ -758,6 +760,30 @@ const Lessons = {
+     return x >= 0 && x < TUNE.GRID && y >= 0 && y < TUNE.GRID;
+   },
+
++  // A nearby bridge can come and go during a banner. Check each approach
++  // step, leaving a blocked warning its place in the voice.
++  bridgeDue(game, me, move) {
++    if (!me?.alive || me.autopilot || move.danger || !game.holes.size || game.told?.bridge) return false;
++    if (game.lastPickupOrHit === game.tick || game.lastStaminaInterruption === game.tick) return false;
++    if (Lessons.voiceHeld?.() || Lessons.pickupHeld() || Lessons.refillPending(me)) return false;
++    return Lessons.learning('bridgeFirst') && bridgeNear(me);
++  },
++
++  bridge(me, move) {
++    const game = theGame;
++    if (!Lessons.bridgeDue(game, me, move)) return;
++    const { tick, lastPickupOrHit, lastStaminaInterruption } = game;
++    // Only a reading already seen can finish after that step.
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive && !me.flight &&
++      me.stunUntil <= game.tick && !game.warnedHunger && game.lastPickupOrHit === lastPickupOrHit &&
++      game.lastStaminaInterruption === lastStaminaInterruption && (shown || game.tick === tick);
++    Lessons.speak(me, 'bridgeFirst', current, () => {
++      shown = true;
++      Lessons.remember('bridgeFirst', 'bridge');
++    });
++  },
++
+   pocketReading(game, me) {
+     return !me.queue?.length && me.heldReverse?.tick !== game.tick &&
+       !me.flight && Lessons.steadyDash(game, me) && Lessons.dashLane(me);
+@@ -1140,8 +1166,6 @@ const Lessons = {
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+     }
+-    // Another snake lying across a pit near you: bridges, once.
+-    if (me?.alive && theGame.tick % 4 === 2 && promptFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // A flier coming down on your line, within a leap now's reach, your jump ready: you could have cut it off. Once.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 3 && promptFree() && !theGame.told?.leapNow && Engine.leapIn(theGame, me) === 0 && fliersAhead(me) && once('leapNow')) return toast(touchFirst ? FLAVOR.leapNow.replace('Press', 'Tap') : FLAVOR.leapNow, 2800, 'you', 'lesson');
+     // Boxed in, with a gap you could hop to an island and your jump ready: the island hop, once.
+@@ -1289,7 +1313,7 @@ const Lessons = {
+       ['hole', 'Holes', 'The woodpecker’s, once it starts pecking. Bumping one is a crash, like the edge; a peck right under your head is the end (in its fight, a crash).'],
+       ['bridge', 'Bridges', 'A snake lying across a hole is a bridge: crawl onto its back there, or land on it from a jump. Get off onto bark before its tail passes, or you fall in.', {
+         youPeckedUnder: 'Pecking under you! Only your head can fall in.', // (a body over a fresh hole bridges it)
+-        bridgeFirst: 'A snake across a hole is a bridge, until its tail passes.', // (the first time a snake lies across a hole near you: round six B's bridges)
++        bridgeFirst: 'My bridge goes with that tail.',
+       }],
+       ['land', 'Borders', 'Sovereign’s realm and Colonist’s colonies. Cross one and its owner notices, and says so.'],
+       ['lostflag', 'Lost flags', 'A flag the woodpecker pecks out is lost: the colony goes, and a capital moves.', {

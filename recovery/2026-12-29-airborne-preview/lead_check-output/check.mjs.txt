@@ -1,0 +1,68 @@
+// Guard the distinction between a drawing hint and eligibility to support a head over a pit.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+assert.equal(process.versions.node, '24.22.3');
+const source = readFileSync('render/lead.js', 'utf8');
+function declaration(name) {
+  const start = source.indexOf('function ' + name + '(');
+  const end = source.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start);
+  return source.slice(start, end + 2);
+}
+const lookup = source.split('\n').find(line => line.startsWith('const snakeAt = '));
+assert.ok(lookup);
+const GRID = 24;
+const key = ({x, y}) => GRID * y + x;
+const cell = (x, y) => ({x, y});
+const north = cell(0, -1), east = cell(1, 0);
+const column = (x, y, length) => Array.from({length}, (_, i) => cell(x, y + i));
+
+// Only the named drawing math and the current-body lookup. No other module runs.
+const lead = Function('GRID', 'game', 'wayOf', 'asksJump', 'asksFlash', `
+  "use strict";
+  const stays = new Uint8Array(GRID * GRID), cover = new Uint8Array(GRID * GRID);
+  const coverBy = new Int16Array(GRID * GRID);
+  let staysTick = -1, staysGame = null, stepX, stepY;
+  const offBoard = (x, y) => x < 0 || y < 0 || x >= GRID || y >= GRID;
+  function stepOn(s, x, y, d) {
+    stepX = x + d.x;
+    stepY = y + d.y;
+  }
+  ${lookup}
+  ${declaration('syncStays')}
+  ${declaration('predict')}
+  ${declaration('bridgeFor')}
+  const out = {};
+  syncStays();
+  predict(game.rider, out);
+  return out;
+`);
+
+function turn(label, pitRows, jumper, expectedMove, expectedBridge) {
+  const rider = {id: 1, alive: true, dir: north, body: column(9, 3, 4), grow: 0, stunUntil: 0};
+  const snakes = jumper ? [jumper, rider] : [rider];
+  const holes = new Set(pitRows.map(y => key(cell(10, y))));
+  const game = {rider, tick: 8, snakes, holes};
+  const before = structuredClone(game);
+  const out = lead(GRID, game, s => { assert.equal(s, rider); return east; }, () => false, () => false);
+  assert.deepEqual(game, before);
+  assert.deepEqual(out, {mx: 10, my: 3, mv: expectedMove, mg: 0, ml: 0, mf: 0, lr: 0, mdx: 1, mdy: 0});
+
+  // Restricted rule for just one other snake without growth, stun, crash or explosion.
+  // The rider has no segment on target and both heads are elsewhere.
+  const target = key(cell(10, 3));
+  assert.ok(snakes.every(s => key(s.body[0]) !== target));
+  assert.ok(!rider.body.some(c => key(c) === target));
+  const kept = jumper && jumper.body.slice(1, -1).some(c => key(c) === target);
+  const support = Boolean(kept && holes.has(target) && !jumper.flight && !holes.has(key(jumper.body[0])));
+  assert.equal(support, expectedBridge);
+  console.log(label, 'mv', out.mv, 'eligible', support);
+}
+
+const settled = {id: 0, alive: true, dir: north, body: column(10, 2, 4), grow: 0, stunUntil: 0};
+const flying = {...settled, flight: {dir: north, over: [cell(10, 1)]}};
+turn('landed', [3], settled, 1, true);
+turn('still flying', [3, 2, 1], flying, 1, false);
+turn('open pit', [3], null, 0, false);
+turn('departing tip', [3], {...settled, body: column(10, 1, 3)}, 0, false);

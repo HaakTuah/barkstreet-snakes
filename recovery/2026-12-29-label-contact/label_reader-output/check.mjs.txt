@@ -1,0 +1,77 @@
+// Challenge ledge word clearance in design 38. Run from the clean review clone.
+import { readFileSync as read } from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const src = read('render/bird-perch.js','utf8').split('// Its perches,')[0];
+const before = 'x + b <= l || x + a >= r', after = 'x <= l - b || x >= r - a';
+assert(src.includes(before)); // Original reviewed change, pinned even if the proposal is revised.
+function make(code) {
+  return Function('innerHeight','y','tx','words','rims', `
+    'use strict';
+    const innerWidth=390, CELL=32, SIZE=768, perches=new Map(), drumAt=new Map();
+    let birdLayout=0, SEE_R, B_IN;
+    ${code}
+    setBoardRect(4,y,382,{left:0,right:390,top:y,bottom:innerHeight,ledge:innerHeight-y-382,words,rims});
+    return perchFor(tx,16);
+  `);
+}
+const main=make(src), fix=make(src.replace(before,after)), sc=382/768;
+const label=(left,right,dy=14)=>({left,right,top:546+dy,bottom:562+dy});
+const buttons=(labels,h)=>labels.flatMap(({left,right})=>[1,-1].map(face=>({face,x:face===1?left-13:right+13,top:h===44?556:552,bottom:h===44?600:582})));
+const switches=[label(293,311),label(347,365)], speeds=[label(73,89),label(123,139),label(173,189)];
+const larger=[844,164,16,[label(12,90+3/64,66),...switches],buttons(switches,44)];
+const smaller=[610,164.625,752,[label(12,52),...speeds,...switches],buttons([...speeds,...switches],30)];
+const axis=p=>4+sc*p.x;
+const extents=(p,unit)=>[axis(p)-(p.flip===1?1.25:2.75)*unit-1.5,axis(p)+(p.flip===1?2.75:1.25)*unit+1.5];
+const close=(a,b)=>assert(Math.abs(a-b)<1e-10);
+function clear(p,unit,words) {
+  const [l,r]=extents(p,unit);
+  assert(p.side==='ledge' && l>=0 && r<=390);
+  for(const w of words) assert(r-w.left<1e-10 || w.right-l<1e-10);
+}
+for(const [input,unit,flip,target,old] of [[larger,382/768*32*.85*1.7*1.6,-1,90+3/64,293],[smaller,60.375/6.2,1,293,189]]) {
+  const a=main(...input),b=fix(...input),i=flip===1?1:0;
+  assert.equal(b.flip,flip); assert.equal(a.s,b.s);
+  close(extents(a,unit)[1-i],old); close(extents(b,unit)[i],target); clear(b,unit,input[3]);
+  console.log('facing',flip,'before and after',axis(a),axis(b));
+}
+for(const step of [-1,0,1]) {
+  const row=[...speeds,label(285.625,303.625),label(346+step/64,364+step/64)];
+  for(const test of [main,fix]){
+    const p=test(610,163.96875,752,[label(12,52),...row],buttons(row,30));
+    clear(p,61.03125/6.2,row);
+    close(axis(p),step===1?317.4453125:257.0546875); // Both miss the exact fit.
+  }
+}
+for(const [tx,rim,flip] of [[176,102,-1],[752,334,1]]) {
+  const p=fix(584,164,tx,smaller[3],smaller[4]);
+  assert(p.rim && p.flip===flip); clear(p,35/6.2,smaller[3]); close(axis(p),rim-flip*.95*35/6.2);
+  const full=[844,164,tx], row=[...smaller[3],larger[3][0]], rims=buttons([...speeds,...switches],44);
+  assert.deepEqual(fix(...full,row,rims),fix(...full,[],rims));
+}
+const initial=axis(fix(584,164,336,[],[]));
+const tie=fix(584,164,336,[label(initial-8,initial+8)],[]);
+assert.equal(tie.flip,-1); close(extents(tie,35/6.2)[0],initial+8);
+console.log('Controls confirmed, including the shared exact-fit limitation.');
+// Equal CSS fit becomes an inverted interval. First leave a distant alternative, then close that gap too.
+for(const only of [false,true]) for(const step of [-1,0,1]) {
+  const w=only?20:16, delta=step/64, left=281.984375+delta, right=239.921875;
+  const row=[right-106,right-53,right].map(x=>label(x-w,x));
+  row.push(label(left,left+18),only?label(341.984375,361.984375):label(346,364));
+  if(only) row[3].right+=2;
+  const labels=[only?label(12,74):label(55,95),...row];
+  const base=[610,164.453125,560], rims=buttons(row,30), unit=60.546875/6.2;
+  const old=main(...base,labels,rims), now=fix(...base,labels,rims);
+  assert.equal(old.flip,1); assert.equal(now.flip,1);
+  const [a,b]=extents(old,unit), [c,d]=extents(now,unit);
+  if(step>=0){clear(old,unit,labels); close(b,left); close(a,right+delta)}
+  if(step>0){clear(now,unit,labels); close(c,right+delta); close(d,left)}
+  else if(only){
+    assert.deepEqual(now,fix(...base,[],rims)); assert(now.rim); close(d-left,6.078125);
+    if(step<0) assert.deepEqual(old,now);
+  } else {
+    clear(now,unit,labels); close(c,12.9375); close(d,55);
+    if(step<0) assert.deepEqual(old,now);
+  }
+  console.log('only gap',only,'change in 64ths',step,[a,b],[c,d]);
+}

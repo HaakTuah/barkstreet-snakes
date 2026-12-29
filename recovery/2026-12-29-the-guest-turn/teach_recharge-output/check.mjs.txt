@@ -1,0 +1,248 @@
+// Run from the staged tree. Share the opening check's inert elements and listener adapter.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const read = file => readFileSync(file,'utf8');
+const src=read('../teach_openmeal-output/check.mjs');
+const adapter = src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('function turnOthers('))
+ .replaceAll('E,T,D','E,T,D,board,seededWhile')
+
+ .replace("  q.go();","  if(!g.tick) q.go(); else {ctx.state='running';ctx.steerHintOn=false;}")
+ .replace('function setup(touch)','function setup(touch, g, seat, Records, advance)')
+ .replace(/  const humans =[^]*?const \[me\] = g.snakes;/,'  const me = g.snakes[seat];')
+ .replace('theGame:g,online:null','theGame:g,Records,online:seat?{seat}:null')
+ .replace('guesting:()=>false','guesting:()=>!!seat')
+ .replace('const dying=E.step(g);','const dying=advance();');
+const {E,T,D,board,seededWhile,setup}=runInNewContext(
+ adapter+'\n({E,T,D,board,seededWhile,setup})',
+ {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+const lines=(a,b)=>read('online.js').split('\n').slice(a-1,b).join('\n');
+const Online=runInNewContext([lines(102,103),lines(108,116),lines(142,194),
+ lines(242,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+function device(){
+ const window={};
+ runInNewContext(read('records.js'),{window});
+ assert(!window.SnakeRecords.kept.isKept());
+ return window.SnakeRecords;
+}
+const make=()=>E.createGame({humans:['Green','Pear','Orange','Peach'].map(name=>({name})),personas:[],season:'normal',seed:7});
+function fixture(touch,seat,Records,host=make()){
+ const g=seat?E.createGame({humans:host.snakes.map(({name,color})=>({name,color})),personas:[],season:"normal",seed:7}):host;
+ const copy=()=>Online.apply(g,Online.tick(host,{holesFrom:g.holes.size,tickLen:E.tickMs(host)}),D);
+ if(seat)copy();
+ const advance=()=>{
+   assert(host.snakes.every(s=>s.isPlayer&&s.alive&&!s.autopilot));
+   const dying=E.step(host);
+   assert.equal(dying.length,0);
+   assert(!host.events.some(e=>e.type==='crash'||e.type==='cut'));
+   return seat?copy():dying;
+ };
+ const u=setup(touch,g,seat,Records,advance);
+ assert.equal(u.q.player(),u.me);
+ const who=host.snakes[seat];
+ if(seat){
+   // Only the listener's ordinary commands. No network or connection.
+   const control=runInNewContext(read('game/input.js').split('const KEYS =')[1].split('// A friend sees')[0]
+       .slice(read('game/input.js').split('const KEYS =')[1].indexOf('function turn('))+'\n({swipeTo,powerOf})',
+       {theGame:host,Engine:E,DIRS:D,TUNE:T,performance:u.ctx.performance});
+   u.ctx.online.room={send(action){
+     if(action.t==='pow')control.powerOf(who,action.k);
+     else {assert.equal(action.t,'swipe');control.swipeTo(action.d,who);}
+   }};
+ }
+ function input(what){
+   if(touch){
+     if(what==='jump')return u.finger();
+     const d=what==='dash'?u.me.dir:D[what];
+     return u.finger(24*d.x,24*d.y);
+   }
+   const key=what==='jump'?' ':what==='dash'?'e':'Arrow'+what[0].toUpperCase()+what.slice(1);
+   const code=key===' '?'Space':key==='e'?'KeyE':key;
+   u.key(key,code);u.fire('keyup',{key,code});
+ }
+ return Object.assign(u,{host,who,input});
+}
+const otherRoutes=[
+ [20,{3:'up',6:'left',13:'down',16:'right'}],
+ [26,{8:'left',11:'up',21:'right',24:'down'}],
+ [24,{10:'down',13:'right',22:'up',1:'left'}],
+ [30,{14:'left',16:'down',29:'right',1:'up'}]
+];
+function others(u,i){
+ otherRoutes.forEach(([n,turns],j)=>{
+   const d=turns[(i-1)%n+1];
+   if(i>1&&j!==u.me.id&&d)u.q.turn(d,u.host.snakes[j]);
+ });
+}
+function act(u,i,blocked=false){
+ u.step();assert.equal(u.g.tick,i);
+ const me=u.me;
+ assert.equal(E.stamina(u.g,me),E.stamina(u.host,u.who));
+ assert.equal(E.flashIn(u.g,me),E.flashIn(u.host,u.who));
+ assert.equal(E.leapIn(u.g,me),E.leapIn(u.host,u.who));
+ if(blocked)u.api.layout(0,360,me,true,{x:0,y:0,w:360,h:360});else u.place();
+ const ev=Array.from(u.g.events).filter(e=>e.snake===me);
+ return ev;
+}
+const shared='My jump and dash share stamina.',dash='I needed more stamina to dash.',jump='I needed more stamina to jump.';
+function count(u,k){return u.ctx.Records.kept.load('snake-taught',{})[k]||0;}
+function voice(u,current,history){
+ const name=u.me.name;
+ assert.equal(u.status.attributes.role,'status');
+ assert.equal(u.status.textContent,current?name+': '+current:'');
+ assert.equal(u.bubble?.style.visibility===''?u.bubble.textContent:'',current);
+ assert.deepEqual(Array.from(u.logEl.children,e=>e.textContent),history.map(line=>name+' '+line));
+ assert(!u.q.bannerLog.some(b=>[shared,dash,jump].includes(b.text)));
+}
+function opening(touch,seat,Records,n,blocked=false){
+ const u=fixture(touch,seat,Records);
+ if(n===2)u.api.setEnabled(false);
+ assert(u.g.went&&u.g.tick===0&&u.g.time===0);
+ const path=seat?{6:'up',10:'right',12:'up',19:'right',20:'up',28:'left'}:
+   {6:'up',8:'right',11:'down',15:'left',18:'down',29:'right'};
+ const refusal='fizzleFlash.resting',shown=n<=2&&!blocked,meal=seat?11:7,log=[];
+ for(let i=1;i<=32;i++){
+   others(u,i);
+   if(path[i])u.input(path[i]);
+   if(i===1){u.input('jump');u.input('jump');}
+   if(i===2||i===32)u.input('dash');
+   const ev=act(u,i,blocked&&i===5);
+   if(i===1){
+     assert(ev.some(e=>e.type==='leap'&&!e.gold&&e.now));
+     assert.equal(E.leapIn(u.g,u.me),0);assert(E.flashIn(u.g,u.me)>0);
+     voice(u,'',[]);
+   }
+   if(i===5){
+     assert(ev.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'));
+     if(shown)log.unshift(dash);
+     if(blocked)assert.equal(u.bubble.style.visibility,'hidden');
+     voice(u,shown?dash:'',log);
+     if(!blocked)u.place();
+     assert.equal(count(u,refusal),blocked?0:Math.min(n,2));
+   }
+   if(i===meal){
+     assert(ev.some(e=>e.type==='eat'&&e.kind==='food'));
+     voice(u,'',log);
+   }
+   if(i===28)assert(E.flashIn(u.g,u.me)>0);
+   if(i===29)assert.equal(E.flashIn(u.g,u.me),0);
+   if(i===32){
+     assert(ev.some(e=>e.type==='dash'&&e.plain));
+     assert(ev.some(e=>e.type==='eat'&&e.kind==='food'));
+     assert.equal(u.me.eaten,2);
+     if(n<=2)log.unshift(shared);
+     voice(u,n<=2?shared:'',log);
+     assert.equal(count(u,'youStamina'),Math.min(n,2));
+   }
+ }
+}
+// A spanning body lets a refused jumper cross safely. The other person
+// creates the bridge with a real leap on the setup move.
+function bridge(touch,seat,Records,n,blocked=false){
+ const start=[[[5,3],[4,3],[3,3],[2,3]],'right'], span=[[[9,2],[9,1],[8,1],[7,1]],'down'];
+ const away=[[[20,5],[20,4],[20,3],[20,2]],'down'],west=[[[3,18],[3,19],[3,20],[3,21]],'up'];
+ const host=seededWhile(7,()=>board(seat?[span,away,start,west]:[start,away,span,west],{food:[[9,1],[10,15]]}));
+ host.holes.add(3*T.GRID+9);host.holes.add(14*T.GRID+10);
+ const path={4:'up',6:'right',13:'down',21:'left',27:'down'};
+ const other=host.snakes[2-seat];
+ E.leap(host,other);E.letGo(host,other);assert.equal(E.step(host).length,0);
+ const u=fixture(touch,seat,Records,host);
+ if(n===2)u.api.setEnabled(false);
+ const log=[],shown=n<=2&&!blocked;
+ for(let i=2;i<=32;i++){
+   for(const j of [1,3]){
+     const [n,turns]=otherRoutes[j],d=turns[(i-1)%n+1];
+     if(i>1&&d)u.q.turn(d,host.snakes[j]);
+   }
+   if(i===16)u.q.turn('right',other);
+   if(i===23)u.q.turn('down',other);
+   if(i===27)u.q.turn('left',other);
+   if(path[i])u.input(path[i]);
+   if(i===2)u.input('dash');
+   if(i===3||i===31)u.input('jump');
+   const ev=act(u,i,blocked&&i<4);
+   if(i===2||i===3){
+     if(i===2)assert(ev.some(e=>e.type==='dash'&&e.plain));
+     else{
+       assert(ev.some(e=>e.type==='fizzle'&&!e.flash&&e.why==='resting'));
+       assert.equal(u.me.body[0].x,9);assert.equal(u.me.body[0].y,3);
+     }
+     if(shown)log.unshift(i===2?shared:jump);
+     if(blocked)assert.equal(u.bubble.style.visibility,'hidden');
+     voice(u,shown?log[0]:'',log);
+     assert.equal(count(u,i===2?'youStamina':'fizzle.resting'),blocked?0:Math.min(n,2));
+   }
+   if(i===5){
+     assert(ev.some(e=>e.type==='eat'&&e.kind==='food'));
+     voice(u,'',log);
+   }
+   if(i===29)assert(E.leapIn(u.g,u.me)>0);
+   if(i===30)assert.equal(E.leapIn(u.g,u.me),0);
+   if(i===31){
+     assert(ev.some(e=>e.type==='leap'&&!e.gold&&e.x===10&&e.y===14));
+     if(blocked)log.unshift(shared);
+     voice(u,blocked?shared:'',log);
+   }
+   if(i===32){
+     assert(ev.some(e=>e.type==='eat'&&e.kind==='food'&&e.x===10&&e.y===15));
+     assert(!u.me.flight&&u.me.eaten===2);
+     assert.equal(count(u,'fizzle.resting'),blocked?0:Math.min(n,2));
+   }
+ }
+}
+// A second open-ground press is distinct from a refusal event.
+// Compare both sides of the expiry boundary and record the guest discrepancy.
+function bare(touch,seat,attempt,early=false){
+ const u=fixture(touch,seat,device());
+ const path=seat?{9:'up',13:'right',19:'up'}:{9:'down',15:'left',19:'up',27:'right'};
+ const log=[dash,shared];
+ const line=touch?'I need two taps on bare bark. Tap':'I need two presses on bare bark. Space or click';
+ const late=attempt.includes(25),double=attempt.includes(23);
+ for(let i=1;i<=(late?33:seat?34:35);i++){
+   others(u,i);
+   if(path[i])u.input(path[i]);
+   if(i===1)u.input(seat?'left':'right');
+   if(i===2)u.input('dash');
+   if(early&&(i===3||i===4)||attempt.includes(i)||!late&&(i===31||i===32))u.input('jump');
+   const ev=act(u,i);
+   if(i===1)voice(u,shared,[shared]);
+   if(i===2){
+     assert(ev.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'));
+     voice(u,dash,log);
+   }
+   if(early&&i===9){
+     assert(u.who.leapNow&&u.who.leapArmed===8);
+     assert.equal(u.status.textContent,u.me.name+': '+dash);assert.equal(count(u,'fizzleFlash.resting'),1);
+   }
+   if(i===(seat?18:26)){
+     assert(ev.some(e=>e.type==='eat'&&e.kind==='food'));
+     voice(u,'',log);
+   }
+   if(i>2)assert(!ev.some(e=>e.type==='fizzle'));
+   if(i<30)assert(!ev.some(e=>e.type==='leap'));
+   if(i===28)assert.equal(Math.ceil(E.leapIn(u.g,u.me)),52);
+   if(i===29){
+     assert.equal(E.leapIn(u.g,u.me),0);
+     assert.equal(u.who.leapArmed,late?29:28);
+     assert.equal(Boolean(u.who.leapNow),double||late);
+     const taught=!late&&(!double||seat===2);
+     if(taught)log.unshift(line);
+     voice(u,taught?line:'',log);
+     assert.equal(count(u,'leapNothing'),Number(taught));
+   }
+   if(i===30||i===32)assert.equal(ev.some(e=>e.type==='leap'&&e.now&&!e.gold),i===(late?30:32));
+ }
+ assert(!u.me.flight&&u.me.alive);
+}
+for(const touch of [false,true])for(const seat of [0,2]){
+ for(const route of [opening,bridge]){
+   const records=device();
+   for(const n of [1,2,3])route(touch,seat,records,n);
+   route(touch,seat,device(),1,true);
+ }
+ for(const presses of [[24],[23,24],[24,25]])bare(touch,seat,presses);
+ bare(touch,seat,[23,24],true);
+}
+console.log('Replayed 48 openings and crossings. After two presses on moves 23 and 24, only guests received leapNothing on 29.');

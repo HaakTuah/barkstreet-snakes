@@ -1,0 +1,100 @@
+// Run from the checkout with the adjacent redline fixture.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const args=process.argv.slice(2), before=args.includes('--before');
+assert.deepEqual(args,before?['--before']:[]);
+const src=readFileSync('../teach_redline-output/check.mjs','utf8');
+const fixture=src.slice(src.indexOf('assert.equal(process.version'),src.indexOf('const tracks={\n  full:'))
+  .replace('if(x)this.writes?.push(x);','this.writes?.push(x);')
+  .replace('  q.go();','  announcer.writes=[]; q.go();');
+const {setup,press,outside,start,apple,urgent,D,clear}=runInNewContext(
+  fixture+'\n({setup,press,outside,start,apple,urgent,D,clear})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,structuredClone,process,console});
+const powers='Tap jumps. Swipe ahead dashes.';
+function checkGo(u,touch){
+  const {ctx,g,me}=u;
+  assert.equal(g.seed,7);
+  assert.equal(g.season,'normal');
+  assert(g.went && !g.tick && apple(g));
+  assert.equal(ctx.helpEl.getClientRects().length,0);
+  assert.equal(ctx.toastEl.hidden,false);
+  assert.equal(ctx.toastEl.textContent,touch?powers:'Slither!');
+  assert.equal(ctx.toastEl.dataset.kind,touch?'you':'go');
+  assert.equal(ctx.powersTold,touch);
+  assert.equal(me.eaten,0);
+  const writes=touch?(before?[powers,'Go.']:['Go. '+powers]):['Go.'];
+  assert.deepEqual(Array.from(ctx.announcer.writes),writes);
+  assert.equal(ctx.announcer.textContent,writes.at(-1));
+  assert.equal(u.logEl.children.length,0);
+}
+function atDecision(u,route){
+  const {me,g,host}=u,p=host.snakes[me.id];
+  assert.equal(host.time>=p.nextStarve,true);
+  assert(me.alive && me.body.length===3 && me.eaten===0 && apple(g));
+  assert.equal(me.dir,D.right);
+  assert.deepEqual([me.body[0].x,me.body[0].y],[route==='walk'?14:15,17]);
+  if(route==='save'){
+    press(u,'up');
+    assert.equal(p.queue[0],D.up);
+    if(u.ctx.online)assert.equal(u.q.Lessons.guestTurns.get(me).queue[0],D.up);
+  }
+  u.place();
+  assert.equal(u.status.textContent,me.name+': '+urgent);
+  assert.equal(u.bubble.textContent,urgent);
+  assert.equal(u.bubble.style.visibility,'');
+  clear(u,15,16);
+  clear(u,me.body[0].x,17);
+}
+function finish(u,route){
+  const {me,host,g}=u,p=host.snakes[me.id], save=route==='save';
+  assert.equal(u.cues.filter(k=>k==='hungerWarn').length,1);
+  assert.equal(u.logEl.children.length,1);
+  assert.equal(u.status.textContent,'');
+  assert.equal(u.logEl.children[0].textContent,me.name+' '+urgent);
+  assert.deepEqual(structuredClone(u.ctx.Records.kept.load('snake-taught',{})),{});
+  for(const [board,s] of [[g,me],[host,p]]){
+    assert.equal(s.alive,save);
+    assert.equal(s.eaten,Number(save));
+    assert.equal(apple(board),!save);
+    assert.equal(board.events.some(e=>e.snake===s && e.type==='eat' && e.kind==='food'),save);
+    assert.deepEqual([s.body[0].x,s.body[0].y],save?[15,16]:[route==='walk'?15:16,17]);
+  }
+  if(save){
+    assert.equal(p.ateTick,101);
+    assert.equal(p.grow,1);
+    assert.equal(p.bank,0);
+    assert(!g.warnedHunger);
+  }else assert.equal(p.fatal,'hunger');
+}
+function play(seat,touch,route){
+  const u=setup(touch,seat,!seat),{me,g}=u;
+  checkGo(u,touch);
+  const keys={...start(seat),28:'up',36:'right',44:'down',52:'left',60:'up',76:'right',82:'down',91:'right',92:'down'};
+  // Turn at the same corner. Without a dash it takes one more move to get there.
+  if(route==='walk')keys[100]='right';
+  else Object.assign(keys,{96:'down',99:'right'});
+  let firstWrite;
+  for(let i=1;i<=102;i++){
+    outside(u,i);
+    if(keys[i])press(u,keys[i]);
+    if(i===102)atDecision(u,route);
+    u.step(i===102 && route!=='save');
+    u.place();
+    const own=g.events.filter(e=>e.snake===me);
+    assert.equal(own.some(e=>e.type==='dash'),i===1||i===96&&route!=='walk');
+    if(i<102)assert.equal(me.eaten,0);
+    if(i===37)assert.equal(g.warnedHunger.id,seat);
+    if(i===(route==='walk'?99:98))assert.deepEqual([me.body[0].x,me.body[0].y],[12,17]);
+    if(!firstWrite && u.status.textContent)firstWrite=i;
+  }
+  finish(u,route);
+  return firstWrite;
+}
+for(const seat of [0,2])for(const touch of [true,false]){
+  const writes=['save','miss','walk'].map(route=>play(seat,touch,route));
+  assert.deepEqual(writes,Array(3).fill(seat?(touch?77:74):72));
+  console.log({seat,touch,firstPersonalStatus:writes[0],outcomes:['ate','starved','starved']});
+}

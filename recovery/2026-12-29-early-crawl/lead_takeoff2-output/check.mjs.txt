@@ -1,0 +1,314 @@
+// Hold a crawl at a false bridge without suppressing a takeoff or a crossing after an air bump.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+assert.equal(process.versions.node, '24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const req = createRequire(process.cwd() + '/tools/game-files.js');
+const { E, T, D, board, seededWhile } = Function('require', read('tools/rules/00-setup.js') +
+  '\nreturn {E,T,D,board,seededWhile};')(Object.assign(name => req(name), {main:{path:process.cwd()+'/tools'}}));
+const source = read('render/lead.js').split('\n');
+const mode = process.argv[2];
+assert.ok(['base','candidate'].includes(mode));
+const candidate = mode === 'candidate';
+assert.equal(T.DRAW_LEAD_MAX, .5);
+const line = start => {
+  const hits = source.filter(l=>l.startsWith(start));
+  assert.equal(hits.length, 1, start);
+  return hits[0];
+};
+const fn = name => {
+  const i = source.indexOf(line('function '+name+'(')), j = source.indexOf('}',i);
+  assert.ok(j>i);
+  return source.slice(i,j+1).join('\n');
+};
+const probe = Function('game','rider','T','SnakeEngine','viewer','reverse',[
+    '"use strict"; const GRID=T.GRID, viewerId=viewer ?? rider.id, timeAt=0, timeFrom=0;',
+    'const live=game.snakes.filter(s=>s.alive), anim=new Map(live.map(s=>[s,{}])), pressSeen={stun:-1,dir:null};',
+    ...['const stays = ','let staysTick = ','const snakeAt = ','const wd = ','const PRESS_TICKS = ','const heardOf = ','const wrapX = ','const offBoard = ',
+        'let stepX = ','const asksJump = ','const asksFlash = ','let offX = ','let landX = ','const burningAt = ','const hurdleAt = '].map(line),
+    ...['syncStays','bridgeFor','stepOn','intoNeck','wayOf','predict','ringAhead','hops','hopsTo','lastsFor','flashReach','cutsAt','meetings','drawnOff'].map(fn),
+    `if (reverse) live.reverse();
+    syncStays();
+    for (const s of live) predict(s,anim.get(s));
+    meetings();
+    if (viewer !== undefined) return game.snakes.map(s=>{const a=anim.get(s); return [a.mx,a.my,a.mv,a.mg,a.ml,a.mf];});
+    const a=anim.get(rider);
+    return [a.mx,a.my,a.mv,a.ml,a.mf,...[0,.25,.5].map(f=>{ drawnOff(rider,a,0,f,false); return [offX,offY]; })];`
+  ].join('\n'));
+
+const direction = (x,y)=>Object.keys(D).find(k=>D[k].x===x && D[k].y===y);
+const north=direction(0,-1), east=direction(1,0);
+const jumper = [[[10,4],[10,5],[11,5],[11,4],[11,3],[11,2],[10,2],[9,2]],north];
+const rider = [[[9,5],[9,6],[9,7],[9,8]],north];
+const third = x=>[[[x,1],[x-1,1],[x-2,1],[x-3,1]],east];
+const cell = ({x,y})=>[x,y];
+const key = (x,y)=>y*T.GRID+x;
+const expected = m=>[10,3,m,0,0,[0,0],[m/4,0],[m/2,0]];
+
+// Two viewer choices and both live orders for the independent controls.
+const west = direction(-1,0);
+const row=[[[7,9],[6,9],[5,9],[4,9]],east], col=[[[10,10],[10,11],[10,12],[10,13]],north];
+const reverseRow=[[[13,9],[14,9],[15,9],[16,9]],west];
+const target=(move,lift=0)=>[10,9,move,0,lift,0];
+function verify(mode) {
+  const distant=mode==='distant', wake=mode==='wake';
+  const r0=wake?[[[9,9],[8,9],[7,9],[6,9]],east]:row;
+  const third=distant?[[[3,18],[2,18],[1,18],[0,18]],east]:reverseRow;
+  const g=board(mode==='meeting'||distant?[r0,col,third]:[r0,col]),[r,o]=g.snakes;
+  if(wake) r.stunUntil=g.tick+2;
+  assert.ok(g.snakes.every(s=>s.isPlayer&&!s.autopilot&&!s.flight));
+  g.holes.add(9*T.GRID+10);
+  if (mode!=='cross') g.holes.add(8*T.GRID+10);
+  E.leap(g,o);
+  assert.equal(E.step(g).length,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual([r.body[0].x,r.body[0].y,o.body[0].x,o.body[0].y,o.body[1].x,o.body[1].y],[9,9,10,8,10,9]);
+  assert.equal(Boolean(o.flight),mode!=='cross');
+  const known=mode==='jump', meeting=mode==='meeting', move=Number(!meeting);
+  if(known) E.leap(g,r);
+  const expected=target(candidate ? Number(known||mode==='cross'||wake) : move,Number(known));
+  if (wake) {
+    assert.equal(r.stunUntil,g.tick);
+    assert.equal(r.queue.length,0);
+    assert.ok(r.leapArmed<g.tick && r.flashArmed<g.tick);
+  }
+  for(const id of [r.id,o.id]) for (const reverse of [false,true]) {
+    const revised=probe(g,r,T,E,id,reverse);
+    assert.deepEqual(revised[0],expected);
+    assert.deepEqual(revised[1],[10,7,1,0,0,0]);
+    if (distant) assert.deepEqual(revised[2],[6,18,1,0,0,0]);
+    if(meeting) assert.deepEqual(revised[2],target(0));
+  }
+  if(mode==='late jump') E.leap(g,r);
+  if(mode==='late turn') r.queue.push(D[north]);
+  assert.equal(E.step(g).length,0);
+  const jumping=known||mode==='late jump', turned=mode==='late turn', crash=mode==='crawl'||meeting||distant;
+  assert.equal(Boolean(r.flight),jumping);
+  assert.equal(g.events.some(e=>e.type==='leap'&&e.snake===r),jumping);
+  assert.equal(g.events.some(e=>e.type==='crash'&&e.snake===r),crash);
+  if(wake) assert.deepEqual(cell(r.body[0]),[9,10]);
+  else assert.deepEqual([r.body[0].x,r.body[0].y],[crash||turned?9:10,turned?8:9]);
+  console.log(mode,move,'to',expected[2],r.body[0].x,r.body[0].y,jumping?'air':crash?'crash':'ground');
+}
+for(const mode of ['wake','crawl','jump','late jump','late turn','cross','meeting','distant']) seededWhile(4,()=>verify(mode));
+
+function trial(label, x, jump) {
+  const g = board([jumper,rider,third(x)]), [j,r,p]=g.snakes;
+  g.holes.add(key(10,3)); g.holes.add(key(10,1));
+  const occupied = new Set();
+  for(const s of g.snakes) {
+    assert.ok(s.isPlayer && !s.autopilot && !s.flight && !s.leaps && !s.grow && !s.queue.length);
+    for(const {x,y} of s.body) {
+      assert.ok(!occupied.has(key(x,y)) && !g.holes.has(key(x,y)));
+      occupied.add(key(x,y));
+    }
+  }
+  E.leap(g,j);
+  assert.equal(E.step(g).length,0);
+  assert.equal(j.flight.gold,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(cell(j.body[0]),[10,2]);
+  assert.deepEqual(cell(j.flight.over[0]),[10,1]);
+  assert.deepEqual(cell(r.body[0]),[9,3]);
+  assert.deepEqual(cell(p.body[0]),[x+2,1]);
+  assert.deepEqual([...g.snakes].filter(s=>s.body.some(c=>c.x===10 && c.y===3)).map(s=>s.id),[j.id]);
+  r.queue.push(D[east]);
+  if(jump) E.leap(g,p);
+  assert.deepEqual(probe(g,r,T,E),expected(1),label);
+  assert.equal(r.queue.length,1);
+  assert.equal(E.step(g).length,0);
+  assert.ok(g.snakes.every(s=>s.alive));
+  assert.equal(r.queue.length,0);
+  assert.equal(r.dir,D[east]);
+  assert.equal(j.bumped,jump);
+  assert.equal(p.bumped,jump);
+  assert.equal(Boolean(j.flight),!jump);
+  const crashes = g.events.filter(e=>e.type==='crash');
+  assert.deepEqual(cell(r.body[0]),jump?[10,3]:[9,3]);
+  assert.equal(r.stunUntil>g.tick,!jump);
+  if(jump) {
+    assert.ok(g.events.some(e=>e.type==='leap' && e.snake===p && !e.gold && !e.now));
+    assert.equal(crashes.length,2);
+    assert.ok(crashes.every(c=>c.air && c.snake!==r && c.x===10 && c.y===1));
+    assert.deepEqual(cell(j.body[0]),[10,2]);
+    assert.deepEqual(cell(j.body[1]),[10,3]);
+  } else assert.ok(crashes.some(c=>c.snake===r && c.cause==='hit a woodpecker hole'));
+  console.log(mode,label,1,cell(r.body[0]));
+}
+seededWhile(1,()=>trial('near jump',7,true));
+seededWhile(1,()=>trial('near crawl',7,false));
+seededWhile(1,()=>trial('far crawl',6,false));
+
+// If a rider also asks to jump, a lifted body can hide its legal landing from hopsTo.
+function lift(ask, bend=false, flash=false) {
+  const column = (x,y)=>[[[x,y],[x,y+1],[x,y+2],[x,y+3]],north];
+  const folded = [[[13,1],[13,0],[14,0],[14,1],[14,2],[14,3],[13,3],[13,4],[13,5]],direction(0,1)];
+  const g = board([column(10,4),rider,bend?folded:column(13,4)]), [j,r,p] = g.snakes;
+  for (const [x,y] of [[10,3],[10,2],[11,3],[12,3]]) g.holes.add(key(x,y));
+  assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot && !s.leaps && !s.grow));
+  E.leap(g,j);
+  if (bend) g.holes.add(key(13,2));
+  E.leap(g,p);
+  if (!bend) E.leap(g,p);
+  assert.equal(E.step(g).length,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(cell(j.body[0]),[10,2]);
+  assert.deepEqual(cell(j.body[1]),[10,3]);
+  assert.deepEqual(cell(p.body[bend?0:1]),[13,3]);
+  assert.ok(p.flight.path.includes(key(13,3)) && p.flight.over.length===1);
+  assert.deepEqual(cell(r.body[0]),[9,3]);
+  r.queue.push(D[east]);
+  if (ask) E.leap(g,r);
+  if (flash) E.flash(g,r);
+  const mv = Number(!candidate || ask || flash);
+  assert.deepEqual(probe(g,r,T,E),expected(mv));
+  assert.equal(r.queue.length,1);
+  assert.equal(r.leapArmed >= g.tick,ask);
+  assert.equal(r.flashArmed >= g.tick,flash);
+  assert.equal(E.step(g).length,0);
+  assert.equal(r.queue.length,0);
+  assert.equal(r.dir,D[east]);
+  assert.deepEqual(cell(r.body[0]),ask?[10,3]:[9,3]);
+  if(ask) {
+    assert.ok(g.events.some(e=>e.type==='leap' && e.snake===r && !e.gold && !e.now));
+    assert.ok(!g.events.some(e=>e.type==='crash'));
+    assert.deepEqual(cell(r.flight.land),[13,3]);
+    assert.equal(r.flashArmed >= g.tick, flash);
+    assert.ok(!g.events.some(e=>e.type==='dash' && e.snake===r));
+  } else assert.ok(g.events.some(e=>e.type==='crash' && e.snake===r));
+  console.log(mode,bend?'south':'north',ask?'jump':'no jump',flash?'and flash':'',mv,cell(r.body[0]));
+}
+seededWhile(1,()=>lift(true));
+seededWhile(1,()=>lift(false));
+seededWhile(1,()=>lift(true,true));
+seededWhile(1,()=>lift(false,true));
+
+seededWhile(1,()=>lift(true,false,true));
+seededWhile(1,()=>lift(true,true,true));
+seededWhile(1,()=>lift(false,false,true));
+
+const column = (x,y) => Array.from({length:4},(_,i)=>({x,y:y+i}));
+const cases = [
+  // name, pit rows, hooked tail, reach, candidate advance, rider outcome
+  ['settled',[3],false,1,1,'cross'],
+  ['flying over pit',[3,2,1],false,3,0,'hole'],
+  ['landing from pit',[3,2],false,2,0,'body'],
+  ['landing from bark',[3],true,2,1,'cross'],
+  ['flying over bark',[3,1],true,3,0,'hole']
+];
+function check(seat,[name,rows,hook,reach,nextMv,result]) {
+
+  const first = hook ? jumper : [column(10,4).map(cell),north];
+  const g = board(seat?[rider,first]:[first,rider]);
+  const j = g.snakes[seat], r = g.snakes[1-seat];
+  for (const y of rows) g.holes.add(key(10,y));
+  assert.equal(g.holes.size,rows.length);
+  const occupied = new Set();
+  for (const s of g.snakes) {
+    s.dir = D[north];
+    assert.ok(s.isPlayer && !s.autopilot && s.alive && !s.flight && !s.grow && !s.leaps && !s.queue.length);
+    for (const [i,c] of s.body.entries()) {
+      assert.ok(!g.holes.has(key(c.x,c.y)) && !occupied.has(key(c.x,c.y)));
+      occupied.add(key(c.x,c.y));
+      if (i) assert.equal(Math.abs(c.x-s.body[i-1].x)+Math.abs(c.y-s.body[i-1].y),1);
+    }
+  }
+  E.leap(g,j);
+  assert.equal(j.leapNow,0);
+  assert.equal(E.step(g).length,0);
+  const jump = g.events.find(e=>e.type==='leap');
+  assert.ok(jump && jump.snake===j && !jump.gold && !jump.now);
+  assert.equal(jump.reach,reach);
+  assert.deepEqual(cell(j.body[0]),[10,3]);
+  assert.deepEqual(cell(r.body[0]),[9,4]);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(cell(j.body[0]),[10,2]);
+  assert.deepEqual(cell(j.body[1]),[10,3]);
+  assert.deepEqual(cell(r.body[0]),[9,3]);
+  assert.equal(Boolean(j.flight),reach>1);
+  if (j.flight) {
+    assert.equal(j.flight.over.length,reach-2);
+    assert.deepEqual(cell(j.flight.land),[10,3-reach]);
+  }
+  r.queue.push(D[east]);
+  const mv = candidate ? nextMv : 1;
+  assert.deepEqual(probe(g,r,T,E),expected(mv),name);
+  assert.equal(r.queue.length,1);
+  assert.equal(E.step(g).length,0);
+  assert.ok(r.alive && j.alive);
+  assert.equal(r.dir,D[east]);
+  assert.equal(r.queue.length,0);
+  assert.deepEqual(cell(j.body[0]),[10,1]);
+  assert.deepEqual(cell(j.body[2]),[10,3]);
+  assert.equal(Boolean(j.flight),reach===3);
+  assert.equal(Boolean(j.landing),reach===2);
+  const crashes = g.events.filter(e=>e.type==='crash');
+  assert.equal(crashes.length,Number(result!=='cross'));
+  assert.deepEqual(cell(r.body[0]),result==='cross'?[10,3]:[9,3]);
+  if (crashes.length) {
+    const c = crashes[0];
+    assert.equal(c.snake,r);
+    assert.deepEqual(cell(c),[10,3]);
+    if (result==='hole') assert.equal(c.cause,'hit a woodpecker hole');
+    else assert.equal(c.killerId,j.id);
+    assert.equal(c.lost,1);
+    assert.ok(r.stunUntil>g.tick);
+  }
+  console.log(mode,seat,name,mv,crashes[0]?.cause ?? 'crossed');
+}
+for (const seat of [0,1]) for (const spec of cases) seededWhile(1,()=>check(seat,spec));
+
+// Isolated bridge arithmetic. No engine steps or additional replays.
+const bridge = Function('game','GRID','other',[
+  '"use strict";',
+  ...['const stays = ','let staysTick = ','const snakeAt = ','const asksJump = ','const asksFlash = '].map(line),
+  ...['syncStays','bridgeFor','meetings'].map(fn),
+  `syncStays();
+   const live = game.snakes.filter(s=>s.alive), anim = new Map(live.map(s=>[s,{}]));
+   const rider = live[0], a = anim.get(rider);
+   const move=Number(bridgeFor(rider,10,3));
+   Object.assign(a,{mx:10,my:3,mv:move,ml:0,mg:move});
+   if (other) Object.assign(anim.get(other),a,{mv:1,mg:1});
+   meetings();
+   if (other && anim.get(other).mv) throw Error('previously held head released');
+   return [a.mv,a.mg];`
+].join('\n'));
+const pt = (x,y) => ({x,y});
+const body = (x,y) => ({body:column(x,y),isPlayer:true,grow:0,alive:true,stunUntil:0});
+const next = pt(10,1), old = pt(10,3);
+const flight = {gold:0,held:0,path:[key(10,3),key(10,2)],over:[next]};
+const flying = {...body(10,2),flight};
+const under = {...body(11,3),body:[pt(11,3),old,pt(10,4),pt(10,5)]};
+function hint(label,others,advance=true,{pit=false,meet=false,rider={}}={}) {
+  const snakes = [{...body(9,3),...rider},...others].map((s,id)=>({...s,id}));
+  const game = {tick:8,snakes,holes:new Set(pit?[key(10,3),key(10,2)]:[key(10,3)])}, copy = structuredClone(game);
+  const m=Number(!meet && (!candidate || advance));
+  assert.deepEqual(bridge(game,T.GRID,meet?snakes[2]:null),[m,m],label);
+  assert.deepEqual(game,copy);
+  console.log(mode,label,m?'advance':'hold');
+}
+hint('grounded segment',[{...flying,flight:{...flight,path:[key(10,2)]}}],false);
+hint('distant third',[flying,body(15,4)]);
+hint('dead third',[flying,{...body(15,4),alive:false}],false);
+hint('adjacent third',[flying,body(9,1)]);
+const rim = {...body(10,1),wrapUntil:1,flight:{gold:0,path:[key(10,2),key(10,1)],over:[pt(10,0)]}};
+hint('wrapped neighbour',[rim,{...body(10,0),wrapUntil:1,body:[10,9,8,7].map(x=>pt(x,T.GRID-1))}]);
+hint('another flight',[flying,{...body(15,4),flight:{gold:0,path:[key(15,4)],over:[pt(15,3)]}}]);
+hint('second support',[flying,under]);
+hint('second support first',[under,flying]);
+hint('held gold',[{...flying,flight:{...flight,gold:1,held:1}}]);
+hint('held gold with empty over',[{...flying,flight:{...flight,gold:1,held:1,over:[]}}]);
+hint('released gold',[{...flying,flight:{...flight,gold:1}}]);
+hint('unknown gold',[{...flying,flight:{...flight,gold:undefined}}]);
+hint('queued turn waits',[{...flying,queue:[pt(1,0)]}],false);
+
+const descending={...body(11,3),flight:{gold:0,over:[],land:old,dir:pt(-1,0)}};
+hint('shared target still holds both',[flying,descending],false,{pit:true,meet:true});
+hint('grounded third, head over pit',[flying,body(15,4)],false,{pit:true});
+hint('landing rider',[flying],true,{pit:true,rider:{flight:{gold:0,over:[],land:old}}});
+hint('waiting jump above bark',[flying],true,{rider:{leapArmed:9}});
+hint('flash above bark',[flying],true,{rider:{flashArmed:8}});
+
+hint('last stunned move passed',[flying],false,{pit:true,rider:{stunUntil:7}});
+hint('wake over bark',[flying],true,{rider:{stunUntil:8}});

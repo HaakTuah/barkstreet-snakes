@@ -1,0 +1,40 @@
+// Plain stamina cues, golden bypass and independent flick clocks in drawRests.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('render/marks.js', 'utf8').match(/^function drawRests\([^]*?^}/m)[0];
+const diff = readFileSync(new URL('fix.patch', import.meta.url), 'utf8').split('@@\n')[1].trimEnd().split('\n');
+const hunk = sign => diff.filter(s => s[0] === sign || s[0] === ' ').map(s => s.slice(1)).join('\n');
+assert.ok(source.startsWith(hunk('-')));
+const T = Object.freeze({ STAMINA_MS: 11500, JUMP_STAMINA_MS: 5800, DASH_STAMINA_MS: 9500 });
+for (const code of [source, source.replace(hunk('-'), hunk('+'))]) {
+  function frame(now, level, prior, leaps = 0, dashes = 0) {
+    const a = { pts: [3, 4], rad: [5], ...prior }, s = Object.freeze({ leaps, dashes }), game = {};
+    const costs = [], cues = [];
+    const record = kind => (x, y, r, ...args) => {
+      assert.deepEqual([x, y, r], [3, 4, 8]);
+      cues.push([kind, ...args]);
+    };
+    const SnakeEngine = {
+      stamina(g, snake, shown) { assert.deepEqual([g, snake, shown], [game, s, 31]); return level; },
+      staminaIn(g, snake, cost, shown) { assert.deepEqual([g, snake, shown], [game, s, 31]); costs.push(cost); return Math.max(0, cost - level); }
+    };
+    runInNewContext('(' + code + ')', { T, CELL: 10, game, shownTime: 31, SnakeEngine, SKY: 'sky', EMBER: 'ember',
+      restRing: record('ring'), restFlick: record('flick') })(s, a, now);
+    assert.deepEqual(costs, [...(leaps ? [] : [5800]), ...(dashes ? [] : [9500])]);
+    return [[a.jc, a.fc, a.readyAt, a.flashFx], ...cues];
+  }
+  const waiting = { jc: true, fc: true }, old = { ...waiting, readyAt: 100, flashFx: 100 };
+  const full = ['ring', 1, .35], sky = ['flick', 0, 'sky'], ember = ['flick', 0, 'ember'];
+  assert.deepEqual(frame(900, 11500), [[false, false, undefined, undefined], full]);
+  assert.deepEqual(frame(0, 0, { readyAt: 0, flashFx: 0 }), [[true, true, 0, 0], ['ring', 0, .7], ember]);
+  assert.deepEqual(frame(99, 5800, waiting), [[false, true, 99, undefined], ['ring', 1 - 5700/11500, .7], sky]);
+  assert.deepEqual(frame(900, 9500, waiting), [[false, false, 900, 900], ['ring', 1 - 2000/11500, .7], sky, ember]);
+  assert.deepEqual(frame(549, 0, { readyAt: 100, flashFx: 99 }), [[true, true, 100, 99], ['ring', 0, .7], ['flick', 449/450, 'sky']]);
+  assert.deepEqual(frame(699, 11500, old), [[false, false, 100, 100], full]);
+  assert.deepEqual(frame(700, 11500, old), [[false, false, 700, 700], full, sky, ember]);
+  assert.deepEqual(frame(800, 12000, waiting, 1), [[false, false, undefined, 800], full, ember]);
+  assert.deepEqual(frame(810, 0, { ...waiting, readyAt: 800 }, 1, 1), [[false, false, 800, undefined], ['flick', 10/450, 'sky']]);
+}
+console.log('9 fixed cases passed on both versions of drawRests');

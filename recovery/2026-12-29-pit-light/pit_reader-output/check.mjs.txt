@@ -1,0 +1,162 @@
+// Check that merging marked pit cells preserves their inset, order and glow intersections.
+// Run with Node 24 from this file's folder. Only pinned numeric snippets are evaluated.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {hash} from 'node:crypto';
+function lines(file, sha) {
+  const text = readFileSync(file, 'utf8');
+  assert.equal(hash('sha256', text), sha, 'Re-read the changed source before using this check');
+  return text.split('\n');
+}
+const base = lines('../pit_reader/render/shadows.js', '71092f910f75a2b0c3a86d60ee050bc2c3208e8e4dfbf38ad2d037a493c2f16e');
+const diff = lines('../pit_light-output/fix.patch', '137b9ece3baf7ca9aa1e2f16dedeb9a34a9067e4854caf87389666bb93efc888');
+// Known two hunks, in reverse order, with their old text verified.
+const patch = base.slice();
+for (const [start, end, index, size] of [[70,159,138,51],[5,69,104,7]]) {
+  const hunk = diff.slice(start,end);
+  const side = sign => hunk.filter(l => !l.startsWith(sign)).map(l => l.slice(1));
+  assert.deepEqual(patch.splice(index,size,...side('-')), side('+'));
+}
+const n = 24, all = Array.from({length:n*n},(_,i)=>i);
+function isolated(src, end) {
+  const code = [src[55], ...src.slice(102,end)].join('\n');
+  // Deferred mask and rim bindings. Recording callbacks supply already computed runs.
+  const record = [];
+  const ctx = {
+    set fillStyle(c){record.push(c)}, set globalAlpha(a){record.push(a)},
+    fillRect(...r){assert.ok(r[2]>0 && r[3]>0); record.push(r)}
+  };
+  return Function('CELL','GRID','ctx','record', `"use strict";
+    const live = [], anim = {get:x=>x};
+    const shadowShape = (a,deep)=>record.push(['enter',a.id,deep]);
+    const unshadow = a=>record.push(['exit',a.id]);
+    function gatherRuns(a) {
+      for (const r of a.runs) pitRuns.set(r, 5*pitRunN++);
+    }
+    ${code}
+    let holeMask, PIT_RIM;
+    const pending = pitPend.runs ?? pitPend;
+    const output = () => {
+      if (pitNear.some(Boolean) || 4*pitAreaN > pitAreas.length) throw Error('leak or overflow');
+      return Array.from(pitAreas.slice(0,4*pitAreaN));
+    };
+    return {
+      pending, pitPend,
+      areas(mask, marked, rim) {
+        holeMask = mask; PIT_RIM = rim-1;
+        pitCells.length = 0;
+        for (const i of marked) {pitCells.push(i); pitNear[i] = 1}
+        pitCellAreas();
+        return output();
+      },
+      glow(mask, people, rim) {
+        holeMask = mask; PIT_RIM = rim-1;
+        live.length=0; live.push(...people); record.length=0;
+        pitLight();
+        return {record:record.slice(), cells:pitCells.slice(), areas:output()};
+      }
+    }
+  `)(32,n,ctx,record);
+}
+const old = isolated(base,188), next = isolated(patch,251);
+const {pitPend:p,pending:r} = next;
+assert.equal(r.length, 5*4*n);
+assert.equal(old.pending.byteLength,r.byteLength);
+for (const b of [0,5]) {
+  assert.equal(p.add(0,0,0,3,10,4,b),1);
+  assert.equal(r[4], b ? 2 : 3);
+  assert.equal(p.finishRow(1),1);
+  assert.equal(r[4], b ? 0 : 1);
+  assert.equal(p.add(1,1,1,3,10,0,0),b ? 2 : 1);
+}
+assert.equal(p.add(0,0,0,3,10,0,0),1);
+p.finishRow(1);
+assert.equal(p.add(1,1,1,3,10,2,0),2); // closed top
+assert.equal(p.add(1,2,1,3,10,0,0),2); // carry
+assert.equal(p.add(1,2,1,3,10,0,0),3); // no repeated carry
+r.fill(NaN);
+old.pending.fill(NaN);
+const rectangles = list => Array.from({length:list.length/4}, (_,i)=>list.slice(4*i,4*i+4));
+const area = ([x,y,X,Y]) => (X-x)*(Y-y);
+let checked=0, peak=0;
+function verify(holes,marked,rim=4.5,geometric=true) {
+  const mask=new Uint8Array(n*n);
+  for (const i of holes) mask[i]=1;
+  const prior=old.areas(mask,marked,rim);
+  const now=next.areas(mask,marked,rim);
+  assert.deepEqual(now,prior);
+  assert.equal(next.pending,r);
+  const boxes=rectangles(now).map(([x,y,X,Y])=>[x+2,y+4,X+2,Y+4]);
+  assert.ok(boxes.length<=marked.length);
+  checked++; peak=Math.max(peak,boxes.length);
+  if (!geometric) return;
+  // Independent cell-local oracle, with no run construction. Positive, disjoint
+  // rectangles must each cover whole inset cells and have exactly their total area.
+  let sum=0;
+  for (const i of marked) {
+    const x=i%n, y=Math.floor(i/n);
+    const edge=(a,b)=>a>=0&&b>=0&&a<n&&b<n&&mask[b*n+a]===1 ? 0 : rim;
+    const left=32*x+edge(x-1,y), right=32*(x+1)-edge(x+1,y);
+    const top=32*y+edge(x,y-1), bottom=32*(y+1)-edge(x,y+1);
+    sum += (right-left)*(bottom-top);
+    assert.equal(boxes.filter(([a,b,c,d])=>a<=left&&b<=top&&c>=right&&d>=bottom).length,1);
+  }
+  assert.ok(boxes.every(([a,b,c,d])=>a<c&&b<d));
+  assert.equal(boxes.reduce((s,q)=>s+area(q),0),sum);
+}
+for (const origin of [0,10*n+10,21*n+21]) {
+  for (let code=0;code<3**9;code++) {
+    const holes=[],marked=[];
+    for (let digit=0,k=code;digit<9;digit++,k=Math.floor(k/3)) {
+      const i=origin+(digit%3)+n*Math.floor(digit/3);
+      if (k%3) holes.push(i);
+      if (k%3===2) marked.unshift(i);
+    }
+    verify(holes,marked,origin===0 ? 1 : origin===21*n+21 ? 15.5 : 4.5);
+  }
+}
+verify(all,all);
+verify(all,all.filter(i=>(i+Math.floor(i/n))%2===0));
+verify(all.filter(i=>i%n%2 || [1,2].includes(Math.floor(i/n)%4)),all.filter(i=>[1,2].includes(Math.floor(i/n)%4)));
+verify([n-1,n],[n,n-1]);
+verify([0,1,2,25,49,50,51],[51,50,49,25,1,2],5.37,false); // Float32 parity only
+verify([],[]);
+let frames=0;
+function glow(holes, ...people) {
+  const mask=new Uint8Array(n*n);
+  for(const i of holes) mask[i]=1;
+  const result=next.glow(mask,people,4.5);
+  assert.deepEqual(result,old.glow(mask,people,4.5));
+  assert.equal(next.pending,r);
+  frames++;
+  return result;
+}
+const actor={id:1,bridging:true,n:1,hang:[.5],pts:[16,16],runs:[[14,12,14,12,.25]]};
+const epsilon=2**-18;
+const second={...actor,id:2,runs:[[42,12,42,12,.5],[42-epsilon,12,42-epsilon,12,.5],[14,40,14,40,.5]]};
+const edge=glow([0],actor,second);
+assert.deepEqual(edge.cells,[0]);
+assert.deepEqual(edge.areas,[2.5,.5,25.5,23.5]);
+assert.deepEqual(edge.record,[
+  ['enter',1,true],['exit',1],['enter',2,true],['exit',2],
+  '#c17d41',.3,
+  [2.5,.5,23,23],[25.5-epsilon,.5,epsilon,23],
+  [2.5,.5,23,23],[5.75,3.75,16.5,16.5],[9.75,7.75,8.5,8.5],1
+]);
+const dark=glow([0],{...actor,offs:true},{...actor,bridging:false},{...actor,hang:[.5-2**-25]});
+assert.deepEqual(dark,{cells:[],record:[],areas:edge.areas}); // stale prefix unobserved
+assert.deepEqual(glow([],actor).record,[]);
+assert.deepEqual(glow([0],actor,second),edge);
+assert.deepEqual(glow([0,1,n,n+1],actor).areas,[2.5,.5,57.5,55.5]);
+assert.deepEqual(glow([0,1,2],actor).areas,[2.5,.5,62,23.5]); // unmarked neighbour
+assert.deepEqual(glow([575],{...actor,pts:[750,750],runs:[[753,755,753,755,10]]}).areas,[738.5,736.5,761.5,759.5]);
+assert.deepEqual(glow([0],{...actor,runs:[]}).record,[['enter',1,true],['exit',1],'#c17d41',.3,1]);
+const wide={...actor,pts:[32,32],runs:[[0,0,100,100,5],[15.1,8.25,29,75,1.1]]};
+const ordered=glow([1,n,n+1,2*n,2*n+1],wide);
+assert.deepEqual(ordered.cells,[1,n,n+1,2*n,2*n+1]);
+assert.ok(ordered.record.length>10);
+assert.deepEqual(glow([0],actor,second),edge);
+const carry=glow([2,n,n+2],wide);
+assert.deepEqual(carry.areas,[66.5,.5,89.5,55.5,2.5,32.5,25.5,55.5]);
+assert.deepEqual(carry.record.slice(4,6),[[66.5,.5,23,55],[2.5,32.5,23,23]]);
+console.log({checked,peak,frames});

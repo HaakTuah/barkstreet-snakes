@@ -1,0 +1,250 @@
+diff --git a/chatter/talk.js b/chatter/talk.js
+index d2a0ad6..1c97aac 100644
+--- a/chatter/talk.js
++++ b/chatter/talk.js
+@@ -321,11 +321,48 @@ showBubble.voice = {
+     const el = showBubble(s, text, null, true);
+     el.className = 'bubble lesson';
+     el.style.visibility = 'hidden';
+-    showBubble.voice.lesson = { el, snake: s, text, options, remaining: options.ms, since: null, side: null, tail: NaN, x: NaN, y: NaN };
+-    options.onHold?.(() => showBubble.voice.lesson?.options === options && !!showBubble.voice.active(s));
++    const control = showBubble.voice.control(el.firstElementChild, options);
++    showBubble.voice.lesson = { el, snake: s, text, options, control, remaining: options.ms, since: null, side: null, tail: NaN, x: NaN, y: NaN };
++    options.onHold?.(() => showBubble.voice.lesson?.options === options && !!showBubble.voice.active(s), control?.cue);
+     return true;
+   },
+
++  // Only the caller knows whether the control is still new and safe to
++  // suggest. Never infer an invitation from the words of a warning.
++  control(host, { cue, touch, descriptive }) {
++    if (!host || (cue !== 'jump' && cue !== 'dash') || typeof touch !== 'boolean') return null;
++    const jump = cue === 'jump', el = document.createElement('span');
++    const mark = document.createElement(touch ? 'i' : 'kbd');
++    el.className = 'lesson-control';
++    if (touch) mark.className = jump ? 'tap' : 'swipe';
++    else mark.textContent = jump ? 'Space' : 'E';
++    const label = touch ? (jump ? 'Tap' : 'Swipe ahead') : (jump ? ' or click' : ' or right-click');
++    // Pickup counts name a binding without asking for a press.
++    if (descriptive) el.append(jump ? ' Jump control ·' : ' Dash control ·');
++    el.append(' ', mark, label);
++    const plain = document.createElement('span');
++    plain.textContent = el.textContent;
++    return { host, cue, touch, el, mark, plain };
++  },
++
++  withdraw(b) {
++    b.control.el.remove();
++    b.control.plain.remove();
++    b.control = null;
++  },
++
++  refreshControl(b) {
++    const c = b.control;
++    if (b.options.cue !== c.cue || b.options.touch !== c.touch) return this.withdraw(b);
++    if (!c.touch || c.cue !== 'dash') return;
++    // A fresh swipe ahead follows the last queued turn (input.js).
++    const d = b.snake.queue?.at(-1) || b.snake.dir;
++    if (d !== c.dir) {
++      c.dir = d;
++      c.mark.style.transform = `rotate(${Math.atan2(d.y, d.x)}rad)`;
++    }
++  },
++
+   // A nap and a crowded board both suspend the visible interval. Keep the
+   // first placement (side) so a return never repeats the log or live words.
+   left(b, now) {
+@@ -399,6 +436,29 @@ showBubble.voice = {
+     return b;
+   },
+
++  // Measure both versions. If even the words have to wait, keep the cue
++  // for the next clear spot. Once shown, the log records what was there.
++  fit(b, size, cell, gap) {
++    if (b.control) this.refreshControl(b);
++    const c = b.control;
++    if (!b.w || b.size !== size || b.compact !== compact) {
++      c?.el.remove();
++      b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
++      b.size = size; b.compact = compact;
++      if (c) {
++        c.host.append(c.el);
++        c.w = b.el.offsetWidth; c.h = b.el.offsetHeight;
++      }
++    }
++    if (c) {
++      const full = this.spot(b, c.w, c.h, size, cell, gap);
++      if (full) return full;
++    }
++    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    if (box && c) this.withdraw(b);
++    return box;
++  },
++
+   place(b, alpha, size, now, cell, gap, hint) {
+     readBanner(size);
+     taken.length = 0;
+@@ -409,11 +469,7 @@ showBubble.voice = {
+     window.SnakeRender.headPx(me, alpha, size, headAt);
+     const count = taken.length;
+     this.reserve(me, cell, b.options.avoid);
+-    if (!b.w || b.size !== size || b.compact !== compact) {
+-      b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+-      b.size = size; b.compact = compact;
+-    }
+-    const box = this.spot(b, b.w, b.h, size, cell, gap);
++    const box = this.fit(b, size, cell, gap);
+     taken.length = count;
+     b.box = box;
+     b.blocked = !box;
+@@ -433,9 +489,11 @@ showBubble.voice = {
+     b.el.style.visibility = '';
+     b.since = now;
+     if (!first) return;
+-    addLog(b.snake, b.text);
+-    this.status.textContent = b.snake.name + ': ' + b.text;
+-    b.options.shown();
++    addLog(b.snake, b.text + (b.control?.plain.textContent || ''));
++    const line = b.snake.name + ': ' + b.text;
++    if (b.control) this.status.replaceChildren(line, b.control.plain);
++    else this.status.textContent = line;
++    b.options.shown(b.control?.cue);
+   }
+ };
+
+diff --git a/game/lessons.js b/game/lessons.js
+index b1224ec..fcc4848 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -53,14 +53,16 @@ const Lessons = {
+     return cells;
+   },
+
+-  speak(me, key, text, urgent, still, shown) {
++  speak(me, key, text, urgent, still, shown, control = null) {
+     const game = theGame;
+     const ms = Lessons.readingMs(text);
+     const live = () => !me.autopilot && still();
+     if (!live()) return;
+     const accepted = Chatter.teach(me, text, {
+-      key, ms, urgent, still: live,
+-      onHold(held) {
++      key, ms, urgent, still: live, touch: touchFirst, descriptive: true,
++      get cue() { return control?.(); },
++      onHold(held, move) {
++        if (move) game.goldPickup[move].offered = game.tick;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
+         if (key === 'goldRisk') Lessons.dashHeld = held;
+       },
+@@ -71,7 +73,7 @@ const Lessons = {
+         if (key === 'goldRisk' || key === 'goldHeld' && me.dashes) food.push(...Lessons.dashHoles(game, me));
+         return food;
+       },
+-      shown: () => { if (live()) shown(); },
++      shown: move => { if (live()) shown(move); },
+     });
+     if (accepted && Lessons.wrapStatus) Lessons.wrapStatus.request = null;
+     return accepted;
+@@ -101,6 +103,25 @@ const Lessons = {
+       isMe(p.me) && p.me.alive && !p.me.autopilot;
+   },
+
++  // A binding describes the pickup, never a route. Keep it off warning-only lines,
++  // mixed counts and the neighbourhood of a hole or rim, in any direction.
++  pickupControl(p, ticket) {
++    const { me } = p;
++    const move = me.dashes ? 'dash' : 'jump';
++    if (me.leaps && me.dashes) return;
++    if (!p[move]?.pending && ticket.shown !== move) return;
++    if (move === 'dash' ? flashedEver : Lessons.jumped) return;
++    if (Lessons.quietPickup(theGame, me)) return move;
++  },
++
++  quietPickup(game, me) {
++    if (me.flight || me.stunUntil > game.tick || me.leapArmed >= game.tick || me.flashArmed >= game.tick) return false;
++    const left = me.wrapUntil - game.time;
++    if (left > 0 && left <= TUNE.WRAP_WARN_MS) return false;
++    const { x, y } = me.body[0], far = TUNE.GRID - 1;
++    return Math.min(x, y, far - x, far - y) > TUNE.DASH_LENGTH && !Lessons.dashHoles(game, me).length;
++  },
++
+   // A first mixed count could be followed by a fatal dash before another line.
+   goldLine(p, risk) {
+     const game = theGame, me = p.me;
+@@ -109,14 +130,19 @@ const Lessons = {
+     const ticket = p[key] ||= { leaps: me.leaps, dashes: me.dashes };
+     const still = () => Lessons.currentGold(game, p) && p[key] === ticket &&
+       (risk ? me.dashes > 0 : me.leaps === ticket.leaps && me.dashes === ticket.dashes);
+-    const shown = () => {
++    const control = risk ? null : () => Lessons.pickupControl(p, ticket);
++    const shown = move => {
++      if (move) {
++        ticket.shown = move;
++        p[move].pending = false;
++      }
+       if (risk) (game.told ||= {}).goldRisk = true;
+       else { p.unread = false; p.goldRisk = null; }
+     };
+     // A fresh count can take over a reminder, but let a warning or a
+     // mushroom picked up with these charges finish first.
+     const urgent = risk || !(p.goldRisk || Lessons.wrapStatus?.request);
+-    if (!Lessons.speak(me, key, text, urgent, still, shown)) p[key] = null;
++    if (!Lessons.speak(me, key, text, urgent, still, shown, control)) p[key] = null;
+   },
+
+   // One dash can take several meals. Use the final holdings even at the cap.
+@@ -151,7 +177,9 @@ const Lessons = {
+   goldCue(me) {
+     const game = theGame, p = game.goldPickup;
+     const dash = p?.dash?.pending, cue = dash ? p.dash : p?.jump;
+-    if (!cue?.pending) return false;
++    // Give the bubble its first layout. A refusal, a plain placement or
++    // no room leaves the explicit banner due. Only one gets the control.
++    if (!cue?.pending || cue.offered === game.tick) return false;
+     const still = () => Lessons.currentGold(game, p) && (dash
+         ? p.dash === cue && !flashedEver && me.dashes === cue.count
+         : p.jump === cue && !Lessons.jumped && me.leaps === cue.count);
+diff --git a/style/panels.css b/style/panels.css
+index 0b9ccaa..6f30a8e 100644
+--- a/style/panels.css
++++ b/style/panels.css
+@@ -383,6 +383,40 @@ header:has(> .toast.above:not([hidden]):not(.leaving)) .stats .stat { opacity: 0
+ }
+ /* The lesson fades on a change of side. No spring past its measured edges. */
+ .bubble.lesson > span { animation: none; font-weight: 600; overflow-wrap: anywhere; }
++.lesson-control { display: inline-block; max-width: 95%; margin-left: 0.35em; }
++.lesson-control kbd {
++  display: inline-block;
++  max-width: 100%;
++  font: inherit;
++  padding: 0 0.3em;
++  border: 1px solid;
++  border-bottom-width: 2px;
++  border-radius: 0.3em;
++}
++/* A fingertip meeting a ring, or trailing an arrow. Both marks stay in
++   the measured line box as the swipe turns with the snake. */
++.lesson-control i {
++  display: inline-block;
++  position: relative;
++  vertical-align: middle;
++  width: 1.5em;
++  height: 1.5em;
++  margin-right: 0.2em;
++}
++.lesson-control i::before, .lesson-control i::after { content: ''; position: absolute; }
++.lesson-control i::before {
++  inset: 40% 34% 5%;
++  border: 0.13em solid;
++  border-bottom: 0;
++  border-radius: 50% 50% 0 0 / 30% 30% 0 0;
++}
++.lesson-control .tap::after { inset: 4% 18% 32%; border: 0.1em solid; border-radius: 50%; }
++.lesson-control .swipe::before { top: 54%; }
++.lesson-control .swipe::after {
++  inset: 2% 6% 54%;
++  background: currentColor;
++  clip-path: polygon(0 36%, 65% 36%, 65% 0, 100% 50%, 65% 100%, 65% 64%, 0 64%);
++}
+ .bubble.near { opacity: 0.3; } /* your head is close: the bubble gets out of your way */
+ .compact-chat .bubble { max-width: 62%; }
+ .bubble[data-side="below"] > span { transform-origin: var(--tail, 50%) -8px; }

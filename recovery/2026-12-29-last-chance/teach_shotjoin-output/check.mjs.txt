@@ -1,0 +1,183 @@
+// A turn taught before launch, a fatal missed meal and the competing explanations.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = file => readFileSync(file,'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,D,T,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,D,T,board,seededWhile})',
+  {require:Object.assign(id=>req(id),{main:{path:resolve('tools')}}),process:{argv:[]},console});
+const slice=(file,a,z)=>{
+  const src=read(file), i=src.indexOf(a), j=src.indexOf(z,i);
+  assert(i>=0 && j>i);
+  return src.slice(i,j);
+};
+const talk=(a,z)=>slice('chatter/talk.js',a,z);
+const code=[
+  slice('game/core.js','const player =','const localName ='),
+  slice('game/input.js','function turn(name,','// A direction: steers'),
+  read('game/lessons.js'),
+  'const taken=[], headAt={}, chatGame=theGame;',
+  talk('const COMPACT_CHARS','// Mason'),
+  talk('const SIDE_DELAY','let lastLayout'),
+  talk('function free(', '\n}')+'\n}',
+  talk('showBubble.voice = {','showBubble.position = function'),
+  'const v=showBubble.voice; v.status={}; showBubble.position=()=>{};',
+  '({v,Lessons,swipeTo,taken,headAt})'
+].join('\n');
+const row=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const xy=s=>[s.body[0].x,s.body[0].y];
+const aim='youMushroomSpit',wet='youSpitWet',back='youSpatOn';
+function fixture(a,b,food,seat=0,device={}) {
+  const g=seededWhile(1,()=>board([a,b],{time:0,food:[...food,[4,18,'mushroom'],[2,22],[3,22]]}));
+  const [p,q]=g.snakes, me=g.snakes[seat], log=[],writes=[],news=[];
+  const env={theGame:g,online:{seat},DIRS:D,TUNE:T,Engine:E,inWords:String,FLAVOR:{weather:{}},
+    flashFrame(){}, Sound:{play(){}}, toast:text=>news.push(text), landLost:()=>[],newsFree:()=>false,
+    pick:arr=>arr[0], who:s=>s.name, touchFirst:false, flashedEver:true,
+    Records:{kept:{load:()=>({...device}),save:(k,d)=>{Object.assign(device,d);assert.equal(k,'snake-taught');writes.push({...d});}}},
+    performance:{now:()=>g.time}, chatBoardEl:{},showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(_,text)=>log.push(text),Chatter:{teach:(...args)=>f.v.teach(...args)}};
+  const f=runInNewContext(code,env), {v,Lessons,taken,headAt}=f;
+  function step(fatal=false){
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    assert.equal(deaths.length,Number(fatal));
+    Lessons.announce(deaths);
+    return g.events;
+  }
+  function place(blocked=false){
+    const b=v.current(me,true,g.time);
+    if(!b)return null;
+    const [x,y]=xy(me);
+    Object.assign(headAt,{x:(x+.5)*15,y:(y+.5)*15});
+    taken.length=0;
+    if(blocked) taken.push({x:0,y:0,w:360,h:360});
+    v.reserve(me,15,b.options.avoid);
+    const box=v.spot(b,182,40,360,15,17.25);
+    b.blocked=!box;
+    if(!box){v.hide(g.time);return null;}
+    v.display(b,box,g.time);
+    return box.side;
+  }
+  const swipe=(s,...dirs)=>dirs.forEach(d=>f.swipeTo(d,s));
+  return {g,p,q,v,step,place,swipe,log,writes,news,env,Lessons,words:env.FLAVOR};
+}
+
+// Dash, then press dash again. It fails, but the crawl swallows a mushroom.
+// Head north before launch to hit a rival or before starvation to eat.
+const tired='youStamina', rest='fizzleFlash.resting', urgent='youStarvingSmall';
+function turnBeforeLaunch(direction,food='',delay=false) {
+  const meal=food?[[16,10,food],[10,12]]:[];
+  const f=fixture(row(6,12,6),row(6,food?6:9,7),[[9,12,'mushroom'],...meal]);
+  const {p,q,g,v,step,swipe,place,words,log,writes,news}=f;
+  g.tick=food?92:10;
+  g.time=food?10890:1300;
+  q.lastAte=g.time;
+  q.nextStarve=g.time+T.HUNGER_MS;
+  E.flash(g,p);
+  assert(step().some(e=>e.type==='dash'&&e.plain));
+  const first=v.lesson.options;
+  place(delay);
+  assert.equal(first.key,food?'youHungry':tired);
+  E.flash(g,p);
+  const refusal=step();
+  assert(refusal.some(e=>e.type==='fizzle'&&e.flash&&e.why==='resting'));
+  assert(refusal.some(e=>e.type==='eat'&&e.kind==='mushroom'));
+  assert.equal(p.body.length,3);
+  assert(!first.still());
+  first.shown();
+  const expected=food?urgent:aim;
+  assert.equal(v.lesson?.options.key,expected);
+  assert(place());
+  assert.equal(log.at(-1),words[expected]);
+  assert(!writes.some(w=>w[rest]));
+  if(delay)assert(!writes.some(w=>w[first.key]));
+  const line=v.lesson;
+  while(g.tick<p.cheek.spitAt-1){step();place();}
+  assert.deepEqual(xy(p),[16,12]);
+  assert.equal(line,v.lesson);
+  swipe(p,direction);
+  step();
+  assert.equal(g.tick,p.cheek.spitAt);
+  assert.deepEqual(xy(p),[16,direction==='up'?11:13]);
+  assert.equal(q.body.length,7);
+  if(food){
+    assert(g.food.some(c=>c.x===10&&c.y===12));
+    assert(g.time>=p.nextStarve && g.time-E.tickMs(g)<p.nextStarve);
+  }
+  const miss=!!food&&direction==='down';
+  const launch=step(miss);
+  assert.equal(launch.find(e=>e.type==='spit').power,4);
+  if(!food){
+    assert.equal(q.body.length,direction==='up'?3:7);
+    assert.equal(writes.at(-1)[aim],1);
+    assert.equal(line,v.lesson);
+  }else{
+    assert(!writes.some(w=>w[aim]));
+    assert(!line.options.still());
+    if(miss)assert.equal(p.fatal,'hunger');
+    else {
+      assert(p.alive && launch.some(e=>e.type==='eat' && e.snake===p && e.kind===food));
+      assert.deepEqual(xy(p),[16,10]);
+      assert.equal(p.grow,food==='food'?1:T.GOLDEN_GROWTH);
+      assert.equal(E.leapIn(g,p)===0,food==='golden');
+      if(food==='golden'){
+        assert(place());
+        assert.equal(log.at(-1),words.youRefill);
+        assert.equal(writes.at(-1).youRefill,1);
+      }
+    }
+  }
+  assert.deepEqual(news,[]);
+}
+for(const delay of [true,false])for(const direction of ['up','down'])
+  for(const food of ['','food','golden'])turnBeforeLaunch(direction,food,delay);
+
+// A prior bank alone never earns a new banking lesson. A meal that just
+// deposited stamina can teach it, then give way to an actual shot.
+for(const banked of [true,false])for(const delay of [true,false]) {
+  const device={};
+  for(let round=1;round<=3;round++){
+    const food=[[10,12,'mushroom']];
+    if(!banked)food.push([9,12]);
+    const {p,g,v,step,place,log,writes,words}=fixture(row(8,12,8),row(6,20,4),food,0,device);
+    if(banked)p.bank=T.STAMINA_FOOD_MS;
+    step();
+    place(delay);
+    assert.equal(p.bank,T.STAMINA_FOOD_MS);
+    const first=v.lesson?.options;
+    assert.equal(first?.key,!banked&&(delay||round<=2)?'youCharged':undefined);
+    step();
+    assert(p.cheek && p.bank===T.STAMINA_FOOD_MS);
+    if(first){assert(!first.still());first.shown();}
+    place();
+    step();place();
+    const laterBank=round===3 && delay && !banked;
+    assert.deepEqual(log,round===3?(laterBank?[words.youCharged]:[]):banked||delay?[words[aim]]:[words.youCharged,words[aim]]);
+    assert.equal(device[aim],Math.min(round,2));
+    assert.equal(device.youCharged,laterBank?1:banked||delay?undefined:Math.min(round,2));
+    if(round===3)assert.deepEqual(writes,laterBank?[{[aim]:2,youCharged:1}]:[]);
+  }
+}
+
+// A dash that passes the mushroom cannot take the golden apple one step later.
+// Reversing the order takes both, restores the jump and leaves a shot to aim.
+for(const goldenFirst of [true,false]){
+  const food=goldenFirst ? [[9,12,'golden'],[10,12,'mushroom']] : [[9,12,'mushroom'],[10,12,'golden']];
+  const {p,g,v,step,place,writes,log,words}=fixture(row(8,12,8),row(6,20,4),food);
+  E.flash(g,p);
+  const events=step();
+  assert.equal(events.filter(e=>e.type==='eat'&&e.snake===p).length,goldenFirst?2:1);
+  assert.equal(E.leapIn(g,p)===0,goldenFirst);
+  assert(p.cheek);
+  assert(place());
+  assert.equal(v.lesson.options.key,goldenFirst?'youRefill':aim);
+  step();place();
+  assert.equal(v.lesson.options.key,aim);
+  assert.deepEqual(log,goldenFirst?[words.youRefill,words[aim]]:[words[aim]]);
+  assert.deepEqual(writes.at(-1),goldenFirst?{youRefill:1,[aim]:1}:{[aim]:1});
+}
+console.log('Passed dash refusal, usable shot, last meal and fatal miss, bank counts and both golden bite orders.');

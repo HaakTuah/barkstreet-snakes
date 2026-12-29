@@ -1,0 +1,613 @@
+// A blocked count on the first real move after a mixed pickup. Inert harness adapted from goldjoin.
+// Inert speech recipients. One fixed human press at a time, no play loop.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 80 : commandWidth; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+let commandWidth = 150;
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+function setup(kind,touch,start=10,device={}) {
+  const cells=[0,1,2,3].map(i=>[start-i,9]);
+  const g=seededWhile(7,()=>board([[cells,'right'],[[[6,4],[5,4],[4,4],[3,4]],'right']],{food:[[start+1,9,kind]]}));
+  const [me,other]=g.snakes;
+  g.food[0].expires=90;
+  if(kind==='beetle') g.food[0].gold=1;
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    q.Lessons.announce(E.step(g));
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function move(u, name) {
+ if (u.ctx.touchFirst) {
+   if(name==='jump') u.finger();
+   if(name==='dash') u.finger(24,0);
+   if(name==='turn') u.finger(0,24);
+ } else {
+   if(name==='jump') u.key(' ','Space');
+   if(name==='dash') u.key('e','KeyE');
+   if(name==='turn') u.key('ArrowDown','ArrowDown');
+ }
+}
+function topRow(u, x) {
+ const {g,me,other}=u;
+ g.time=6210;g.tick=53;g.told={atThree:true};
+ me.body.pop();
+ for(const c of me.body)c.y=0;
+ g.food[0].y=0;
+ other.body=[1,2,3].map(y=>({x:x-3,y}));
+ other.dir=D.up;
+ assert.equal(u.q.newsFree(),true);
+}
+for(const touch of [false,true]) for(const press of [false,true]) {
+ const u=setup('golden',touch,22);
+ const {g,me,ctx}=u;
+ topRow(u,23);
+ me.restedAt=g.time+T.STAMINA_MS;
+ g.holes.add(T.GRID+23);
+ if(press) move(u,'dash');
+ u.step();
+ u.other.queue.push(D.left);
+ move(u,'turn'); u.place();
+ assert.equal(me.body.length,3);
+ assert(!u.logEl.children.length && !u.status.textContent);
+ assert.equal(E.flashIn(g,me),0);
+ assert.equal(E.leapIn(g,me),0);
+ if(press) {
+   assert(g.events.some(e=>e.type==='fizzle'&&e.why==='resting'));
+   assert.equal(u.announcer.textContent,ctx.FLAVOR.youRefill);
+ } else assert.equal(u.announcer.textContent,ctx.FLAVOR.youRefill);
+ move(u,'jump');
+ u.step();assert(me.flight);
+ u.step();assert(me.alive&&me.body[0].y===2);
+}
+console.log('Corner saved by tap or Space. A failed dash gives way to the new refill.');
+function learned(touch){
+ const device={};
+ for(const n of [1,2]){
+   const u=setup('golden',touch,10,device);
+   u.step();u.place();
+   assert.equal(u.announcer.textContent,u.ctx.FLAVOR.youRefill);
+   assert(u.status.textContent.includes(u.ctx.FLAVOR.youShield));
+   assert.deepEqual(device['snake-taught'],{youRefill:n,youShield:n});
+ }
+ return device;
+}
+function mixed(first,touch,wrap,mode,action) {
+ const third=mode==='third'||mode==='already';
+ const device=third?learned(touch):{};
+ const u=setup(first,touch,wrap?20:12,device);
+ const {g,me,other,q,ctx}=u;
+ const x=me.body[0].x+2;
+ topRow(u,x);
+ g.food.push({x,y:0,kind:first==='golden'?'leaf':'golden',expires:90});
+ // The rival arrives on the left. The head is against the top rim with two holes.
+ g.holes.add(x+1);
+ if(mode!=='clear') g.holes.add(x+T.GRID);
+ if(wrap) me.wrapUntil=g.time+210;
+ if(mode==='already') g.told.charged=true;
+ if(mode==='news') q.toast('Round news.',3000,'kill','round');
+ assert.equal(q.newsFree(),mode!=='news');
+ move(u,'dash');
+ u.step();
+ assert.deepEqual(Array.from(g.events.filter(e=>e.type==='eat'&&e.snake===me),e=>e.kind),[first,first==='golden'?'leaf':'golden']);
+ assert(g.events.some(e=>e.type==='dash'&&e.plain&&e.snake===me));
+ assert.equal(me.body.length,3);
+ assert.equal(me.dashes,2);
+ assert(me.shieldUntil>g.time && me.bank>0 && E.leapIn(g,me)===0);
+ if(wrap) assert(g.time<me.wrapUntil && me.wrapUntil<g.time+E.tickMs(g));
+ other.queue.push(D.left);
+ u.place();
+ {
+   if(mode==='clear') assert.match(u.status.textContent,wrap?/wrap ends.*holes/i:/2 dashes.*holes.*edges/i);
+   else {
+     assert(!u.status.textContent && !u.logEl.children.length);
+     assert(g.goldPickup.unread && !g.goldPickup.dash);
+   }
+   if(mode==='news') {
+     assert.equal(u.announcer.textContent,'Round news.');
+     assert(!device['snake-taught']);
+   } else if(third) {
+     assert(!q.newsFree() && q.bannerLog.length===1);
+     assert.match(u.announcer.textContent,/2 golden dashes.*holes.*edges/i);
+     assert.doesNotMatch(u.announcer.textContent,/swipe|click|press|tap|\bE\b/i);
+     assert.equal(u.announcer.textContent,u.toastEl.textContent);
+     assert.equal(ctx.flashedEver,true);
+     assert.equal(!!g.told.charged,mode==='already');
+   }
+   else assert.equal(u.announcer.textContent,ctx.FLAVOR.youRefill);
+   assert(!u.label);
+ }
+ move(u,action);
+ u.step();u.place();
+ if(action==='jump'){
+   assert(me.flight && g.events.some(e=>e.snake===me&&e.type==='leap'&&!e.gold));
+   if(wrap) assert(g.time>me.wrapUntil);
+   u.step();u.place();
+   assert(me.alive && me.shieldUntil>g.time && me.body[0].x===(x+2)%T.GRID);
+   if(wrap&&mode!=='clear') assert.match(u.status.textContent,/2 dashes.*holes.*edges/i);
+ } else if(action==='dash') assert.equal(me.fatal,'boom');
+ else if(mode==='clear') assert(me.alive && me.body[0].y===1);
+ else assert.equal(me.fatal,'tiny');
+}
+ for(const first of ['leaf','golden']) for(const touch of [false,true]) for(const wrap of [false,true]){
+   for(const action of ['jump','dash','turn']) mixed(first,touch,wrap,'third',action);
+   for(const mode of ['first','news','already','clear']) mixed(first,touch,wrap,mode,mode==='clear'?'turn':'jump');
+ }
+ console.log('Both orders. The third board warns before the lethal dash. A jump survives.');
+// Spending a charge before the first placement must retire the original count.
+for(const touch of [true,false]){
+ const u=setup('leaf',touch,12);
+ const {g,me,other}=u;
+ topRow(u,14);
+ g.food.push({x:14,y:0,kind:'golden',expires:90});
+ g.holes.add(14+T.GRID);
+ move(u,'dash');u.step();other.queue.push(D.left);u.place();
+ assert(!u.logEl.children.length && !u.status.textContent);
+ assert.equal(me.dashes,2);
+ move(u,'dash');u.step();u.place();
+ assert(me.alive && me.body[0].x===17 && me.dashes===1);
+ assert.match(u.status.textContent,/My 1 dash\./);
+ assert.equal(u.logEl.children.length,1);
+ assert(!u.label);
+ console.log('First count after using one safely',u.status.textContent);
+}
+
+function advanceQueue(u,at){
+  const q=u.q;
+  assert(q.hold()>=u.g.time);
+  u.g.time=q.hold();
+  q.endToast();
+  u.g.time+=T.BANNER_FADE_MS;
+  q.fade()();
+  assert(!q.newsFree());
+  u.g.time=at??q.free();
+  assert(u.g.time>=q.free());
+  if(q.waiting.length)assert(!q.newsFree());
+  q.nextToast();
+}
+// A first dash costs stamina. A golden apple along that dash makes the next jump possible.
+// A hole across the rim still kills a wrapped golden dash.
+function collect(first, wrap, touch, device={}, news=false) {
+  const start=wrap?21:10;
+  const u=setup(first,touch,start,device);
+  const {g,me}=u;
+  if(wrap)me.wrapUntil=900;
+  const second=first==='golden'?'leaf':'golden';
+  g.food.push({x:start+2,y:9,kind:second,expires:90});
+  g.holes.add(9*T.GRID+(start+3)%T.GRID);
+  if (news) u.q.toast('Shared round news.',2800,'kill','round');
+  if(touch) u.finger(24,0); else u.key('e','KeyE');
+  u.step();
+  assert.deepEqual(Array.from(g.events.filter(e=>e.snake===me&&e.type==='eat'),e=>e.kind),[first,second]);
+  assert(g.events.some(e=>e.snake===me&&e.type==='dash'&&e.plain));
+  assert.equal(me.body[0].x,start+2);
+  assert.equal(me.dashes,2);
+  assert.equal(E.leapIn(g,me),0);
+  assert.equal(E.flashIn(g,me),0);
+  assert(me.shieldUntil>g.time && me.restedAt<=g.time && me.bank>0);
+  return u;
+}
+function checkDanger(u,wrap) {
+  assert(!u.label);
+  assert.match(u.status.textContent,wrap?/wrap ends.*holes/iu:/2 dashes.*holes.*edges/iu);
+  assert(!u.q.bannerLog.some(x=>/swipe|right-click|Dash control/i.test(x.text)));
+}
+// Same in-memory device across new boards. No game move is inferred from clock changes.
+for(const wrap of [false,true]) {
+  const device={};
+  for(let round=1;round<=3;round++){
+    const u=collect(round===2?'golden':'leaf',wrap,true,device);
+    const {g,me,ctx,q}=u;
+    const later=round===3;
+    const banner=later?ctx.FLAVOR.youLeaf(2,true):ctx.FLAVOR.youRefill;
+    assert.equal(u.announcer.textContent,banner);
+    u.place(blocked);
+    assert.equal(u.logEl.children.length,0);
+    assert(!u.label);
+    u.finger(0,-24);u.step();u.place();
+    checkDanger(u,wrap);
+    assert.equal(me.body[0].y,8);
+    assert.equal(u.logEl.children.length,1);
+    if(wrap) {
+      g.time=me.wrapUntil;
+      u.step();u.place();
+      checkDanger(u,false);
+    }
+    assert.deepEqual(device['snake-taught'],round===1?{youRefill:1}:{youRefill:2,youShield:round-1});
+    // Release the actual banner after its hold and fade. A live dash line can keep its turn.
+    advanceQueue(u);
+    g.time=Math.max(g.time,wrap?5300:4400);
+    u.step();u.place();u.place();
+    assert(me.alive && me.shieldUntil>g.time);
+    const expected={youRefill:Math.min(2,round),youShield:Math.min(2,round)};
+    if(later)expected.youCharged=1;
+    assert.deepEqual(device['snake-taught'],expected);
+    const total=wrap?2:1;
+    assert.equal(u.logEl.children.length,total+1);
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youShield),!later);
+    assert(!u.label);
+    assert.deepEqual(Array.from(q.bannerLog.filter(b=>b.fate==='shown'),b=>b.text),
+      [banner]);
+  }
+}
+console.log('Three boards, independent refill and shield receipts. A blocked warning survives the first turn.');
+// Shared news gets its turn. With a turn pressed and speech obstructed, no pickup counts.
+for(const wrap of [true,false]) {
+  const device={}, u=collect('golden',wrap,false,device,true);
+  u.place(blocked);
+  assert(!u.logEl.children.length && !device['snake-taught']);
+  u.key('ArrowUp','ArrowUp');u.step();u.place();
+  checkDanger(u,wrap);
+  assert.equal(u.announcer.textContent,'Shared round news.');
+  advanceQueue(u);
+  u.step();u.place();
+  assert.equal(u.announcer.textContent,u.ctx.FLAVOR.youRefill);
+  assert.deepEqual(device['snake-taught'],{youRefill:1});
+  checkDanger(u,false);
+}
+console.log('Shared round news keeps the banner. Refill takes the first opening. No unseen receipt.');
+// Hunger is still urgent on a third board, after ordinary speech stops.
+// A bite right after shrinking changes the warning as soon as the head eats.
+{
+  const device={};
+  for(let round=1; round<=3; round++){
+    const u=setup('food',true,10,device);
+    const {g,me,ctx}=u;
+    g.food[0].x=13;
+    ctx.flashedEver=true;
+    g.time=T.HUNGER_MS-100;
+    u.step();u.place();u.place();
+    assert.equal(me.body.length,4);
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youHungry),round<3);
+    assert.deepEqual(device['snake-taught'],{youHungry:Math.min(2,round)});
+    me.wrapUntil=g.time+1000;
+    u.step();u.place(blocked);
+    assert.equal(me.body.length,3);
+    assert(g.events.some(e=>e.snake===me&&e.type==='starving'));
+    assert(!g.warnedHunger.spoken);
+    u.place();assert(g.warnedHunger.spoken);
+    assert(u.status.textContent.includes(ctx.FLAVOR.youStarvingSmall));
+    u.step();u.place();
+    assert(g.events.some(e=>e.snake===me&&e.type==='eat'));
+    assert(!u.status.textContent.includes(ctx.FLAVOR.youStarvingSmall));
+    assert(u.status.textContent.includes(ctx.FLAVOR.wrapEnding));
+    u.step();u.place();
+    assert(me.body.length===4&&!g.warnedHunger);
+    assert.deepEqual(device['snake-taught'],{youHungry:Math.min(2,round)});
+  }
+}
+console.log('Ordinary hunger twice. Urgent warning at three beats the returning edges. Actual bite and growth recover.');
+// A queued dash hint cannot name the wrong direction or start a new clock on the apple.
+for(const age of [5999,6000,6001]){
+  const u=setup('leaf',true);
+  u.q.toast('News.',2000,'kill','round');
+  u.step();u.place(blocked);
+  const start=u.g.time;
+  assert(!u.status.textContent && !u.logEl.children.length && !u.g.goldPickup.dash.seen);
+  u.step();u.place();
+  const log=()=>Array.from(u.q.bannerLog.filter(b=>b.text.includes('swipe ahead')),b=>b.fate);
+  assert.deepEqual(log(),['queued']);
+  u.finger(-24,0);u.finger(0,-24);
+  u.place();
+  assert.equal(u.me.queue[0],D.up);assert.equal(u.me.queue[1],D.left);
+  assert(!u.label && !u.status.textContent.includes('control'));
+  advanceQueue(u);
+  assert.deepEqual(log(),['queued','skipped']);
+  u.g.food.push({x:12,y:8,kind:'golden',expires:90});
+  u.step();u.place();
+  assert.equal(u.me.body[0].y,8);
+  assert.equal(u.announcer.textContent,u.ctx.FLAVOR.youRefill);
+  u.step();u.place();u.step();u.place();
+  assert.equal(u.me.dir,D.left);
+  assert.deepEqual(log(),['queued','skipped','queued']);
+  advanceQueue(u,start+age);
+  assert.deepEqual(log(),['queued','skipped','queued',age<=6000?'shown':'skipped']);
+  assert.equal(u.g.goldPickup.dash.seen===true,age<=6000);
+  if(age<=6000){
+    u.finger(-24,0);u.step();u.place();
+    assert.equal(u.me.body[0].x,7);assert.equal(u.me.dashes,1);
+  }else{
+    u.step();u.place();
+    assert.equal(log().length,4);
+    assert(!u.label);
+  }
+}
+console.log('Reverse then up, apple on the first turn. Recovered hint works through 6000 ms, stays gone at 6001.');
+// In lean snow a saving meal may not end the episode. A blocked last-life warning
+// can give way first to a golden bite and then to ordinary hunger at full length.
+for(const shown of [true,false]){
+  const device={},u=setup('golden',true,10,device);
+  const {me,g,ctx}=u;
+  g.food[0].x=12;
+  g.season='lean';g.weather={kind:'snow',since:10000,until:22000};
+  g.time=T.HUNGER_MS;
+  u.q.toast('Shared snow news.',3000,'kill','round');
+  u.step();u.place(shown?null:blocked);
+  const warning=g.warnedHunger;
+  assert.equal(me.body.length,3);
+  assert.equal(warning.spoken,shown);
+  assert.equal(u.status.textContent.includes(ctx.FLAVOR.youStarvingSmall),shown);
+  u.step();u.place(blocked);
+  assert.equal(me.grow,T.GOLDEN_GROWTH);
+  assert.equal(g.warnedHunger,warning);
+  assert(!device['snake-taught']);
+  for(let i=0;i<T.GOLDEN_GROWTH;i++){u.step();u.place(blocked);}
+  assert.equal(g.warnedHunger,warning);
+  assert.equal(me.body.length,3+T.GOLDEN_GROWTH);
+  assert(!device['snake-taught']);
+  u.place();u.place();
+  assert(u.status.textContent.includes(shown?ctx.FLAVOR.youRefill:ctx.FLAVOR.youHungry));
+  assert.deepEqual(device['snake-taught'],shown?{youRefill:1}:{youHungry:1});
+  assert.equal(u.announcer.textContent,'Shared snow news.');
+}
+console.log('Real shrink and golden recovery in snow. Blocked urgency leaves ordinary speech due. Seen urgency does not.');
+// The fallback ages from the original leaf. A newly free banner cannot renew it.
+// No turn is inferred between releasing the banner and checking the same position.
+for(const age of [5999,6000,6001]) {
+  const u=collect('golden',false,true,learned(true),true);
+  const {g,q,ctx}=u;
+  const start=g.time;
+  u.place(blocked);
+  assert.equal(u.announcer.textContent,'Shared round news.');
+  advanceQueue(u,start+age);
+  assert(q.newsFree());
+  g.events=[];
+  q.Lessons.announce([]);
+  u.place(blocked);
+  if(age<=6000)assert.equal(u.announcer.textContent,ctx.FLAVOR.youLeaf(2,true));
+  else assert(q.newsFree() && !g.told?.charged);
+  assert(!u.label && !u.logEl.children.length);
+}
+// A dash away from the nearby hole spent a charge. The banner must follow the count.
+for(const extra of [false,true]) {
+  const u=setup('golden',true,10,learned(true));
+  const {g,me,q,ctx}=u;
+  g.food.push({x:12,y:9,kind:'leaf',expires:90});
+  g.holes.add(10*T.GRID+12);
+  move(u,'dash');
+  assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+  const dying=E.step(g);
+  if(extra)g.events.push({type:'lastApples'});
+  q.Lessons.announce(dying);u.place(blocked);
+  assert.equal(u.announcer.textContent,extra?ctx.FLAVOR.lastApples:ctx.FLAVOR.youLeaf(2,true));
+  assert(!u.logEl.children.length);
+  move(u,'dash');u.step();u.place();
+  assert.equal(me.dashes,1);
+  assert.match(u.status.textContent,/My 1 dash\./);
+  assert(!u.label);
+  if(extra)assert.equal(u.announcer.textContent,ctx.FLAVOR.lastApples);
+  else assert(u.toastEl.hidden||u.toastEl.classList.contains('leaving'));
+}
+console.log('Warning age retained. A changed count withdraws the fallback. Last apples news stays first.');
+
+// A first meal keeps its place until it fits. A second keeps its reading.
+// The following two actual presses spend the bank, then fail for lack of stamina.
+for(const touch of [false,true]){
+  const device={};
+  for(let round=1;round<=3;round++){
+    const u=setup('food',touch,10,device);
+    const {g,me,q,ctx}=u;
+    g.time=5930;g.tick=50;
+    g.food.push({kind:'food',x:12,y:9});
+    u.step();u.place(round===1?blocked:null);
+    assert.equal(me.bank,T.STAMINA_FOOD_MS);
+    assert.equal(!!g.told?.flashKey,round===3);
+    assert.equal(u.logEl.children.length,Number(round===2));
+    const first=u.bubble;
+    u.step();u.place();
+    assert.equal(me.bank,2*T.STAMINA_FOOD_MS);
+    assert.equal(u.bubble,first);
+    assert.equal(u.logEl.children.length,Number(round<3));
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youCharged),round<3);
+    move(u,'dash');u.step();u.place();
+    assert(!me.bank && E.staminaStep(g,me)===0);
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youStamina),round<3);
+    move(u,'dash');u.step();u.place();
+    assert(g.events.some(e=>e.type==='fizzle' && e.snake===me && e.flash && e.why==='resting'));
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.fizzleFlash.resting),round<3);
+    assert.equal(u.logEl.children.length,round<3?3:0);
+    const n=Math.min(round,2);
+    assert.deepEqual(device['snake-taught'],{youCharged:n,youStamina:n,'fizzleFlash.resting':n});
+    assert(!q.waiting.length);
+  }
+}
+console.log('Three boards. Same reading through two meals, spent on a real dash, then a refused retry.');
+
+// In the corner a blocked ordinary banking lesson competes with the dash key.
+for(const touch of [false,true])for(const action of ['jump','dash','crawl']){
+  const u=setup('food',touch,22);
+  topRow(u,23);
+  const {g,me,q}=u;
+  g.holes.add(T.GRID+23);
+  u.step();u.other.queue.push(D.left);move(u,'turn');u.place();
+  assert(me.bank>0 && q.newsFree() && !g.told.flashKey && !u.label);
+  assert(!u.status.textContent && !u.logEl.children.length && !g.told.charged);
+  if(action==='dash' && touch)u.finger(0,24);
+  else move(u,action);
+  u.step();u.place();
+  if(action==='jump'){
+    assert(me.flight&&!me.bank);
+    u.step();u.place();
+    assert(me.alive && me.body[0].y===2 && !g.told.charged);
+  }else {
+    assert(!me.alive && me.fatal==='tiny');
+    assert.equal(g.events.some(e=>e.snake===me && e.type==='dash'),action==='dash' && !touch); // A repeated turn swipe still steers.
+  }
+}
+console.log('Ordinary banking on the rim. The real jump saves the snake. Neither a dash nor a crawl does.');
+
+// Losing a segment while hungry needs the next fit, even on a third board.
+for(const touch of [false,true]){
+  const device={};
+  for(let round=1;round<=3;round++){
+    const u=setup('food',touch,8,device);
+    const {g,me,q,ctx}=u;
+    g.time=T.HUNGER_MS;g.tick=103;
+    g.food[0].x=11;g.food[0].expires=g.tick+90;
+    u.step();u.place(blocked);
+    assert(me.body.length===3 && !g.warnedHunger.spoken);
+    assert(!g.told?.flashKey && q.newsFree());
+    u.step();u.place();
+    assert(!g.told?.flashKey && g.warnedHunger.spoken);
+    assert(u.status.textContent.includes(ctx.FLAVOR.youStarvingSmall));
+    u.step();u.place();
+    assert(!u.status.textContent.includes(ctx.FLAVOR.youStarvingSmall));
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youCharged),round<3);
+  }
+}
+console.log('Three unseen urgent warnings kept the first fit ahead of the routine key and the saving meal.');
+
+// A routine key already on screen must make room for the new meal or loss.
+for(const kind of ['food','golden','loss']){
+  const u=setup('food',false,8);
+  const {g,me,q,ctx}=u;
+  g.tick=53;g.time=6200;
+  const loss=kind==='loss';q.Lessons.taught={youHungry:2};
+  if(loss){
+    g.food[0].x=18;
+    g.time=T.HUNGER_MS-90;
+    g.told={atThree:true};
+  }else Object.assign(g.food[0],{kind,x:10});
+  u.step();u.place();
+  assert.equal(u.announcer.textContent,ctx.FLAVOR.flashKey);
+  u.step();u.place(blocked);
+  assert(loss?me.body.length===3:me.bank>0);
+  assert(!u.status.textContent && !u.logEl.children.length);
+  assert(u.toastEl.hidden||u.toastEl.classList.contains('leaving'));
+}
+console.log('An older dash key retires when the blocked meal or loss arrives.');
+
+// Two prior banking receipts do not license a routine prompt beside a hole.
+for(const action of ['jump','dash']){
+  const u=setup('food',false,10,{'snake-taught':{youCharged:2}});
+  const {g,me,q}=u;
+  me.body.pop();
+  g.tick=53;g.time=6200;g.told={atThree:true};
+  g.holes.add(9*T.GRID+12);
+  u.step();u.place();
+  assert(!g.told.flashKey && q.newsFree() && !u.status.textContent);
+  move(u,action);
+  u.step();
+  if(action==='dash') assert(!me.alive && me.fatal==='tiny');
+  else {assert(me.flight);u.step();assert(me.alive && me.body[0].x===13);}
+}
+console.log('No routine prompt on a taught bank beside a lethal hole.');
+
+// The same jump that fails after plain bites can clear a body after gold.
+for(const touch of [true,false]) for(const food of [['food'],[null,'food'],['food','food'],['food','golden'],['golden','food']]){
+  for(const action of ['jump','turn']){
+    const u=setup('food',touch,8);
+    const {me,other,g,ctx}=u;
+    g.tick=36;g.time=4000;g.told={atThree:true};
+    me.body.pop();
+    other.body=[9,8,7,6].map(y=>({x:11,y}));other.dir=D.down;
+    g.food=food.map((kind,i)=>({kind,x:9+i,y:9,expires:90})).filter(f=>f.kind);
+    move(u,'dash');u.step();u.place();
+    const full=food.includes('golden');
+    assert(g.events.some(e=>e.type==='dash' && e.plain && e.snake===me));
+    assert.equal(g.events.filter(e=>e.type==='eat' && e.snake===me).length,food.filter(Boolean).length);
+    assert.equal(E.staminaStep(g,me),full?3:0);
+    assert.equal(u.status.textContent.includes(ctx.FLAVOR.youStamina),!full);
+    assert.equal(u.announcer.textContent,full?ctx.FLAVOR.youRefill:'');
+    move(u,action);u.step();
+    if(action==='turn') assert(me.alive && me.body[0].y===10);
+    else if(full){
+      assert(me.flight);u.step();
+      assert(me.alive && me.body[0].x===12 && me.shieldUntil>g.time);
+    }else{
+      assert(g.events.some(e=>e.type==='fizzle'&&e.snake===me && e.why==='resting'));
+      assert(me.fatal==='tiny');
+    }
+  }
+}
+console.log('Ordinary meals on either dash cell, or both. A turn lives. Adding gold restores the saving jump.');

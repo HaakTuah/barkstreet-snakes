@@ -1,0 +1,23 @@
+diff --git a/game/cards.js b/game/cards.js
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -34,15 +34,15 @@ function showCard(card) {
+   // Your death card and the round's card share one celebration and name offer.
+-  const { reward } = card;
++  const reward = card.reward, record = reward?.newBest && reward.result;
+   badgeEl.hidden = true;
+   nameRow.hidden = true;
+-  if (reward && reward.entryId) {
+-    if (reward.newBest && !reward.celebrated) {
++  if (reward?.entryId) {
++    if (record && !reward.celebrated) {
+       reward.celebrated = true;
+       Sound.play('best');
+       Render.celebrate();
+       flashFrame('win', true);
+     }
+-    if (reward.newBest) { badgeEl.textContent = FLAVOR.newBest(best); badgeEl.hidden = false; }
++    if (record) { badgeEl.textContent = FLAVOR.newBest(record.eaten); badgeEl.hidden = false; }
+     const rank = yourRank(reward.entryId);
+     if (rank.overall && (rank.overall <= 3 || reward.newBest)) {
+       nameRank.textContent = Records.hasName() ? `Hall of Fame #${rank.overall}, as ${Records.getName()}.` : `Hall of Fame #${rank.overall}. ${CARVE}`;

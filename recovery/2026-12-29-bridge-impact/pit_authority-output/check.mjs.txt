@@ -1,0 +1,74 @@
+// Bridge entry uses the actual retained body after a failed flash or a neck cut.
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const require = createRequire(import.meta.url);
+const ctx = createContext({ window: {}, console, Math });
+const gameFiles = require(resolve('tools/game-files.js'));
+for (const f of gameFiles(process.cwd())) runInContext(readFileSync(f, 'utf8'), ctx, { filename: f });
+const E = ctx.window.SnakeEngine;
+function board(order) {
+  const g = E.createGame({ humans: [...order].map(name => ({ name })), personas: [], season: 'normal', acts: [70000, 100000, 120000], seed: 1 });
+  const put = (name, dir, cells) => {
+    const s = g.snakes.find(s => s.name === name);
+    assert.equal(g.snakes[s.id], s);
+    assert(s.isPlayer && !s.autopilot);
+    s.dir = E.DIRS[dir];
+    s.body = cells.map(([x, y]) => ({ x, y }));
+    return s;
+  };
+  g.food = [];
+  g.given = new Set();
+  g.holes.add(3 * E.GRID + 10);
+  return { g, put };
+}
+function probe(length, order, follow = false) {
+  const { g, put } = board(order);
+  const a = put('A', 'right', [[9,3],[8,3],[7,3],follow ? [7,4] : [6,3]]);
+  const b = follow ? put('B', 'left', [[9,4],[10,4],[10,3],[10,2]]) : put('B', 'right', [[12,3],[11,3],[10,3],[10,4]]);
+  const c = put('C', 'up', Array.from({ length }, (_, i) => [10,1+i]));
+  if (follow) g.holes.add(2 * E.GRID + 10);
+  g.holes.add(4 * E.GRID + 10);
+  E.flash(g, c);
+  E.flash(g, b);
+  E.step(g);
+  const crash = s => g.events.find(e => e.type === 'crash' && e.snake === s);
+  const spans = s => s.body.some(p => p.x === 10 && p.y === 3);
+  assert(c.alive && c.body[0].y === 0 && crash(c)?.failed && crash(c).lost === 5);
+  assert(b.alive && !spans(b));
+  if (!follow) assert.equal(b.body[0].x, 14);
+  assert.equal(spans(c), length === 9);
+  const event = crash(a) || a;
+  const rider = [a.alive, a.body[0].x, a.body[0].y, a.body.length, a.fatal ?? null, event.lost ?? 0];
+  console.log(order, length, follow ? 'follower' : 'straight', JSON.stringify(rider), event.cause ?? 'crossed', event.killerId);
+  // The survival assertion does not decide who receives credit for a blocked crossing.
+  const expected = length === 9 ? [true,10,3,4,null,0] : [true,9,3,3,null,1];
+  if (JSON.stringify(rider) !== JSON.stringify(expected)) process.exitCode = 1;
+  if (follow) {
+    const bark = [b.body[0].x, b.body[0].y, b.body.length, crash(b)?.killerId, crash(b)?.lost];
+    console.log('bark', JSON.stringify(bark));
+    if (JSON.stringify(bark) !== JSON.stringify([8,4,3,a.id,1])) process.exitCode = 1;
+  }
+}
+probe(8, 'CBA');
+probe(9, 'CBA');
+probe(8, 'BCA');
+probe(8, 'CBA', true);
+
+{ // The head once on top of C is removed by C's flash before A arrives.
+  const { g, put } = board('CBA');
+  const a = put('A', 'up', [[10,4],[10,5],[10,6],[10,7]]);
+  const b = put('B', 'down', [[10,3],[10,2],[10,1]]);
+  const c = put('C', 'up', [[9,2],[9,3],[10,3],[11,3],[12,3],[13,3]]);
+  c.queue = [E.DIRS.right];
+  E.flash(g, c);
+  E.step(g);
+  assert(!b.alive && b.fatal === 'cut' && b.killerId === c.id);
+  assert(c.alive && c.body[0].x === 11 && c.body.some(p => p.x === 10 && p.y === 3));
+  const hit = g.events.find(e => e.type === 'crash' && e.snake === a);
+  console.log('neck cut', a.alive, a.body[0].x, a.body[0].y, a.body.length, hit?.cause ?? 'crossed', hit?.killerId);
+  if (!a.alive || a.body[0].y !== 3 || a.body.length !== 4 || hit) process.exitCode = 1;
+}

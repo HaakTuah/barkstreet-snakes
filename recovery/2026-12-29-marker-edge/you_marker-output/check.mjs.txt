@@ -1,0 +1,47 @@
+// First-turn marker identity, margin rules and visibility. No frame, canvas, DOM or game loop.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('render/you.js', 'utf8');
+const fragment = text.slice(text.indexOf('let youOn'), text.indexOf('// A jump or a flash'));
+const near = (v, expected) => assert.ok(Math.abs(v - expected) < 1e-10, [v, expected].join(' vs '));
+function record(y, dy, { now = 100 * Math.PI, reduced = false, prior, x = 384, on = true, dt = 45 } = {}) {
+  const calls = [], ctx = { measureText: () => ({ width: 60 }) };
+  for (const op of ['beginPath','arc','stroke','moveTo','lineTo','closePath','fill','strokeText','fillText'])
+    ctx[op] = (...args) => calls.push({ op, args, opacity: ctx.globalAlpha, ink: ctx.fillStyle });
+  const me = Object.freeze({ alive: true, id: 2, dir: Object.freeze({ x: dy ? 0 : 1, y: dy }) });
+  const friend = { ...me, id: 1, name: 'Leaf' };
+  const a = { n: 1, pts: [x,y], youSgn: prior };
+  const anim = new Map([[me,a],[friend,{ n: 1, pts: [100,300] }]]);
+  const game = { snakes: [friend, { ...me, persona: true }, { ...me, alive: false }, me, { ...me }] };
+  const env = { game, anim, viewerId: 2, ctx, colorOf: s => s.id, CELL: 32, SIZE: 768, TAU: 2*Math.PI,
+                INK: 0, reduced, now, frameDt: dt, on };
+  runInNewContext(fragment + '\nshowYou(on); drawYou(now)', env);
+  const labels = calls.filter(c => c.op === 'fillText');
+  if (!on || dt <= 3) return assert.deepEqual(calls, []);
+  assert.deepEqual(labels.map(c => [c.args[0], c.ink, c.opacity]), [['Leaf',1,dt/180],['YOU',2,dt/180]]);
+  assert.deepEqual(calls.filter(c => ['arc','fillText'].includes(c.op)).map(c => c.op), ['fillText','arc','fillText']);
+  assert.equal(ctx.globalAlpha, 1);
+  return { side: a.youSgn, y: labels[1].args[2], calls };
+}
+// Initial HUD preference with space available and no bubbles, assuming both head inputs equal y.
+const hint = (y, width) => y * width / 768 < width / 24 * 2.6 ? 1 : -1;
+for (const [y, side] of [[83.19,1],[83.2,-1],[83.21,-1]]) {
+  assert.equal(record(y,-1).side, side);
+  assert.equal(hint(y,384), side);
+}
+assert.equal(hint(83.2,320), 1);
+near(record(84,-1).y, -2.4);
+near(record(83.2,-1).y, -3.2);
+near(record(684.8,1).y, 771.2);
+assert.equal(record(684.81,1).side, -1);
+assert.equal(record(684.79,1).side, 1);
+const still = record(83.2,-1,{ reduced: true });
+near(still.y, 2.56);
+assert.deepEqual(still.calls, record(83.2,-1,{ now: 0 }).calls);
+assert.equal(record(384,0,{ prior: record(384,1).side }).side, 1);
+assert.equal(hint(384,320), -1);
+assert.equal(record(384,0,{ x: 752 }).calls.filter(c => c.op === 'moveTo').length, 2);
+record(384,0,{ on: false }); record(384,0,{ dt: 3 }); record(384,0,{ dt: 4 });
+console.log('Marker recorder assertions passed, including the synthetic edge disagreement.');

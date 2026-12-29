@@ -1,0 +1,119 @@
+// Reuse the untouched opening fixture, including the actual input listeners.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src = readFileSync(new URL('../teach_openmeal-output/check.mjs', import.meta.url), 'utf8');
+const start = src.indexOf('assert.equal(process.version'), end = src.indexOf('function route(');
+assert(start >= 0 && end > start);
+const {setup,turnOthers,steer,checkVoice,checkBox,E,D} = runInNewContext(
+  src.slice(start,end) + '\n({setup,turnOthers,steer,checkVoice,checkBox,E,D})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+// This position has no side that clears the apple. The other head blocks left,
+// the forward path blocks below, and both right and above clip the apple.
+function clipped(u) {
+  const [,x,y] = /^translate\((\d+)px, (\d+)px\)$/.exec(u.bubble.style.transform).map(Number);
+  const width = Math.min(x + u.bubble.offsetWidth,240) - Math.max(x,225);
+  const height = Math.min(y + u.bubble.offsetHeight,255) - Math.max(y,240);
+  assert(width > 0 && height > 0 && width * height < 225);
+}
+function route(touch,mode) {
+  const u = setup(touch), {me,g,q} = u;
+  const apple = g.food.find(f => f.kind === 'food' && f.x === 15 && f.y === 16);
+  const early = mode === 'direct' || mode === 'return';
+  const meal = mode === 'turn' ? 97 : mode === 'return' ? 101 : 0;
+  const turns = {11:'down',19:'left',29:'up',37:'right',47:'down',55:'left',65:'up',73:'right',79:'down'};
+  turns[early ? 92 : 93] = 'right';
+  if(mode === 'turn') turns[97] = 'up';
+  if(mode === 'return') Object.assign(turns, {97:'down',99:'left',100:'up'});
+  const here = (x,y) => assert(me.body[0].x === x && me.body[0].y === y);
+  assert(apple && g.went && g.time === 0 && g.tick === 0 && !g.told && !g.warnedHunger);
+  here(5,3);
+  let warning;
+  for(let i = 1; i <= 102; i++) {
+    turnOthers(u,i);
+    if(turns[i]) steer(u,turns[i]);
+    if(i >= 92 && turns[i]) {
+      u.place();
+      if(i === 100) assert.equal(u.bubble.style.visibility,'hidden');
+      else {
+        checkVoice(u);
+        if(i === 93) clipped(u);
+        else if(i === 99) checkBox(u,true);
+        else checkBox(u,false);
+      }
+    }
+    assert.equal(g.time >= me.nextStarve, !meal && i === 102);
+    u.step(!meal && i === 102);
+    assert(!g.events.some(e => ['crash','dash','leap','cut'].includes(e.type)));
+    const ate = g.events.find(e => e.snake === me && e.type === 'eat');
+    assert.equal(ate?.kind,i === 87 ? 'mushroom' : i === meal ? 'food' : undefined);
+    if(i === 37) {
+      warning = g.warnedHunger;
+      assert(me.body.length === 4 && warning.banner && !warning.spoken);
+    }
+    if(i === 87) {
+      here(11,12);
+      assert(!warning.spoken && !u.logEl.children.length);
+    }
+    u.place();
+    if(i >= 87 && i < (meal || 102)) {
+      checkVoice(u);
+      if(!early && i === 92) {
+        here(11,17);
+        assert(g.snakes.some(s => s.body[0].x === 3 && s.body[0].y === 16));
+        clipped(u);
+      }
+      assert(warning === g.warnedHunger && warning.spoken);
+      assert(me.body.length === 3 && !me.eaten && g.food.includes(apple));
+      assert.equal(!!me.cheek,i < 96);
+      if(i === 91) {
+        here(11,16);
+        assert(me.dir === D.down && !me.queue.length);
+        if(mode === 'straight') {
+          // A synthetic hint covers left and above. Down is the protected forward path.
+          u.api.layout(0,360,me,true,{x:80,y:220,w:50,h:40});
+          checkVoice(u);
+          assert.equal(u.bubble.dataset.side,'right');
+          checkBox(u,true);
+          // With no legal side, even urgent speech has to wait.
+          u.api.layout(0,360,me,true,{x:0,y:0,w:360,h:360});
+          assert.equal(u.bubble.style.visibility,'hidden');
+          u.place();
+          checkVoice(u);
+        }
+        checkBox(u,false);
+      }
+      if(early && i === 95) here(15,16);
+      if(!early && i === 96) {
+        here(15,17);
+        checkBox(u,false);
+        if(mode === 'straight') {
+          // Above is the only side outside this hint. An adjacent apple is mandatory.
+          u.api.layout(0,360,me,true,{x:0,y:250,w:360,h:110});
+          assert.equal(u.bubble.style.visibility,'hidden');
+          u.place();
+          checkVoice(u);
+          checkBox(u,false);
+        }
+      }
+    }
+    if(i === meal) {
+      here(15,16);
+      assert(!g.food.includes(apple) && me.eaten === 1 && me.grow === 1 && me.ateTick === g.tick-1);
+      assert(E.hungerWarning(g,me) >= 1);
+    }
+    if((meal && i >= meal) || i === 102) {
+      assert(!g.warnedHunger && !u.bubble && !u.status.textContent);
+      assert.equal(u.logEl.children.length,1);
+    }
+  }
+  assert.equal(me.alive,!!meal);
+  if(meal) assert(me.body.length === 4 && !me.grow);
+  else assert(me.fatal === 'hunger' && me.cause === 'starved' && !me.eaten);
+  assert.equal(u.cues.filter(k => k === 'hungerWarn').length,1);
+  assert.deepEqual(Array.from(q.bannerLog.filter(b => b.text === q.FLAVOR.youMushroomSpit), b => b.fate), ['queued']);
+}
+for(const touch of [false,true]) for(const mode of ['turn','straight','direct','return']) route(touch,mode);
+console.log('Opening, rush, delayed turn, straight and return passed with keyboard and touch.');

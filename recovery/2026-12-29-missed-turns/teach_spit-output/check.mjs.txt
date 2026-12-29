@@ -1,0 +1,229 @@
+// Design 40. A human can still turn to aim before the spit. Fixed actions only, Node 24.22.3.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  part('game/input.js','function turn(name,','// A direction: steers'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,swipeTo,player,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(kept=device(),seat=0,{hungry=false,kind='mushroom'}={}) {
+  const body=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+  const g=seededWhile(1,()=>board([body(7,12,6),body(6,9,7)],{
+    time:500,food:[[8,12,kind],[1,1,'mushroom'],[2,1],[3,1]]
+  }));
+  const [one,two]=g.snakes, me=g.snakes[seat];
+  if(hungry) one.lastAte=(one.nextStarve=g.time+2000)-T.HUNGER_MS;
+  const FLAVOR = {weather:{snow:['Snow.']}}, cues = [], lines = [], announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:{seat}, DIRS:D,who:s=>s.name, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:(s,text)=>{ lines.push({s,text}); return {style:{},dataset:{},remove(){}}; },
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>now>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  function step(up=9,news=false) {
+    const n=g.tick+1;
+    if(n===up) f.swipeTo('up',one);
+    if(n===11 && up<=10) f.swipeTo('left',one);
+    if(n===15) f.swipeTo('up',two);
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    const deaths=E.step(g);
+    assert.equal(deaths.length,0);
+    assert(!g.events.some(e=>e.type==='crash'));
+    now=g.time;
+    if(news) g.events.push({type:'weather',kind:'snow'});
+    f.Lessons.announce(deaths);
+    return g.events;
+  }
+  function place(block=false) {
+    const b=f.voice.current(f.player(),true,now);
+    if(!b) return false;
+    const cell=15, h=me.body[0];
+    Object.assign(f.headAt,{x:(h.x+0.5)*cell,y:(h.y+0.5)*cell});
+    f.taken.length=0;
+    if(block) f.taken.push({x:0,y:0,w:block===true?360:block,h:360});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,182,40,360,cell,17.25);
+    b.blocked=!box;
+    if(box) f.voice.display(b,box,now);
+    else f.voice.hide(now);
+    return !!box;
+  }
+  return {...f,g,me,one,two,kept,ctx,FLAVOR,cues,log,lines,announced,place,step};
+}
+const aim='youMushroomSpit', back='youSpatOn', wet='youSpitWet';
+function shot(kept, up, block, count=true) {
+  const f=fixture(kept), {g,one,two,step,place,voice,announced,FLAVOR,log}=f;
+  const before=kept.writes.length;
+  const first=step(up,true);
+  assert(first.some(e=>e.type==='eat'&&e.snake===one&&e.kind==='mushroom'));
+  assert.deepEqual(announced,['Snow.']);
+  assert.equal(one.cheek.spitAt,9);
+  assert.equal(one.body.length,3);
+  assert.equal(voice.lesson?.options.key,count?aim:undefined);
+  const pending=voice.lesson?.options;
+  if(count) {
+    assert.equal(voice.lesson.text,'I steer to aim my spit at heads.');
+    assert.equal(pending.ms,4200);
+    assert(pending.avoid.some(p=>p.x===13&&p.y===12));
+  }
+  for(let n=1;n<=8;n++){
+    if(n>1) step(up);
+    const fits=place(block);
+    if(count) assert.equal(fits,!block||block===130&&n===8);
+    if(count && !fits) assert.equal(kept.writes.length,before);
+  }
+  const shown=count && block!==true;
+  assert.equal(log.includes(FLAVOR[aim]),shown);
+  if(shown) {
+    assert(place(block));
+    pending.shown();
+    assert.equal(kept.writes.length,before+1);
+    assert.equal(log.filter(l=>l===FLAVOR[aim]).length,1);
+  }
+  assert.equal(g.tick,8);
+  assert.deepEqual([one.body[0].x,one.body[0].y],[15,12]);
+  step(up);
+  assert.equal(g.tick,one.cheek.spitAt);
+  assert.equal(one.dir,up===9?D.up:D.right);
+  if(pending) { assert(!pending.still()); pending.shown(); }
+  place();
+  assert.notEqual(voice.lesson?.options.key,aim);
+  assert.equal(kept.writes.length,before+Number(shown));
+  const events=step(up), spit=events.find(e=>e.type==='spit');
+  assert.equal(one.cheek,null);
+  assert.equal(spit.power,4);
+  assert.equal(one.dir,D.up);
+  if(up===9) {
+    assert.deepEqual([spit.x,spit.y],[15,11]);
+    const hit=events.find(e=>e.type==='spat');
+    assert.deepEqual([hit.x,hit.y,hit.hit],[15,9,1]);
+    assert.equal(two.body.length,3);
+    assert.equal(two.cheek.spitAt,18);
+    assert(!log.includes(FLAVOR[back]));
+  } else {
+    assert.deepEqual([spit.x,spit.y],[16,12]);
+    assert.equal(g.spits[0].dir,D.right);
+    assert.equal(g.spits[0].x,18);
+    step(up);
+    assert.equal(g.spits[0].x,20);
+    const drop=step(up).find(e=>e.type==='spat');
+    assert.deepEqual([drop.hit,drop.lx,drop.ly],[-1,21,12]);
+    assert.equal(two.body.length,7);
+    assert.equal(two.cheek,null);
+    if(count) {
+      assert.equal(voice.lesson?.options.key,wet);
+      const opts=voice.lesson.options;
+      assert(opts.avoid.some(c=>c.x===21&&c.y===12));
+      assert(place()&&place());
+      assert.equal(log.at(-1),'I slide over my wet mushroom.');
+      const wetFood=g.food.find(c=>c.spitBy===0);
+      assert.equal(wetFood.slideUntil,17);
+      while(g.tick<16) step(up);
+      assert(opts.still());
+      step(up);
+      assert(!opts.still());
+    } else assert.notEqual(voice.lesson?.options.key,wet);
+  }
+  assert.deepEqual(announced,['Snow.']);
+  return f;
+}
+const blocked=device();
+shot(blocked,9,true);
+assert.deepEqual(blocked.writes,[]);
+shot(blocked,9,130);
+assert.deepEqual(blocked.writes,[{[aim]:1}]);
+const kept=device({youHungry:1});
+shot(kept,10,false);
+shot(kept,10,false);
+shot(kept,10,false,false);
+assert.equal(kept.writes.length,4);
+assert.deepEqual(kept.writes.at(-1),{youHungry:1,[aim]:2,[wet]:2});
+const victim=device();
+for (const expected of [0,1,2,2]) {
+  const f=fixture(victim,1);
+  for(let n=1;n<10;n++){f.step();assert(!f.place());}
+  const hit=f.step().find(e=>e.type==='spat');
+  assert.equal(hit.hit,1);
+  assert.equal(f.me.cheek.power,4);
+  const opts=f.voice.lesson.options;
+  if(victim.writes.length<2) {
+    assert.equal(opts.key,back);
+    assert.equal(f.place(true),false);
+    if(expected) {
+      f.step();
+      assert(f.place());
+      assert.deepEqual(f.log,['Hit! I steer to spit it back.']);
+    }
+  } else assert.notEqual(opts.key,back);
+  while(f.g.tick<18) f.step();
+  assert(!opts.still() || opts.key!=='youSpatOn');
+  assert.equal(f.step().find(e=>e.type==='spit').power,5);
+  assert.equal(victim.writes.length,expected);
+}
+assert.deepEqual(victim.writes,[{[back]:1},{[back]:2}]);
+const hungry=fixture(device(),0,{hungry:true});
+hungry.step();
+assert(hungry.place());
+assert.deepEqual(hungry.log,[hungry.FLAVOR.youStarvingSmall]);
+assert.deepEqual(hungry.cues,['hungerWarn']);
+assert.deepEqual(hungry.kept.writes,[]);
+const busy=fixture();
+busy.Lessons.speak(busy.one,'youHungry',()=>true,()=>{});
+assert(busy.place());
+busy.step();
+assert(busy.place());
+assert.equal(busy.voice.lesson.options.key,aim);
+for(const guard of [
+  f=>f.ctx.online.seat=-1, f=>f.me.autopilot=true, f=>f.me.alive=false,
+  f=>f.ctx.theGame=fixture().g, f=>f.me.cheek.spitAt++, f=>f.me.stunUntil=f.me.cheek.spitAt
+]){
+  const f=fixture();
+  f.step();
+  const opts=f.voice.lesson.options;
+  guard(f);
+  opts.shown();
+  assert(!opts.still()&&!f.place());
+  assert.deepEqual(f.kept.writes,[]);
+}
+const gold=fixture(device(),0,{kind:'goldcap'});
+gold.step();
+assert.equal(gold.one.cheek,null);
+assert.equal(gold.voice.lesson,null);
+assert(gold.announced[0].includes('golden mushroom'));
+console.log('Passed fixed steering, last turn and miss, wet landing, hit and return, first fit, two rounds, hunger, news and guards.');

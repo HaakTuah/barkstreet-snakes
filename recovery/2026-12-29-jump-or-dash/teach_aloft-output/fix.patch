@@ -1,0 +1,136 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 244e08b..3ff17d7 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -157,7 +157,8 @@ who never double-presses.
+   the air").
+ - *The cue:* a gold ring marks where you'll land, from the moment you commit, and moves only as you steer. A golden
+   leap rises higher than a plain one, with a puff of gold.
+-- *The lesson:* on your first golden jump, "Hold the jump to fly 5 cells. Steer to land!"
++- *Your snake’s lesson* is “I can steer a held golden jump.” It starts only while you can still turn in the air
++  and keeps clear of the moving ring. It comes in the first two rounds where it shows.
+ - *The Field guide's Golden beetle row:* "2 golden jumps that cost no stamina. Tap for a plain jump; hold it down and you
+   fly all 5 cells, steering in the air to land where it’s safe. You can carry up to 3."
+ - *The rivals* plan a flight as they take off, straight or with one turn (left or right, after any number of cells):
+@@ -226,7 +227,8 @@ a leap now down on it, puts the flier out (it comes down on a body).
+ - Coming down on a body at the end of a flight is the same, and puts you out. So a golden flash through a landing cell
+   steals the landing, and the jumper with it: the landing ring is the warning.
+ - *The cue:* a spark and a puff of dust in the air, then the drop.
+-- *The lesson:* the first time you bump in the air, "Bumped in mid-air! Down you go."
++- *Your snake’s lesson* after an air bump you survive is “Ow! A midair bump drops me.” It starts during
++  the stun, in two rounds where it shows. The first crash and hunger at your smallest take precedence.
+ - *The rivals* weigh the risk: a jump only goes where its landing will still be free, as far as they can see
+   (`airBumps` in `engine/crashes.js` is the rule).
+
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..89fd9f2 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -40,11 +40,13 @@ const Lessons = {
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+     if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
+-      // Read at placement, even after a move. Keep a meal one turn away visible.
++      key, ms, urgent: key === 'youStarvingSmall' || key === 'youBumped', still: live,
++      // Read at placement. A turn can move the ring between frames.
+       get avoid() {
+         const head = me.body[0];
+-        return game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        if (me.flight) cells.push(landingOf(me));
++        return cells;
+       },
+       shown: () => { if (live()) shown(); },
+     });
+@@ -75,22 +77,42 @@ const Lessons = {
+     return Object.fromEntries(Object.entries(data).filter(([, n]) => n === 1 || n === 2));
+   },
+
++  // The device counts rounds, even for a rule (hunger) that recurs in one.
++  twice(me, key, current, shown, mark = key) {
++    const game = theGame, taught = Lessons.taught ||= Lessons.readTaught();
++    if (taught[key] === 2 && !game.told?.[mark]) return;
++    const live = () => game === theGame && isMe(me) && me.alive && current();
++    Lessons.speak(me, key, live, () => {
++      shown();
++      if (game.told?.[mark]) return;
++      (game.told ||= {})[mark] = true;
++      taught[key] = (taught[key] || 0) + 1;
++      Records.kept.save(Lessons.taughtKey, taught);
++    });
++  },
++
+   ordinaryHunger(me, warning) {
+     if (warning.spoken || warning.ordinary || me.autopilot) return;
+     const game = theGame, { ateTick } = me;
+-    // Each new episode can speak throughout the second round that actually shows it.
+-    const taught = Lessons.taught ||= Lessons.readTaught();
+-    if (taught.youHungry === 2 && !game.told?.hungry) return;
+-    const current = () => game === theGame && isMe(me) && me.alive && me.ateTick === ateTick &&
+-      game.warnedHunger === warning && !warning.spoken && me.body.length > TUNE.MIN_LENGTH &&
+-      Engine.hungerWarning(game, me) < 1;
+-    Lessons.speak(me, 'youHungry', current, () => {
+-      warning.ordinary = true;
+-      if (game.told?.hungry) return;
+-      (game.told ||= {}).hungry = true;
+-      taught.youHungry = (taught.youHungry || 0) + 1;
+-      Records.kept.save(Lessons.taughtKey, taught);
+-    });
++    const current = () => me.ateTick === ateTick && game.warnedHunger === warning && !warning.spoken &&
++      me.body.length > TUNE.MIN_LENGTH && Engine.hungerWarning(game, me) < 1;
++    Lessons.twice(me, 'youHungry', current, () => { warning.ordinary = true; }, 'hungry');
++  },
++
++  air(me) {
++    const game = theGame, { flight, stunUntil, ateTick } = me;
++    if (me.autopilot || (!flight && stunUntil <= game.tick)) return;
++    // Start while the move is real. Once seen, leave the rule up to read
++    // past a safe landing or the end of the stun, until the next hit or meal.
++    let seen = false;
++    const shown = () => { seen = true; };
++    const fresh = () => me.stunUntil === stunUntil && me.ateTick === ateTick &&
++      !(game.warnedHunger && me.body.length <= TUNE.MIN_LENGTH);
++    if (flight?.gold && flight.held && !game.told?.youGoldFly) {
++      Lessons.twice(me, 'youGoldFly', () => fresh() && (seen || me.flight === flight && flight.held), shown);
++    } else if (!game.told?.youBumped && game.events.some(e => e.type === 'crash' && e.air && e.snake === me)) {
++      Lessons.twice(me, 'youBumped', () => fresh() && (seen || game.tick < stunUntil), shown);
++    }
+   },
+
+   hunger(me, small, warned) {
+@@ -154,6 +176,7 @@ const Lessons = {
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+       Lessons.hunger(me, small, warned);
++      Lessons.air(me);
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -206,8 +229,6 @@ const Lessons = {
+       if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+       if (e.type === 'cut' && e.by === me.id && once('youCutFirst')) return toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+       if (e.type === 'cut' && e.by === me.id) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+-      if (e.type === 'crash' && e.air && isMe(e.snake) && once('youBumped')) return toast(FLAVOR.youBumped, 2400, 'warn', 'lesson');
+-      if (e.type === 'leap' && e.gold && isMe(e.snake) && once('youGoldFly')) return toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+       if (e.type === 'crash' && e.failed && once('youFlashFailed')) return toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+@@ -289,7 +310,7 @@ const Lessons = {
+     ['Golden things', [
+       ['goldbeetle', 'Golden beetle', `${TUNE.LEAP_CHARGES} golden jumps that cost no stamina. Tap for a plain jump; hold it down and you fly all ${TUNE.GOLD_FLY} cells, steering in the air to land where it’s safe. You can carry up to ${TUNE.LEAP_MAX}.`, {
+         youGoldBeetle: n => `Golden: ${n} long jump${n === 1 ? '' : 's'}, free. ${touchFirst ? 'Tap' : 'Space or a click'} to jump.`,
+-        youGoldFly: touchFirst ? 'Hold your finger down to fly 5 cells. Steer to land!' : 'Hold the jump to fly 5 cells. Steer to land!', // (your first golden jump)
++        youGoldFly: 'I can steer a held golden jump.',
+       }],
+       ['leaf', 'Golden leaf', `${TUNE.DASH_CHARGES} golden dashes: three cells at once, cutting through a body up to ${TUNE.DASH_THICK} thick and putting out every fire. Never at an edge or a hole: you blow up.`, {
+         youLeaf: n => `${n} golden dash${n === 1 ? '' : 'es'}: ${touchFirst ? 'swipe ahead' : 'E or right-click'}. Never at edges or holes.`, // (the danger in it: the first one may be the one. One key and the mouse, to keep it to 60 characters: the Field guide names Shift)
+@@ -311,7 +332,7 @@ const Lessons = {
+         leapNothing: 'Nothing to jump. Jumps clear a snake, a hole or fire.',
+         leapEarly: `Too early: a jump waits ${TUNE.LEAP_WINDOW} moves, then gives up.`,
+         leapNow: 'Press twice to jump now, anywhere.', // (the first time a flier comes down just ahead of you: you could have cut it off)
+-        youBumped: 'Bumped in mid-air! Down you go.', // (round six B: your first bump in the air)
++        youBumped: 'Ow! A midair bump drops me.',
+         ringRace: 'A flier lands on its ring. Get there first and it’s out!', // (2y: the first time a flier's ring is in your reach before it comes down)
+         youRingRaced: 'A rival could get to your ring first. Steer away!', // (2y: the first time a rival could reach your ring before you're down)
+         fizzle: { resting: 'Your jump needs a moment.', landing: 'Nowhere to land.' },

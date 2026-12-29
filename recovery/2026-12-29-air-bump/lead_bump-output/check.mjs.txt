@@ -1,0 +1,142 @@
+// From the pinned checkout. Evaluate only the preview arithmetic. No changes to game files.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+assert.equal(process.versions.node, '24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const req = createRequire(process.cwd() + '/tools/game-files.js');
+const { E, T, D, board, seededWhile } = Function('require', read('tools/rules/00-setup.js') +
+  '\nreturn {E,T,D,board,seededWhile};')(Object.assign(name => req(name), {main:{path:process.cwd()+'/tools'}}));
+const original = read('render/lead.js').split('\n');
+function substitute(path, count) {
+  const changes = read(path).trimEnd().split('\n');
+  assert.equal(changes[3], '@@ -102,9 +102,' + count + ' @@');
+  const lines = changes.slice(4);
+  const side = sign => lines.filter(l=>l[0] === ' ' || l[0] === sign).map(l=>l.slice(1));
+  assert.deepEqual(original.slice(101,110), side('-'));
+  assert.equal(side('+').length,count);
+  return original.toSpliced(101,9,...side('+'));
+}
+const candidate = substitute('../lead_plain-output/fix.patch',26);
+const candidate2 = substitute('../lead_plain2-output/fix.patch',15);
+function arithmetic(source) {
+  const line = start => {
+    const hits = source.filter(l=>l.startsWith(start));
+    assert.equal(hits.length, 1, start);
+    return hits[0];
+  };
+  const fn = name => {
+    const i = source.indexOf(line('function '+name+'(')), j = source.indexOf('}',i);
+    assert.ok(j>i);
+    return source.slice(i,j+1).join('\n');
+  };
+  return Function('game','rider','T','SnakeEngine',[
+    '"use strict"; const GRID=T.GRID, viewerId=rider.id, timeAt=0, timeFrom=0;',
+    'const live=game.snakes, anim=new Map(live.map(s=>[s,{}])), pressSeen={stun:-1,dir:null};',
+    ...['const stays = ','let staysTick = ','const snakeAt = ','const wd = ','const wrapX = ','const offBoard = ',
+        'let stepX = ','const asksJump = ','const asksFlash = ','let offX = ','let landX = ','const burningAt = ','const hurdleAt = '].map(line),
+    ...['syncStays','bridgeFor','stepOn','intoNeck','wayOf','predict','ringAhead','hops','hopsTo','lastsFor','meetings','drawnOff'].map(fn),
+    ...(source===candidate ? [fn('plainStaysUp')] : []),
+    `syncStays();
+    for (const s of live) predict(s,anim.get(s));
+    meetings();
+    const a=anim.get(rider);
+    return [a.mx,a.my,a.mv,...[0,.25,.5].map(f=>{ drawnOff(rider,a,0,f,false); return [offX,offY]; })];`
+  ].join('\n'));
+}
+const base = arithmetic(original), revised = arithmetic(candidate), second = arithmetic(candidate2);
+const direction = (x,y)=>Object.keys(D).find(k=>D[k].x===x && D[k].y===y);
+const north=direction(0,-1), east=direction(1,0);
+const jumper = [[[10,4],[10,5],[11,5],[11,4],[11,3],[11,2],[10,2],[9,2]],north];
+const rider = [[[9,5],[9,6],[9,7],[9,8]],north];
+const third = x=>[[[x,1],[x-1,1],[x-2,1],[x-3,1]],east];
+const cell = ({x,y})=>[x,y];
+const key = (x,y)=>y*T.GRID+x;
+const expected = m=>[10,3,m,[0,0],[m/4,0],[m/2,0]];
+function trial(label, x, jump, mv) {
+  const g = board([jumper,rider,third(x)]), [j,r,p]=g.snakes;
+  g.holes.add(key(10,3)); g.holes.add(key(10,1));
+  const occupied = new Set();
+  for(const s of g.snakes) {
+    assert.ok(s.isPlayer && !s.autopilot && !s.flight && !s.leaps && !s.grow && !s.queue.length);
+    for(const {x,y} of s.body) {
+      assert.ok(!occupied.has(key(x,y)) && !g.holes.has(key(x,y)));
+      occupied.add(key(x,y));
+    }
+  }
+  E.leap(g,j);
+  assert.equal(E.step(g).length,0);
+  assert.equal(j.flight.gold,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(cell(j.body[0]),[10,2]);
+  assert.deepEqual(cell(j.flight.over[0]),[10,1]);
+  assert.deepEqual(cell(r.body[0]),[9,3]);
+  assert.deepEqual(cell(p.body[0]),[x+2,1]);
+  assert.deepEqual([...g.snakes].filter(s=>s.body.some(c=>c.x===10 && c.y===3)).map(s=>s.id),[j.id]);
+  r.queue.push(D[east]);
+  if(jump) E.leap(g,p);
+  assert.deepEqual(base(g,r,T,E),expected(1));
+  assert.deepEqual(revised(g,r,T,E),expected(mv));
+  assert.deepEqual(second(g,r,T,E),expected(1));
+  assert.equal(r.queue.length,1);
+  assert.equal(E.step(g).length,0);
+  assert.ok(g.snakes.every(s=>s.alive));
+  assert.equal(r.queue.length,0);
+  assert.equal(r.dir,D[east]);
+  assert.equal(j.bumped,jump);
+  assert.equal(p.bumped,jump);
+  assert.equal(Boolean(j.flight),!jump);
+  const crashes = g.events.filter(e=>e.type==='crash');
+  assert.deepEqual(cell(r.body[0]),jump?[10,3]:[9,3]);
+  assert.equal(r.stunUntil>g.tick,!jump);
+  if(jump) {
+    assert.ok(g.events.some(e=>e.type==='leap' && e.snake===p && !e.gold && !e.now));
+    assert.equal(crashes.length,2);
+    assert.ok(crashes.every(c=>c.air && c.snake!==r && c.x===10 && c.y===1));
+    assert.deepEqual(cell(j.body[0]),[10,2]);
+    assert.deepEqual(cell(j.body[1]),[10,3]);
+  } else assert.ok(crashes.some(c=>c.snake===r && c.cause==='hit a woodpecker hole'));
+  console.log(label, 'base 1, candidate',mv, 'second 1, rider',cell(r.body[0]), 'air crashes',crashes.filter(e=>e.air).length);
+}
+seededWhile(1,()=>trial('near jump',7,true,1));
+seededWhile(1,()=>trial('near crawl',7,false,1));
+seededWhile(1,()=>trial('far crawl',6,false,0));
+
+// If a rider also asks to jump, a lifted body can hide its legal landing from hopsTo.
+function lift(ask, bend=false) {
+  const column = (x,y)=>[[[x,y],[x,y+1],[x,y+2],[x,y+3]],north];
+  const folded = [[[13,1],[13,0],[14,0],[14,1],[14,2],[14,3],[13,3],[13,4],[13,5]],direction(0,1)];
+  const g = board([column(10,4),rider,bend?folded:column(13,4)]), [j,r,p] = g.snakes;
+  for (const [x,y] of [[10,3],[10,2],[11,3],[12,3]]) g.holes.add(key(x,y));
+  assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot && !s.leaps && !s.grow));
+  E.leap(g,j);
+  if (bend) g.holes.add(key(13,2));
+  E.leap(g,p);
+  if (!bend) E.leap(g,p);
+  assert.equal(E.step(g).length,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(cell(j.body[0]),[10,2]);
+  assert.deepEqual(cell(j.body[1]),[10,3]);
+  assert.deepEqual(cell(p.body[bend?0:1]),[13,3]);
+  assert.ok(p.flight.path.includes(key(13,3)) && p.flight.over.length===1);
+  assert.deepEqual(cell(r.body[0]),[9,3]);
+  r.queue.push(D[east]);
+  if (ask) E.leap(g,r);
+  assert.deepEqual(base(g,r,T,E),expected(1));
+  assert.deepEqual(revised(g,r,T,E),expected(0));
+  assert.deepEqual(second(g,r,T,E),expected(0));
+  assert.equal(E.step(g).length,0);
+  assert.equal(r.queue.length,0);
+  assert.equal(r.dir,D[east]);
+  assert.deepEqual(cell(r.body[0]),ask?[10,3]:[9,3]);
+  if(ask) {
+    assert.ok(g.events.some(e=>e.type==='leap' && e.snake===r && !e.gold && !e.now));
+    assert.ok(!g.events.some(e=>e.type==='crash'));
+    assert.deepEqual(cell(r.flight.land),[13,3]);
+  } else assert.ok(g.events.some(e=>e.type==='crash' && e.snake===r));
+  console.log(bend?'folded':'straight', ask?'rider jump':'rider crawl','base 1, candidate 0, second 0, rider',cell(r.body[0]));
+}
+seededWhile(1,()=>lift(true));
+seededWhile(1,()=>lift(false));
+seededWhile(1,()=>lift(true,true));
+seededWhile(1,()=>lift(false,true));

@@ -1,0 +1,143 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..dbfd9bc 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,16 +35,22 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  speak(me, key, still, shown) {
++  speak(me, key, still, shown, urgent = false) {
+     const game = theGame, text = FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++    return live() && Chatter.teach(me, text, {
++      key, ms, urgent, still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+-        return game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1 ||
++          (f.spitBy === me.id && game.tick < f.slideUntil)) || [];
++        // Keep the whole dotted line clear as the head turns.
++        if (me.cheek) for (let i = 1; i <= TUNE.SPIT_REACH; i++) {
++          cells.push({ x: head.x + i * me.dir.x, y: head.y + i * me.dir.y });
++        }
++        return cells;
+       },
+       shown: () => { if (live()) shown(); },
+     });
+@@ -59,7 +65,7 @@ const Lessons = {
+     if (warning && !warning.spoken) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1;
+-      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      Lessons.speak(me, 'youStarvingSmall', hungry, () => { warning.spoken = true; }, true);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+       // A busy voice can refuse this line. Only its first visible placement counts.
+       Lessons.speak(me, 'youAtThree', () => current() && (!game.warnedHunger || game.warnedHunger === warning),
+@@ -75,6 +81,43 @@ const Lessons = {
+     return Object.fromEntries(Object.entries(data).filter(([, n]) => n === 1 || n === 2));
+   },
+
++  remember(game, key, mark = key) {
++    if (game.told?.[mark]) return;
++    (game.told ||= {})[mark] = true;
++    Lessons.taught[key] = (Lessons.taught[key] || 0) + 1;
++    Records.kept.save(Lessons.taughtKey, Lessons.taught);
++  },
++
++  mushroom(me, warned) {
++    const game = theGame;
++    if (me.autopilot || (warned && me.body.length <= TUNE.MIN_LENGTH)) return;
++    // A hit can arrive before a turn or on landing. Only the actual victim gets the reply.
++    if (me.cheek) {
++      const hit = game.events.some(e => e.type === 'spat' && e.hit === me.id);
++      if (!hit && !game.events.some(e => e.type === 'eat' && e.snake === me && e.kind === 'mushroom')) return;
++      const { spitAt } = me.cheek;
++      // At equality the next step spits before reading a turn.
++      const aim = () => me.cheek?.spitAt === spitAt && game.tick < spitAt && !(me.stunUntil >= spitAt) && !me.flight;
++      const key = hit ? 'youSpatOn' : 'youMushroomSpit';
++      if (Lessons.firstTwo(me, key, aim)) game.aimUntil = spitAt;
++      return;
++    }
++    const drop = game.events.find(e => e.type === 'spat' && e.snake === me && e.lx != null);
++    if (drop) Lessons.firstTwo(me, 'youSpitWet', () => game.food.some(f => f.x === drop.lx && f.y === drop.ly &&
++      f.kind === 'mushroom' && f.spitBy === me.id && game.tick < f.slideUntil));
++  },
++
++  firstTwo(me, key, still) {
++    const game = theGame;
++    const taught = Lessons.taught ||= Lessons.readTaught();
++    if (game.told?.[key] || taught[key] === 2) return false;
++    const current = () => game === theGame && isMe(me) && me.alive && still();
++    return Lessons.speak(me, key, current, () => {
++      Lessons.remember(game, key);
++      if (key === 'youSpatOn') game.told.youMushroomSpit = true; // (the reply teaches aiming too)
++    }, true);
++  },
++
+   ordinaryHunger(me, warning) {
+     if (warning.spoken || warning.ordinary || me.autopilot) return;
+     const game = theGame, { ateTick } = me;
+@@ -86,10 +129,7 @@ const Lessons = {
+       Engine.hungerWarning(game, me) < 1;
+     Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+-      if (game.told?.hungry) return;
+-      (game.told ||= {}).hungry = true;
+-      taught.youHungry = (taught.youHungry || 0) + 1;
+-      Records.kept.save(Lessons.taughtKey, taught);
++      Lessons.remember(game, 'youHungry', 'hungry');
+     });
+   },
+
+@@ -100,6 +140,8 @@ const Lessons = {
+       game.warnedHunger = { id: me.id, spoken: false, ordinary: false };
+       Sound.play('hungerWarn');
+     }
++    // Give a blocked shot another chance to fit, unless food is urgent.
++    if (game.tick < game.aimUntil && me.cheek?.spitAt === game.aimUntil && !(small && warned)) return;
+     if (small) Lessons.lastLife(me, game.warnedHunger);
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+@@ -109,6 +151,7 @@ const Lessons = {
+     // Even a tick taken by higher-priority news can separate two warnings.
+     const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+     if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
++    if (me?.alive) Lessons.mushroom(me, warned);
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -186,7 +229,6 @@ const Lessons = {
+       if (e.type === 'peck' && me?.alive && e.under?.includes(me.id) && once('peckedUnder')) return toast(FLAVOR.youPeckedUnder, 2800, 'bird', 'lesson'); // (struck under your body: a bridge, not a cut)
+       if (e.type === 'death' && e.snake.fatal === 'cut' && newsFree() && once('neckCut')) return toast(FLAVOR.neckCut, 2400, 'warn', 'lesson'); // (the first neck cut you see, anyone's)
+       if (e.type === 'dig' && me?.alive && Math.abs(me.body[0].x - e.x) + Math.abs(me.body[0].y - e.y) <= DIG_NEAR && newsFree() && once('dig')) return toast(FLAVOR.youDig, 2600, 'beetle', 'lesson'); // (it's over in a second: shown now or kept for the next one, never left waiting)
+-      if (e.type === 'spat' && me?.alive && e.hit === me.id && once('spatOn')) { once('mushroom'); return toast(FLAVOR.youSpatOn(who(e.snake, true)), 2800, 'warn', 'lesson'); } // (round six B: hit by one; it teaches the aim, as a first mushroom would)
+       if (!me || !isMe(e.snake || {}) && e.by !== me.id) continue; // (the rest is about you)
+       if (e.type === 'squash' && once('squash')) return toast(FLAVOR.youSquash, 2600, 'you', 'lesson');
+       if (e.type === 'eat' && e.gold) { flashFrame('gold', true); return toast(FLAVOR.youGoldBeetle(e.snake.leaps), 3000, 'gold', 'lesson'); }
+@@ -195,8 +237,6 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
+-      if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+-      if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+       if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+@@ -281,9 +321,9 @@ const Lessons = {
+       }],
+       [['baked', 'roast'], 'Baked and roast', `Food left in a fire bakes: worth ${TUNE.COOKED_GROWTH}, if you can take the heat. Then it’s ash.`],
+       ['mushroom', 'Mushroom', `Poison: ${TUNE.SHRINK} off your tail (never below ${TUNE.MIN_LENGTH}). A second later it comes back up and flies straight ahead of you, up to ${inWords(TUNE.SPIT_REACH)}: steer to aim it at a head; a body in the way stops it. You slide over your own while it’s wet. Each time it comes back up it takes one more, up to ${TUNE.SHRINK_MAX}, a shade darker. Step out of a dotted green line.`, {
+-        youMushroomSpit: 'Bleh! Steer to aim it: it flies straight ahead.', // (round six B: your first mushroom, which comes back up)
+-        youSpitWet: 'Still wet: you slide over your own.', // (2x: the first time you spit one, as it lies)
+-        youSpatOn: name => `Ptoo! ${name} got you. Steer to spit it back.`, // (the first time one hits your head)
++        youMushroomSpit: 'I steer to aim my spit at heads.',
++        youSpitWet: 'I slide over my wet mushroom.',
++        youSpatOn: 'Hit! I steer to spit it back.',
+       }],
+     ]],
+     ['Golden things', [

@@ -1,0 +1,93 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 816a630..580cd6e 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -20,6 +20,7 @@ const Lessons = {
+     for (const key of landLost()) if (!(theGame.lostLand ||= []).includes(key)) theGame.lostLand.push(key); // (its lesson, when news next gets to it)
+     const me = player();
+     Lessons.followTurn(me);
++    if (me?.alive && guesting()) Lessons.followMeal(theGame, me);
+     if (me && dying.includes(me)) { // (your own death: its card is a moment away, and says it; nothing over the freeze-frame)
+       theGame.warnedHunger = null;
+       if (!theGame.firstBlood) { theGame.firstBlood = true; Sound.play('stinger'); }
+@@ -64,10 +65,43 @@ const Lessons = {
+     else Lessons.trackTurn(me, pending);
+   },
+
++  // A guest sees the score, not growth. Count segments from the meal,
++  // spending one per successful step even if a cut takes the tail as well.
++  guestMeals: new WeakMap(),
++  followMeal(game, me) {
++    const { tick, events } = game, { eaten } = me;
++    const last = Lessons.guestMeals.get(me);
++    if (last?.tick === tick) return;
++    const prior = last?.tick === tick - 1 ? last : null;
++    const gain = prior ? eaten - prior.eaten : Lessons.firstMeal(game, me);
++    let left = 0;
++    if (prior?.pending) {
++      const dash = events.find(e => e.snake === me && e.type === 'dash');
++      // A crash loses the last step, a stun the whole move.
++      const steps = (dash?.n ?? 1) - Number(me.stunUntil >= tick);
++      left = Math.max(0, prior.pending - steps - Number(prior.starving));
++    }
++    const shrink = me.cheek && me.cheek.spitAt !== prior?.spitAt ? me.cheek.power : 0;
++    const pending = Math.max(0, left + gain - shrink);
++    Lessons.guestMeals.set(me, { tick, eaten, pending, feeding: gain > 0 || pending > 0,
++      spitAt: me.cheek?.spitAt, starving: game.time >= me.nextStarve });
++  },
++
++  firstMeal(game, me) {
++    if (game.tick === 1) return me.eaten;
++    // Without the preceding board only this move's meals count.
++    let gain = 0;
++    for (const e of game.events) {
++      if (e.snake !== me || e.type !== 'eat' || e.kind === 'mushroom') continue;
++      gain += e.kind === 'golden' ? TUNE.GOLDEN_GROWTH : 1;
++    }
++    return gain;
++  },
++
+   // Announcements follow the step's tick increment. In snow a full meal can
+   // leave the warning in range even before the new segment reaches the tail.
+   feeding(game, me) {
+-    return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
++    return !!Lessons.guestMeals.get(me)?.feeding || me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+   atThree(me, key, still, shown) {
+@@ -129,18 +163,23 @@ const Lessons = {
+     toast(pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still: () => current() && me.body.length > TUNE.MIN_LENGTH, skipped });
+   },
+
++  tiring(e) {
++    return (e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0;
++  },
++
+   hunger(me, small, warned) {
+     const game = theGame;
+     if (Lessons.feeding(game, me)) return false;
+-    // Guests get this move’s meals in the events, without grow or ateTick.
+-    if (guesting() && game.events.some(e => e.type === 'eat' && e.snake === me && e.kind !== 'mushroom')) return false;
+     const first = warned && !game.warnedHunger;
+     if (first) {
+       game.warnedHunger = { id: me.id, spoken: false, banner: false };
+       Sound.play('hungerWarn');
+     }
+     if (small) Lessons.lastLife(me, game.warnedHunger);
+-    else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
++    // A tired move has only this tick. Keep the alarm and urgent voice,
++    // but let the ordinary banner wait until the next eligible turn.
++    if (game.warnedHunger && !game.told?.stamina && game.events.some(e => e.snake === me && Lessons.tiring(e))) return false;
++    if (!small && game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+     return first;
+   },
+
+@@ -238,7 +277,7 @@ const Lessons = {
+       if (e.type === 'spat' && e.lx != null && once('spitWet')) return toast(FLAVOR.youSpitWet, 2400, 'warn', 'lesson'); // (2x: your first spit that lies: wet, you slide over it)
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+-      if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
++      if (Lessons.tiring(e) && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+       if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];

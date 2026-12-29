@@ -1,0 +1,148 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index fc2f95b..8e2ea20 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,16 +35,21 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  speak(me, key, still, shown) {
+-    const game = theGame, text = FLAVOR[key];
++  speak(me, key, still, shown, cut = null) {
++    const game = theGame, hurt = key === 'youSnipped';
++    const text = hurt ? FLAVOR.youSnipped(cut.lost) : FLAVOR[key];
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++    if (!live()) return;
++    if (hurt) game.snippedUntil = game.time + ms;
++    Chatter.teach(me, text, {
++      key, ms, urgent: hurt || key === 'youStarvingSmall', still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+-        return game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        const cells = game.food?.filter(f => Math.abs(f.x - head.x) + Math.abs(f.y - head.y) === 1) || [];
++        if (cut) cells.push(cut);
++        return cells;
+       },
+       shown: () => { if (live()) shown(); },
+     });
+@@ -75,6 +80,14 @@ const Lessons = {
+     return Object.fromEntries(Object.entries(data).filter(([, n]) => n === 1 || n === 2));
+   },
+
++  countLesson(game, key, flag = key) {
++    if (game.told?.[flag]) return;
++    (game.told ||= {})[flag] = true;
++    const taught = Lessons.taught;
++    taught[key] = (taught[key] || 0) + 1;
++    Records.kept.save(Lessons.taughtKey, taught);
++  },
++
+   ordinaryHunger(me, warning) {
+     if (warning.spoken || warning.ordinary || me.autopilot) return;
+     const game = theGame, { ateTick } = me;
+@@ -86,10 +99,7 @@ const Lessons = {
+       Engine.hungerWarning(game, me) < 1;
+     Lessons.speak(me, 'youHungry', current, () => {
+       warning.ordinary = true;
+-      if (game.told?.hungry) return;
+-      (game.told ||= {}).hungry = true;
+-      taught.youHungry = (taught.youHungry || 0) + 1;
+-      Records.kept.save(Lessons.taughtKey, taught);
++      Lessons.countLesson(game, 'youHungry', 'hungry');
+     });
+   },
+
+@@ -104,6 +114,45 @@ const Lessons = {
+     else if (game.warnedHunger) Lessons.ordinaryHunger(me, game.warnedHunger);
+   },
+
++  learnedCut(key) {
++    return theGame.told?.[key] || (Lessons.taught ||= Lessons.readTaught())[key] === 2;
++  },
++
++  // A hit matters every time. It takes precedence over a cut of our own,
++  // including when one golden dash passes through two snakes.
++  cuts(me) {
++    if (me.autopilot) return;
++    const game = theGame, tick = game.tick;
++    let hit, own, rival;
++    for (const e of game.events) {
++      if (e.type !== 'cut' || e.by == null) continue;
++      if (e.by === me.id) {
++        if (e.snake === me) own = e;
++        else rival = e;
++      } else if (e.snake === me) hit = e;
++    }
++    const cut = hit || own || rival;
++    if (!cut) return;
++    const key = hit ? 'youSnipped' : own ? 'youDropTail' : 'youCutFirst';
++    if (!hit && Lessons.learnedCut(key)) return;
++    if (hit) game.snippedAt = tick;
++    // A blocked reaction belongs to this move. Once visible it can finish
++    // through growth, but never displace a last-life warning or a later hit.
++    let shown = false;
++    const current = () => game === theGame && isMe(me) && me.alive && (!hit || game.snippedAt === tick) &&
++      (shown || game.tick === tick) && (me.body.length > TUNE.MIN_LENGTH || Lessons.feeding(game, me) ||
++        (hit && game.told?.atThree && !game.warnedHunger));
++    Lessons.speak(me, key, current, () => {
++      shown = true;
++      if (!hit) Lessons.countLesson(game, key);
++    }, cut);
++  },
++
++  flashHint(me) {
++    return me?.alive && !me.autopilot && !flashedEver && me.body.length > TUNE.MIN_LENGTH &&
++      !(theGame.snippedUntil > theGame.time) && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0;
++  },
++
+   news(dying) {
+     const me = player();
+     // Even a tick taken by higher-priority news can separate two warnings.
+@@ -154,6 +203,7 @@ const Lessons = {
+       if (wrapLeft > 0 && wrapLeft <= TUNE.WRAP_WARN_MS && !theGame.toldWrapEnd) { theGame.toldWrapEnd = true; return toast(pick(FLAVOR.wrapEnding(Math.round(TUNE.WRAP_WARN_MS / 1000))), 1800, 'warn', 'lesson', { still: () => me.alive && me.wrapUntil > theGame.time }); }
+       if (wrapLeft > TUNE.WRAP_WARN_MS) theGame.toldWrapEnd = false;
+       Lessons.hunger(me, small, warned);
++      Lessons.cuts(me);
+     }
+     // A flag or a capital the woodpecker pecked out (see landLost): its rule,
+     // the first time each goes in a round, for everyone watching too (the
+@@ -203,17 +253,14 @@ const Lessons = {
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+       if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
+-      if (e.type === 'cut' && e.by === me.id && isMe(e.snake)) { if (once('youDropTail')) return toast(FLAVOR.youDropTail, 2400, 'you', 'lesson'); continue; } // (your own tail: dropped)
+-      if (e.type === 'cut' && e.by === me.id && once('youCutFirst')) return toast(FLAVOR.youCutFirst, 2400, 'gold', 'lesson');
+-      if (e.type === 'cut' && e.by === me.id) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
++      if (e.type === 'cut' && e.by === me.id && e.snake !== me && Lessons.learnedCut('youCutFirst')) return toast(FLAVOR.youSnip(who(e.snake, true)), 1800, 'gold');
+       if (e.type === 'crash' && e.air && isMe(e.snake) && once('youBumped')) return toast(FLAVOR.youBumped, 2400, 'warn', 'lesson');
+       if (e.type === 'leap' && e.gold && isMe(e.snake) && once('youGoldFly')) return toast(FLAVOR.youGoldFly, 2800, 'gold', 'lesson');
+       if (e.type === 'crash' && e.failed && once('youFlashFailed')) return toast(FLAVOR.youFlashFailed, 2600, 'warn', 'lesson');
+-      if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    if (Lessons.flashHint(me) && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+@@ -323,11 +370,12 @@ const Lessons = {
+         fizzleFlash: { resting: 'Your dash needs a moment.', landing: 'Nowhere to dash.' },
+       }],
+       ['cut', 'Cuts', 'A dash cuts through a body one thick when there’s free log beyond it, and the part behind falls to beads. Leave fewer than 3 in front and that snake is out. You can cut your own body, to drop your tail and fit a pocket. A body along the edge, or against a hole or another body, can’t be cut from that side.', {
+-        youCutFirst: 'A dash cuts through a thin body.', // (round six B: your first cut)
++        youCutFirst: 'My dash can cut a thin body.', // (round six B: your first cut)
+         neckCut: 'Snip! Too short to go on.', // (the first neck cut you see: a cut that left a snake fewer than 3 in front)
+         dropTail: 'Dash through your own tail to drop it.', // (the first time you're in a pocket smaller than you, your dash ready and your own body one thick in front)
+-        youDropTail: 'Tail dropped: lighter, and out of the pocket.', // (your first own cut)
+-        youSnipped: name => `Snip. ${name} dashed right through you.`,
++        youDropTail: 'I can dash to drop my tail.', // (your first own cut)
++        youSnipped: lost => Number.isInteger(lost) && lost > 0 && lost <= TUNE.GRID ** 2
++          ? `Ow! A dash took ${lost} off my tail.` : 'Ow! A dash cut my tail.',
+       }],
+       ['failflash', 'Failed dash', `Dash into a head, a body too thick, the edge or a hole and it fails: ${TUNE.FAIL_LOSS} off your tail and a longer stun.`, {
+         youFlashFailed: 'Too thick! A failed dash costs 5 off your tail.', // (your first failed flash)

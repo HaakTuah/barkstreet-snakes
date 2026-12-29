@@ -1,0 +1,67 @@
+// Design 40. Two humans approach on bark, jump and ride across the top of a 3x3 pit.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import gameFiles from '../rider_path/tools/game-files.js'
+import seeded from '../rider_path/tools/seeded.js'
+
+assert.equal(process.version, 'v24.22.3')
+const point = c => [c.x, c.y]
+function check(seat) {
+  const math = Object.create(Math)
+  math.random = seeded(1)
+  const ctx = vm.createContext({ window: {}, Math: math, console })
+  for (const f of gameFiles(process.cwd())) vm.runInContext(readFileSync(f, 'utf8'), ctx, {filename:f})
+  const {SnakeEngine:E, TUNING:T} = ctx.window
+  const g = E.createGame({humans:[{name:'P0'}, {name:'P1'}], personas:[], season:'normal', acts:[70000,100000,120000]})
+  g.snakes = g.snakes.slice(0,2)
+  g.food = []
+  g.given = new Set()
+  const r = g.snakes[seat], b = g.snakes[1-seat]
+  r.body = [3,2,1].map(y => ({x:11,y}))
+  b.body = [9,8,7,6,5,4,3,2,1].map(x => ({x,y:10}))
+  r.dir = E.DIRS.down
+  b.dir = E.DIRS.right
+  const key = ({x,y}) => y*T.GRID+x
+  for (const x of [10,11,12]) for (const y of [10,11,12]) g.holes.add(key({x,y}))
+  for (const [i,s] of g.snakes.entries()) {
+    assert.equal(s.id,i)
+    assert.ok(s.alive && s.isPlayer && !s.autopilot && !s.flight && !s.queue.length)
+    assert.ok(s.body.every(c => !g.holes.has(key(c))))
+  }
+  assert.equal(E.leapIn(g,b),0)
+  E.leap(g,b)
+  E.letGo(g,b)
+  const riderPath = [[11,1],[11,2],[11,3],[11,4],[11,5],[11,6],[11,7],[11,8],[11,9],[11,10],[10,10],[10,9]]
+  for (let n=1; n<=9; n++) {
+    if (n===8) r.queue.push(E.DIRS.left)
+    if (n===9) r.queue.push(E.DIRS.up)
+    E.step(g)
+    const h = r.body[0], index = (x,y) => b.body.findIndex(c=>c.x===x && c.y===y)
+    const covered = g.snakes.filter(s=>s.body.some(c=>key(c)===key(h))).length
+    const leaps = g.events.filter(e=>e.type==='leap')
+    console.log('R',seat,'move',n,'B',point(b.body[0]),'R',point(h),'cover',covered,'B index',index(h.x,h.y),'food',g.food.length,'events',g.events.map(e=>e.type))
+    assert.equal(g.tick,n)
+    assert.equal(leaps.length, n===1 ? 1 : 0)
+    if (n===1) {
+      const {snake,...event} = leaps[0]
+      console.log(event,'id',snake.id,'length',snake.body.length,'neck',point(snake.body[1]))
+      assert.equal(snake,b)
+      assert.deepEqual(event,{type:'leap',x:10,y:10,gold:0,reach:3})
+      assert.deepEqual(point(b.flight.land),[13,10])
+    }
+    assert.ok(b.alive && r.alive && !r.flight && !r.grow && !b.grow && b.tailMoves && r.tailMoves)
+    assert.ok(!g.events.some(e=>['crash','eat','fizzle','dash'].includes(e.type)))
+    assert.equal(g.holes.size,9)
+    assert.equal(!!b.flight,n<4)
+    assert.deepEqual(Array.from(r.body,point),riderPath.slice(n,n+3).reverse())
+    assert.deepEqual(Array.from(b.body,point),Array.from({length:9},(_,i)=>[9+n-i,10]))
+    assert.equal(g.holes.has(key(h)),n===7 || n===8)
+    assert.equal(covered,n===7 || n===8 ? 2 : 1)
+    if (n===6) assert.equal(index(11,10),4)
+    if (n===7) assert.equal(index(10,10),6)
+  }
+}
+for (const seat of [0,1]) {
+  try { check(seat) } catch (err) { console.error('R',seat,err.message); process.exitCode=1 }
+}

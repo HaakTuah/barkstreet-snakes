@@ -1,0 +1,143 @@
+// Design 30, The first seconds. Keep a clear hint steady and dismiss it on the first direction.
+// From the candidate root, with no arguments. Only the reviewed steering fragments run.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+assert.equal(process.argv.length, 2);
+
+const read = path => readFileSync(path, 'utf8');
+const core = read('game/core.js'), input = read('game/input.js');
+const hud = read('game/hud.js'), round = read('game/round.js');
+const files = [core, input, hud, round];
+function unique(file, re) {
+  const all = files.flatMap(f => [...f.matchAll(re)]);
+  assert.equal(all.length, 1, 'Expected exactly one ' + re);
+  assert.ok(all[0].input === file, 'Wrong source for ' + re);
+  return all[0].index;
+}
+function declaration(file, name) {
+  return unique(file, new RegExp('\\b(?:function|const|let|var)\\s+' + name + '\\b(?=\\s*[=(])', 'g'));
+}
+function section(file, names) {
+  const indices = names.split(' ').map(name => declaration(file, name));
+  const last = indices.at(-1), end = file.indexOf('\n}', last);
+  assert.ok(end > last && indices.every((x,i) => !i || x > indices[i-1]), 'Unexpected section bounds');
+  return file.slice(indices[0], end + 2);
+}
+const alive = declaration(core, 'playerAlive');
+const frame = unique(core, /^    if \(steerHintOn\) placeSteerHint\(\);$/gm);
+const shared = [
+  section(core, 'player') + ';', core.slice(alive, core.indexOf('\n', alive)),
+  section(round, 'start beat showBeat go pause askStartOver resume'),
+  section(input, 'turn swipeTo moved'), section(input, 'napNow'),
+  'function frame(){' + core.slice(frame, core.indexOf('\n', frame)) + '}'
+].join('\n');
+const placement = section(hud, 'markYou steerHintEl steerHintOn showSteerHint hideSteerHint bubbles hintSpot placeSteerHint bubbleBoxes');
+const direction = section(input, 'steerTo');
+const hash = s => createHash('sha256').update(s).digest('hex');
+for (const [name, part, a, b] of [
+  ['common', shared, 'e311b4093e29b219252d0e148cfcbe849d50baac4da51bd440a5a02df529f196',
+    'ade92c2d8d5234599b83ad8c0ffd70d4f295c5525f87759300e1a76da594a1e8'],
+  ['placement', placement, 'acac8cb7a0301b235e2aee76cec76ac8e2b2f0d43ae899f00f1959b32debc185',
+    '843d9bf7e40961dd963369062f901413ea6e0abb94db3ae6e08fa2787d3daa85'],
+  ['direction', direction, '1bd934b8e714634aaae4f881d050f78f632695bde30d2f861dcf185084ef6f6a',
+    'd5b37b2aa18b90f5cc48b2ca2ee0c6dec872dcd1541b0e467e3e78e403aeb2a2'],
+]) assert.ok([a,b].includes(hash(part)), 'Unreviewed code in ' + name);
+
+const script = new Script([shared, placement, direction,
+  'function visible(){ return steerHintOn; }'].join('\n'));
+const noop = () => {};
+const DIRS = {right:{x:1,y:0}, up:{x:0,y:-1}, left:{x:-1,y:0}};
+function fixture() {
+  const p = {isPlayer:true,alive:true,dir:DIRS.right,queue:[],body:[{x:2,y:1},{x:1,y:1}]};
+  const hint = {style:{}, offsetWidth:60, offsetHeight:20, classList:{
+    add(k){ assert.equal(k,'on'); hint.on=true; }, remove(k){ assert.equal(k,'on'); hint.on=false; }
+  }};
+  const head = {x:120,y:120}, boxes = [], pressed = [];
+  const c = {
+    theGame:{withPlayer:true,snakes:[p],tick:0}, state:'ready', online:null, DIRS,
+    TUNE:{QUEUE:3,YOU_MS:3500,YOU_AFTER_STEER_MS:600,COUNTDOWN_BEAT:350},
+    performance:{now:()=>0}, FLAVOR:{steerHint:'test',startOverText:noop}, pick:noop,
+    window:{},document:{},reducedMQ:{matches:true},touchFirst:false,
+    $:id=>{assert.equal(id,'steer-hint');return hint}, boardPx:240, GRID_SIZE:24,drawAlpha:1,
+    boardEl:{querySelectorAll:s=>{assert.equal(s,'.bubble');return boxes}},
+    Render:{showYou:on=>c.you=on, pressed:d=>pressed.push(d), headPx:(me,a,b,out)=>{
+      assert.equal(me,p); c.draws++; Object.assign(out,head);
+    }}, draws:0, flashes:0, Engine:{flash:()=>c.flashes++}, Sound:{play:noop}, Lessons:{atGo:noop}, Chatter:{clearBubbles:()=>boxes.length=0},
+    updateControls:noop, buildOpponents:noop, hideCard:noop, showCard:noop, flashFrame:noop,
+    overlay:{classList:{contains:()=>true},querySelector:()=>({focus:noop})},
+    toast:noop, hideToast:noop, say:noop, toastEl:{hidden:true}, waiting:[], pendingCard:null,
+    hosting:()=>false,guesting:()=>false, toastKind:null, toastLevel:null, toastOpts:null, youHideAt:0,
+  };
+  script.runInNewContext(c);
+  function on() {
+    assert.equal(c.visible(),!!hint.on);
+    return c.visible();
+  }
+  return {c,p,head,boxes,pressed,on,hint};
+}
+
+const faults = [];
+function expect(label, actual, expected) {
+  if (actual !== expected) faults.push({label,actual,expected});
+}
+{
+  const {c,head,boxes,on,hint,p} = fixture();
+  function at(label,x,y) {
+    assert.ok(on());
+    expect(label,hint.style.transform,'translate('+x+'px, '+y+'px)');
+  }
+  const bubble = {style:{transform:'translate(197px, 85px)'},offsetWidth:30,offsetHeight:20};
+  boxes.push(bubble);
+  c.start(); at('gap 4',133,85);
+  bubble.style.transform='translate(196.99px, 85px)';
+  c.frame(); at('gap below 4',47,85);
+  bubble.style.transform='translate(197px, 109px)';
+  c.frame(); at('speech moved away',47,85);
+  head.x=164; c.frame(); at('right no longer fits',91,85);
+  head.x=163; c.frame(); at('right fits again',90,85);
+  c.markYou(false); assert.ok(!on());
+  c.markYou(true); at('reopen without bias',176,85);
+  bubble.style.transform='translate(194px, 85px)';
+  c.frame(); at('new obstruction',90,85);
+  c.steerTo('up',true);
+  assert.deepEqual(p.queue,[DIRS.up]); assert.ok(c.you && !on());
+  const draws=c.draws;
+  boxes.length=0; c.markYou(true); c.frame();
+  assert.ok(!on()); assert.equal(c.draws,draws);
+}
+{
+  const {c,head,hint,on}=fixture();
+  head.x=164; c.start();
+  assert.equal(hint.style.transform,'translate(91px, 85px)');
+  head.x=163; c.frame();
+  expect('side opens at exact margin',hint.style.transform,'translate(90px, 85px)');
+  c.napNow(); c.resume(); c.go(); assert.ok(on());
+}
+for (const phase of ['ready','countdown','running','early nap','late nap','keep playing']) {
+  for (const name of ['up','right','left']) {
+    const {c,p,pressed,on}=fixture();
+    if (phase!=='ready') c.start();
+    if (['running','late nap','keep playing'].includes(phase)) c.go();
+    if (phase.endsWith('nap')) c.napNow();
+    if (phase==='keep playing') c.askStartOver('r');
+    assert.equal(on(),phase!=='ready');
+    c.steerTo(name,true);
+    assert.equal(c.state,'running'); assert.ok(c.you);
+    assert.equal(c.youHideAt,phase==='keep playing'?3500:600);
+    assert.deepEqual(pressed,[DIRS[name]]);
+    assert.equal(c.flashes,Number(name==='right' && phase==='running'));
+    assert.deepEqual(p.queue,name==='up'?[DIRS.up]:[]);
+    assert.equal(!!p.heldReverse,name==='left');
+    assert.equal(on(),!c.theGame.steered);
+    const stale = on(), draws=c.draws;
+    c.markYou(false); c.markYou(true); c.frame();
+    assert.equal(on(),stale);
+    if (!stale) assert.equal(c.draws,draws);
+    expect(phase+' '+name,stale,false);
+  }
+}
+console.log('Steering hint faults',faults.length, faults.map(f=>f.label));
+if (faults.length) process.exitCode=1;

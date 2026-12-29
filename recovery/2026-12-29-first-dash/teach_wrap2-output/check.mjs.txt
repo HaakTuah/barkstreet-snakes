@@ -1,0 +1,240 @@
+// Personal wrap speech must earn its receipt on first fit and yield to the last chance to eat.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { voiceMemory } from '../teach_memory2-output/memory.js';
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const TUNE = runInNewContext(read('../teach_wrap/tuning.js'), { window: {} });
+const source = read('../teach_truth-output/lines.js') + '\n' + read('wrap.js') +
+  '\n({wrapVoice, lines: {...ownLines, ...wrapLines}})';
+const eat = snake => ({type: 'eat', kind: 'goldcap', snake});
+function setup() {
+  const me = {id: 1, alive: true, body: [{x: 22, y: 3}], wrapUntil: -1};
+  const game = {time: 0, events: []}, log = [];
+  const shared = {selected: null};
+  const ui = {local: me, running: true, accept: true, calls: 0};
+  const env = {TUNE, theGame: game, player: () => ui.local, Chatter: {
+    teach(s, text, opts) {
+      assert.equal(s, ui.local);
+      assert.ok(text.length <= 32);
+      ui.calls++;
+      if (!ui.accept) return false;
+      // Confirmation of an active key must not replace its callbacks.
+      if (ui.line?.opts.key !== opts.key) ui.line = {text, opts};
+      return true;
+    },
+  }};
+  const {wrapVoice, lines} = runInNewContext(source, env);
+  const memory = voiceMemory(lines);
+  shared.state = memory.round({youGoldcap: 2, wrapEnding: 2});
+  const voice = wrapVoice(memory, shared, () => ui.running);
+  function tick(time, until, danger, inventory) {
+    game.time = time;
+    game.events = [];
+    if (until !== undefined) {
+      me.wrapUntil = until;
+      game.events.push(eat(me));
+    }
+    return voice.tick(danger, inventory);
+  }
+  function place(fits = true) {
+    const line = ui.line;
+    if (!ui.running || !fits || !line?.opts.still()) return false;
+    if (!line.placed) {
+      line.placed = true;
+      log.push(line.text);
+      line.opts.shown();
+    }
+    return true;
+  }
+  function other(key, event, still) {
+    return {key, event, subject: me, player: me, still,
+      text: key === 'youLeaf' ? lines.youLeaf(1) : lines[key]};
+  }
+  return {env, game, me, shared, ui, voice, memory, tick, place, log, other};
+}
+
+{
+  const {me, game, shared, ui, voice, tick, place, log} = setup();
+  me.wrapUntil = 12000;
+  game.events = [eat({...me}), {...eat(me), kind: 'mushroom'}, {type: 'spawn', kind: 'goldcap'}];
+  assert.equal(voice.tick(), false);
+  ui.accept = false;
+  assert.equal(tick(100, 12000), false);
+  assert.equal(shared.selected, null);
+  ui.accept = true;
+  assert.ok(tick(200));
+  assert.equal(ui.line.opts.ms, 4200);
+  assert.equal(place(false), false);
+  const stale = ui.line, receipt = shared.selected;
+  assert.ok(tick(300));
+  assert.equal(shared.selected, receipt);
+  assert.equal(ui.calls, 2);
+  voice.cancel();
+  assert.equal(stale.opts.still(), false);
+  assert.equal(place(), false);
+  assert.deepEqual(log, []);
+  assert.ok(tick(400));
+  assert.notEqual(shared.selected, receipt);
+  assert.notEqual(ui.line.opts.key, stale.opts.key);
+  stale.opts.shown();
+  assert.deepEqual(shared.state.seen, {});
+  const retry = shared.selected;
+  ui.running = false;
+  assert.equal(voice.tick(), false);
+  assert.equal(place(), false);
+  ui.line.opts.shown();
+  assert.equal(shared.selected, retry);
+  assert.deepEqual(shared.state.seen, {});
+  ui.running = true;
+  assert.ok(voice.tick());
+  assert.deepEqual(structuredClone(ui.line.opts.avoid),
+    [{x:0,y:3},{x:23,y:3},{x:22,y:0},{x:22,y:23}]);
+  me.body[0] = {x:1, y:23};
+  assert.equal(ui.line.opts.avoid[0].y, 23);
+  assert.ok(place());
+  assert.match(log[0], /12s/);
+  assert.equal(shared.state.seen.youGoldcap, '1/12000');
+  assert.equal(shared.selected, null);
+  assert.ok(ui.line.opts.still());
+  const original = ui.line;
+  assert.ok(tick(2000, 22000));
+  assert.equal(original.opts.still(), false);
+  assert.equal(place(false), false);
+  tick(4300);
+  assert.ok(place());
+  assert.match(log[1], /20s/);
+  assert.equal(tick(19999), false);
+  assert.ok(ui.line.opts.still());
+  assert.ok(tick(20000));
+  const warning = ui.line;
+  assert.equal(warning.opts.ms, 3450);
+  assert.ok(place());
+  assert.equal(log[2], 'My edges are coming back.');
+  assert.equal(shared.state.seen.wrapEnding, '1/22000');
+  assert.deepEqual(shared.state.taught, {youGoldcap:2, wrapEnding:2});
+  ui.running = false;
+  assert.equal(place(), false);
+  ui.running = true;
+  assert.ok(place());
+  assert.equal(log.length, 3);
+  assert.ok(tick(20200, 34000));
+  assert.equal(warning.opts.still(), false);
+  assert.match(ui.line.text, /14s/);
+  assert.ok(tick(27800));
+  assert.equal(tick(27801), false);
+  assert.equal(place(), false);
+  ui.line.opts.shown();
+  assert.equal(shared.state.seen.youGoldcap, '1/22000');
+  assert.ok(tick(32000));
+  const blocked = ui.line;
+  assert.ok(tick(32100, 46000));
+  assert.equal(blocked.opts.still(), false);
+  blocked.opts.shown();
+  assert.equal(shared.state.seen.wrapEnding, '1/22000');
+  assert.ok(place());
+  assert.ok(tick(44000));
+  assert.ok(tick(45999));
+  assert.equal(tick(46000), false);
+  assert.equal(place(), false);
+}
+
+for (const clearsAt of [10600,12000]) {
+  const {tick, other, game, place, ui, shared, log} = setup();
+  const danger = other('youStarvingSmall', 'hunger', () => game.time < clearsAt);
+  const leaf = other('youLeaf', 'leaf', () => true);
+  assert.ok(tick(100, 12000));
+  assert.ok(place());
+  assert.ok(tick(9500, undefined, null, leaf));
+  assert.equal(ui.line.opts.urgent, false);
+  assert.equal(place(false), false);
+  assert.ok(tick(10000, undefined, null, leaf));
+  const warning = ui.line, receipt = shared.selected;
+  assert.ok(warning.opts.urgent);
+  assert.ok(tick(10100, undefined, null, leaf));
+  assert.equal(shared.selected, receipt);
+  ui.accept = false;
+  assert.equal(tick(10200, undefined, danger, leaf), false);
+  assert.equal(shared.selected, receipt);
+  assert.ok(warning.opts.still());
+  ui.accept = true;
+  assert.ok(tick(10300, undefined, danger, leaf));
+  assert.equal(warning.opts.still(), false);
+  assert.ok(place());
+  assert.equal(shared.state.seen.youStarvingSmall, 'hunger');
+  assert.ok(tick(10400, undefined, null, leaf));
+  assert.equal(shared.state.seen.wrapEnding, undefined);
+  if (clearsAt < 12000) {
+    assert.ok(tick(clearsAt, undefined, null, leaf));
+    assert.notEqual(ui.line.opts.key, warning.opts.key);
+    assert.ok(place());
+    assert.equal(shared.state.seen.wrapEnding, '1/12000');
+    assert.ok(tick(11999, undefined, null, leaf));
+    assert.ok(place());
+    assert.equal(shared.state.seen.youLeaf, undefined);
+  }
+  assert.ok(tick(12000, undefined, null, leaf));
+  assert.ok(place());
+  assert.equal(shared.state.seen.youLeaf, 'leaf');
+  assert.equal(log.length, clearsAt < 12000 ? 4 : 3);
+}
+
+{
+  const {tick, game, other, place, shared, ui, log} = setup();
+  const danger = other('youStarvingSmall', 'first', () => game.time < 10800);
+  const staleGold = other('youLeaf', 'old', () => game.time < 11500);
+  assert.ok(tick(100, 12000));
+  assert.ok(tick(10000, undefined, null, staleGold));
+  const warning = ui.line;
+  assert.ok(place());
+  assert.ok(tick(10200, undefined, danger, staleGold));
+  assert.equal(warning.opts.still(), false);
+  assert.ok(place());
+  assert.equal(tick(10800), false);
+  assert.equal(shared.state.seen.wrapEnding, '1/12000');
+  assert.equal(tick(12000, undefined, null, staleGold), false);
+  assert.equal(shared.state.seen.youLeaf, undefined);
+  assert.equal(log.length, 2);
+}
+
+{
+  const {tick, game, other, place, shared, ui, voice, memory} = setup();
+  const danger = other('youStarvingSmall', 'first', () => game.time < 400);
+  assert.ok(tick(100, 12000, danger));
+  assert.ok(place());
+  assert.ok(tick(400));
+  assert.ok(place());
+  assert.equal(shared.state.seen.youGoldcap, '1/12000');
+  const leaf = other('youLeaf', 'new', () => true);
+  assert.ok(tick(6000, undefined, null, leaf));
+  assert.ok(place());
+  assert.equal(tick(6200, undefined, null, leaf), false);
+  assert.ok(tick(10000));
+  const held = ui.line;
+  voice.reset();
+  shared.state = memory.round();
+  assert.equal(held.opts.still(), false);
+  assert.equal(shared.selected, null);
+  assert.equal(tick(100), false);
+}
+
+for (const reason of ['seat','game','died','auto','round','cancel','paused renewal']) {
+  const {me, shared, memory, ui, env, tick, place, log} = setup();
+  assert.ok(tick(100, 12000));
+  const old = ui.line;
+  ui.running = false;
+  if (reason === 'seat') ui.local = {...me};
+  if (reason === 'game') env.theGame = {...env.theGame};
+  if (reason === 'died') me.alive = false;
+  if (reason === 'auto') me.autopilot = true;
+  if (reason === 'round') shared.state = memory.round();
+  if (reason === 'cancel') shared.selected = null;
+  if (reason === 'paused renewal') me.wrapUntil = 15000;
+  ui.running = true;
+  assert.equal(place(), false);
+  old.opts.shown();
+  assert.deepEqual(shared.state.seen, {});
+  assert.deepEqual(log, []);
+}
+console.log('Wrap receipts, priorities and deadline checks passed.');

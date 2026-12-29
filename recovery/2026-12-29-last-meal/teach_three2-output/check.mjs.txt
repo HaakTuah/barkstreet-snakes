@@ -1,0 +1,341 @@
+// Design 30. Each starvation interval earns one visible warning. The last-life rule gets a separate turn.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const read = file => readFileSync(file, 'utf8');
+function part(file, first, last) {
+  const src = read(file), start = src.indexOf(first), end = src.indexOf(last, start);
+  assert.ok(start >= 0 && end > start, file);
+  return src.slice(start, end);
+}
+
+const food = 'youStarvingSmall', three = 'youAtThree';
+const calls = [], banners = [], alarms = [];
+let active, refuse, me, game;
+const box = {
+  window: {}, online: null, touchFirst: false, FLAVOR: {}, flashedEver: true,
+  landLost: () => [], inWords: String, pick: list => list[0], newsFree: () => false,
+  toast: (...args) => banners.push(args), Sound: { play: name => alarms.push(name) },
+  Engine: { seasonApples: () => 1, suddenDeath: () => false },
+  Chatter: { teach(snake, text, cue) {
+    assert.ok(cue.still());
+    calls.push(cue.key);
+    if (refuse) return false;
+    if (active?.still() && snake === active.snake) {
+      if (active.key === cue.key) return true;
+      if (!cue.urgent) return false;
+    }
+    active = Object.assign(cue, { snake, text });
+    return true;
+  } },
+};
+runInNewContext(read('tuning.js'), box);
+box.TUNE = box.T = box.window.TUNING;
+box.Engine.hungerWarning = runInNewContext(part('engine/core.js', 'const hungerRate =', '// How long a meal') + 'hungerWarning', box);
+runInNewContext(part('game/core.js', 'const player =', 'const localName ='), box);
+const lessons = runInNewContext(read('game/lessons.js') + '\nLessons', box);
+
+function round(length = 3, time = 5000) {
+  active = undefined;
+  refuse = false;
+  banners.length = alarms.length = calls.length = 0;
+  box.online = null;
+  me = { id: 0, isPlayer: true, alive: true, body: Array(length), grow: 0, eaten: 0, ateTick: -1,
+    lastAte: 0, nextStarve: box.TUNE.HUNGER_MS, wrapUntil: 0 };
+  game = box.theGame = { time, tick: 4, weather: {}, events: [], snakes: [me] };
+}
+function announce(events = []) {
+  game.events = events;
+  const count = calls.length;
+  lessons.announce([]);
+  assert.ok(calls.length <= count + 1, 'one voice offered per pass');
+  if (active && !active.still()) active = undefined;
+}
+function checkVoice(key) {
+  assert.equal(active?.key, key);
+  assert.equal(active.snake, me);
+  assert.equal(active.text, key === food ? 'At\u00a03, I need food now.' : 'At\u00a03, a crash knocks me out.');
+  assert.equal(active.ms, key === food ? 3900 : 4200);
+  assert.equal(active.avoid.length, 0);
+  assert.equal(active.urgent, key === food);
+  assert.ok(active.still());
+  return active;
+}
+
+const failures = [];
+function check(label, run) {
+  try { run(); } catch (e) { failures.push([label, e.message]); }
+}
+check('fresh warning after a gap even if priority news owns that tick', () => {
+  round();
+  announce();
+  const old = checkVoice(food);
+  old.shown();
+  assert.ok(old.still());
+  me.lastAte = game.time;
+  me.wrapUntil = game.time + 1;
+  announce();
+  assert.ok(!old.still());
+  me.lastAte = 0;
+  me.wrapUntil = 0;
+  announce();
+  const next = checkVoice(food);
+  assert.notEqual(old, next);
+  assert.ok(!old.still());
+  next.shown();
+  active = undefined;
+  announce();
+  assert.deepEqual(alarms, ['hungerWarn', 'hungerWarn']);
+  assert.equal(calls.filter(k => k === food).length, 2);
+});
+check('repeated hunger after feeding without priority news', () => {
+  round();
+  announce();
+  const old = checkVoice(food);
+  old.shown();
+  me.lastAte = game.time;
+  me.nextStarve = game.time + box.TUNE.HUNGER_MS;
+  me.eaten++;
+  me.ateTick = game.tick++;
+  announce();
+  assert.equal(active, undefined);
+  game.time += 3200;
+  game.tick++;
+  announce();
+  checkVoice(food).shown();
+  active = undefined;
+  announce();
+  assert.equal(calls.filter(k => k === food).length, 2);
+  assert.deepEqual(alarms, ['hungerWarn', 'hungerWarn']);
+});
+check('shrink mid-warning gives food first then last-life rule', () => {
+  round(4);
+  announce();
+  const prior = banners[0][4].still;
+  assert.ok(prior());
+  assert.equal(banners[0][0], box.FLAVOR.youHungry[0]);
+  me.body.length = 3;
+  refuse = true;
+  announce();
+  assert.ok(!prior());
+  assert.deepEqual(calls, [food]);
+  refuse = false;
+  announce();
+  const urgent = checkVoice(food);
+  announce();
+  assert.deepEqual(calls, [food, food, food]);
+  urgent.shown();
+  announce();
+  assert.equal(active, urgent);
+  assert.ok(!game.told?.atThree);
+  active = undefined; // the first line has finished reading
+  announce();
+  const pending = checkVoice(three);
+  assert.ok(!game.told?.atThree);
+  announce();
+  assert.equal(pending, active);
+  pending.shown();
+  assert.ok(pending.still());
+  assert.ok(game.told.atThree);
+  active = undefined;
+  const count = calls.length;
+  announce();
+  assert.equal(count, calls.length);
+  assert.deepEqual(alarms, ['hungerWarn']);
+  assert.equal(banners.length, 1);
+});
+check('ordinary last life, urgency interrupts an unseen line', () => {
+  round(3, 1000);
+  announce();
+  assert.equal(active, undefined);
+  game.time = 1001;
+  announce();
+  const old = checkVoice(three);
+  game.time = 3000;
+  announce();
+  assert.equal(active, old);
+  game.time = 3001;
+  announce();
+  const urgent = checkVoice(food);
+  assert.ok(!old.still());
+  old.shown();
+  assert.ok(!game.told?.atThree);
+  urgent.shown();
+  active = undefined;
+  announce();
+  checkVoice(three).shown();
+  assert.equal(banners.length, 0);
+});
+check('adjacent pickups stay clear before a turn and on later layouts', () => {
+  round();
+  me.body[0] = { x: 9, y: 10 };
+  me.dir = { x: 1, y: 0 };
+  me.queue = [];
+  const apple = { x: 9, y: 9 }, later = { x: 10, y: 9 };
+  game.food = [apple, later];
+  announce();
+  assert.deepEqual(active.avoid, [apple]);
+  active.shown();
+  me.body[0] = { x: 10, y: 10 };
+  assert.deepEqual(active.avoid, [later]);
+  game.food = [];
+  assert.deepEqual(active.avoid, []);
+});
+check('first crash keeps its banner and covers the crash rule', () => {
+  round();
+  announce([{ type: 'crash', snake: me }]);
+  assert.equal(banners[0][0], box.FLAVOR.youCrashToThree);
+  assert.equal(calls.length, 0);
+  announce();
+  checkVoice(food).shown();
+  active = undefined;
+  announce();
+  assert.deepEqual(calls, [food]);
+});
+check('post-step meal, pending growth and non-meal', () => {
+  const step = read('engine/step.js'), eat = step.indexOf('eat(game);');
+  const saved = step.indexOf('s.ateTick === game.tick', eat);
+  assert.ok(eat >= 0 && saved > eat && step.indexOf('game.tick++;', saved) > saved);
+  for (const stamp of [0, 430]) for (const grow of [0, 1]) for (const pending of [true, false]) {
+    round();
+    game.weather.kind = 'snow';
+    game.tick = stamp;
+    if (pending) announce();
+    const old = active;
+    Object.assign(me, { lastAte: game.time, nextStarve: game.time + box.TUNE.HUNGER_MS,
+      ateTick: game.tick, eaten: 1, grow });
+    game.tick++;
+    assert.ok(box.Engine.hungerWarning(game, me) < 1);
+    announce();
+    assert.equal(active, undefined);
+    assert.equal(calls.length, Number(pending));
+    assert.equal(alarms.length, Number(pending));
+    old?.shown();
+    game.tick++;
+    announce();
+    if (!grow) checkVoice(food);
+    else {
+      assert.equal(active, undefined);
+      me.grow = 0;
+      me.body.length++;
+      announce();
+      assert.equal(active, undefined);
+    }
+  }
+  round();
+  game.tick = 0;
+  announce([{ type: 'eat', kind: 'mushroom', snake: me }]);
+  checkVoice(food);
+});
+check('local identity, loss of relevance and new round', () => {
+  for (const time of [2000, 5000]) {
+    for (const props of [{ alive: false }, { autopilot: true }, { isPlayer: false }, { grow: 1 }, { body: Array(4) }]) {
+      round(3, time);
+      announce();
+      const pending = active;
+      Object.assign(me, props);
+      assert.ok(!pending.still());
+      pending.shown();
+      announce();
+      assert.equal(active, undefined);
+    }
+    round(3, time);
+    box.online = { seat: -1 };
+    announce();
+    assert.deepEqual(calls, []);
+    game.snakes.push(me = { ...me, id: 1 });
+    box.online.seat = 1;
+    announce();
+    const old = checkVoice(time === 2000 ? three : food);
+    box.online.seat = 0;
+    assert.ok(!old.still());
+    round(3, time);
+    assert.ok(!old.still());
+    announce();
+    checkVoice(time === 2000 ? three : food);
+  }
+});
+// Existing queued and visible ordinary lines stay true across an uninterrupted
+// warning. The queue itself owns its capacity, delivery and expiry.
+function leanSnow(length) {
+  round(length, 51000);
+  game.weather.kind = 'snow';
+  me.nextStarve = game.time + 5900;
+  me.lastAte = me.nextStarve - box.TUNE.HUNGER_MS;
+  announce();
+}
+function stepAfter(ms) {
+  game.time = 51000 + ms;
+  game.tick++;
+  assert.ok(box.Engine.hungerWarning(game, me) < 1);
+  announce();
+}
+function eatLean() {
+  me.nextStarve = 51200 + box.TUNE.HUNGER_MS * box.TUNE.SEASONS.lean.meal;
+  me.lastAte = me.nextStarve - box.TUNE.HUNGER_MS;
+  me.ateTick = game.tick;
+  me.eaten++;
+  me.grow = 1;
+  stepAfter(200);
+}
+function growth() {
+  me.grow = 0;
+  me.body.length++;
+  stepAfter(400);
+}
+for (const queued of [true, false]) check(queued ? 'queued in lean snow' : 'visible in lean snow', () => {
+  leanSnow(5);
+  const still = banners[0][4].still;
+  if (!queued) assert.ok(still());
+  eatLean();
+  if (!queued) assert.ok(still(), 'already displayed, still hungry');
+  growth();
+  stepAfter(3740);
+  assert.ok(still(), 'original entry still applies at ordinary delivery');
+  assert.equal(banners.length, 1);
+  assert.deepEqual(alarms, ['hungerWarn']);
+  me.nextStarve = game.time + box.TUNE.HUNGER_MS;
+  me.lastAte = game.time;
+  game.weather.kind = 'clear';
+  announce();
+  assert.ok(!still());
+  game.time += 6200;
+  announce();
+  assert.ok(!still());
+  assert.equal(banners.length, 2);
+  assert.ok(banners[1][4].still());
+});
+for (const seen of [true, false]) check(seen ? 'shown at three then grow' : 'unseen at three then grow', () => {
+  leanSnow(3);
+  const pending = checkVoice(food);
+  if (seen) pending.shown();
+  eatLean();
+  assert.ok(!pending.still());
+  pending.shown();
+  assert.equal(banners.length, 0);
+  assert.equal(active, undefined);
+  growth();
+  stepAfter(3740);
+  assert.equal(banners.length, seen ? 0 : 1);
+  if (!seen) {
+    assert.ok(banners[0][4].still());
+    assert.equal(banners[0][0], box.FLAVOR.youHungry[0]);
+    assert.equal(banners[0][3], 'lesson');
+  }
+  assert.deepEqual(alarms, ['hungerWarn']);
+});
+check('own death permanently retires the original warning', () => {
+  leanSnow(5);
+  const still = banners[0][4].still;
+  me.alive = false;
+  game.firstBlood = true;
+  lessons.announce([me]);
+  assert.ok(!still());
+  me.alive = true; // synthetic reuse for a stale callback
+  announce();
+  assert.ok(!still());
+  assert.equal(banners.length, 2);
+});
+assert.deepEqual(failures, []);
+console.log('Passed separate warning intervals, shrink, priority, visibility, meals, local ownership, continuous ordinary hunger and growth fallback.');

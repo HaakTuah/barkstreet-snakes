@@ -1,0 +1,82 @@
+diff --git a/game/banners.js b/game/banners.js
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -91,30 +91,65 @@
+ function tailToDrop(s) {
+   const G = GRID_SIZE, h = s.body[0], taken = new Set();
+   for (const o of theGame.snakes) if (o.alive) for (const c of o.body) taken.add(c.y * G + c.x);
+   const blocked = k => theGame.holes.has(k) || !!theGame.fires?.has(k);
+   const out = (x, y) => x < 0 || y < 0 || x >= G || y >= G;
+   // (your own body counts as free where its tail will have left by the time
+   // your head could crawl there: a coil you can crawl out of is no pocket)
+-  const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j])), len = s.body.length;
+-  const reach = new Map([[h.y * G + h.x, 0]]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  for (let q = 0; q < todo.length && free < len; q++) {
+-    const k = todo[q], x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
+-    for (const [dx, dy] of SIDES4) {
+-      const nx = x + dx, ny = y + dy, n = ny * G + nx;
+-      if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
+-      if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
+-      reach.set(n, d); todo.push(n); free++;
+-    }
+-  }
+-  if (free >= s.body.length) return false;
++  const len = s.body.length, vacatedAt = new Map(s.body.map((c, j) => [c.y * G + c.x, len - j]));
++  // New keys are visited in insertion order, so reach doubles as the queue.
++  const reach = new Map([[h.y * G + h.x, 0]]);
++  for (const [k, distance] of reach) {
++    const x = k % G, y = (k - x) / G, d = distance + 1;
++    for (const [dx, dy] of SIDES4) {
++      const nx = x + dx, ny = y + dy, n = ny * G + nx;
++      if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
++      if (taken.has(n) && d < (vacatedAt.get(n) ?? Infinity)) continue;
++      reach.set(n, d);
++    }
++    if (reach.size > len) return false; // exclude the head
++  }
++  return tailCutAhead(s, out, blocked, taken) && !crawlAroundTail(s, out, blocked, vacatedAt);
++}
++
++function tailCutAhead(s, out, blocked, taken) {
++  const G = GRID_SIZE, h = s.body[0];
+   for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
+     x += s.dir.x; y += s.dir.y;
+     if (out(x, y)) return false;
+     const j = s.body.findIndex(c => c.x === x && c.y === y);
+     if (j < 0) { if (blocked(y * G + x) || taken.has(y * G + x)) return false; continue; }
+     const bx = x + s.dir.x, by = y + s.dir.y;
+     return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken.has(by * G + bx);
+   }
+   return false;
++}
++
++// A shortest crawl can reach a crossing too soon. Try each initial turn,
++// continuing straight where possible. Only a whole body length of distinct
++// steps proves room. Never wait, cross food, or double back on the new body.
++function crawlAroundTail(s, out, blocked, openAt) {
++  // Pending growth and overlapping segments make the release times uncertain.
++  if (s.grow || openAt.size !== s.body.length) return false;
++  const key = c => c.y * GRID_SIZE + c.x, len = s.body.length;
++  for (const o of theGame.snakes) {
++    if (o !== s && o.alive) for (const c of o.body) openAt.set(key(c), Infinity);
++  }
++  for (const c of theGame.food ?? []) openAt.set(key(c), Infinity);
++  return [-1, 1].some(side => {
++    const visited = new Set([key(s.body[0])]);
++    let { x, y } = s.body[0], { x: dx, y: dy } = s.dir;
++    for (let step = 1; step <= len; step++) {
++      const tx = -side * dy, ty = side * dx;
++      const options = step === 1 ? [[tx, ty]] : [[dx, dy], [tx, ty], [-tx, -ty]];
++      const next = options.find(([vx, vy]) => {
++        const nx = x + vx, ny = y + vy, k = ny * GRID_SIZE + nx;
++        return !out(nx, ny) && !blocked(k) && !visited.has(k) && step >= (openAt.get(k) ?? 0);
++      });
++      if (!next) return false;
++      [dx, dy] = next;
++      x += dx; y += dy;
++      visited.add(y * GRID_SIZE + x);
++    }
++    return true;
++  });
+ }

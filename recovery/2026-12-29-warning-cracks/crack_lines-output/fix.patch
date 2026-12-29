@@ -1,0 +1,35 @@
+diff --git a/render/holes.js b/render/holes.js
+--- a/render/holes.js
++++ b/render/holes.js
+@@ -69,24 +69,23 @@ function drawPatch(alpha, now) {
+   ctx.beginPath();
+   patchPath(0, MARK_R + half, Math.max(0, PATCH_R_IN - half), MARK_TEAR); // (out to the rim's own outer edge)
+   ctx.fill();
+-  // Cracks spreading from each cell's middle along the grain, as wood
+-  // splits (faded in as they start, or they're specks), lit along their far
+-  // lip like a burrow's...
++  // Cracks follow the grain, lit along their far lip like a burrow's.
++  // Fade them in so they don't start as specks.
+   if (prog > 0) {
+     ctx.globalAlpha = Math.min(1, prog * 5);
+     ctx.lineCap = ctx.lineJoin = 'round';
+     for (const [col, off, lw] of CRACK_LINES) {
+       ctx.strokeStyle = col;
+       for (let part = 0; part < 2; part++) { // (tapering: from the middle, then on to the tip)
+         ctx.lineWidth = lw * (part ? 0.55 : 0.9);
+         ctx.beginPath();
+-        for (let i = 0; i < markN; i++) {
++        for (let crack = 0; crack < 2 * markN; crack++) {
++          const i = Math.floor(crack / 2), p = 4 * crack; // Two cracks per cell, each a bend and a tip.
+           const x = markCX[i] + off, y = markCY[i] + off;
+-          for (let p = 8 * i; p < 8 * i + 8; p += 4) {
+-            if (part) { ctx.moveTo(x + markCr[p] * prog, y + markCr[p + 1] * prog); ctx.lineTo(x + markCr[p + 2] * prog, y + markCr[p + 3] * prog); }
+-            else { ctx.moveTo(x, y); ctx.lineTo(x + markCr[p] * prog, y + markCr[p + 1] * prog); }
+-          }
++          const bendX = x + markCr[p] * prog, bendY = y + markCr[p + 1] * prog;
++          if (part) { ctx.moveTo(bendX, bendY); ctx.lineTo(x + markCr[p + 2] * prog, y + markCr[p + 3] * prog); }
++          else { ctx.moveTo(x, y); ctx.lineTo(bendX, bendY); }
+         }
+         ctx.stroke();
+       }
+     }

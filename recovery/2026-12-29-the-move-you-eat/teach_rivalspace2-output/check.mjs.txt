@@ -1,0 +1,70 @@
+// The same inert human listeners, replay and board-copy fixture as rivalspace.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const src = readFileSync(new URL('../teach_rivalspace-output/check.mjs',import.meta.url),'utf8');
+const start = src.indexOf('assert.equal(process.version'), end = src.indexOf('function setup(');
+assert(start >= 0 && end > start);
+const {board,seededWhile,T,E,D,up,observe,copy,part} = runInNewContext(
+  src.slice(start,end)+'\nlessonWidth=80;\n({board,seededWhile,T,E,D,up,observe,copy,part})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,structuredClone,console});
+
+const apple = [10,9];
+function stage(guest, column) {
+  const seats = [up(13,20,4),up(column,20,4)];
+  const food = [apple,[column,6],...Array.from({length:T.MUSHROOMS},(_,i)=>[i+1,1,'mushroom'])];
+  const g = seededWhile(7,()=>board(guest?seats.toReversed():seats,{time:T.HUNGER_MS,food}));
+  g.tick = 100;
+  for (const f of g.food) f.expires = g.tick+T.APPLE_TICKS;
+  assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+  return g;
+}
+
+function run(touch,column) {
+  const local=stage(false,column), moving=stage(true,column), guest=stage(true,column);
+  assert.equal(copy(moving,guest).length,0);
+  const first=observe(local,0,touch), second=observe(guest,1,touch), views=[first,second];
+  const steer=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:moving,TUNE:T,DIRS:D,performance:{now:()=>moving.time}});
+  function step(x,y) {
+    assert.equal(E.step(local).length,0);
+    assert.equal(E.step(moving).length,0);
+    assert.equal(copy(moving,guest).length,0);
+    for (const s of [local.snakes[0],moving.snakes[1],guest.snakes[1]]) {
+      assert(s.alive);
+      assert.deepEqual([s.body[0].x,s.body[0].y],[x,y]);
+    }
+    for (const v of views) v.announce();
+  }
+  for (let y=19;y>=9;y--) {
+    step(13,y);
+    for (const v of views) v.check([[13,y],apple],'before');
+  }
+  assert.equal(moving.tick,111);
+  const before=structuredClone(guest.snakes[1]);
+  first.press('left');
+  second.press('left');
+  assert.deepEqual(structuredClone(guest.snakes[1]),before);
+  steer('left',moving.snakes[1]);
+  const phase=column===5?'turn':'room';
+  for (const v of views) {
+    v.speak();
+    v.check([[13,9],[13,8],[13,7],[13,6],apple,[11,9],[12,9]],phase);
+  }
+  step(12,9);
+  for (const v of views) v.check([[12,9],[11,9],apple,[9,9]],phase);
+  step(11,9);
+  // The same rival is clear again, even while the warning still protects the adjacent meal.
+  for (const v of views) v.check([[11,9],apple,[9,9],[8,9]],'room');
+  for (const g of [local,moving,guest]) assert(g.food.some(f=>f.kind==='food' && f.x===10 && f.y===9));
+  assert(moving.time>=moving.snakes[1].nextStarve && local.time>=local.snakes[0].nextStarve);
+  step(...apple);
+  for (const s of [local.snakes[0],moving.snakes[1]]) assert.deepEqual([s.eaten,s.grow,s.ateTick],[1,1,113]);
+  first.check([],'fed');
+  second.check([],'bite');
+}
+for (const touch of [false,true]) for (const column of [5,6,3]) run(touch,column);
+console.log('Left to the apple on both seats and controls. Rival visible again before the bite.');

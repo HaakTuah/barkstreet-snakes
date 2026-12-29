@@ -1,0 +1,139 @@
+// Guard local-only delivery, readable placement, turn and notice clearance.
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+
+class NodeRecord {
+  children = [];
+  dataset = {};
+  style = {setProperty(name, value) { this[name] = value; }};
+  classList = { contains: name => this.className?.split(' ').includes(name), toggle() {} };
+  offsetWidth = 82;
+  offsetHeight = 30;
+  closest() { return null; }
+  setAttribute(name, value) { this[name] = value; }
+  append(...items) { this.children.push(...items); }
+  appendChild(item) { this.append(item); item.remove = () => { this.children = this.children.filter(c => c !== item); }; }
+  prepend(item) { this.children.unshift(item); }
+}
+const board = new NodeRecord(), log = new NodeRecord(), body = new NodeRecord(), toast = new NodeRecord();
+board.querySelector = name => name === '.toast' ? toast : null;
+Object.assign(toast, {offsetLeft: 150, offsetTop: 0, offsetWidth: 300, offsetHeight: 300});
+class Observer { observe() {} }
+const context = {
+  ZH: {}, update() {}, addEventListener() {}, ResizeObserver: Observer, MutationObserver: Observer,
+  document: {body, createElement: () => new NodeRecord()}, performance: {now: () => 100},
+  window: { TUNING: {GRID: 30}, SnakeRender: {
+    headPx(s, a, size, into) { return Object.assign(into, {x: s.px, y: s.py}); }
+  } }
+};
+const talk = readFileSync('chatter/talk.js', 'utf8');
+const apiLine = readFileSync('chatter/moments.js','utf8').split('\n').slice(369).find(line => line.startsWith('window.SnakeChatter = '));
+vm.runInNewContext(talk + '\n' + apiLine, context);
+const api = context.window.SnakeChatter;
+assert.equal(typeof api.teach, 'function');
+api.init({boardEl: board, logEl: log});
+const me = {id: 0, name: 'Sprout', color: '#018b18', alive: true, body: [{x: 14, y: 14}],
+  dir: {x: 1, y: 0}, queue: [{x: 0, y: -1}], px: 141, py: 145};
+const other = {...me, id: 1, name: 'Bud', px: 220, py: 220, body: [{x: 21,y: 21}]};
+api.reset({snakes: [me, other]});
+api.setEnabled(false);
+api.onSpeak(() => assert.fail('lesson sent'));
+api.onBubble(() => assert.fail('lesson played'));
+let shows = 0, valid = true;
+const opts = {key: 'hunger', ms: 3000, still: () => valid, shown: () => shows++, avoid: [{x: 14,y: 16}]};
+const words = "I'm down to three.";
+const offer = () => api.teach(me, words, opts);
+const place = (s = me) => api.layout(0, 300, s);
+assert.equal(offer(), true);
+place();
+assert.equal(shows, 0);
+assert.equal(log.children.length, 0);
+assert.equal(board.children[0].style.visibility, 'hidden');
+toast.hidden = true;
+api.layout(0, 301, me);
+place();
+assert.equal(shows, 1);
+assert.equal(log.children.length, 1);
+assert.equal(log.children[0].children[0].textContent, me.name);
+assert.equal(log.children[0].children[2].textContent, words);
+const live = body.children.find(c => c.role === 'status');
+assert.equal(live['aria-live'], 'polite');
+assert.equal(live.textContent, me.name + ': ' + words);
+const b = board.children[0];
+assert.equal(b['aria-hidden'], 'true');
+assert.notEqual(b.style.visibility, 'hidden');
+function clear(cells) {
+  const [x, y] = b.style.transform.match(/-?\d+/g).map(Number);
+  assert.ok(x >= 0 && x + 82 <= 300 && y >= 0 && y + 30 <= 300);
+  for (const c of cells) assert.ok(x >= c.x*10+10 || x+82 <= c.x*10 || y >= c.y*10+10 || y+30 <= c.y*10);
+}
+clear([...me.body, {x:15,y:14}, {x:16,y:14}, {x:17,y:14}, {x:14,y:13}, {x:14,y:12}, ...opts.avoid]);
+assert.equal(offer(), true);
+api.setEnabled(false);
+place();
+assert.equal(board.children[0], b);
+assert.equal(api.teach(me, 'Another.', {...opts,key:'second'}), false);
+assert.equal(api.teach(me, 'Ouch!', {...opts,key:'hurt',urgent:true}), true);
+place();
+assert.equal(shows, 2);
+assert.equal(board.children.length, 1);
+valid = false;
+place();
+assert.equal(board.children.length, 0);
+assert.equal(offer(), false);
+valid = true;
+offer();
+place(other);
+assert.equal(shows, 2);
+assert.equal(board.children.length, 0);
+offer();
+api.clearBubbles(true);
+place();
+assert.equal(shows, 2);
+assert.equal(board.children.length, 0);
+// A visible lesson has first choice of space even with a rival already there.
+api.setEnabled(true);
+let calls = 0;
+api.onBubble(s => { assert.equal(s, other); calls++; });
+Object.assign(other, {px: 157, py: 145, body: [{x: 15,y: 14}]});
+api.replay(other, 'Hello.');
+place();
+const rival = board.children[0], before = rival.style.transform;
+me.queue = [];
+opts.avoid = [];
+offer();
+place();
+const lesson = board.children[1];
+assert.equal(calls, 1);
+assert.equal(shows, 3);
+assert.notEqual(lesson.style.visibility, 'hidden');
+assert.ok(before !== rival.style.transform || rival.style.visibility === 'hidden');
+const firstSide = lesson.dataset.side;
+assert.equal(firstSide, 'above');
+me.queue = [{x: 0, y: -1}];
+place();
+assert.notEqual(lesson.dataset.side, firstSide);
+assert.equal(shows, 3);
+api.setEnabled(false);
+assert.equal(board.children.length, 1);
+assert.equal(board.children[0], lesson);
+me.alive = false;
+place();
+assert.equal(board.children.length, 0);
+assert.equal(live.textContent, '');
+assert.equal(offer(), false);
+me.alive = true;
+assert.equal(api.teach(me, 'a'.repeat(33), opts), false);
+// A faded notice still reserves space for lessons, even when rivals may cross it.
+Object.assign(toast, {hidden: false, className: 'under', offsetHeight: 302});
+offer();
+api.layout(0, 302, me);
+assert.equal(shows, 3);
+assert.equal(board.children[0].style.visibility, 'hidden');
+valid = false;
+place();
+assert.equal(shows, 3);
+assert.equal(board.children.length, 0);
+console.log('Local lesson recorder passed.');

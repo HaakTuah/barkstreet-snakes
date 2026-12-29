@@ -1,0 +1,167 @@
+// First steering must account for a new rival. A live lesson clears both the hint and the final notice.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const read = path => readFileSync(path, 'utf8');
+function section(source, start, end) {
+  const i = source.indexOf(start), j = source.indexOf(end, i + start.length);
+  assert.ok(i >= 0 && j > i, start);
+  return source.slice(i, j);
+}
+const talk = read('chatter/talk.js');
+const layout = section(talk, 'const SNAKE_GAP', '// Mason') +
+  section(talk, 'let chatBoardEl', 'const LINE_REST') +
+  section(talk, 'const toldThisRound', 'try { enabled') +
+  section(talk, 'const hasChinese', 'function setEnabled') +
+  section(talk, 'let bubbleListener', '// Have snake') +
+  talk.slice(talk.indexOf('function bubble('));
+const core = read('game/core.js');
+const hud = read('game/hud.js').split('\n').slice(313,385).join('\n');
+const controller = section(core,'const player =','const isMe') + hud + '\n' +
+  section(read('game/toasts.js'), 'function toastFade()', '// The banner showing');
+const phase = section(core, '    birdSounds();', '    dirty = state === \'running\'').slice('    birdSounds();'.length);
+const pause = section(read('game/round.js'), 'function pause()', "title: 'Napping'").match(/Chatter\.clearBubbles\([^)]*\);/)[0];
+
+class Element {
+  children = [];
+  dataset = {};
+  classList = {add(){}, remove(){}, contains: name => this.className === name, toggle(){}};
+  style = {setProperty(){}};
+  closest() { return null; }
+  setAttribute() {}
+  append(...children) { this.children.push(...children); }
+  appendChild(child) { this.append(child); child.remove = () => { this.children = this.children.filter(c => c !== child); }; }
+  prepend(child) { this.children.unshift(child); }
+  get offsetWidth() { this.reads = (this.reads || 0) + 1; return this.width || 94; }
+  get offsetHeight() { return this.height || 25; }
+}
+const box = el => {
+  const [x,y] = el.style.transform.match(/-?\d+/g).map(Number);
+  return {x,y,w:el.width || 94,h:el.height || 25};
+};
+const clear = (a,b) => a.x >= b.x+b.w || b.x >= a.x+a.w || a.y >= b.y+b.h || b.y >= a.y+a.h;
+function setup(size=360, x=8, y=5) {
+  const board = new Element(), log = new Element(), hint = Object.assign(new Element(), {width:104,height:20});
+  const toast = Object.assign(new Element(), {width:180,height:34, offsetLeft:size/2,offsetTop:size-46,className:'low'});
+  let hintCalls=0, fades=0, shows=0, valid=true, records=[];
+  toast.classList.toggle = (cls,on) => {
+    if (cls === 'low') {toast.className=on?'low':'';toast.offsetTop=on?size-46:12;records.push(cls);}
+  };
+  class Observer { observe(){} takeRecords(){return records.splice(0);} }
+  board.querySelector = () => toast;
+  board.querySelectorAll = () => { hintCalls++; return board.children; };
+  const snake = (id,x,y) => ({id,name:'Leaf',color:'#22bb33',alive:true,isPlayer:!id,
+    body:[{x,y}],dir:{x:id?-1:1,y:0}});
+  const me=snake(0,x,y), rival=snake(1,14,5);
+  const Render = {showYou(){},headPx(s,a,px,out) {
+    return Object.assign(out,{x:(s.body[0].x+.5)*px/24,y:(s.body[0].y+.5)*px/24});
+  }};
+  const ctx = {boardEl:board,log, theGame:{snakes:[me,rival],time:600}, Render,
+    window:{TUNING:{GRID:24},SnakeRender:Render}, performance:{now:()=>ctx.theGame.time},
+    state:'running',online:null,boardPx:size,GRID_SIZE:24,drawAlpha:1,$:()=>hint,FLAVOR:{steerHint:'Swipe to steer'},
+    toastEl:toast,toastAbove:size===360,get toastLevel(){fades++;return 'round';},toastSlot:'low',
+    toastH:34,toastW:180,toastUnder:false,toastFresh:false,SLOTS:['','low'],reducedMQ:{matches:true},
+    addEventListener(){},ResizeObserver:Observer,MutationObserver:Observer,
+    document:{body:new Element(),createElement:()=>new Element()}};
+  if (ctx.toastAbove) toast.className='above';
+  const api = runInNewContext(layout+controller+`
+    const Chatter = {layout, clearBubbles};
+    chatInit({boardEl,logEl:log}); reset(theGame); markYou(true);
+    ({frame:()=>{${phase}}, pause:()=>{${pause}}, replay, teach:showBubble.voice.teach, layout, hideSteerHint})
+  `,ctx);
+  assert.equal(Object.hasOwn(ctx, 'placeNotices'), false, 'no new global for the notice callback');
+  function frame() {
+    const before = fades, placed=hintCalls;
+    api.frame();
+    assert.equal(fades-before,1,'one toastFade');
+    if (ctx.boardPx && hint.className!=='off') assert.equal(hintCalls-placed,1,'one steering pass');
+  }
+  function offer() {
+    assert.ok(api.teach(me,'I need food.',{urgent:true,key:'meal',ms:2400,still:()=>valid,shown:()=>shows++}));
+    return board.children.at(-1);
+  }
+  const speak=()=>{api.replay(rival,'A short line.');return board.children.at(-1);};
+  return {ctx,frame,board,hint,toast,offer,speak,api,shows:()=>shows,invalidate:()=>{valid=false;}};
+}
+for (const state of ['none','expired','invalid','paused']) {
+  const t=setup();
+  t.frame();
+  if (state!=='none') {
+    const lesson=t.offer();
+    t.frame();
+    assert.equal(t.shows(),1);
+    if (state==='expired') t.ctx.theGame.time+=2400;
+    if (state==='invalid') t.invalidate();
+    if (state==='paused') { t.ctx.state='paused';t.api.pause();assert.equal(lesson.style.visibility,'hidden'); }
+  }
+  const rival=t.speak();
+  t.frame();
+  assert.deepEqual(box(rival),{x:171,y:40,w:94,h:25});
+  assert.equal(box(t.hint).x,4,state+' first frame');
+  assert.ok(clear(box(t.hint),box(rival)));
+  assert.equal(t.board.children.length,state==='paused'?2:1);
+  t.frame();
+  assert.equal(box(t.hint).x,4);
+  if (state==='paused') {
+    t.ctx.theGame.time+=5000;t.ctx.state='countdown';t.frame();
+    assert.equal(t.board.children[0].style.visibility,'hidden');
+    t.ctx.state='running';t.frame();
+    assert.equal(t.board.children[0].style.visibility,'');
+    assert.equal(t.shows(),1);
+  }
+}
+{
+  const t=setup(), lesson=t.offer(), rival=t.speak();
+  t.frame();
+  assert.equal(t.shows(),1);
+  assert.ok(clear(box(lesson),box(t.hint)));
+  assert.notEqual(rival.style.visibility,'hidden');
+  assert.ok(clear(box(rival),box(t.hint)) && clear(box(rival),box(lesson)));
+  t.frame(); // the HUD caches each newly visible transform's size once
+  const reads=[lesson.reads,rival.reads,t.hint.reads];
+  t.frame();t.frame();
+  assert.deepEqual([lesson.reads,rival.reads,t.hint.reads],reads);
+  const supplied=box(lesson);
+  t.api.layout(1,360,t.ctx.theGame.snakes[0],true,supplied);
+  assert.equal(t.shows(),1);
+  assert.ok(clear(box(lesson),supplied) || lesson.style.visibility==='hidden');
+  t.api.layout(1,360,t.ctx.theGame.snakes[0],true,{x:0,y:0,w:360,h:360});
+  assert.equal(lesson.style.visibility,'hidden');
+  assert.equal(rival.style.visibility,'hidden');
+  t.frame();
+  assert.equal(t.shows(),1);
+  assert.equal(lesson.style.visibility,'');
+  assert.equal(rival.style.visibility,'');
+  assert.ok(clear(box(rival),box(t.hint)));
+}
+{
+  const t=setup(), lesson=t.offer();
+  t.frame();
+  const fake=Object.assign(new Element(),{style:{visibility:'hidden',transform:'translate(171px, 40px)'}});
+  t.board.appendChild(fake);t.frame();
+  assert.equal(box(t.hint).x,147);
+  assert.equal(fake.reads,undefined);
+  assert.ok(clear(box(lesson),box(t.hint)));
+}
+{
+  const t=setup(480,12,3);
+  t.api.hideSteerHint();t.hint.className='off';
+  const lesson=Object.assign(t.offer(),{width:122,height:26});
+  t.frame();
+  assert.equal(lesson.dataset.side,'above');
+  t.ctx.theGame.snakes[1].body[0]={x:12,y:23};
+  t.frame();
+  assert.equal(t.toast.offsetTop,12);
+  assert.equal(lesson.style.visibility,'');
+  assert.ok(clear(box(lesson),{x:150,y:12,w:180,h:34}));
+  assert.equal(t.shows(),1);
+  const reads=t.toast.reads;
+  t.frame();
+  assert.equal(t.toast.reads,reads);
+}
+{
+  const t=setup();
+  t.ctx.boardPx=0;t.frame();t.offer();t.frame();assert.equal(t.shows(),0);
+}
+console.log('Passed first rival, expiry, invalidation, pause/wake, active hint, hidden transform, final slot and empty frames.');

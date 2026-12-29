@@ -1,0 +1,30 @@
+--- a/tools/rules/17-bridges.js
++++ b/tools/rules/17-bridges.js
+@@ -35,6 +35,27 @@
+   me.stunUntil = g.tick + 6; // (held there)
+   for (let n = 0; n < 5 && me.alive; n++) { feed(g); quiet(g); } // (straight on is the pit: a bump holds it there, stunned, till the tail passes)
+   check('once its tail has passed, the bridge is pit again, and a head held on it falls in', on && !me.alive && me.fatal === 'hole', JSON.stringify({ on, alive: me.alive, cause: me.cause }));
+ }
+
++{ // The snakes move together. Which seat the rider takes cannot decide whether it lives.
++  const approach = (seat, x, length = 3, head = 23) => seededWhile(1, () => {
++    const rider = [[[x, 11], [x, 12], [x, 13], [x, 14]], 'up'], bridge = [across(length, head), 'right'];
++    const g = board(seat === 0 ? [rider, bridge] : [bridge, rider]);
++    g.holes.add(K(x, 10));
++    feed(g); quiet(g);
++    return { rider: g.snakes[seat], bridge: g.snakes[1 - seat] };
++  });
++  const leaving = approach(0, 20, 3, 22), held = approach(0, 22, 4);
++  check('a rider bounces at a departing tip', leaving.bridge.body[0].x === 23 &&
++    leaving.rider.alive && leaving.rider.body[0].y === 11 && leaving.rider.body.length === 3);
++  check('a rider crosses onto a neck kept through a crash', held.bridge.alive && held.bridge.body.length === 3 &&
++    held.rider.alive && held.rider.body[0].y === 10);
++  for (const [part, x] of [['neck', 22], ['tip', 21]]) {
++    const a = approach(0, x), b = approach(1, x);
++    check(`both bridges die at the edge (rider at the ${part})`, [a, b].every(({ bridge }) => !bridge.alive && bridge.fatal === 'tiny'));
++    check(`seat order cannot decide survival at a dying bridge's ${part}`, a.rider.alive === b.rider.alive,
++      `rider first: ${a.rider.alive}, bridge first: ${b.rider.alive}`);
++  }
++}
++
+ { // Head to head on a bridge is the usual head-on; cutting the bridge drops a head on the part cut off.

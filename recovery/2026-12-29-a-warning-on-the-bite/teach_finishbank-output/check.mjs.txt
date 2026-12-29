@@ -1,0 +1,74 @@
+// Run in the candidate checkout beside the unchanged gofruit fixture.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const src=readFileSync('../teach_gofruit-output/check.mjs','utf8');
+const start=src.indexOf('assert.equal(process.version'), end=src.indexOf('for(const seat of [0,1])');
+assert(start>=0 && end>start);
+const {E,T,opener,others,plain}=runInNewContext(src.slice(start,end)+'\n({E,T,opener,others,plain})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console,structuredClone});
+
+function check(seat,touch,route){
+  const narrow=route==='narrow', blocked=narrow && seat===0;
+  const open=opener(seat,touch,narrow?360:576);
+  const dash=route==='dash', apple=route==='apple', learned=dash||apple;
+  if(learned)for(let n=0;n<2;n++)plain(open,seat,'early');
+  const {g,p,initial,press,step,turn,f}=open([552,1578][seat]);
+  const path=seat?{[dash?11:12]:'left',22:'up',27:'right',31:'down'}:{10:'up',13:'right',16:'down',27:'right',31:'down'};
+  const challenge={retry:6,second:8,hint:17,late:34}[route];
+  const last=challenge||(apple?31:narrow?5:34);
+  const forward=seat?'down':'right';
+  assert(!initial.youCharged);
+  assert.equal(initial.youStamina||0,learned?2:0);
+  for(let i=1;i<=last;i++){
+    for(let j=0;j<4;j++)if(j!==seat && others[j][i])turn(j,others[j][i]);
+    if(i===31 && apple)press('right');
+    else if(path[i])press(path[i]);
+    if(i===2 && dash)press(forward);
+    if(i===2 && !dash || i===8 && route==='second'){press();press();}
+    if(i===3 && route==='retry')press(forward);
+    if(i===12 && route==='hint')press();
+    if(i===34 && route==='late')press('down');
+    const view=step(), personal=g.events.filter(e=>e.snake===p);
+    const event=i===1?'eat':i===2?(dash?'dash':'leap'):i===challenge?({retry:'fizzle',second:'leap',late:'dash'})[route]:null;
+    if(blocked){
+      assert.equal(view.line,undefined);
+      assert(!view.status && !view.history.length && !view.tally.youCharged);
+      assert.equal(view.held,i===1?'youCharged':false);
+      if(i===2)assert(!p.bank && p.flight);
+      continue;
+    }
+    if(apple && i===31){
+      assert(personal.some(e=>e.type==='dash' && e.plain));
+      assert(personal.some(e=>e.type==='eat' && e.kind==='food'));
+      assert(!p.bank && !view.line && !view.status && !view.held);
+      assert.equal(view.history.length,1);
+      assert.deepEqual({...view.tally},{youStamina:2,youCharged:1});
+      continue;
+    }
+    assert.deepEqual(Array.from(personal,e=>e.type),event?[event]:[]);
+    if(i===1)assert(personal[0].kind==='food' && p.bank===300);
+    else assert.equal(p.bank,0);
+    const change=i===challenge;
+    const key=change?({retry:'fizzleFlash.resting',hint:'leapNothing'})[route]||'youStamina':'youCharged';
+    const line=key==='fizzleFlash.resting'?f.fizzleFlash.resting:f[key];
+    if(change&&key==='youStamina')assert.equal(E.staminaStep(g,p),0);
+    if(change&&route==='retry')assert.equal(personal[0].why,'resting');
+    const shown=change||g.time<170+3900;
+    assert.equal(shown,change||i<34);
+    assert.equal(view.line,shown?line:undefined);
+    assert.equal(view.status,shown?p.name+': '+line:'');
+    const history=[p.name+' '+f.youCharged];
+    const tally={...initial,youCharged:1};
+    if(change){history.unshift(p.name+' '+line);tally[key]=1;}
+    assert.deepEqual(Array.from(view.history),history);
+    assert.deepEqual({...view.tally},tally);
+  }
+}
+for(const seat of [0,1])for(const touch of [false,true]){
+  for(const route of ['jump','dash','retry','second','hint','late','apple','narrow'])check(seat,touch,route);
+}
+console.log('32 paths passed. Blocked starts and pickups. Opening bank through expiry, dash after learning, refused dash, second jump, missed jump and late dash.');

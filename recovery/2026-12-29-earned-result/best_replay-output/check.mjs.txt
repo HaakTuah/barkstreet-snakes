@@ -1,0 +1,290 @@
+// An earned personal record keeps the round's food count on wake and at round end after a clear.
+// Run from the pinned source root with Node 24.22.3. Only --candidate applies the detached hunk in memory.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const file = path => readFileSync(path, 'utf8');
+const section = path => {
+  const lines = file(path).split('\n');
+  return (start, end = start) => lines.slice(start - 1, end).join('\n');
+};
+const core = section('game/core.js'), round = section('game/round.js'), book = section('game/book.js');
+const input = section('game/input.js'), scores = section('scores-screen.js');
+let cards = section('game/cards.js')(7, 107);
+const candidate = process.argv[2] === '--candidate';
+if (candidate) {
+  const diff = file(new URL('fix.patch', import.meta.url)).split('\n');
+  const hunk = diff.slice(diff.findIndex(line => line.startsWith('@@')) + 1).filter(Boolean);
+  const source = prefix => hunk.filter(x => x[0] === ' ' || x[0] === prefix).map(x => x.slice(1)).join('\n');
+  const before = source('-');
+  assert.equal(cards.split(before).length, 2);
+  cards = cards.replace(before, () => source('+'));
+}
+const program = [
+  file('records.js'), core(26), scores(8), scores(10),
+  'Object.assign(Records, { ordinal, clock, renderScores: noop });',
+  'const FLAVOR = {', core(86,87), core(90), core(96), core(117,118), core(140), core(143), '};',
+  core(190,193), core(197,209), core(222,224), core(242,247), core(372,380), core(454,473),
+  round(8), round(22), round(161,174), round(179,180), round(193,237), round(249,328),
+  'function updateHud(force=false) {', section('game/hud.js')(150,157), '}',
+  cards, section('game/screen.js')(383,399), section('game/toasts.js')(243),
+  input(6,8), input(108,114), input(137,153), input(158), input(176,241), input(417),
+  input(444), input(500,516), input(532,542), book(8,66), book(120,140),
+].join('\n');
+
+function fixture(prior = 17, watch = false) {
+  const bytes = new Map(), effects = [];
+  let time = 1000000000000;
+  const noop = () => {};
+  const document = {hidden: false, activeElement: null, createElement: element, addEventListener: on};
+  function on(type, listener) { this[type] = listener; }
+  function element() {
+    const classes = new Set();
+    return {style: {}, hidden: true, setAttribute: noop, append: noop, addEventListener: on,
+      classList: {add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
+        toggle: (c, flag) => flag ? classes.add(c) : classes.delete(c)},
+      focus() { document.activeElement = this; }};
+  }
+  const rival = name => ({name, alive: true, eaten: 2, persona: {win:['A win.']}});
+  const me = watch ? rival('D') : {isPlayer: true, alive: true, eaten: 18, cause:'starved', killer:'hunger', fatal:'hunger'};
+  const [a,b,c] = ['A','B','C'].map(rival);
+  const theGame = {snakes: [me,a,b,c], time: 100000, went: true, withPlayer: !watch};
+  const env = {noop, document, theGame, newGame: {}, window: {addEventListener: on}, state: 'running',
+    localStorage: {getItem: k => bytes.get(k) ?? null, setItem: (k,v) => bytes.set(k,v), removeItem: k => bytes.delete(k)},
+    Date: {now: () => ++time}, performance: {now: () => 1}, Math: Object.assign(Object.create(Math), {random: () => 0.5}),
+    best: prior, lastFrame: 1, pendingCard: null, shownCard: null, napOver: null, firstCard: false, touchFirst: false,
+    TUNE: {ROUND_END_PAUSE: 600}, pick: values => values[0], noted: false, recordsTabs: [], filterTabs: [],
+    keepAwake: noop, hideToast: noop, renderLobby: noop, closeNote: noop, updateControls: noop,
+    waiting: [], toastKind: '', toastLevel: '', toastOpts: {}, dangerOf: noop, deathMoment: noop, bump: noop,
+    PLAYER_COLOR: '#000000', dotByName: noop, Chatter: {clearBubbles: noop}, Lessons: {announce: noop},
+    sounds: noop, Sound: {unlock: noop, play: cue => effects.push(cue)},
+    Render: {onTick: noop, celebrate: who => effects.push(who ? 'rival' : 'confetti')}, flashFrame: noop,
+    confirm: () => true};
+  for (const id of ('cardEl cardTitle cardText overlay flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn ' +
+    'cardLinks tagsEl badgeEl nameRow nameInput nameRank scoreEl bestEl announcer pauseBtn recordsEl pickerEl mainEl ' +
+    'recordsBody filterEl resetBtn toastEl').split(' ')) env[id] = element();
+  env.overlay.classList.add('hidden');
+  env.overlay.querySelector = () => env.cardEl;
+  env.overlay.contains = el => el === env.cardEl;
+  env.recordsEl.querySelector = element;
+  const controls = {'records-reset': env.resetBtn, 'records-open': element(), 'records-close': element(), 'guide-open': element()};
+  env.$ = id => controls[id];
+  runInNewContext(program, env, {timeout: 500});
+  const records = env.window.SnakeRecords;
+  if (prior) records.recordPlayer({place: 4, eaten: prior, survived: 90000});
+  records.setBest(prior);
+  const reward = env.newGame.rounds.get(theGame);
+  function die(...snakes) {
+    const alive = !!me.isPlayer && me.alive;
+    for (const s of snakes) s.alive = false;
+    theGame.time += 1000;
+    env.afterTick(snakes, alive);
+  }
+  function show() {
+    assert.equal(env.showPending(false), false);
+    assert.equal(env.showPending(true), true);
+    assert.equal(env.pendingCard, null);
+    assert.equal(env.showPending(true), false);
+  }
+  function key(key) { document.keydown({key, target: document.activeElement, preventDefault: noop}); }
+  function clear(yes = true) {
+    const state = env.state;
+    key('h');
+    assert.equal(env.recordsEl.hidden, false);
+    assert.equal(env.mainEl.inert, true);
+    assert.equal(env.resetBtn.hidden, false);
+    env.confirm = () => yes;
+    env.resetBtn.click();
+    assert.equal(env.resetBtn.hidden, yes);
+    key('Escape');
+    assert.equal(env.recordsEl.hidden, true);
+    assert.equal(env.mainEl.inert, false);
+    assert.equal(env.state, state);
+    if (yes) {
+      assert.equal(env.best, 0);
+      assert.equal(records.isEmpty(), true);
+      assert.equal(env.nameRow.hidden, true);
+    }
+  }
+  function hideAndReturn() {
+    document.hidden = true;
+    document.visibilitychange();
+    document.hidden = false;
+    document.visibilitychange();
+  }
+  return {env, records, reward, effects, bytes, me,a,b,c, die,show,key,clear,hideAndReturn};
+}
+
+function early(prior) {
+  const f = fixture(prior);
+  f.die(f.c);
+  f.die(f.me);
+  assert.equal(f.env.state, 'running');
+  f.show();
+  assert.equal(f.env.shownCard.reward, f.reward);
+  assert.equal(f.reward.result.place, 3);
+  assert.equal(f.reward.result.eaten, 18);
+  assert.equal(f.env.nameRow.hidden, false);
+  assert.match(f.env.nameRank.textContent, /^Hall of Fame #3\./);
+  assert.equal(f.env.document.activeElement, f.env.cardEl);
+  return f;
+}
+function cleared(f) {
+  assert.equal(f.records.getBest(), 0);
+  assert.equal(f.records.stats().played, 0);
+  assert.equal(f.records.scores().some(row => !row.ai), false);
+  assert.equal(f.records.rankOf(f.reward.entryId).personal, 0);
+  assert.equal(f.env.best, 0);
+  assert.equal(f.env.nameRow.hidden, true);
+  assert.equal(f.effects.filter(e => e === 'best').length, 1);
+}
+const discrepancies = [];
+function badge(f, description, spoken = true) {
+  const {env} = f;
+  assert.match(env.shownCard.text, /score 18$/);
+  assert.equal(env.badgeEl.hidden, false);
+  if (env.badgeEl.textContent !== 'New best: 18!') discrepancies.push(description + ' → ' + env.badgeEl.textContent);
+  if (spoken) {
+    assert.match(env.announcer.textContent, /score 18\./);
+    if (!env.announcer.textContent.includes('New best: 18!')) discrepancies.push(description + ' status → ' + env.announcer.textContent);
+  }
+}
+{
+  const f = early(), {env} = f;
+  badge(f, 'first death card');
+  env.window.blur();
+  assert.equal(env.state, 'running');
+  f.key('p');
+  assert.equal(env.state, 'running');
+  assert.equal(env.shownCard, null);
+  assert.equal(env.napOver, null);
+}
+for (const yes of [false, true]) {
+  const f = early(), {env} = f;
+  const first = env.shownCard;
+  f.hideAndReturn();
+  assert.equal(env.state, 'paused');
+  assert.equal(env.napOver, first);
+  f.clear(yes);
+  const before = [...f.bytes];
+  f.key('p');
+  assert.equal(env.state, 'running');
+  assert.equal(env.napOver, null);
+  assert.equal(env.shownCard.reward, f.reward);
+  assert.equal(env.shownCard.quiet, true);
+  assert.equal(env.announcer.textContent, 'Awake.');
+  assert.equal(env.document.activeElement, yes ? env.startBtn : env.cardEl);
+  assert.deepEqual([...f.bytes], before);
+  assert.equal(f.effects.filter(e => e === 'confetti').length, 1);
+  badge(f, yes ? 'wake after clear' : 'wake after cancel', false);
+  if (yes) cleared(f);
+  else assert.equal(f.records.getBest(), 18);
+}
+for (const draw of [false, true]) {
+  const f = early(), {env} = f;
+  f.clear();
+  assert.equal(env.badgeEl.textContent, 'New best: 18!');
+  f.die(...(draw ? [f.a,f.b] : [f.b]));
+  assert.equal(env.state, 'over');
+  f.show();
+  cleared(f);
+  assert.equal(f.records.scores().length, 3);
+  assert.equal(env.bestEl.textContent, 18);
+  assert.equal(env.cardTitle.textContent, draw ? 'Draw' : 'A wins');
+  assert.match(env.shownCard.text, /3rd place/);
+  assert.equal(f.reward.result.draw, false);
+  badge(f, draw ? 'rivals draw' : 'rival wins');
+}
+{
+  const f = early();
+  f.key('p');
+  f.die(f.b);
+  f.show();
+  badge(f, 'normal final');
+  assert.equal(f.env.nameRow.hidden, true);
+  assert.equal(f.records.rankOf(f.reward.entryId).overall, 3);
+  assert.equal(f.records.stats().played, 2);
+  assert.equal(f.effects.filter(e => e === 'best').length, 1);
+}
+{
+  // An H during the final pause also has a route. No claim about the available time in a browser.
+  const f = fixture();
+  f.env.document.activeElement = f.env.mainEl;
+  f.die(f.me, f.b, f.c);
+  assert.equal(f.env.state, 'over');
+  assert.equal(f.env.showPending(false), false);
+  f.clear();
+  f.show();
+  badge(f, 'clear before the first result card');
+  cleared(f);
+  assert.equal(f.records.isEmpty(), true);
+}
+for (const prior of [0,18,19]) {
+  const f = early(prior);
+  assert.equal(f.reward.newBest, false);
+  assert.equal(f.records.getBest(), Math.max(prior,18));
+  f.clear();
+  f.die(f.b);
+  f.show();
+  assert.equal(f.env.badgeEl.hidden, true);
+  assert.doesNotMatch(f.env.announcer.textContent, /New best/);
+  assert.equal(f.effects.includes('best'), false);
+}
+{
+  const f = early(), {env} = f;
+  f.hideAndReturn();
+  f.records.setBest(90);
+  assert.equal(env.best, 18); // changing the synthetic store alone does not replace the cached best
+  env.best = 91; // perturbation only, distinct from any normal solo action
+  f.key('p');
+  badge(f, 'mutated best', false);
+  assert.equal(f.records.getBest(), 90);
+}
+{
+  const f = early(), {env} = f;
+  env.nameInput.focus();
+  env.nameInput.value = 'Leaf';
+  f.die(f.b);
+  f.show();
+  assert.equal(env.nameRow.hidden, false);
+  assert.equal(env.document.activeElement, env.nameInput);
+  assert.equal(env.nameInput.value, 'Leaf');
+  env.nameInput.change();
+  assert.equal(f.records.scores().find(s => s.id === f.reward.entryId).name, 'Leaf');
+  badge(f, 'editing');
+}
+for (const draw of [false,true]) {
+  const f = fixture();
+  f.die(...(draw ? [f.a,f.b,f.c,f.me] : [f.a,f.b,f.c]));
+  f.show();
+  assert.equal(f.reward.result.draw, draw);
+  assert.equal(f.reward.result.won, !draw);
+  badge(f, draw ? 'player shares first' : 'player wins');
+}
+{
+  const f = fixture(17, true);
+  f.die(f.me, f.b, f.c);
+  f.show();
+  assert.equal(f.reward.result, null);
+  assert.equal(f.env.badgeEl.hidden, true);
+  assert.equal(f.records.getBest(), 17);
+  assert.equal(f.records.stats().played, 1);
+}
+{
+  const f = fixture();
+  f.env.showCard({title: 'No result', reward: f.reward});
+  assert.equal(f.env.badgeEl.hidden, true);
+  f.env.showCard({title: 'No award', reward: {entryId: 'old', result: null, newBest: false}});
+  assert.equal(f.env.badgeEl.hidden, true);
+}
+// Deliberately inconsistent legacy inputs. Current finishSnake always supplies the result first.
+for (const result of [null, undefined]) {
+  const f = fixture();
+  f.env.showCard({title: 'Missing', reward: {entryId: 'stale', result, newBest: true}});
+  if (!f.env.badgeEl.hidden || f.effects.includes('best')) discrepancies.push(String(result) + ' result claimed an award');
+}
+if (discrepancies.length) {
+  process.exitCode = 1;
+  console.log(discrepancies.join('\n'));
+} else console.log('Pass. Visible death card, wake, cancellation, reset, final results, awards, rankings, storage and focus requests.');

@@ -1,0 +1,171 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 178538693cb84114d3dd629d061c5124152ad467..ca7cb0a55c101d696d335af48b06cccdee39c14f 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -69,6 +69,7 @@ const Lessons = {
+         if (move) game.goldPickup[move].offered = game.tick;
+         if (key === 'youStarvingSmall') Lessons.foodHeld = held;
+         if (urgent && ['youSnipped', 'youAtThree'].includes(key)) Lessons.lossHeld = held;
++        if (key === 'youRefill') game.appleLesson.held = held;
+         if (key === 'goldRisk') Lessons.dashHeld = held;
+         if (key === 'goldHeld') Lessons.countHeld = held;
+       },
+@@ -209,7 +210,8 @@ const Lessons = {
+
+   bindingDue(me, dash) {
+     if (Lessons.controlWaits(theGame, me) || Lessons.lossHeld?.()) return false;
+-    if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) && (!touchFirst || Lessons.forwardClear(me));
++    if (dash) return !flashedEver && !(me.flashArmed >= theGame.tick) &&
++      (!touchFirst || Lessons.forwardClear(me)) && Lessons.dashLane(me, { pickup: true });
+     return !Lessons.jumped && !(me.leapArmed >= theGame.tick);
+   },
+
+@@ -317,7 +319,7 @@ const Lessons = {
+     // A delayed count mustn't take the refill's banner on a launch meal.
+     const still = () => Lessons.currentGold(game, p) && p.warning === warning && p.me.dashes === warning.count &&
+       (warning.at === game.time || !Lessons.controlWaits(game, p.me));
+-    if (!still() || Lessons.quietPickup(game, p.me, false)) return false;
++    if (!still() || Lessons.quietPickup(game, p.me, false) && Lessons.dashLane(p.me, { pickup: true })) return false;
+     warning.seen = true;
+     toast(FLAVOR.youLeaf(warning.count, true), 3000, 'gold', 'lesson', { still });
+     return true;
+@@ -636,40 +638,59 @@ const Lessons = {
+     }, false, { text: line.text, subject: { x: e.x, y: e.y } });
+   },
+
+-  // Keep nearby rival heads clear, even across an edge.
+-  // Behind the first square we want bare log.
+-  dashSpace(me, x, y, first, own) {
++  // Never illustrate cutting a head. For an ordinary reminder on the
++  // ground, wait for extra space from rivals, even across an edge.
++  dashSpace(me, x, y, i, { own, quiet, thick }) {
+     const k = y * GRID_SIZE + x;
+     if (theGame.holes.has(k) || theGame.fires?.has(k) || theGame.woodpecker?.target?.includes(k)) return false;
+     return theGame.snakes.every(o => {
+       if (!o.alive) return true;
+       if (o !== me) {
+         const dx = Math.abs(o.body[0].x - x), dy = Math.abs(o.body[0].y - y);
+-        if (Math.min(dx, GRID_SIZE - dx) + Math.min(dy, GRID_SIZE - dy) <= TUNE.DASH_LENGTH) return false;
++        const distance = Math.min(dx, GRID_SIZE - dx) + Math.min(dy, GRID_SIZE - dy);
++        if (distance <= (quiet ? TUNE.DASH_LENGTH : 0)) return false;
+       }
+-      if (first && (!own || o === me)) return true;
++      if (i <= thick && (!own || o === me)) return true;
+       return !o.body.some(c => c.x === x && c.y === y);
+     });
+   },
+
+-  // The same example for a binding and a tail lesson. A golden charge
+-  // goes first, so a clear second square alone is not enough.
+-  dashLane(me, own) {
+-    const n = me.dashes > 0 ? TUNE.DASH_LENGTH : TUNE.FLASH_LENGTH;
++  // A leaf or a dropped dash on the ring can change the queued move
++  // before it fires. Leave room for the longer dash in that case.
++  dashOnRing(ring) {
++    return theGame.food.some(f => f.x === ring.x && f.y === ring.y &&
++      (f.kind === 'leaf' || f.kind === 'spill' && f.dashes > 0));
++  },
++
++  tailCrossing(me, x, y, n) {
++    const j = me.body.findIndex(c => c.x === x && c.y === y);
++    return j >= TUNE.MIN_LENGTH && j + n < me.body.length;
++  },
++
++  // Show a tail lesson through one layer only. The binding can also
++  // illustrate the two layers a golden dash clears with bare log beyond.
++  dashLane(me, { own, ring, pickup } = {}) {
++    const quiet = !ring && !pickup;
++    const gold = ring ? Lessons.dashOnRing(ring) : me.dashes > 0;
++    const n = gold ? TUNE.DASH_LENGTH : TUNE.FLASH_LENGTH;
++    const thick = gold && !own ? TUNE.DASH_THICK : TUNE.FLASH_THICK;
++    return Lessons.dashStretch(me, ring || me.body[0], { n, thick, own, quiet });
++  },
++
++  dashStretch(me, from, lane) {
++    const { n, own } = lane;
++    const dir = me.queue?.[0] || me.dir;
+     const wrap = me.wrapUntil - theGame.time;
+     if (wrap > 0 && wrap <= TUNE.WRAP_WARN_MS) return false;
+-    let { x, y } = me.body[0];
++    let { x, y } = from;
+     for (let i = 1; i <= n; i++) {
+-      x += me.dir.x; y += me.dir.y;
++      x += dir.x; y += dir.y;
+       if (wrap > 0) {
+         x = (x + GRID_SIZE) % GRID_SIZE;
+         y = (y + GRID_SIZE) % GRID_SIZE;
+       } else if (Math.min(x, y) < 0 || Math.max(x, y) >= GRID_SIZE) return false;
+-      if (!Lessons.dashSpace(me, x, y, i === 1, own)) return false;
+-      if (own && i === 1) {
+-        const j = me.body.findIndex(c => c.x === x && c.y === y);
+-        if (j < TUNE.MIN_LENGTH || j + n >= me.body.length) return false;
+-      }
++      if (!Lessons.dashSpace(me, x, y, i, lane)) return false;
++      if (own && i === 1 && !Lessons.tailCrossing(me, x, y, n)) return false;
+     }
+     return true;
+   },
+@@ -685,9 +706,10 @@ const Lessons = {
+   dashReady(game, me, own = false) {
+     if (!Lessons.steadyDash(game, me) || !Lessons.forwardClear(me)) return false;
+     const flight = me.flight;
+-    if (!flight) return Lessons.dashLane(me, own);
++    if (!flight) return Lessons.dashLane(me, { own });
+     return !own && !me.dashes && !flight.gold && flight.ring &&
+-      Lessons.dashRoom(game, me, me.body[0]) && Lessons.dashRoom(game, me, flight.ring);
++      Lessons.dashRoom(game, me, me.body[0]) && Lessons.dashRoom(game, me, flight.ring) &&
++      Lessons.dashLane(me, { ring: flight.ring });
+   },
+
+   dashRoom(game, me, from) {
+@@ -700,7 +722,7 @@ const Lessons = {
+
+   pocketReading(game, me) {
+     return !me.queue?.length && me.heldReverse?.tick !== game.tick &&
+-      !me.flight && Lessons.steadyDash(game, me) && Lessons.dashLane(me, false);
++      !me.flight && Lessons.steadyDash(game, me) && Lessons.dashLane(me);
+   },
+
+   pocket(game, me) {
+@@ -818,8 +840,11 @@ const Lessons = {
+       wrap.request = null;
+       return null;
+     }
+-    if (game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
+-      wrap.seconds = Math.ceil((until - game.time) / 1000);
++    if (wrap.seconds || game.events.some(e => e.type === 'eat' && e.kind === 'goldcap' && e.snake === me)) {
++      // An unheard duration can wait through a shot, a burn and a refill.
++      const seconds = Math.ceil((until - game.time) / 1000);
++      if (!wrap.spoken && wrap.request?.key === 'youGoldcap' && wrap.seconds !== seconds) wrap.request = null;
++      wrap.seconds = seconds;
+     }
+     return wrap;
+   },
+@@ -878,18 +903,20 @@ const Lessons = {
+       if (Lessons.cutLine(me, move.loss)) return true;
+     }
+     if (!move.pickup && Lessons.lossHeld?.()) return true;
+-    if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
+-    return Lessons.pickupCount(p, move);
++    return Lessons.pickupCount(p, move, wrap);
+   },
+
+-  pickupCount(p, move) {
+-    if (!p?.unread) return false;
+-    // With news on the banner, leave the voice to a fresh refill before
+-    // repeating an older count. A leaf from this same move still warns first.
+-    if (move.apple && !move.grab && !newsFree() && Lessons.refillDue(theGame)) {
++  pickupCount(p, move, wrap) {
++    // News can leave the voice as the only way to explain a refill.
++    // Older counts wait through the reading, a fresh power keeps its turn.
++    const refill = move.apple && !newsFree() && Lessons.refillDue(theGame);
++    if (!move.special && (refill || theGame.appleLesson?.held?.())) {
++      if (wrap) wrap.request = null;
+       Lessons.interruptDash(p);
+       return false;
+     }
++    if (wrap?.seconds && !wrap.spoken && Lessons.wrapVoice(wrap, 'youGoldcap')) return true;
++    if (!p?.unread) return false;
+     Lessons.goldLine(p, false);
+     return true;
+   },

@@ -1,0 +1,44 @@
+// Preserve the order and geometry of the warning, including the state seen by later strokes.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+
+const [before, after] = process.argv.slice(2).map(path => readFileSync(path, 'utf8').trim());
+assert.equal(process.version, 'v24.22.3');
+assert.notEqual(before, after);
+const programs = [before, after].map(body => {
+  assert.match(body, /^function drawPatch\(alpha, now\) \{/);
+  assert.equal(body.split('\n}').length, 2);
+  return new Script('"use strict";\n' + body + '\ndrawPatch(progress, 411);');
+});
+function trace(program, progress, reduced, markN) {
+  const events = [], state = {globalAlpha: 0, lineWidth: 7, strokeStyle: 'prior'};
+  const ctx = new Proxy(state, {
+    set(obj, key, value) { events.push(['set', key, value]); obj[key] = value; return true; },
+    get(obj, key) { return obj[key] ?? ((...args) => { events.push([key, ...args]); }); }
+  });
+  const record = name => (...args) => { events.push([name, ...args]); return name; };
+  const target = [0, 8, 34].slice(0, markN), fall = reduced ? [8] : [];
+  program.runInNewContext({
+    progress, reduced, ctx, game: {woodpecker: {target, fall}}, aimed: value => value,
+    SPRITE: 2, CELL: 11, GRID: 7, MARK_R: 3, PATCH_R_IN: 2, MARK_TEAR: 1, TAU: 2 * Math.PI,
+    markSprite: record('sprite'), outlinePatch: record('outline'), patchPath: record('path'),
+    rgba: record('rgba'), fallShade: record('shade'), knockRings: record('rings'),
+    CRACK_LINES: [['rgba(0,0,0,0)', 0, 0], ['ink', -1.25, 2.2], ['lip', 0.5, 1]],
+    markN, markCX: [0, 44, 21.25], markCY: [-0, 53.5, 0],
+    markCr: Float32Array.from({length: 24}, (_, i) => (i % 3 - 1) * (i + 0.17)),
+    dentN: 2, dentOrder: [1, 0], dentX: [5, 0], dentY: [12, 9], dentR: [0, 1.5]
+  });
+  assert.equal(events.filter(([name]) => name === 'lineTo').length, progress > 0 ? 12 * markN : 0);
+  assert.equal(state.globalAlpha, progress < 0 ? 0 : 1);
+  return {events, state};
+}
+let count = 0;
+for (const progress of [-1, -0, 0, Number.MIN_VALUE, 0.199, 0.2, 0.5, 0.999, 1]) {
+  for (const reduced of [false, true]) for (const markN of [0, 1, 3]) {
+    const [base, candidate] = programs.map(program => trace(program, progress, reduced, markN));
+    assert.deepEqual(candidate, base);
+    count++;
+  }
+}
+console.log(count, 'matching command streams and final states');

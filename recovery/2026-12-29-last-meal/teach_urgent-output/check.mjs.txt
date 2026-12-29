@@ -1,0 +1,189 @@
+// An ordinary retry must leave a partly read warning in place through a blocked move.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const read = file => readFileSync(file, 'utf8');
+function section(file, start, end) {
+  const src = read(file), a = src.indexOf(start), b = src.indexOf(end, a);
+  assert(a >= 0 && b > a);
+  return src.slice(a, b);
+}
+const api = read('chatter/moments.js').split('\n').slice(369).find(s => s.startsWith('window.SnakeChatter = '));
+assert(api);
+// Accept the proposed caller on stdin so the source tree can stay speech-only.
+const lessons = process.argv.includes('--stdin') ? read(0) : read('game/lessons.js');
+assert(lessons.includes('Lessons.hunger('));
+const code = [
+  read('tuning.js'), 'const T = window.TUNING, TUNE = T;',
+  section('engine/core.js', 'const hungerRate =', 'const mealLasts ='),
+  'const Engine = {hungerWarning, seasonApples:()=>1, suddenDeath:()=>false};',
+  read('chatter/talk.js'), api, 'const Chatter = window.SnakeChatter;',
+  section('game/core.js', 'const player =', 'const localName ='), lessons, '({Lessons, Chatter, player})',
+].join('\n');
+
+const point = (x,y) => ({x,y});
+function stage() {
+  const me = {id:0, name:'Mint', color:'#368733', isPlayer:true, alive:true, dir:point(1,0), queue:[],
+    eaten:0, grow:0, ateTick:-1, lastAte:0, nextStarve:12000, wrapUntil:0};
+  const game = {time:3000, tick:24, events:[], weather:{kind:'clear'}, food:[point(8,20)], snakes:[me]};
+  const messages = [], receipts = [], offers = [];
+  let now = 0;
+  function element() {
+    return {children:[], style:{setProperty(){}}, classList:{toggle(){}}, dataset:{}, offsetWidth:124, offsetHeight:36,
+      setAttribute(k,v){this[k]=v;}, closest:()=>null, querySelector:()=>null,
+      append(...items){this.children.push(...items);},
+      appendChild(el){this.append(el); el.remove=()=>{this.children=this.children.filter(c=>c!==el);};},
+      prepend(el){this.children.unshift(el);},
+      set textContent(v){this.text=v; this.children=[]; if(v && this.role==='status') messages.push(v);},
+      get textContent(){return this.text || this.children.map(c=>c.textContent ?? c).join('');},
+    };
+  }
+  const board=element(), log=element(), body=element();
+  const env = {
+    theGame:game, online:null, landLost:()=>[], newsFree:()=>false, FLAVOR:{}, touchFirst:false, flashedEver:true,
+    inWords:String, ZH:{}, update(){}, document:{body,createElement:element}, addEventListener(){},
+    ResizeObserver:class {observe(){}}, performance:{now:()=>now}, Sound:{play(){}},
+    window:{SnakeRender:{headPx(s,alpha,size,out) {
+      const p=s.body[0], cell=size/env.window.TUNING.GRID;
+      return Object.assign(out,point((p.x+.5)*cell,(p.y+.5)*cell));
+    }}},
+  };
+  const {Lessons, Chatter, player} = runInNewContext(code,env);
+  Chatter.init({boardEl:board,logEl:log});
+  Chatter.reset(game);
+  Chatter.onSpeak(()=>assert.fail('unexpected forwarding'));
+  Chatter.onBubble(s=>assert.notEqual(s,me));
+  const lines={};
+  const teach=Chatter.teach;
+  Chatter.teach=(s,text,opts)=>{
+    lines[opts.key]=text;
+    const shown=opts.shown;
+    opts.shown=()=>{receipts.push(opts.key); shown();};
+    const accepted=teach(s,text,opts);
+    offers.push([opts.key,accepted]);
+    return accepted;
+  };
+  function move(x,y=21) {
+    me.body=[point(x,y),point(x-1,y),point(x-2,y)];
+    now+=120; game.time+=120; game.tick++;
+    Lessons.announce([]);
+  }
+  const layout=(hint=null, playing=true, size=360)=>Chatter.layout(1,size,player(),playing,hint);
+  function delivered(...keys) {
+    assert.deepEqual(receipts,keys);
+    assert.deepEqual(messages,keys.map(k=>me.name+': '+lines[k]));
+    assert.deepEqual(log.children.map(c=>c.textContent),keys.map(k=>me.name+' '+lines[k]).reverse());
+  }
+  return {game,me,move,layout,board,Chatter,offers,delivered,advance:ms=>{now+=ms;},status:body.children[0]};
+}
+const food='youStarvingSmall', crash='youAtThree';
+const full={x:0,y:0,w:360,h:360};
+{
+  const f=stage();
+  f.move(7); f.layout();
+  const [line]=f.board.children;
+  assert.equal(f.game.warnedHunger.spoken ?? f.game.warnedHunger.shown,true);
+  assert.equal(line.style.visibility,'');
+  f.delivered(food);
+  f.move(8); f.layout();
+  assert.equal(line.style.visibility,'hidden');
+  f.move(9); f.layout();
+  assert.deepEqual(f.offers,[[food,true],[crash,false],[crash,false]]);
+  assert.equal(f.board.children[0],line);
+  assert.equal(line.style.visibility,'');
+  f.delivered(food);
+  f.advance(3779); f.layout();
+  assert.equal(f.board.children[0],line);
+  f.advance(1); f.layout();
+  assert.equal(f.board.children.length,0);
+  f.move(10); f.layout();
+  f.delivered(food,crash);
+}
+for (const invalidate of [
+  f=>{f.me.alive=false;}, f=>{f.me.grow=1;}, f=>{f.me.autopilot=true;},
+  f=>{f.me.ateTick=f.game.tick-1;}, f=>{f.game.warnedHunger=null;}, f=>{f.me.isPlayer=false;},
+]) {
+  const f=stage();
+  f.move(7); f.layout(); f.move(8); f.layout();
+  invalidate(f); f.layout();
+  f.delivered(food);
+  assert.equal(f.board.children.length,0);
+  assert.equal(f.status.textContent,'');
+}
+{
+  const f=stage();
+  f.move(7); f.layout(); f.move(8); f.layout();
+  f.Chatter.clearBubbles(false,'pause');
+  f.advance(20000); f.layout(null,false);
+  f.move(9); f.layout();
+  assert.equal(f.board.children[0].style.visibility,'');
+  f.delivered(food);
+  f.layout(full);
+  f.me.lastAte=f.game.time;
+  f.me.nextStarve=f.game.time+12000;
+  f.move(10); f.layout();
+  f.delivered(food,crash);
+}
+{
+  const f=stage();
+  f.game.time=2400;
+  f.move(7); f.layout();
+  f.delivered(crash);
+  f.game.time=3000;
+  f.move(8); f.layout();
+  assert.equal(f.board.children[0].style.visibility,'hidden');
+  f.move(9); f.layout();
+  f.delivered(crash,food);
+}
+{
+  const f=stage();
+  f.move(8); f.layout();
+  f.delivered();
+  assert.equal(f.game.warnedHunger.spoken ?? f.game.warnedHunger.shown,false);
+  const opts={ms:3000,still:()=>true,shown(){}};
+  assert(f.Chatter.teach(f.me,'New.',{...opts,key:'new'}),'a never-placed request must yield when blocked');
+  f.layout();
+  assert(f.Chatter.teach(f.me,'Urgent.',{...opts,key:'urgent',urgent:true}));
+  f.layout(); f.layout(full);
+  assert(f.Chatter.teach(f.me,'Fresh.',{...opts,key:'fresh',urgent:true}));
+  f.layout();
+  f.delivered('new','urgent','fresh');
+}
+{
+  // A permanent synthetic condition illustrates the boundary of still().
+  const f=stage();
+  f.game.time=0;
+  f.move(9,10);
+  let valid=true;
+  const opts={ms:3000,still:()=>true,shown(){}};
+  assert(f.Chatter.teach(f.me,'Warning.',{...opts,key:'warning',urgent:true,still:()=>valid}));
+  f.layout(); f.advance(100); f.layout(full);
+  const reminder=()=>f.Chatter.teach(f.me,'Reminder.',{...opts,key:'reminder'});
+  for(const ms of [3000,30000]) {
+    f.advance(ms); f.game.time+=ms; f.layout(full);
+    assert.equal(reminder(),false);
+    f.delivered('warning');
+  }
+  valid=false;
+  assert(reminder());
+  f.layout();
+  f.delivered('warning','reminder');
+}
+{
+  const f=stage();
+  f.move(9,16);
+  const rival={...f.me,id:1,name:'Bud',body:[point(10,16)]};
+  f.game.snakes.push(rival);
+  f.Chatter.replay(rival,'Hello.');
+  const [line,other]=f.board.children;
+  line.offsetHeight=other.offsetHeight=60;
+  f.layout(null,true,156);
+  assert.equal(line.style.visibility,'');
+  assert.equal(other.style.visibility,'hidden');
+  f.me.alive=false;
+  f.layout(null,true,156);
+  assert.equal(other.style.visibility,'');
+}
+console.log('Passed apple obstruction, exact remainder, retries, invalidation, priority, pause and rival clearance.');

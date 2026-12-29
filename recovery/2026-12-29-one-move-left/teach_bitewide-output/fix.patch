@@ -1,0 +1,66 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 9869668..666f89b 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -391,14 +391,21 @@ const Lessons = {
+     return true;
+   },
+
++  // A full mouth changes when we can eat, even if we already said “now”.
++  mealLineDue(me, warning) {
++    return warning && !(me.cheek ? warning.fullSpoken : warning.spoken);
++  },
++
+   hungryAtThree(me, warning, current) {
+     const game = theGame, full = !!me.cheek;
+-    // Choose the words on first placement. Once spoken, the need to eat
+-    // after spitting still holds, but “now” no longer fits a newly full mouth.
++    // Only a full-mouth line seen before the spit can finish after it.
+     const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1 &&
+-      (full ? warning.spoken || !!me.cheek : !me.cheek);
++      (full ? warning.fullSpoken || !!me.cheek : !me.cheek);
+     const key = full ? 'youStarvingFull' : 'youStarvingSmall';
+-    return Lessons.speak(me, key, hungry, () => { warning.spoken = true; }, true);
++    return Lessons.speak(me, key, hungry, () => {
++      warning.spoken = true;
++      if (full) warning.fullSpoken = true;
++    }, true);
+   },
+
+   lastLife(me, warning, cut = false) {
+@@ -407,7 +414,7 @@ const Lessons = {
+     const current = () => game === theGame && isMe(me) && me.alive &&
+       me.eaten === eaten && me.ateTick === ateTick && !Lessons.feeding(game, me) &&
+       me.body.length <= TUNE.MIN_LENGTH && !Lessons.fireDanger(game, me);
+-    if (warning && !warning.spoken) {
++    if (Lessons.mealLineDue(me, warning)) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       return Lessons.hungryAtThree(me, warning, current);
+     } else if (game.time > 1000 && !game.told?.atThree) {
+@@ -1103,7 +1110,7 @@ const Lessons = {
+     if (!me?.alive || !warned || me.body.length > TUNE.MIN_LENGTH || Lessons.feeding(theGame, me)) return false;
+     // Hunger can outlast the spoken warning. Once the voice is free the
+     // returning edges need their turn, ahead of the ordinary reminder.
+-    return !theGame.warnedHunger?.spoken || !!Lessons.foodHeld?.();
++    return Lessons.mealLineDue(me, warned) || !!Lessons.foodHeld?.();
+   },
+
+   // A blocked warning needs its turn even before its first placement.
+@@ -1219,7 +1226,7 @@ const Lessons = {
+     if (me.body.length > TUNE.MIN_LENGTH) return true;
+     const bite = Lessons.fireBite(game, me);
+     if (bite !== null) return game.told?.fireAt === bite;
+-    return !game.warnedHunger || game.warnedHunger.spoken;
++    return !Lessons.mealLineDue(me, game.warnedHunger);
+   },
+
+   airLine(me, key, ready, urgent) {
+@@ -1261,7 +1268,7 @@ const Lessons = {
+     if (Lessons.feeding(game, me)) return false;
+     if (Lessons.alight(game, me, me.body.length <= TUNE.MIN_LENGTH)) return true;
+     if (Lessons.mealDanger(me, game.warnedHunger)) {
+-      if (!game.warnedHunger.spoken) Lessons.lastLife(me, game.warnedHunger);
++      if (Lessons.mealLineDue(me, game.warnedHunger)) Lessons.lastLife(me, game.warnedHunger);
+       return true;
+     }
+     const until = me.stunUntil;

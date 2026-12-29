@@ -1,0 +1,88 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index e9b6556..34dcce0 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -148,7 +148,7 @@ or come down right in front of a snake to cut it off. One press still waits for
+ who never double-presses.
+ - *Never a refuge:* ground snakes pass under a flight, so a leap also dodges a head-on or a trap for a few ticks: a
+   timed escape with a price, not a way to be safe.
+-- *The lesson:* when a flier will land across your path just as you get there, your jump is ready and there's
++- *The lesson:* three moves before you and a flier reach its landing together, if your jump is ready and there's
+   clear log beyond, your snake says “Two presses let me jump at once.” On a phone, “Two taps let me jump at once.”
+   One press would wait for a hurdle. Two put you above the crossing as the flier lands. The line goes with the
+   opportunity, including when you turn or press once.
+diff --git a/game/lessons.js b/game/lessons.js
+index 145e8e7..cc02b45 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -782,6 +782,12 @@ const Lessons = {
+     return x >= 0 && x < TUNE.GRID && y >= 0 && y < TUNE.GRID;
+   },
+
++  jumpSpace(me, x, y, i, lane = {}) {
++    if (Math.min(x, y) < 0 || Math.max(x, y) >= TUNE.GRID) return false;
++    if (theGame.woodpecker?.fall?.includes(y * TUNE.GRID + x)) return false;
++    return Lessons.moveSpace(me, x, y, i, { ...lane, thick: 0 });
++  },
++
+   // One press waits for a hole. Two over bare log go the full
+   // distance, passing above a flier as it lands on our approach.
+   jumpPath(game, me, flier) {
+@@ -789,21 +795,28 @@ const Lessons = {
+     let { x, y } = me.body[0], holes = 0;
+     for (;;) {
+       x += me.dir.x; y += me.dir.y;
+-      if (Math.min(x, y) < 0 || Math.max(x, y) >= TUNE.GRID) return;
+-      const k = y * TUNE.GRID + x;
+-      if (game.woodpecker?.fall?.includes(k)) return;
+       path.push({ x, y });
+-      const hole = !flier && game.holes.has(k), room = Math.max(path.length, TUNE.DASH_LENGTH);
+-      if (!Lessons.moveSpace(me, x, y, path.length, { hole, room, flier, thick: 0 })) return;
++      const hole = !flier && game.holes.has(y * TUNE.GRID + x), room = Math.max(path.length, TUNE.DASH_LENGTH);
++      if (!Lessons.jumpSpace(me, x, y, path.length, { hole, room, flier })) return;
+       if (flier) {
+-        if (path.length > TUNE.LEAP_REACH) return path;
++        if (path.length > TUNE.LEAP_REACH) break;
+       } else if (hole) {
+         if (++holes > TUNE.LEAP_REACH) return;
+       } else {
+-        if (holes) return path;
++        if (holes) break;
+         if (path.length > TUNE.LEAP_WINDOW || game.food.some(f => f.x === x && f.y === y)) return;
+       }
+     }
++    if (Lessons.jumpExit(me, x, y, path.length)) return path;
++  },
++
++  // Leave a crawl off the landing. The cell behind will be our neck.
++  jumpExit(me, x, y, distance) {
++    for (const [dx, dy] of SIDES4) {
++      if (dx === -me.dir.x && dy === -me.dir.y) continue;
++      if (Lessons.jumpSpace(me, x + dx, y + dy, distance + 1)) return true;
++    }
++    return false;
+   },
+
+   jumpReady(game, me) {
+@@ -823,7 +836,8 @@ const Lessons = {
+   crossing(game, me) {
+     const flier = fliersAhead(me), key = flier ? 'leapNow' : 'islandHop';
+     if (game.told?.[key] || !Lessons.learning(key)) return;
+-    if (flier ? game.tick % 4 !== 3 || me.wrapUntil > game.time : !game.holes.size) return;
++    // Leave one crawl before two presses on successive moves.
++    if (flier ? landingOf(flier).n !== TUNE.LEAP_REACH || me.wrapUntil > game.time : !game.holes.size) return;
+     const path = Lessons.jumpPath(game, me, flier);
+     if (!path || !flier && !islandNear(me, path.at(-1))) return;
+     return Lessons.offerJump(game, me, key, path, flier);
+@@ -856,8 +870,9 @@ const Lessons = {
+     if (dir.x !== me.dir.x || dir.y !== me.dir.y) return false;
+     if (!Lessons.jumpReady(game, me) || early !== hurdleAhead(me, 8)) return false;
+     if (early) return true;
+-    const n = TUNE.LEAP_REACH + 1;
+-    return me.wrapUntil <= game.time && Lessons.dashStretch(me, me.body[0], { n, room: n, thick: 0 });
++    const n = TUNE.LEAP_REACH + 1, head = me.body[0];
++    return me.wrapUntil <= game.time && Lessons.dashStretch(me, head, { n, room: n, thick: 0 }) &&
++      Lessons.jumpExit(me, head.x + n * dir.x, head.y + n * dir.y, n);
+   },
+
+   takeoff(game, me) {

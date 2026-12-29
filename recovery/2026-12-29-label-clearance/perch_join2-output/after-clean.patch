@@ -1,0 +1,15 @@
+diff --git a/render/bird-perch.js b/render/bird-perch.js
+index b4bf863d..db8e8a63 100644
+--- a/render/bird-perch.js
++++ b/render/bird-perch.js
+@@ -164,8 +164,9 @@
+   const words = boardRect.words.filter(w => w.bottom > top && w.top < bottom)
+     .map(w => [(w.left - boardRect.x) / sc, (w.right - boardRect.x) / sc]);
+   const box = f => (f > 0 ? [BIRD_BOX[0] * s * BU - e, BIRD_BOX[2] * s * BU + e] : [-BIRD_BOX[2] * s * BU - e, -BIRD_BOX[0] * s * BU + e]);
++  const roundoff = 4 * Number.EPSILON * SIZE; // Both ends of an exact gap can round inward in board units.
+   const fits = (x, [a, b], obstacles) => x + a >= -room.left - 1e-6 && x + b <= SIZE + room.right + 1e-6 &&
+-    obstacles.every(([l, r]) => x + b <= l || x + a >= r);
++    obstacles.every(([l, r]) => x + b <= l + roundoff || x + a >= r - roundoff);
+   const onScreen = f => (f > 0 ? tx - FLIGHT_BACK * BU >= -room.left : tx + FLIGHT_BACK * BU <= SIZE + room.right); // (its wings, flying in to strike facing that way)
+   // Try the side toward the board's centre first. Keep it if flying in from
+   // the other side would take a wing past the edge of the screen.

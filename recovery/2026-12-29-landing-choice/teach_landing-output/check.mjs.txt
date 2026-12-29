@@ -1,0 +1,300 @@
+// Design 40. A turn on the landing move can save a held golden jump. A plain jump cannot turn.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  // Only the two pure distance functions from render/jumps.js, verbatim from the pinned revision.
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  part('game/banners.js','const landingOf =', 'function tailToDrop'),
+  part('game/banners.js', 'function firstOut', '// Another snake'),
+  part('game/input.js','function turn(', '// A direction:'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,ringsInReach,player,swipeTo,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+const fly = 'I can steer a held golden jump.';
+const defense = 'My ring at risk? I can turn.';
+const attack = 'I can block a flier’s ring.';
+const cell = p => [p.x,p.y];
+function fixture(kept=device(), {seat=0, x=14, y=6, touch=false, time=0, holes=[9,10]}={}) {
+  const jumper=[[[8,11],[7,11],[6,11],[5,11]],'right'];
+  const runner=[[[x,y],[x,y-1],[x,y-2],[x,y-3]],'down'];
+  const g=seededWhile(1,()=>board([jumper,runner],{time}));
+  const [air,ground]=g.snakes;
+  const me=g.snakes[seat];
+  for(const x of holes) g.holes.add(11*T.GRID+x);
+  air.leaps=1;
+  const FLAVOR={}, announced=[], log=[], cues=[];
+  const ctx = { theGame:g, online:seat ? {seat}:null, DIRS:D,TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:touch, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(s,text)=>{assert.equal(s,me);log.push(text);}, Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>g.time>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, fliersAhead:()=>false, islandNear:()=>false,
+    who:s=>s.name,causeFor:s=>s.cause,shortCause:String,params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>g.time}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f=runInNewContext(logic,ctx);
+  const step=()=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths=E.step(g);
+    f.Lessons.announce(deaths);
+    return deaths;
+  };
+  const place=(size=360)=>{
+    const b=f.voice.current(f.player(),true,g.time);
+    if(!b) return false;
+    const unit=size/T.GRID;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x:(me.body[0].x+0.5)*unit,y:(me.body[0].y+0.5)*unit});
+    f.voice.reserve(me,unit,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,unit,unit*.75+6);
+    b.blocked=!box;
+    if(!box) return false;
+    for(const rect of f.taken) assert(box.x+box.w<=rect.x || rect.x+rect.w<=box.x ||
+      box.y+box.h<=rect.y || rect.y+rect.h<=box.y);
+    f.voice.display(b,box,g.time);
+    return true;
+  };
+  return {...f,me,air,ground,g,place,step,log,announced,FLAVOR,ctx,cues,kept};
+}
+
+// A three-hole jump lands on (12,11). Even gold has to stay held past its first hop.
+function locked(kind) {
+  const f=fixture(undefined,{x:12,y:8,holes:[9,10,11]});
+  const {air,g,ground,step,swipeTo,voice,place,ringsInReach,announced,kept}=f;
+  if(kind==='plain') air.leaps=0;
+  E.leap(g,air);
+  if(kind==='tap') E.letGo(g,air);
+  step();
+  if(kind==='release') {
+    const old=voice.lesson;
+    assert(old && !place(140));
+    E.letGo(g,air);
+    assert(!old.options.still());
+    old.options.shown();
+  }
+  step();
+  assert(ringsInReach(ground).includes(air));
+  assert.deepEqual(announced,[]);
+  assert(!place());
+  swipeTo('up',air);
+  step();
+  assert.deepEqual(cell(air.body[0]),[11,11]);
+  assert.equal(air.queue[0],D.up);
+  assert(step().includes(air));
+  assert.deepEqual(kept.writes,[]);
+}
+for(const kind of ['plain','tap','release']) locked(kind);
+
+function contest(kept,seat,turn,show) {
+  const f=fixture(kept,{seat,touch:turn});
+  const {air,ground,g,step,voice,place,ringsInReach,swipeTo,log,announced}=f;
+  const before=kept.writes.length;
+  E.leap(g,air);
+  step();
+  assert.deepEqual(cell(air.flight.ring),[14,11]);
+  assert(ringsInReach(ground).includes(air));
+  const pending=voice.lesson;
+  if(show==='third') assert(!pending);
+  else {
+    assert.equal(pending.text,seat?attack:defense);
+    assert.equal(pending.options.ms,seat?3900:4200);
+    assert(!place(140));
+  }
+  assert.equal(kept.writes.length,before);
+  step();
+  E.letGo(g,air);
+  assert(air.flight.held);
+  if(show==='read') {
+    assert(voice.lesson.options.avoid.includes(air.flight.ring));
+    assert(place() && place());
+    assert.equal(voice.status.textContent,f.me.name+': '+pending.text);
+  }
+  step();step();step();
+  assert.equal(air.flight.flown,T.GOLD_FLY);
+  assert.equal(air.flight.ring.n,1);
+  assert.deepEqual(cell(ground.body[0]),[14,11]);
+  if(show==='blocked') {
+    assert(!pending.options.still());
+    pending.options.shown();
+  }
+  if(turn) swipeTo('up',air);
+  const deaths=step();
+  assert.deepEqual(cell(ground.body[1]),[14,11]);
+  if(turn) {
+    assert(air.alive && deaths.length===0);
+    assert.deepEqual(cell(air.body[0]),[13,10]);
+  } else {
+    assert(deaths.includes(air) && ground.alive);
+    assert.equal(air.fatal,'boxed');
+    assert.equal(air.killerId,ground.id);
+  }
+  assert.deepEqual(announced,seat&&!turn?['First blood: P1 got P0.']:[]);
+  pending?.options.shown();
+  assert.deepEqual(log,show==='read'?[seat?attack:defense]:[]);
+  assert.equal(kept.writes.length,before+Number(show==='read'));
+}
+for(const seat of [0,1]) {
+  const kept=device({youHungry:1,youGoldFly:2});
+  contest(kept,seat,true,'read');
+  contest(kept,seat,true,'blocked');
+  contest(kept,seat,false,'read');
+  contest(kept,seat,true,'third');
+  assert.deepEqual(kept.writes,[1,2].map(n=>({youHungry:1,youGoldFly:2,[seat?'ringRace':'youRingRaced']:n})));
+}
+
+// The other player can give up the race. The landing itself is otherwise clear.
+function yieldRing(seat) {
+  const f=fixture(undefined,{seat});
+  const {air,ground,g,step,swipeTo,voice,place,log,kept}=f;
+  E.leap(g,air);
+  step();
+  const old=voice.lesson;
+  assert.equal(old.text,seat?attack:defense);
+  assert(!place(140));
+  step();step();step();
+  swipeTo('right',ground);
+  step();
+  assert(!old.options.still());
+  old.options.shown();
+  assert.deepEqual(kept.writes,[]);
+  if(seat) assert(!place());
+  else {
+    assert(place());
+    assert.deepEqual(log,[fly]);
+    swipeTo('up',air);
+  }
+  step();
+  assert(air.alive && ground.alive && !air.flight);
+  assert.deepEqual(cell(air.body[0]),seat?[14,11]:[13,10]);
+}
+for(const seat of [0,1]) yieldRing(seat);
+
+// A dash while the jump is under way creates a threat. Merely staying on course would arrive too late.
+function late() {
+  const f=fixture(undefined,{y:5});
+  const {air,ground,g,step,swipeTo,voice,place,log,kept,ringsInReach}=f;
+  E.leap(g,air);
+  step();
+  assert(!ringsInReach(ground).includes(air));
+  assert(place());
+  assert.deepEqual(log,[fly]);
+  swipeTo('down',ground);
+  step();
+  assert(ringsInReach(ground).includes(air));
+  assert(voice.lesson.options.urgent && place());
+  assert.deepEqual(log,[fly,defense]);
+  swipeTo('up',air);
+  step();
+  assert.deepEqual(cell(air.flight.ring),[10,7]);
+  assert(voice.lesson.options.avoid.includes(air.flight.ring));
+  assert(place());
+  assert.deepEqual(kept.writes,[{youGoldFly:1},{youGoldFly:1,youRingRaced:1}]);
+}
+late();
+
+function release(show,race) {
+  const f=fixture(undefined,{x:race?14:18});
+  const {air,g,step,voice,place,kept}=f;
+  E.leap(g,air);
+  step();
+  const old=voice.lesson;
+  assert.equal(old.text,race?defense:fly);
+  assert.equal(place(show?360:140),show);
+  E.letGo(g,air);
+  assert(!air.flight.held && !old.options.still());
+  old.options.shown();
+  assert(!place());
+  step();step();
+  assert.deepEqual(cell(air.body[0]),[11,11]);
+  assert(!place());
+  assert(!old.options.still());
+  assert.equal(kept.writes.length,Number(show));
+}
+for(const show of [true,false]) for(const race of [true,false]) release(show,race);
+
+function stale(mode) {
+  const f=fixture(undefined,{seat:1});
+  const {air,me,ctx,g,step,voice,place,kept}=f;
+  E.leap(g,air);
+  step();
+  const old=voice.lesson;
+  assert(old && !place(140));
+  if(mode==='auto') me.autopilot=true;
+  if(mode==='seat') ctx.online.seat=0;
+  if(mode==='watch') ctx.online.seat=-1;
+  if(mode==='round') ctx.theGame=fixture().g;
+  if(mode==='jump') {
+    E.leap(g,me); E.leap(g,me);
+    step();
+    assert(me.flight);
+  }
+  assert(!old.options.still());
+  old.options.shown();
+  assert(!place());
+  assert.deepEqual(kept.writes,[]);
+}
+for(const mode of ['auto','seat','watch','round','jump']) stale(mode);
+
+function priority() {
+  const f=fixture(device({youHungry:2}),{time:T.HUNGER_MS-200});
+  const {air,g,step,voice,place,log,FLAVOR,kept}=f;
+  E.leap(g,air);
+  step();
+  const old=voice.lesson;
+  assert(old.text===defense && !place(140));
+  step();step();
+  assert(air.flight && air.body.length===T.MIN_LENGTH && place());
+  assert.deepEqual(log,[FLAVOR.youStarvingSmall]);
+  assert(!old.options.still());
+  old.options.shown();
+  assert.deepEqual(kept.writes,[]);
+}
+priority();
+
+function firstCrash() {
+  const f=fixture(undefined,{seat:1,y:7});
+  const {air,ground,g,step,place,announced,FLAVOR,kept,ringsInReach}=f;
+  g.holes.add(8*T.GRID+14);
+  E.leap(g,air);
+  step();
+  assert(ringsInReach(ground).includes(air));
+  assert.deepEqual(announced,[FLAVOR.youCrashToThree]);
+  assert(!place());
+  step();
+  assert(ground.stunUntil>g.tick && !place());
+  assert.deepEqual(kept.writes,[]);
+}
+firstCrash();
+console.log('Passed landing contests, lockout, late turns, sighting counts, stale callbacks, priority and shared news.');

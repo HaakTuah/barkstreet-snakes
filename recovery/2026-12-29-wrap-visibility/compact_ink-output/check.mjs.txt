@@ -1,0 +1,88 @@
+// Design 03. Compact personal loop and synthetic CSS geometry only.
+// From the clean source root, run with --base or without it for fix.patch.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+assert.equal(process.version, 'v24.22.3');
+const base = process.argv.includes('--base');
+const read = f => readFileSync(f, 'utf8');
+const lines = read('style/base.css').split('\n');
+if (!base) {
+  const [oldPath, newPath, hunk, ...body] = read(new URL('fix.patch', import.meta.url)).trimEnd().split('\n');
+  assert.equal(oldPath, '--- a/style/base.css');
+  assert.equal(newPath, '+++ b/style/base.css');
+  assert.equal(hunk, '@@ -388,7 +388,13 @@');
+  const side = sign => body.filter(l => l.startsWith(' ') || l.startsWith(sign)).map(l => l.slice(1));
+  assert.deepEqual(lines.slice(387,394), side('-'));
+  assert.equal(side('+').length, 13);
+  lines.splice(387,7,...side('+'));
+}
+const css = lines.join('\n');
+const group = css.split('@container tag (max-width: 175px) {')[1].split('\n}')[0];
+const strip = '.scoreboard .pow:has(> .wrap.mine)';
+const restored = group.includes(strip + ' > .chip.mine { display: inline-flex; padding-inline: 0; }');
+assert(group.includes('.chip:not(.wrap) ~ .chip.wrap { display: none; }'));
+assert(group.includes('.chip b { display: none; }'));
+assert(css.includes('.chip svg { flex: none; width: 11px; height: 11px;'));
+assert(css.includes('.pow { flex: 0 40 auto; min-width: 19px; display: inline-flex; align-items: center; gap: 2px; overflow: hidden; }'));
+assert(group.includes('.chip { padding-inline: 3px; }'));
+if (restored) {
+  assert(group.includes(strip + ' { margin-inline-start: -4px; padding-inline-start: 3px; isolation: isolate; }'));
+  assert(group.includes(strip + ' > .jump { z-index: 1; }'));
+}
+// Manual model for the two sibling rules. Presence means eligible for display.
+function loop(width, mine, remaining, actions, has = true, alive = true) {
+  if (!alive || remaining <= 0) return false;
+  if (width > 175 || (!mine && actions === 0)) return true;
+  return mine && has && restored;
+}
+assert(loop(176,true,1,2));
+assert(!loop(175,true,0,2));
+assert(!loop(175,true,1,2,true,false));
+assert(!loop(175,true,1,2,false));
+assert(loop(175,false,1,0));
+assert(!loop(175,false,1,1));
+assert(!loop(174,false,1,2));
+if (![174,175].every(w => loop(w,true,1,2))) {
+  console.error('Missing personal loop at or below 175 px');
+  process.exitCode = 1;
+}
+const near = (got,want) => assert(Math.abs(got-want) < 1e-8);
+const amplitude = 3, radius = 1.8/2;
+function geometry(n, svg, padding, gap, margin, gutter) {
+  const chip = svg + 2*padding;
+  const cost = n*chip + (n-1)*gap + margin + gutter;
+  const start = 4 + margin + gutter;
+  const cap = gutter + padding + (1.5-radius)*svg/12 - amplitude;
+  return {cost,start,cap,overlap: amplitude-gap,step: chip/10};
+}
+const old = geometry(2,11,3,2,0,0);
+const prior = geometry(3,10,1,1,-2,0);
+const next = restored ? geometry(3,11,0,2,-4,3) : old;
+near(old.cap,0.55);
+near(prior.cap,-1.5);
+near(geometry(3,11,0,2,-1,0).cap,-2.45);
+near(next.cap,old.cap);
+assert.equal(next.cost,36);
+assert.equal(next.overlap,old.overlap);
+if (restored) {
+  assert.equal(next.start,amplitude);
+  assert.equal(next.step,1.1);
+}
+// Bounds at ONE moving chip's closest approach. Jump above flash.
+// The 4-unit wrap arc spans (-1.4,-3), midpoint (9.3,5), center to the left.
+const chord = Math.hypot(1.4,3);
+const cx = 9.3 - 3*Math.sqrt(4**2-(chord/2)**2)/chord;
+const flashInset = (2-radius)*11/12;
+const wrapInset = (cx-4-radius)*11/12;
+assert(flashInset > next.overlap && wrapInset > next.overlap);
+const opposed = 2*amplitude-2;
+assert(opposed > flashInset);
+console.log('Single shake box overlap', next.overlap, 'opposed bound', opposed);
+console.log('Ideal clearance to flash and loop', ...[flashInset,wrapInset].map(x => (x-next.overlap).toFixed(4)));
+const name = (tag,length) => tag-11-3*4-next.cost-length;
+assert.equal(name((320-24-4)/2-14,16),57);
+const deficit = 2.2*.86*16-name((244-4)/2-14,14+13+3);
+near(deficit,13.272);
+near((1.45-1)*30/2-4,2.75);
+assert.equal(4-(3+1),0); // unchanged rival focus at phone gap
+console.log('Cost',next.cost,'leading cap',next.cap.toFixed(2),'inherited name deficit',deficit.toFixed(3));

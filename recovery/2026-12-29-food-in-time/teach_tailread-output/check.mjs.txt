@@ -1,0 +1,217 @@
+// Guard the last choice, test both ends of two dashes, and verify when a dropped tail really frees a pocket. Adapted from the supplied cut fixture.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/banners.js'), read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,toastFade,tailToDrop,waiting,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(g, seat=0, kept=device()) {
+  const me = g.snakes[seat];
+  const FLAVOR = {weather:{}}, announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:{seat}, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:false,
+    Sound:{play(){}}, Records:{kept}, chatBoardEl:{},
+    showBubble:()=>({style:{},dataset:{},remove(){}}),
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, GRID_SIZE:T.GRID,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/T.GRID) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/T.GRID;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  function move(dasher) {
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    if (dasher != null) {
+      if(dasher===seat) ctx.flashedEver=true;
+      E.flash(g,g.snakes[dasher]);
+      assert.equal(g.snakes[dasher].flashArmed,g.tick);
+    }
+    const dying = E.step(g);
+    now = g.time;
+    f.Lessons.announce(dying);
+    return dying;
+  }
+  return {...f,g,me,move,ctx,kept,FLAVOR,log,announced,place};
+}
+const fromLeft = (x=8,y=10)=>[Array.from({length:5},(_,i)=>[x-i,y]),'right'];
+const up = (y=3)=>[Array.from({length:14-y},(_,i)=>[9,y+i]),'up'];
+const cut = g => g.events.find(e=>e.type==='cut');
+const rivalLine = 'My dash can cut a thin body.';
+const selfLine = 'I can dash to drop my tail.';
+const hitLine = n=>'Ow! A dash took '+n+' off my tail.';
+function fed(s, time){
+  s.lastAte=time;
+  s.nextStarve=time+T.HUNGER_MS;
+}
+
+// A U-shaped rival crosses the same lane twice. Two golden dashes in a row cut it twice.
+for (const seat of [0,1]) {
+  const bend=[[[9,5],[9,6],[9,7],[9,8],[9,9],[9,10],[9,11],[8,11],[7,11],[6,11],[6,10],[6,9],[6,8],[6,7]],'up'];
+  const g=board([fromLeft(5),bend],{time:2500});
+  g.snakes[0].dashes=2;
+  const f=fixture(g,seat);
+  let first;
+  for (const length of [10,6]) {
+    assert.equal(f.move(0).length,0);
+    assert.equal(cut(g).lost,4);
+    assert.equal(cut(g).snake,g.snakes[1]);
+    assert.equal(cut(g).by,0);
+    assert.equal(g.snakes[1].body.length,length);
+    assert(f.place());
+    if (!first) first=f.voice.lesson;
+  }
+  if (seat===0) {
+    assert.deepEqual(f.log,[rivalLine]);
+    assert.deepEqual(Array.from(f.waiting,w=>w.text),['Snip! You cut P1 in two.']);
+    assert.deepEqual(f.kept.writes,[{youCutFirst:1}]);
+  } else {
+    assert(!first.options.still());
+    assert.deepEqual(f.log,[hitLine(4),hitLine(4)]);
+    assert.deepEqual(f.kept.writes,[]);
+  }
+}
+
+// The key is legitimate on the preceding move. Does it withdraw after an eight-segment loss?
+for (const press of [true,false]) {
+  const g=board([fromLeft(7,5),up(3)],{time:6100});
+  const f=fixture(g,1);
+  fed(f.me,6000);
+  f.move(); f.toastFade();
+  assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+  f.move(0); f.toastFade();
+  assert.equal(cut(g).lost,8);
+  assert.equal(f.me.body.length,3);
+  assert.equal(f.me.body[0].y,1);
+  assert(f.place());
+  assert.deepEqual(f.log,[f.FLAVOR.youAtThree]);
+  assert(!f.Lessons.flashHint(f.me));
+  assert.equal(f.ctx.toastEl.textContent,f.FLAVOR.flashKey);
+  assert(f.hold()>0,'Reproduction expects an active stale banner');
+  if (!press) f.me.queue.push(D.right);
+  const deaths=f.move(press?1:null);
+  assert.equal(deaths.length,Number(press));
+  if (press) assert.equal(deaths[0].cause,'hit the edge');
+  else assert(f.me.alive && f.me.body[0].x===10);
+}
+
+function blockSides(g) {
+  g.holes.add(9*T.GRID+8);
+  g.holes.add(11*T.GRID+8);
+}
+
+// Distinguish an actual escape from two unsafe prompts and a viable jump over each.
+for (const mode of ['clear','gold-clear','gold-hole','bridge']) {
+  const unsafe=mode==='gold-hole'||mode==='bridge';
+  for(const jump of unsafe?[false,true]:[false]) {
+    const pocket=[[[7,10],[6,10],[6,9],[6,8],[7,8],[8,8],[9,8],[9,9],[9,10],[9,11],[9,12],[9,13],[9,14]],'right'];
+    const g=board([pocket,fromLeft(5,16)],{time:2400});
+    const f=fixture(g);
+    blockSides(g);
+    if(mode==='bridge') g.holes.add(10*T.GRID+9);
+    if(mode==='gold-hole') g.holes.add(10*T.GRID+11);
+    if(mode.startsWith('gold')) f.me.dashes=1;
+    f.move();
+    assert(f.tailToDrop(f.me));
+    assert.deepEqual(f.announced,[f.FLAVOR.dropTail]);
+    if (jump) {
+      E.leap(g,f.me);
+      E.letGo(g,f.me);
+      assert.equal(f.move().length,0);
+      assert(f.me.flight);
+      assert.equal(f.move().length,0);
+      assert(f.me.alive && f.me.body[0].x===10);
+      continue;
+    }
+    const deaths=f.move(0);
+    assert.equal(deaths.length,Number(unsafe));
+    if(unsafe) {
+      assert.equal(f.me.cause,mode==='bridge'?'bit itself':'dashed into a woodpecker hole and blew up');
+      assert(!f.place());
+    } else {
+      assert.equal(cut(g).snake,f.me);
+      assert.equal(cut(g).by,0);
+      assert.equal(cut(g).lost,mode==='clear'?3:2);
+      assert.equal(f.me.body[0].x,mode==='clear'?10:11);
+      assert(f.place());
+      assert.deepEqual(f.log,[selfLine]);
+    }
+  }
+}
+
+// The ordinary key stays hidden even when a prior warning finished and only a dash works.
+for (const attempt of ['dash','jump','up','down','straight','four']) {
+  const short=fromLeft(7,10);
+  short[0].length=attempt==='four'?4:3;
+  const g=board([short,up(6)],{time:6100});
+  const f=fixture(g);
+  fed(f.me,6000);
+  f.me.dashes=1;
+  f.me.restedAt=15200;
+  g.told={atThree:true};
+  blockSides(g);
+  f.move();
+  assert(!f.place());
+  assert.equal(E.flashIn(g,f.me),0);
+  assert(E.leapIn(g,f.me)>0);
+  if(attempt==='four') {
+    assert.deepEqual(f.announced,[f.FLAVOR.flashKey]);
+    continue;
+  }
+  assert.deepEqual(f.announced,[]);
+  assert(!g.told.flashKey && !f.ctx.flashedEver);
+  if(attempt==='jump') E.leap(g,f.me);
+  if(D[attempt]) f.me.queue.push(D[attempt]);
+  const deaths=f.move(attempt==='dash'?0:null);
+  assert.equal(deaths.length,Number(attempt!=='dash'));
+  if(attempt==='dash') {
+    assert(f.me.alive && f.me.body[0].x===11);
+    assert.equal(cut(g).lost,3);
+    assert.equal(f.me.body.length,3);
+    assert(!f.place());
+  }
+}
+console.log('Reproduced both cuts and both sides, a stale key, two unsafe pocket prompts and a missing key at three.');

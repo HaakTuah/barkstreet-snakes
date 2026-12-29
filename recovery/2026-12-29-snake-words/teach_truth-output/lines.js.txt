@@ -1,0 +1,65 @@
+// Standalone proposal. Keep the guide, approved lessons and shared announcements separate.
+// Pickup numbers are totals held. Long names never displace the response to a hit.
+const ownLines = {
+  youCrash: 'Ow! Crashes can shorten my tail.',
+  youCrashToThree: 'Ow! At\u00a03, one crash and I’m out.',
+  youAtThree: 'At\u00a03, a crash knocks me out.',
+  youHungry: 'I need a snack soon.',
+  youStarvingSmall: 'At\u00a03, I need food now.',
+  youAlight: 'Hot! Fire eats my tail.',
+  youBumped: 'Ow! A midair bump drops me.',
+  youFlashFailed: 'A failed dash stuns me longer.',
+  youSnipped: _name => 'Ow! A dash cut my tail.',
+
+  youShield: 'My shield can save my tail once.',
+  youDig: 'I can eat a digging beetle.',
+  youSquash: 'I squash my beads. No free meal.',
+  youMushroomSpit: 'I steer to aim my spit at heads.',
+  youSpatOn: _name => 'Hit! I steer to spit it back.',
+  youSpitWet: 'I slide over my wet mushroom.',
+  youStamina: 'My jump and dash share stamina.',
+  youCharged: 'I save extra stamina from food.',
+
+  youGoldBeetle: n => `I’ve got ${n} free golden jump${n === 1 ? '' : 's'}.`,
+  youLeaf: n => `${n} golden dash${n === 1 ? '' : 'es'}. I keep to bark.`,
+  youSpill: ({ leaps, dashes }) => {
+    const held = [];
+    if (leaps) held.push(`${leaps} jump${leaps === 1 ? '' : 's'}`);
+    if (dashes) held.push(`${dashes} dash${dashes === 1 ? '' : 'es'}`);
+    return `My gold — ${held.join(' and ')}.`;
+  },
+  youGoldcap: s => `My edges wrap for ${s} seconds.`,
+  wrapEnding: s => `My wrap has ${s} seconds or less.`,
+  youGoldFly: 'I can steer a held golden jump.',
+  youDashFirst: 'My golden dash puts out fire.',
+
+  fizzle: { resting: 'I need a rest before I jump.', landing: 'I can’t land there.' },
+  fizzleFlash: { resting: 'I need a rest before I dash.', landing: 'I can’t dash that way.' },
+  leapNothing: 'I had nothing to jump over.',
+  leapEarly: 'I tried to jump too soon.',
+  youCutFirst: 'My dash can cut a thin body.',
+  youDropTail: 'My dash cut off my tail.',
+  youPeckedUnder: 'Only my head can fall in.',
+  youWatched: 'I’ll dodge the bird’s last look.',
+  youWoodpecker: 'I’ll watch its ring for food.',
+
+  bridgeFirst: 'My bridge ends at that tail.',
+  dropTail: 'I could dash to drop my tail.',
+  ringRace: 'I could block that landing ring.',
+  youRingRaced: 'They could beat me to my ring.',
+  leapNow: 'I can jump over open ground.',
+  islandHop: 'I can jump gaps up to 3 cells.',
+};
+
+const coachLines = {
+  steerHint: 'I can turn here.',
+  powersFirst: 'I can jump over that.',
+  flashKey: 'My dash is ready.',
+};
+
+const ownCues = {
+  steerHint: 'turn', powersFirst: 'jump', flashKey: 'dash',
+  youGoldFly: 'holdJump', leapNow: 'pressJumpTwice', islandHop: 'jump', dropTail: 'dash',
+};
+
+const ownLineMs = text => Math.max(2400, Math.min(4200, 1200 + 450 * text.trim().split(/\s+/).length));

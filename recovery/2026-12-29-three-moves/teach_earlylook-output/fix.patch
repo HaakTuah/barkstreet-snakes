@@ -1,0 +1,27 @@
+diff --git a/docs/design/40-powers-and-moves.md b/docs/design/40-powers-and-moves.md
+index 4e74cc4..57eb178 100644
+--- a/docs/design/40-powers-and-moves.md
++++ b/docs/design/40-powers-and-moves.md
+@@ -145,7 +145,7 @@ or come down right in front of a snake to cut it off. One press still waits for
+ who never double-presses.
+ - *Never a refuge:* ground snakes pass under a flight, so a leap also dodges a head-on or a trap for a few ticks: a
+   timed escape with a price, not a way to be safe.
+-- *The lesson:* when a flier will land across your path just as you get there, your jump is ready and there's
++- *The lesson:* three moves before you and a flier reach its landing together, if your jump is ready and there's
+   clear log beyond, your snake says “Two presses let me jump at once.” On a phone, “Two taps let me jump at once.”
+   One press would wait for a hurdle. Two put you above the crossing as the flier lands. The line goes with the
+   opportunity, including when you turn or press once.
+diff --git a/game/lessons.js b/game/lessons.js
+index a216b20..9ea4627 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -794,7 +794,8 @@ const Lessons = {
+     if (Lessons.bankPending(me) || Lessons.refillPending(me) || Lessons.pickupHeld()) return;
+     const flier = fliersAhead(me), key = flier ? 'leapNow' : 'islandHop';
+     if (game.told?.[key] || !Lessons.learning(key)) return;
+-    if (flier ? game.tick % 4 !== 3 || me.wrapUntil > game.time : !game.holes.size) return;
++    // Leave one crawl before two presses on successive moves.
++    if (flier ? landingOf(flier).n !== TUNE.LEAP_REACH || me.wrapUntil > game.time : !game.holes.size) return;
+     const path = Lessons.jumpPath(game, me, flier);
+     if (!path || !flier && !islandNear(me, path.at(-1))) return;
+     Lessons.offerJump(game, me, key, path, flier);

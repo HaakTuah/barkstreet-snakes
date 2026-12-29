@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const src=readFileSync('../teach_oldread-output/check.mjs','utf8');
+const {route,setup,press,ask,jump,place,run,T}=runInNewContext(
+  src.slice(src.indexOf('const wet ='),src.indexOf('function check('))+
+  '\n({route,setup,press,ask,jump,place,run,T})',
+  {assert,readFileSync,process,runInNewContext,resolve,createRequire,console,structuredClone});
+function play(seat,touch,keys,other,end,check,quiet=false) {
+  const u=setup(touch,seat,true), r=route(seat,0,true,true,false), voices=[];
+  u.status.writes=[];
+  u.ctx.announcer.writes=[];
+  for(let i=1;i<=end;i++){
+    if(!quiet&&i===99)press(u,'down');
+    ask(u,i,quiet?{}:r,i<152?r.keys:keys);
+    if(other[i])u.move.turn(other[i],u.host.snakes[3]);
+    if(!quiet&&(i===93||i===149))jump(u);
+    u.step(i===115?2:0);
+    assert(u.me.alive);
+    place(u,i,r,voices);
+    assert(u.q.waiting.filter(w=>w.level==='lesson').length<=3);
+    check(u,i);
+  }
+  assert.equal(u.ctx.Records.kept.load('snake-taught',null),null);
+}
+
+const before=process.argv.includes('--before'),fixed=process.argv.includes('--fixed');
+assert(!(before&&fixed));
+const square={156:'up',157:'left',158:'down',159:'right',160:'up',166:'left'};
+const other={163:'left',175:'up',189:'right',196:'down'};
+const cap=(g,x,y)=>g.food.find(f=>f.kind==='mushroom'&&f.x===x&&f.y===y);
+const at=(s,x,y)=>assert.deepEqual([s.body[0].x,s.body[0].y],[x,y]);
+const wetLog=u=>Array.from(u.q.bannerLog.filter(b=>b.text===u.q.FLAVOR.youSpitWet),b=>b.fate);
+const reads=u=>u.ctx.announcer.writes.filter(t=>t===u.q.FLAVOR.youSpitWet).length;
+function visible(u){
+  assert.equal(reads(u),1);
+  assert.equal(u.ctx.toastEl.textContent,u.q.FLAVOR.youSpitWet);
+  assert(!u.ctx.toastEl.hidden&&!u.ctx.toastEl.classList.contains('leaving'));
+}
+function slide(board,seat,x,y,until){
+  const s=board.snakes[seat];
+  at(s,x,y);
+  assert.equal(s.cheek,null);
+  assert.equal(cap(board,x,y).slideUntil,until);
+  assert(!board.events.some(e=>e.snake===s&&e.type==='eat'));
+}
+function swallow(board,seat,x,y,power){
+  const s=board.snakes[seat];
+  at(s,x,y);
+  assert.equal(s.cheek.power,power);
+  assert.equal(cap(board,x,y),undefined);
+  assert(board.events.some(e=>e.snake===s&&e.type==='eat'&&e.kind==='mushroom'));
+}
+function boundary(seat,touch,kind,start){
+  const paths={wet:{152:'up',153:'left',154:'down',155:'right',158:'right',159:'down'},
+    dry:square,rival:{154:'down',156:'left'}};
+  const peach=kind==='rival'?{152:'left',153:'down',157:'left'}:{};
+  play(seat,touch,paths[kind],peach,159,(u,i)=>{
+    for(const b of new Set([u.host,u.g])){
+      if(i===153)assert.equal(cap(b,18,16).slideUntil,158);
+      if(kind==='wet'&&i===158){
+        assert(b.events.some(e=>e.type==='dash'&&e.snake===b.snakes[seat]));
+        slide(b,seat,18,16,158);
+      }
+      if(kind==='rival'&&i===157)swallow(b,3,18,16,4);
+      if(kind==='dry'&&i===159)swallow(b,seat,18,16,4);
+    }
+    if(i===start){
+      assert.deepEqual(wetLog(u),['queued']);
+      for(let n=0;n<4;n++)u.q.nextToast();
+    }
+    if(i<start)return;
+    if(start===158||before)visible(u);
+    else {
+      assert.deepEqual(wetLog(u),['queued','skipped']);
+      assert.equal(reads(u),0);
+    }
+  });
+}
+
+function replay(board,seat,i){
+  const s=board.snakes[seat];
+  if(i===155)slide(board,seat,18,16,158);
+  if(i===159)swallow(board,seat,18,16,4);
+  if(i===170)assert(board.events.some(e=>e.snake===s&&e.type==='spat'&&e.lx===11&&e.ly===10));
+  if(i===172)slide(board,seat,11,10,175);
+  if(i===186)swallow(board,seat,11,10,5);
+  if(i===197)assert(board.events.some(e=>e.snake===s&&e.type==='spat'&&e.lx===16&&e.ly===18));
+  if(i===198){
+    at(s,16,17);
+    assert.equal(cap(board,16,18).slideUntil,202);
+    assert.equal(s.cheek,null);
+  }
+  if(i===199)slide(board,seat,16,18,202);
+}
+function again(seat,touch,second){
+  const keys={...square,173:'down',176:'left',180:'up',183:'right',192:'down'};
+  const show=second?171:198;
+  let landed;
+  play(seat,touch,keys,other,show+1,(u,i)=>{
+    for(const board of new Set([u.host,u.g]))replay(board,seat,i);
+    if(i===153)landed=u.g.time;
+    if(i===show-1)assert.deepEqual(wetLog(u),['queued']);
+    if(i===show){
+      assert(u.g.time-landed<T.LESSON_WAIT_MS);
+      if(second)for(let n=0;n<3;n++)u.q.nextToast();
+      else if(touch)u.q.nextToast();
+    }
+    if(i<show)return;
+    if(fixed||before)visible(u);
+    else {
+      assert.deepEqual(wetLog(u),['queued','skipped']);
+      assert.equal(reads(u),0);
+      assert(u.g.told.spitWet);
+    }
+  },!second);
+}
+function shield(seat,touch,save){
+  const r=route(seat,0,save,true,false),{f,ages,when}=run(seat,touch,r);
+  assert.deepEqual(Array.from(ages,a=>a[0]),[f.youMushroomSpit,f.youSpitWet,f.leapEarly]);
+  assert(ages.every(a=>a[1]<T.LESSON_WAIT_MS));
+  const due=touch?238:244;
+  assert.deepEqual(Array.from(when(f.youShield,before?'dropped':'queued')),[r.meal]);
+  assert.deepEqual(Array.from(when(f.youShield,'shown')),before?[]:[due]);
+}
+for(const seat of [0,2])for(const touch of [false,true]){
+  again(seat,touch,false);
+  again(seat,touch,true);
+  for(const kind of ['wet','dry','rival'])for(const start of [158,159])boundary(seat,touch,kind,start);
+  for(const save of [false,true])shield(seat,touch,save);
+}
+console.log(before?'Parent':fixed?'Fixed':'Reproduced','8 repeat windows, 24 crossing and rival paths, 8 shield decisions');

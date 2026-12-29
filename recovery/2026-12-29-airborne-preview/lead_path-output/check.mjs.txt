@@ -1,0 +1,101 @@
+// Run in the pinned checkout. Two human queues, one plain jump, one turn.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const root = process.cwd();
+const require = createRequire(root + '/tools/game-files.js');
+const gameFiles = require('./game-files.js');
+const seeded = require('./seeded.js');
+const read = f => readFileSync(f, 'utf8');
+const math = Object.create(Math);
+math.random = seeded(1);
+const ctx = vm.createContext({window: {}, console, Math: math});
+for (const file of gameFiles(root)) vm.runInContext(read(file), ctx, {filename: file});
+const {SnakeEngine: E, TUNING: T} = ctx.window;
+const north = Object.values(E.DIRS).find(d => d.x === 0 && d.y === -1);
+const east = Object.values(E.DIRS).find(d => d.x === 1 && d.y === 0);
+const key = ({x, y}) => y * T.GRID + x;
+const coords = c => [c.x, c.y];
+const column = (x, y) => [0, 1, 2, 3].map(i => ({x, y: y+i}));
+
+// Only inert queue, occupancy, prediction and head displacement arithmetic.
+// Neither a rendering context nor a frame is created.
+const lines = read('render/lead.js').split('\n');
+const span = (a,b) => lines.slice(a-1,b).join('\n');
+const preview = Function('game','GRID','rider','jumper',[
+  '"use strict";',
+  span(17,110),span(189,189),span(201,210),span(223,223),span(285,296),
+  `const live = game.snakes, anim = new Map(live.map(s => [s, {}]));
+   const viewerId = rider.id, pressSeen = {stun:-1, dir:null};
+   syncStays();
+   for (const s of live) predict(s, anim.get(s));
+   meetings();
+   const a = anim.get(rider);
+   drawnOff(rider, a, 0, 0.25, false);
+   return [a.mx, a.my, a.mv, offX, offY];`
+].join('\n'));
+
+function check(jSeat, rows) {
+  math.random = seeded(1);
+  const g = E.createGame({humans: [{name:'P0'}, {name:'P1'}], personas: [], season:'normal', acts:[70000,100000,120000]});
+  g.snakes = g.snakes.slice(0,2);
+  const j = g.snakes[jSeat], r = g.snakes[1-jSeat];
+  j.body = column(10,4);
+  r.body = column(9,5);
+  g.food = [];
+  g.given = new Set();
+  for (const y of rows) g.holes.add(key({x:10,y}));
+  assert.equal(g.holes.size,rows.length);
+  for (const s of g.snakes) {
+    s.dir = north;
+    assert.ok(s.isPlayer && !s.autopilot && s.alive && !s.flight && !s.grow && !s.leaps);
+    assert.ok(s.body.every(c => !g.holes.has(key(c))));
+    assert.equal(s.queue.length,0);
+  }
+  const long = rows.length === 3;
+  E.leap(g,j);
+  assert.equal(j.leapNow,0);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(coords(j.body[0]),[10,3]);
+  assert.deepEqual(coords(r.body[0]),[9,4]);
+  const jump = g.events.find(e => e.type === 'leap');
+  assert.ok(jump && jump.snake === j && !jump.gold && !jump.now && jump.reach === rows.length);
+  assert.equal(E.step(g).length,0);
+  assert.deepEqual(Array.from(j.body,coords),column(10,2).map(coords));
+  assert.deepEqual(Array.from(r.body,coords),column(9,3).map(coords));
+  assert.equal(Boolean(j.flight),long);
+  if (long) {
+    assert.deepEqual(Array.from(j.flight.over,coords),[[10,1]]);
+    assert.deepEqual(coords(j.flight.land),[10,0]);
+    assert.ok(j.flight.path.includes(key(j.body[1])));
+  }
+  r.queue.push(east);
+  assert.deepEqual(preview(g,T.GRID,r,j),[10,3,1,0.25,0]);
+  assert.equal(r.queue.length,1);
+  assert.equal(E.step(g).length,0);
+  assert.ok(r.alive && j.alive);
+  assert.equal(r.dir,east);
+  assert.equal(r.queue.length,0);
+  assert.deepEqual(coords(j.body[0]),[10,1]);
+  assert.deepEqual(coords(j.body[2]),[10,3]);
+  assert.equal(Boolean(j.flight),long);
+  const crashes = g.events.filter(e => e.type === 'crash');
+  assert.equal(crashes.length, long ? 1 : 0);
+  assert.deepEqual(coords(r.body[0]), long ? [9,3] : [10,3]);
+  if (long) {
+    const c = crashes[0];
+    assert.equal(c.snake,r);
+    assert.deepEqual(coords(c),[10,3]);
+    assert.equal(c.cause,'hit a woodpecker hole');
+    assert.equal(c.lost,1);
+    assert.ok(r.stunUntil > g.tick);
+  }
+  console.log('jumper seat',jSeat,'pit rows',rows.join(','),'rider',coords(r.body[0]),crashes[0]?.cause ?? 'crossed');
+}
+for (const seat of [0,1]) {
+  check(seat,[3]);
+  check(seat,[3,2,1]);
+}

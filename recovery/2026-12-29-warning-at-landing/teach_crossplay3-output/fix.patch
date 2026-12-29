@@ -1,0 +1,20 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index f4cbb5a..a766845 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -946,10 +946,11 @@ const Lessons = {
+
+   pickupCount(me, p, move, wrap) {
+     // News can leave the voice as the only way to explain a refill.
+-    // An urgent warning can displace an unseen refill. Let it try again
+-    // before an older duration or count while the shield still holds.
+-    const refill = !newsFree() && (move.apple ? Lessons.refillDue(theGame) : Lessons.refillPending(me));
+-    if (!move.special && (refill || theGame.appleLesson?.held?.())) {
++    // Retry a displaced offer ahead of an older duration or count.
++    // If it never held the slot, the fresh pickup warning still goes first.
++    const held = theGame.appleLesson?.held;
++    const refill = !newsFree() && (move.apple ? Lessons.refillDue(theGame) : held && Lessons.refillPending(me));
++    if (!move.special && (refill || held?.())) {
+       if (wrap) wrap.request = null;
+       Lessons.interruptDash(p);
+       return false;

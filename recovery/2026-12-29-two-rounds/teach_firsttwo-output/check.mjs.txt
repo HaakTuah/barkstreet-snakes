@@ -1,0 +1,221 @@
+// Design 30. Only ordinary hunger in two visibly taught rounds. Fixed human queues only. Run from the staged checkout with Node 24.22.3.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const { board, seededWhile, E, D, T } = runInNewContext(read('tools/rules/00-setup.js') + '\n({board,seededWhile,E,D,T})',
+  { require: Object.assign(name => req(name), { main: { path: resolve('tools') } }), process: { argv: [] }, console });
+const part = (name, a, b) => {
+  const src = read(name), start = src.indexOf(a), end = src.indexOf(b, start);
+  assert(start >= 0 && end > start);
+  return src.slice(start, end);
+};
+const logic = [
+  part('game/core.js','const player =','const localName ='),
+  part('game/toasts.js','let toastTimer','// (Pops only'),
+  read('game/lessons.js'),
+  'const taken = [], chatGame = theGame, headAt = {};',
+  part('chatter/talk.js','const SIDE_DELAY','let lastLayout'),
+  part('chatter/talk.js','function free(', '\n}').concat('\n}'),
+  part('chatter/talk.js','const COMPACT_CHARS', '// Mason'),
+  part('chatter/talk.js','showBubble.voice = {', 'showBubble.position = function'),
+  'const voice = showBubble.voice; voice.status = {}; showBubble.position = () => {};',
+  '({Lessons,player,waiting,bannerLog,endToast,nextToast,free:()=>freeAt,hold:()=>toastHold,voice,taken,headAt})'
+].join('\n');
+
+function device(data) {
+  const writes = [];
+  return {
+    writes,
+    load(key, empty) { assert.equal(key,'snake-taught'); return structuredClone(data ?? empty); },
+    save(key, value) { assert.equal(key,'snake-taught'); writes.push(data=structuredClone(value)); }
+  };
+}
+function fixture(kept, seat=1, kind='food', early=false) {
+  // Freshly shrunken. For the separate two-episode board start one move earlier, at four.
+  const one = early ? [[[4,11],[3,11],[2,11],[1,11]],'right'] : [[[5,11],[4,11],[3,11]],'right'];
+  const two = [[[21,20],[21,19],[21,18],[21,17],[21,16]],'down'];
+  const g = seededWhile(1, () => board(seat ? [two,one] : [one,two], {
+    time:47507.75193067192, season:'lean', food:[[6,11,'pellet'],[5,1,kind]]
+  }));
+  g.tick = 416;
+  Object.assign(g.food[0], { owner:1-seat, expires:g.tick+90 });
+  g.food[1].expires = g.tick + (kind === 'food' ? 110 : 70);
+  g.weather = { kind:'clear', since:32660.138566535155, until:g.time+700 };
+  g.weatherBag = ['snow','rain','wind','storm'];
+  const me = g.snakes[seat], other = g.snakes[1-seat];
+  // The saving turn starts after a meal and a shrink. The other head last ate at 414.
+  me.lastAte = 38549.02781489374 - T.HUNGER_MS*(1-T.SEASONS.lean.meal);
+  me.nextStarve = 46966.73092246518 + T.STARVE_EVERY_MS;
+  other.lastAte = 47291.42468730153 - T.HUNGER_MS*(1-T.SEASONS.lean.meal);
+  other.nextStarve = other.lastAte+T.HUNGER_MS;
+  const FLAVOR = {weather:{snow:['Snow.']}}, cues = [], lines = [], announced = [], log = [];
+  let now = g.time;
+  const ctx = { theGame:g, online:seat ? {seat}:null, TUNE:T, Engine:E, FLAVOR, inWords:String, touchFirst:false, flashedEver:true,
+    Sound:{play:k=>cues.push(k)}, Records:{kept}, chatBoardEl:{},
+    showBubble:(s,text)=>{ lines.push({s,text}); return {style:{},dataset:{},remove(){}}; },
+    addLog:(s,text)=>log.push(text), Chatter:{teach:(...args)=>f.voice.teach(...args)},
+    pick:a=>a[0], flashFrame(){}, landLost:()=>[], newsFree:()=>now>=f.free()&&!f.waiting.length,
+    bridgeNear:()=>false, tailToDrop:()=>false, ringsInReach:()=>[], fliersAhead:()=>false, islandNear:()=>false,
+    params:{has:()=>true}, document:{querySelector:()=>null}, overlay:{classList:{contains:()=>true}},
+    toastEl:{hidden:true,dataset:{},style:{removeProperty(){}},classList:{contains:()=>false,remove(){},add(){}},addEventListener(){}},
+    announcer:{set textContent(v){ announced.push(v); }}, boardPx:0, performance:{now:()=>now}, setTimeout:()=>1, clearTimeout(){}
+  };
+  const f = runInNewContext(logic,ctx);
+  const place = (size=900, x=(me.body[0].x+0.5)*size/24) => {
+    const b = f.voice.current(f.player(),true,now);
+    if (!b) return false;
+    const cell=size/24;
+    f.taken.length=0;
+    Object.assign(f.headAt,{x,y:(me.body[0].y+0.5)*cell});
+    f.voice.reserve(me,cell,b.options.avoid);
+    const box=f.voice.spot(b,140,30,size,cell,size===360?17.25:34.125);
+    b.blocked=!box;
+    if (box) f.voice.display(b,box,now);
+    return !!box;
+  };
+  const advance = v=>{ assert(v>=now); now=v; };
+  const step = n => {
+    const turn = {16:'up',22:'left',41:'up',46:'right'}[n];
+    if (turn) me.queue.push(D[turn]);
+    const away = {3:'left',16:'up',22:'right',35:'down',41:'left'}[n];
+    if (away) other.queue.push(D[away]);
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const deaths = E.step(g);
+    assert.equal(deaths.length,0);
+    assert(!g.events.some(e=>e.type==='crash'));
+    advance(g.time);
+    f.Lessons.announce(deaths);
+  };
+  return { ...f, log, place, ctx, g, me, FLAVOR, cues, lines, announced, advance, step };
+}
+const snack = 'I need a snack soon.';
+function savingTurn(kept, mode, kind='food', seat=1) {
+  const f = fixture(kept,seat,kind);
+  const {g,me,step,FLAVOR,cues,lines,log,voice,place,announced,advance}=f;
+  const before = kept.writes.length;
+  assert.equal(f.player(),me);
+  step(1);
+  assert(g.events.some(e=>e.snake===me&&e.type==='eat'&&e.kind==='pellet'));
+  assert.equal(me.grow,1);
+  assert.equal(me.mealMs,8400);
+  assert.deepEqual(announced,[FLAVOR.youCharged]);
+  step(2);
+  assert.equal(me.body.length,4);
+  assert(E.hungerWarning(g,me)>=1);
+  for (let n=3;n<=8;n++) step(n);
+  assert(g.events.some(e=>e.type==='weather'&&e.kind==='snow'));
+  const warning = g.warnedHunger;
+  const first = voice.lesson;
+  const eligible=mode!=='third';
+  if (eligible) {
+    assert.equal(first?.text,snack);
+    assert.equal(first.snake,me);
+    assert.equal(first.options.ms,3450);
+    assert(!first.options.urgent && first.options.still());
+    if(mode!=='early') assert(!place(140));
+  } else assert.equal(first,null);
+  assert.equal(kept.writes.length,before);
+  assert.deepEqual(Array.from(f.waiting,b=>b.text),['Snow.']);
+  if (mode==='early') {
+    assert(place() && place());
+    first.options.shown();
+    assert.equal(kept.writes.length,before+1);
+    assert(first.options.still());
+  }
+  for (let n=9;n<=49;n++) {
+    if (f.hold() && f.hold()<g.time+E.tickMs(g)) { advance(f.hold()); f.endToast(); }
+    step(n);
+    assert.equal(g.warnedHunger,warning);
+  }
+  assert(g.events.some(e=>e.type==='starving'&&e.snake===me));
+  assert.equal(me.body.length,3);
+  const {options:opts,snake,text}=voice.lesson;
+  assert.equal(snake,me);
+  assert.equal(text,FLAVOR.youStarvingSmall);
+  assert(opts.urgent && opts.still());
+  if(first) assert(!first.options.still());
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.dir],[5,0,D.right]);
+  assert(opts.avoid.some(p=>p.x===5&&p.y===1));
+  me.queue.push(D.down);
+  for(const x of [67.5,82.5]) assert(!place(360,x));
+  if(mode==='urgent'||mode==='third') assert(place());
+  assert(f.free()>g.time && f.free()<g.time+E.tickMs(g));
+  advance(f.free());
+  f.nextToast();
+  assert.deepEqual(announced,[FLAVOR.youCharged,'Snow.']);
+  if (mode==='seat') f.ctx.online.seat=-1;
+  step(50);
+  assert(g.events.some(e=>e.snake===me&&e.type==='eat'&&e.kind===kind));
+  const growth = kind==='food' ? 1 : T.GOLDEN_GROWTH;
+  assert.equal(me.grow,growth);
+  assert.equal(me.body.length,3);
+  assert.equal(me.ateTick,g.tick-1);
+  assert.equal(me.mealMs,8400);
+  assert(!opts.still());
+  for (let n=51;n<=50+growth;n++) step(n);
+  assert.equal(me.body.length,3+growth);
+  assert.equal(me.grow,0);
+  assert(E.hungerWarning(g,me)<1);
+  assert.equal(g.warnedHunger,mode==='seat'?null:warning);
+  assert.deepEqual(cues,['hungerWarn']);
+  if(first) {
+    assert(!first.options.still());
+    first.options.shown();
+  }
+  assert.equal(kept.writes.length,before+Number(mode==='early'));
+  assert.equal(place(),mode==='delayed');
+  const urgent = mode==='urgent'||mode==='third';
+  const counted = mode==='early'||mode==='delayed';
+  assert.deepEqual(log,urgent?[FLAVOR.youStarvingSmall]:counted?[snack]:[]);
+  assert.equal(lines.length,1+Number(eligible)+Number(mode==='delayed'));
+  assert.equal(kept.writes.length,before+Number(counted));
+  assert.deepEqual(Array.from(f.waiting,b=>b.text),kind==='golden'?[FLAVOR.youShield]:[]);
+  assert(!f.bannerLog.some(b=>b.text===snack));
+}
+function twoEpisodes(kept) {
+  const {step,g,me,voice,place,log,cues}=fixture(kept,0,'food',true);
+  const before=kept.writes.length;
+  step(0);
+  const first=g.warnedHunger;
+  assert(E.hungerWarning(g,me)<1 && place());
+  const old=voice.lesson.options;
+  step(1);
+  assert(!old.still());
+  step(2);
+  assert.equal(g.warnedHunger,null);
+  for(let n=3;n<=8;n++) step(n);
+  assert(g.warnedHunger && g.warnedHunger!==first);
+  assert(place());
+  assert.deepEqual(log,[snack,snack]);
+  assert.deepEqual(cues,['hungerWarn','hungerWarn']);
+  assert.equal(kept.writes.length,before+1);
+}
+const kept=device({youShield:1,'fizzle.resting':2});
+savingTurn(kept,'seat');
+savingTurn(kept,'urgent');
+savingTurn(kept,'delayed','golden');
+twoEpisodes(kept);
+savingTurn(kept,'third');
+assert.deepEqual(kept.writes,[1,2].map(youHungry=>({youShield:1,'fizzle.resting':2,youHungry})));
+savingTurn(device(),'early','food',0);
+const malformed=device({youHungry:'2',youDig:1,youShield:[],youAlight:0});
+savingTurn(malformed,'delayed');
+assert.deepEqual(malformed.writes,[{youDig:1,youHungry:1}]);
+const cancelled=device();
+const f=fixture(cancelled);
+for(let n=1;n<=8;n++) f.step(n);
+const waiting=f.voice.lesson.options;
+f.me.autopilot=true;
+waiting.shown();
+assert(!waiting.still());
+f.me.autopilot=false;
+f.ctx.theGame=fixture(cancelled).g;
+waiting.shown();
+assert(!waiting.still());
+assert.deepEqual(cancelled.writes,[]);
+console.log('Passed ordinary hunger on placement, two rounds, two episodes, escalation, saving turn, shield, seat and weather.');

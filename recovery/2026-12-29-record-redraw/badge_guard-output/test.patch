@@ -1,0 +1,60 @@
+--- a/tools/records-test.js
++++ b/tools/records-test.js
+@@ -132,6 +132,57 @@
+ F.renderScores(page, F.scores()[0].id, 'all', '#4ade80');
+ const named = find(page, 'name')[0];
+ ok(text(named).endsWith(', this round') && find(named, 'sr-only').length === 1, 'a screen reader hears "Green, this round", not "Greenthis round"');
++
++// Clearing the book between cards leaves the award on the finished result.
++for (const eaten of [18, 19]) {
++  const Records = player(), result = { place: 3, eaten, survived: 20000 };
++  const entryId = Records.recordPlayer(result);
++  Records.setBest(result.eaten);
++  const reward = { entryId, result, newBest: true };
++  const noop = () => {};
++  const element = () => ({ addEventListener: noop, focus: noop, classList: { toggle: noop, remove: noop } });
++  const badgeEl = {}, said = [], badge = n => `[best ${n}]`;
++  let sounds = 0, celebrations = 0, flashes = 0;
++  const celebratedOnce = () => sounds === 1 && celebrations === 1 && flashes === 1;
++  const card = {
++    Records, best: Records.getBest(), state: 'running', online: false, player: () => ({ alive: false }),
++    theGame: { snakes: [{ alive: true }, { alive: true }] }, touchFirst: false, firstCard: false,
++    document, $: element, overlay: { ...element(), querySelector: element }, lobbyPlayers: element(),
++    cardTitle: {}, cardText: {}, flavorEl: {}, opponentsEl: element(), hintEl: {}, helpEl: {},
++    startBtn: {}, watchBtn: {}, friendsBtn: {}, howBtn: {}, cardLinks: {}, tagsEl: { style: {} },
++    badgeEl, nameRow: element(), nameRank: {}, nameInput: {}, FLAVOR: { newBest: badge },
++    hideToast: noop, setText: noop, closeNote: noop, renderLobby: noop, updateControls: noop,
++    say: words => said.push(words), Sound: { play: () => sounds++ },
++    Render: { celebrate: () => celebrations++ }, flashFrame: () => flashes++,
++  };
++  vm.runInNewContext(fs.readFileSync(require('path').join(__dirname, '../game/cards.js'), 'utf8'), card);
++  ok(Records.stats().played === 1 && Records.scores().length === 1 && card.best === eaten, 'the result was saved');
++  const death = { title: 'Out', reward };
++  card.showCard(death);
++  const earned = badge(eaten);
++  ok(!badgeEl.hidden && badgeEl.textContent === earned && said.length === 1, 'the death card shows the earned best');
++  ok(celebratedOnce(), 'the first card celebrates');
++
++  card.state = 'paused';
++  card.showCard({ title: 'Napping' });
++  ok(badgeEl.hidden && !said.at(-1).includes(earned), 'the pause card carries no badge');
++  Records.reset();
++  card.best = Records.getBest();
++  ok(Records.isEmpty() && card.best === 0, 'clearing the book clears the saved best, rows and stats');
++  card.state = 'running';
++  said.length = 0;
++  card.showCard({ ...death, quiet: true });
++  ok(said.length === 0, 'the quiet redraw makes no announcement');
++  ok(!badgeEl.hidden && badgeEl.textContent === earned, 'the wake badge keeps ' + earned, badgeEl.textContent);
++  card.state = 'over';
++  card.showCard({ title: 'Draw', reward });
++  ok(!badgeEl.hidden && badgeEl.textContent === earned && said.length === 1 && said[0].includes(earned),
++    'the final card shows and announces the earned best', said[0]);
++  ok(Records.isEmpty() && card.best === 0 && card.nameRow.hidden, 'redrawing leaves records clear and offers no name');
++  card.showCard({ title: 'Draw', reward: { entryId, result, newBest: false } });
++  ok(badgeEl.hidden && said.length === 2 && !said[1].includes('[best '), 'a score alone earns no badge');
++  ok(celebratedOnce(), 'one celebration across the cards');
++}
+
+ // Storage blocked: every access throws (some private modes, locked-down browsers).
+ const blocked = () => { throw new Error('SecurityError: The operation is insecure.'); };

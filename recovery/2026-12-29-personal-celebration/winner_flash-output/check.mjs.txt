@@ -1,0 +1,70 @@
+// Distinguish winner requests from one-shot record requests at the pinned source.
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+const lines = (file, first, last) => readFileSync(file, 'utf8').split('\n').slice(first - 1, last).join('\n');
+const isolated = (body, bindings) => runInNewContext(body, bindings, {codeGeneration: {strings:false, wasm:false}});
+const winnerLine = lines('game/round.js',267,267);
+const cardBlock = [lines('game/cards.js',38,40),lines('game/cards.js',42,45),'}'].join('\n');
+const score = lines('game/round.js',302,302);
+function scenario(mine, before, eaten, entryId=1) {
+  const events = [], reward = {entryId, celebrated:false};
+  const me = {eaten}, rival = {body:[{x:3,y:4}]};
+  const state = {s:me, before, reward, winner:mine===null ? null : mine ? me : rival, isMe:s=>s===me,
+    Render:{celebrate:(...args)=>events.push(args.length===0 ? 'card' : args[0]===null ? 'win' : args[0]===rival ? 'head' : '?')},
+    flashFrame:(key,strong)=>events.push([key,strong]), best:eaten, FLAVOR:{newBest:n=>n}, badgeEl:{hidden:true}};
+  isolated(score,state);
+  const end=()=>isolated(winnerLine,state), show=()=>isolated(cardBlock,state);
+  return {events,end,show,state};
+}
+const strong=['win',true], weak=['win',false];
+for (const [mine,expected] of [[true,['win',strong]],[false,['head',weak]],[null,[]]]) {
+  const {end,show,events,state}=scenario(mine,3,4);
+  end();
+  assert.deepEqual(events,expected);
+  assert.equal(state.reward.celebrated,false);
+  show();
+  state.badgeEl.hidden=true;
+  show();
+  assert.deepEqual(events,[...expected,'card',strong]);
+  assert.equal(state.badgeEl.hidden,false);
+}
+for (const [before,eaten,id] of [[0,1,1],[3,2,1],[3,3,1],[3,4,0]]) {
+  const {end,show,events}=scenario(false,before,eaten,id);
+  end(); show();
+  assert.deepEqual(events,['head',weak]);
+}
+const early=scenario(false,3,4);
+early.show(); early.show(); early.end(); early.show();
+assert.deepEqual(early.events,['card',strong,'head',weak]);
+const repeat=scenario(true,3,4);
+repeat.end(); repeat.end(); repeat.show(); repeat.show();
+assert.deepEqual(repeat.events,['win',strong,'win',strong,'card',strong]);
+const calls=[];
+const confetti = isolated(lines('render/events.js',222,231)+'\ncelebrate',
+  {reduced:false,spawn:(...args)=>calls.push(args),CELL:32,SIZE:768,T:{PARTICLE_LIFE:520}});
+confetti(null);
+const wide=calls.splice(0);
+assert.equal(wide.length,12);
+assert.equal(new Set(wide.map(a=>a[0])).size,12);
+for(const a of wide) assert.deepEqual(a.slice(2,6),[9,400,2080,5.6]);
+confetti();
+assert.deepEqual(calls.splice(0),wide);
+confetti({body:[]});
+assert.deepEqual(calls.splice(0),wide);
+confetti({body:[{x:3,y:4}]});
+assert.equal(calls.length,4);
+for(const a of calls.splice(0)) assert.deepEqual(a.slice(0,6),[112,144,9,320,1560,4.4]);
+const reduced = isolated(lines('render/events.js',222,231)+'\ncelebrate',{reduced:true,spawn:()=>assert.fail()});
+reduced(); reduced({body:[{x:3,y:4}]});
+const changes=[];
+const glow={style:{setProperty:(p,v)=>changes.push([p,v])},
+  animate:(f,o)=>changes.push([f[1].opacity,o.duration])};
+const flash=(matches,glowEl)=>isolated(lines('game/toasts.js',270,275)+'\nflashFrame',{reducedMQ:{matches},glowEl});
+flash(true,glow)('win',true); flash(false,{style:glow.style})('win');
+assert.deepEqual(changes,[]);
+const request=flash(false,glow);
+request('kill',true); request(...weak); request(...strong);
+assert.deepEqual(changes,[['--glow','#ef4444'],[1,1500],['--glow','#fde68a'],[0.75,800],['--glow','#fde68a'],[1,1500]]);
+console.log('Isolated checks passed. Local record win 108+108, runner-up record 36+108, draw record 0+108 requested. No frame drawn.');

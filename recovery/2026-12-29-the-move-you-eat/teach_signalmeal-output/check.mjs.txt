@@ -1,0 +1,195 @@
+// Design 30. Trace the warning, missed meal and possible rescue from a fresh Go.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext,runInContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src=readFileSync(new URL('../teach_openmeal-output/check.mjs',import.meta.url),'utf8');
+const from=src.indexOf('assert.equal(process.version'), to=src.indexOf('function route(');
+assert(from>=0 && to>from);
+// Share just the inert opening adapter and the three outside paths. Give the
+// controller the real Records module in a fresh VM with no localStorage.
+function load(script,env){
+  if(env.theGame){
+    const window={};
+    runInNewContext(readFileSync('records.js','utf8'),{window});
+    env.Records=window.SnakeRecords;
+    assert.equal(env.Records.kept.isKept(),false);
+  }
+  return runInNewContext(script,env);
+}
+const {setup,turnOthers,steer,E,D,checkBox}=runInNewContext(
+  src.slice(from,to)+'\n({setup,turnOthers,steer,E,D,checkBox})',
+  {assert,process,readFileSync,runInNewContext:load,resolve,createRequire,console});
+// Check cells independently of Chatter's list, including the fallback fit.
+function clearPath(u){
+  const {me,g,bubble:b}=u;
+  const [x,y]=b.style.transform.match(/-?\d+/g).map(Number);
+  const size=360/u.ctx.TUNE.GRID;
+  const clear=({x:col,y:row})=>assert(x>=(col+1)*size||y>=(row+1)*size||
+    x+b.offsetWidth<=col*size||y+b.offsetHeight<=row*size,'covered cell '+[g.tick,col,row]);
+  for(const s of g.snakes)if(s.alive)clear(s.body[0]);
+  const h=me.body[0];
+  for(const f of g.food){
+    if(Math.abs(h.x-f.x)+Math.abs(h.y-f.y)===1||f.spitBy===me.id&&g.tick<f.slideUntil)clear(f);
+  }
+  for(let i=1;i<=(me.cheek?u.ctx.TUNE.SPIT_REACH:3);i++)
+    clear({x:h.x+i*me.dir.x,y:h.y+i*me.dir.y});
+  const next=me.queue[0];
+  if(next)for(let i=1;i<=3;i++)clear({x:h.x+i*next.x,y:h.y+i*next.y});
+}
+// Based on mealvoice. Only synthetic hint rectangles interrupt layout.
+function replay(touch,path,open=87,interrupt=false){
+  const u=setup(touch),{g,q,me,ctx}=u;
+  const waiting=runInContext('waiting',ctx);
+  const receipts=()=>ctx.Records.kept.load('snake-taught',null);
+  const early=['direct','return'].includes(path);
+  const meal=path==='turn'?97:path==='return'?101:0;
+  const turns={11:'down',19:'left',29:'up',37:'right',47:'down',55:'left',65:'up',73:'right',79:'down'};
+  turns[early?92:93]='right';
+  if(path==='turn')turns[97]='up';
+  if(path==='return')Object.assign(turns,{97:'down',99:'left',100:'up'});
+  const apple=g.food.find(f=>f.kind==='food'&&f.x===15&&f.y===16);
+  const here=(x,y)=>assert(me.body[0].x===x&&me.body[0].y===y);
+  const go=touch?'Tap jumps. Swipe ahead dashes.':'Slither!';
+  const dash=touch?'A fresh swipe ahead dashes.':'E or Shift dashes. So does a fresh press ahead.';
+  assert(apple&&g.went&&g.tick===0&&g.time===0&&g.season==='normal'&&!g.told&&!g.warnedHunger);
+  assert(g.snakes.length===4&&g.snakes.every(s=>s.body.length===4));
+  assert.equal(q.player(),me);
+  assert.equal(u.toastEl.textContent,go);
+  assert.equal(receipts(),null);
+  here(5,3);
+  let warning, spoken;
+  const obstruct = hint=>u.api.layout(0,360,me,true,hint);
+  const block = ()=>obstruct({x:0,y:0,w:360,h:360});
+  const check = (at,blocked=false)=>checkSpeech(u,at,meal,path,open,blocked);
+  for(let i=1;i<=102;i++){
+    turnOthers(u,i);
+    if(turns[i])steer(u,turns[i]);
+    if(path==='turn'&&i===97){
+      u.place();
+      check(96);
+      checkBox(u,false);
+    }
+    assert.equal(g.time>=me.nextStarve,!meal&&i===102);
+    u.step(!meal&&i===102);
+    assert.equal(g.tick,i);
+    assert(!g.events.some(e=>['crash','dash','leap','cut'].includes(e.type)));
+    const events=type=>g.events.find(e=>e.type===type&&e.snake===me);
+    assert.equal(events('eat')?.kind,i===87?'mushroom':i===meal?'food':undefined);
+    if(i===37){
+      warning=g.warnedHunger;
+      assert(!warning.ordinary&&!warning.spoken&&receipts()===null);
+    }
+    if(i===87){
+      here(11,12);
+      assert(!warning.spoken&&g.mouthful.key==='youMushroomSpit');
+      assert.equal(g.mouthful.spitAt,95);
+    }
+    if(i===meal)assert(!g.told.charged&&!receipts().youCharged);
+    const urgent=i>=87&&i<(meal||102);
+    const blocked=urgent&&(i<open||interrupt&&i>=92&&i<96);
+    if(blocked)block();
+    else {
+      if(i===open&&(i===91||i===97)){
+        // Force a single safe side. Even on first placement the food
+        // warning should be heard if only the distant apple is obscured.
+        if(i===91)obstruct({x:80,y:220,w:50,h:40});
+        else {here(17,16);obstruct({x:255,y:0,w:105,h:360});}
+        check(i);
+        checkBox(u,true);
+        spoken=u.status.children;
+      }
+      u.place();
+    }
+    check(i,blocked);
+    if(urgent&&i>=open){
+      spoken??=u.status.children;
+      assert.equal(u.status.children,spoken);
+      assert(q.Lessons.foodHeld());
+    }
+    assert.equal(waiting.length,0);
+    if(i===50)assert.equal(u.toastEl.textContent,dash);
+    if(i===91&&!blocked){
+      here(11,16);
+      assert.equal(me.dir,D.down);
+      checkBox(u,false);
+    }
+    if(i===95&&early)here(15,16);
+    if(i===96){
+      const spit=events('spit');
+      assert(spit.x===(early?15:14)&&spit.y===(early?16:17));
+      here(early?16:15,early?16:17);
+      assert(me.dir===D.right&&!me.queue.length);
+      if(!blocked)checkBox(u,false);
+      if(!early&&!blocked){
+        // The only possible side here is over the adjacent apple.
+        obstruct({x:0,y:250,w:360,h:110});
+        check(i,true);
+        u.place();
+        check(i);
+        assert.equal(u.status.children,spoken);
+      }
+    }
+    if(i===98){
+      const wet=events('spat');
+      assert(wet.lx===(early?20:19)&&wet.ly===(early?16:17));
+    }
+    if(i===meal){
+      here(15,16);
+      assert.equal(me.ateTick,g.tick-1);
+      assert(E.hungerWarning(g,me)>=1);
+    }
+    if(i>=37&&i<(meal||102)){
+      assert.equal(g.warnedHunger,warning);
+      assert(warning.ordinary&&E.hungerWarning(g,me)<1);
+      assert.equal(warning.spoken,i>=open);
+    } else assert(!g.warnedHunger);
+    const fed=!!meal&&i>=meal;
+    assert.equal(g.food.includes(apple),!fed);
+    assert.equal(me.eaten,Number(fed));
+    assert.equal(me.grow,Number(i===meal));
+    assert.equal(me.bank,fed?ctx.TUNE.STAMINA_FOOD_MS:0);
+    assert.equal(!!me.cheek,i>=87&&i<96);
+    assert.equal(me.body.length,i<87||meal&&i>meal?4:3);
+    assert.equal(u.cues.filter(c=>c==='hungerWarn').length,Number(i>=37));
+  }
+  assert.equal(me.alive,!!meal);
+  if(!meal)assert(me.fatal==='hunger'&&me.cause==='starved');
+  assert(!ctx.flashedEver&&!g.told.atThree&&!g.told.youMushroomSpit&&!g.told.youSpitWet);
+  assert.deepEqual(Array.from(q.bannerLog,b=>[b.text,b.fate]),[[go,'shown'],[dash,'shown']]);
+}
+function checkSpeech(u,i,meal,path,open,blocked){
+  const {q,ctx,g}=u;
+  const fed=meal&&i>=meal;
+  const lines=[
+    ['youHungry','I need a snack soon.'],
+    Math.min(i,open)<96?['youStarvingFull','At\u00a03, I must eat once I’ve spat.']:['youStarvingSmall','At\u00a03, I need food now.'],
+    ['youCharged','I save extra stamina from food.']
+  ];
+  const active=fed?lines[2]:i>=87&&i<102?lines[1]:i>=37&&i<67?lines[0]:null;
+  const shown=i>=open&&open<(meal||102);
+  const hidden=blocked||path==='return'&&i===99;
+  const heard=active===lines[1]&&!shown?null:active;
+  if(active===lines[1]&&!hidden)clearPath(u);
+  assert.equal(q.Lessons.voiceHeld?.()||null,active?.[0]||null);
+  assert.equal(u.bubble?.textContent,active?.[1]);
+  assert.equal(u.bubble?.style.visibility,active?hidden?'hidden':'':undefined);
+  assert.equal(u.status.textContent,heard?'Green: '+heard[1]:'');
+  const history=lines.filter((_,n)=>[i>=37,shown,fed][n]).reverse().map(([,text])=>'Green '+text);
+  assert.deepEqual(Array.from(u.logEl.children,el=>el.textContent),history);
+  const stored=ctx.Records.kept.load('snake-taught',null);
+  assert.deepEqual(structuredClone(stored),fed?{youHungry:1,youCharged:1}:i>=37?{youHungry:1}:null);
+  assert.equal(!!g.told?.charged,!!fed);
+  assert.equal(!!g.told?.hungry,i>=37);
+}
+for(const touch of [false,true]){
+  for(const path of ['turn','straight','direct','return'])replay(touch,path);
+  replay(touch,'turn',87,true);
+  replay(touch,'straight',91);
+  replay(touch,'turn',95);
+  replay(touch,'turn',96);
+  replay(touch,'direct',97);
+  replay(touch,'return',102);
+}
+console.log('Ten fresh openings per control. Full and ordinary warnings, delayed and resumed placement, fallback and retirement passed.');

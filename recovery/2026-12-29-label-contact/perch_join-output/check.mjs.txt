@@ -1,0 +1,38 @@
+// On both sides of a label the nearest full-size perch may touch the
+// label. A rim can also touch, but a slight overlap must prevent a grip.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync(process.argv[2] ?? 'render/bird-perch.js', 'utf8');
+const constants = source.match(/^const (?:BIRD_GROW|EYE_BACK|BILL|BIRD_BOX|PERCH_GAP_PX|LEDGE_LOOK|RIM_GRIP|FLIGHT_BACK) = [^\n]+|^let PERCH_NEAR = [^\n]+/gm);
+assert.equal(constants.length, 9);
+const fn = source.match(/^function perchFor\(tx, ty\) \{[\s\S]+?^\}/m)[0];
+const pose = Function('boardRect', 'innerHeight', 'tx', 'BU',
+  '"use strict"; const CELL=32, SIZE=768, innerWidth=390;\n' + constants.join('\n') + '\n' + fn + '\nreturn perchFor(tx,304);');
+
+const failures = [];
+let count = 0;
+function contact(w, ledge, tx, unit, left, right, flip, origin, grip) {
+  const y = 148, row = y + w;
+  const board = {x:(390-w)/2, y, w, ledge, left:0, right:390, top:y, bottom:row+ledge, upright:true,
+    phone:true, hang:[], words:[], rims:[]};
+  // A second label leaves another legal origin so fallback cannot relax the rim check.
+  board.words = [[left, right], flip > 0 ? [18, 50] : [330, 365]].map(([left, right]) =>
+    ({left, right, top:row+24, bottom:row+40}));
+  // Positive distance moves the rim away from the label.
+  for (const distance of [null, -1e-8, 0, 1e-8]) {
+    const x = grip - flip*distance;
+    board.rims = distance === null ? [] : [{x, face:flip, top:row+90, bottom:row+135}];
+    const p = pose(board, board.bottom, tx, unit);
+    const snap = distance !== null && distance >= 0;
+    const wanted = distance > 0 ? (x-board.x)/(w/768) - flip*0.95*unit : origin;
+    count++;
+    if (p.x !== wanted || p.rim !== (snap ? true : undefined) || p.s !== 1 || p.flip !== flip || p.side !== 'ledge')
+      failures.push({flip, distance, x:p.x, wanted, rim:p.rim, snap});
+  }
+}
+contact(360, 240, 272, 73.98400000000001, 100, 163, -1, 522.3893333333333, 226.92399999999998);
+contact(382, 180, 496, 57.33831447390644, 225, 289, 1, 283.61806451612904, 172.16429032258063);
+console.log(count, 'contacts,', failures.length, 'failed');
+assert.deepEqual(failures, []);

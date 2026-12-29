@@ -1,0 +1,75 @@
+// A later crossing can give the player a body length of room when free to steer.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+assert.equal(process.versions.node, '24.22.3');
+const base = readFileSync(0, 'utf8').trimEnd().split('\n');
+const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8').trimEnd().split('\n');
+assert.deepEqual(patch.slice(0,4), ['diff --git a/game/banners.js b/game/banners.js',
+  '--- a/game/banners.js','+++ b/game/banners.js','@@ -91,30 +91,60 @@']);
+const hunk = omit => patch.slice(4).filter(l => l[0] !== omit).map(l => l.slice(1));
+assert.deepEqual(hunk('+'), base);
+assert.equal(base.length,30);
+assert.equal(hunk('-').length,60);
+const hints = [base,hunk('-')].map(lines => Function('GRID_SIZE','TUNE','SIDES4','theGame','s',
+  '"use strict";\n' + lines.join('\n') + '\nreturn tailToDrop(s);'));
+const coil = [[3,3],[2,3],[2,4],[3,4],[4,4],[4,3],[4,2],[4,1]];
+const bend = [...coil.slice(0,5),[5,4],[5,3],[5,2],[6,2],[7,2],[8,2]];
+const rim = [[2,1],[2,2],[3,0],[4,0],[5,1]];
+const longer = [...bend,[9,2]], late = [...longer,[10,2]];
+const walls = [...rim.slice(1),[1,2],[0,2]], fork = [...walls,[0,0]];
+const exits = [true,false], pocket = [true,true], quiet = [false,false];
+let passed = 0;
+function check(name, expected, {body=bend, holes=rim, fire=[], food=[], other=[], flip=false, grid=24, snake={}}={}) {
+  const cell = ([x,y]) => ({x,y:flip ? grid-1-y : y});
+  const keys = points => new Set(points.map(cell).map(c => c.y*grid+c.x));
+  const s = {alive:true,isPlayer:true,body:body.map(cell),grow:0,dir:{x:1,y:0},
+    queue:[],leapArmed:-1,flashArmed:-1,stunUntil:0,...snake};
+  const game = {tick:1,snakes:[s,{alive:true,body:other.map(cell)}], holes:keys(holes),
+    fires:keys(fire), food:food?.map(cell)};
+  const before = structuredClone(game);
+  const result = hints.map(f => f(grid,{MIN_LENGTH:3,FLASH_LENGTH:2},[[1,0],[0,-1],[-1,0],[0,1]],game,s));
+  assert.deepEqual(result,expected,name);
+  assert.deepEqual(game,before,name);
+  passed++;
+}
+check('eleven moves', exits);
+check('reflection', exits, {flip:true});
+check('crossing clears on step six', exits, {body:longer});
+check('crossing still occupied on step six', pocket, {body:late});
+check('hole on detour', pocket, {holes:[...rim,[4,1]]});
+check('fire on detour', pocket, {fire:[[4,1]]});
+check('other body', pocket, {other:[[4,1],[4,2],[3,2]]});
+check('food holds tail', pocket, {food:[[4,1]]});
+check('food off route', exits, {food:[[12,12]]});
+check('unknown food', pocket, {food:null});
+for (const snake of [{grow:1},{grow:undefined},{queue:undefined},{queue:[{x:1,y:0}]},
+  {queue:[{x:0,y:-1}]},{leapArmed:1},{flashArmed:1},{stunUntil:1},{autopilot:true},{isPlayer:false}]) {
+  check('unavailable or uncertain '+Object.keys(snake)[0], pocket, {snake});
+}
+check('shortest crossing', quiet, {body:bend.slice(0,-1)});
+check('fire before cut', quiet, {fire:[[4,3]]});
+const close = {body:coil,holes:[[3,2]]};
+check('tail vacates on contact', quiet, {...close,body:coil.slice(0,6)});
+check('no legal first step', pocket, {...close,body:coil.slice(0,7)});
+check('fire beyond cut', pocket, {...close,fire:[[5,3]]});
+check('hole beyond cut', quiet, {...close,holes:[[3,2],[5,3]]});
+check('body beyond cut', quiet, {...close,other:[[5,3],[6,3],[7,3]]});
+check('known miss, ten cells at a fork', pocket, {grid:9,holes:fork});
+check('eleven reachable cells', quiet, {grid:9,holes:walls});
+
+// Verify the static routes independently by moving the tail, including the known miss.
+function route(grid, body, holes, moves) {
+  const trail = [...body], deltas = {N:[0,-1],S:[0,1],E:[1,0]};
+  assert.equal(moves.length,body.length);
+  for (const move of moves) {
+    const [dx,dy] = deltas[move], x = trail[0][0]+dx, y = trail[0][1]+dy;
+    assert.ok(x>=0 && x<grid && y>=0 && y<grid);
+    trail.pop();
+    assert.ok(![...trail,...holes].some(([a,b])=>a===x && b===y));
+    trail.unshift([x,y]);
+  }
+}
+route(24,bend,rim,'NNESSEEEEEE');
+route(24,longer,rim,'NNESSEEEEEEE');
+route(9,bend,fork,'NNESSEEEENN');
+console.log(passed,'paired outcomes including one known miss, three routes checked');

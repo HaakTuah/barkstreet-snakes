@@ -1,0 +1,30 @@
+diff --git a/game/banners.js b/game/banners.js
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -96,18 +96,18 @@ function tailToDrop(s) {
+   // (your own body counts as free where its tail will have left by the time
+   // your head could crawl there: a coil you can crawl out of is no pocket)
+-  const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j])), len = s.body.length;
+-  const reach = new Map([[h.y * G + h.x, 0]]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  for (let q = 0; q < todo.length && free < len; q++) {
+-    const k = todo[q], x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
++  const len = s.body.length, vacatedAt = new Map(s.body.map((c, j) => [c.y * G + c.x, len - j]));
++  // Map visits newly added keys in order, so reach doubles as the crawl queue.
++  const reach = new Map([[h.y * G + h.x, 0]]);
++  for (const k of reach.keys()) {
++    const x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
+     for (const [dx, dy] of SIDES4) {
+       const nx = x + dx, ny = y + dy, n = ny * G + nx;
+       if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
+-      if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
+-      reach.set(n, d); todo.push(n); free++;
++      if (taken.has(n) && d < (vacatedAt.get(n) ?? Infinity)) continue;
++      reach.set(n, d);
+     }
++    if (reach.size > len) return false; // the head itself takes one entry
+   }
+-  if (free >= s.body.length) return false;
+   for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
+     x += s.dir.x; y += s.dir.y;
+     if (out(x, y)) return false;

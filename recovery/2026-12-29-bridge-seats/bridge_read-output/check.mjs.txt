@@ -1,0 +1,33 @@
+// Pure one-cell predicates for the boundary between entry and loss of support.
+// Adapted from engine/pits.js 12–46 on 626653a. No game or renderer imports.
+// Only one possible supporter, no other head at target, no self overlap,
+// rider alive, not exploding, target a currently occupied hole for entry.
+import assert from 'node:assert/strict'
+
+const L = 4, CRASH_LOSS = 3, MIN_LENGTH = 3
+function entry({j, tailMoves = true, crash = false, flight = false, headOverHole = false, boom = false, alive = true}) {
+  const stays = crash ? L - Math.min(CRASH_LOSS, L - MIN_LENGTH) : tailMoves ? L - 1 : L
+  return alive && !flight && !headOverHole && j > 0 && j < stays && !boom
+}
+function forecast(j, moves, grow = 0, stunLeft = 0) {
+  return j > 0 && L - j + grow + Math.max(0, stunLeft) > moves
+}
+// A living rider is already above the hole. The covering snake may be in flight.
+const falls = (otherAlive, otherCovers, riderFlying = false) => !riderFlying && !(otherAlive && otherCovers)
+
+const j = headX => headX - 10 // eastbound, common row y=10, hole at x=10
+assert.equal(entry({j:j(12)}), true)
+assert.equal(forecast(j(12),1), true)
+assert.equal(forecast(j(12),2), false)
+assert.equal(entry({j:j(13)}), false)
+assert.equal(entry({j:j(13),tailMoves:false}), true)
+assert.equal(forecast(j(13),1,1), true)
+assert.equal(forecast(j(13),1,0,1), true)
+assert.equal(entry({j:j(13),crash:true}), false)
+assert.equal(entry({j:j(12),flight:true}), false)
+assert.equal(entry({j:j(12),headOverHole:true}), false)
+assert.equal(falls(true,true), false)
+assert.equal(falls(true,false), true)
+assert.equal(falls(false,true), true)
+assert.equal(falls(true,false,true), false)
+console.log("Entry, forecast and support boundaries match the stated one-cell cases.")

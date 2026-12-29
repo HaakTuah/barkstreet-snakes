@@ -1,0 +1,46 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index f1b2ba4..d6bfa8d 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -227,8 +227,8 @@ const Lessons = {
+     const game = theGame;
+     if (move.hurt || move.pickup) game.lastPickupOrHit = game.tick;
+     // A cut can follow a golden dash before its general lesson finishes.
+-    const interrupt = move.hurt || move.cut || move.refused || move.special || move.apple;
+-    if (interrupt || move.spent) game.lastStaminaInterruption = game.tick;
++    const interrupt = move.hurt || move.cut || move.special || move.apple;
++    if (interrupt || move.spent || move.refused) game.lastStaminaInterruption = game.tick;
+     if (interrupt || move.pickup && !me.bank) game.lastBankInterruption = game.tick;
+     if (!me.bank || !me.alive) game.bankedMeal = null;
+     else if (move.meal) game.bankedMeal = me.id;
+@@ -476,7 +476,10 @@ const Lessons = {
+     // A stun allows a new turn on waking. Otherwise only the last queued
+     // turn can be replaced, and launch precedes the turn on spitAt itself.
+     if (me.stunUntil > game.tick) return me.stunUntil < spitAt;
+-    const queue = me.queue || [], turns = spitAt - game.tick;
++    // A guest's board omits the queue. As for bubble placement, use
++    // the turns still pending here, even if pressed since announcement.
++    const queue = me.queue?.length ? me.queue : Lessons.guestTurns.get(me)?.queue || [];
++    const turns = spitAt - game.tick;
+     if (queue.length !== turns) return queue.length < turns;
+     // turn() only replaces the last entry with its opposite. On waking,
+     // straight ahead from the neck can be queued despite the failed turn.
+@@ -697,6 +700,8 @@ const Lessons = {
+     if (!me.alive || me.autopilot || game.lastPickupOrHit === game.tick || Lessons.pickupHeld()) return;
+     const line = Lessons.refusalLine(e);
+     if (!line) return;
++    // A refusal only interrupts a bank reading when it has something to teach.
++    game.lastBankInterruption = game.tick;
+     Lessons.yieldReading(me);
+     Lessons.powerLine(me, e, line.key, false, { text: line.text, subject: { x: e.x, y: e.y } });
+   },
+@@ -952,6 +957,9 @@ const Lessons = {
+   followTurn(game, me) {
+     const input = Lessons.guestTurns.get(me);
+     if (!input || input.tick === game.tick) return;
++    // A crash clears the whole queue, even under a shield. Turns pressed
++    // during the stun after that move still wait for the snake to wake.
++    if (game.events.some(e => e.snake === me && e.type === 'crash')) return Lessons.guestTurns.delete(me);
+     if (input.queue[0] === me.dir) {
+       input.queue.shift();
+       input.missed = 0;

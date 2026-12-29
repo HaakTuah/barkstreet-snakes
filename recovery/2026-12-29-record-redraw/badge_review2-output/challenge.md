@@ -1,0 +1,9 @@
+# Revised badge assertions
+
+**All four earlier gaps are closed for the checked changes.** Main first failed on the quiet wake at assertion 9. The detached correction passed all 26. Reusing old text failed at 3, correcting only an empty book at 10, and omitting either the death badge announcement or the initial name offer at 4. The block also caught rereading saved Best, fixing only wake, restoring Best and repeating the celebration.
+
+The manufactured sequence fits the card boundary. Earlier rounds can be abandoned after the player is recorded, before rivals are committed. The last third-place result sorts ahead of the two previous ones with equal survival time and less food. Two living rivals project rank three. Distinct supplied ids survive recordPlayer and prevent fixed-clock collisions. The three rival rows at final draw agree with game/round.js 260 and 291–313 and records.js 133–172. The test supplies the earned flags, transitions and reset. Its quiet assertion covers showCard alone. Resume separately writes the wake status (game/round.js 197–200). It proves neither eligibility nor real focus or speech.
+
+**One optional sensitivity check.** The revised test.patch lines 39–58 exercise the first positive score only before clearing. A hypothetical repair also awarding when the result beats the current cached Best passed all 26. On a first-score quiet redraw following a clear it invents a record because Best is now zero. The independent hand case rejected that repair. The actual detached patch passed the extra case because it uses the earned flag. No new defect in that patch was found.
+
+Node 24.22.3 on 626653aed2edf3842c4e19ae5f5fdf1189582b7c. The local check uses the isolated insertion and existing player helper with an assertion counter. One run reached the probe's 500 ms VM cap during the repeated-effect variant. The complete run with a 5 s cap passed. No prior evidence, product or suite was changed or run as a whole.

@@ -1,0 +1,40 @@
+// The human hint must keep the same crawl threshold, cut order and fire checks.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+assert.equal(process.versions.node, '24.22.3');
+const source = readFileSync(0, 'utf8').trimEnd().split('\n');
+assert.equal(source.length, 30);
+assert.equal(source[0], 'function tailToDrop(s) {');
+assert.equal(source.at(-1), '}');
+const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8').trimEnd().split('\n');
+assert.equal(patch[3], '@@ -96,18 +96,18 @@ function tailToDrop(s) {');
+const hunk = sign => patch.slice(4).filter(line => !line.startsWith(sign)).map(line => line.slice(1));
+assert.deepEqual(source.slice(5, 23), hunk('+'));
+const changed = source.toSpliced(5, 18, ...hunk('-'));
+const cell = ([x, y]) => ({x, y});
+const keys = cells => new Set(cells.map(([x, y]) => 9 * y + x));
+const coil = [[3,3],[2,3],[2,4],[3,4],[4,4],[4,3],[4,2],[4,1]];
+const bend = [...coil.slice(0,5),[5,4],[5,3],[5,2],[6,2],[7,2],[8,2]];
+const rim = [[2,1],[2,2],[3,0],[4,0],[5,1]];
+for (const [label, lines] of [['base',source], ['candidate',changed]]) {
+  const hint = Function('GRID_SIZE','TUNE','SIDES4','theGame','s',
+    '"use strict";\n' + lines.join('\n') + '\nreturn tailToDrop(s);');
+  function expect(name, expected, body, holes, fires, blocker = []) {
+    const s = {alive:true, body:body.map(cell), dir:cell([1,0])};
+    const game = {snakes:[s,{alive:true,body:blocker.map(cell)}], holes:keys(holes), fires:fires && keys(fires)};
+    assert.equal(hint(9, {MIN_LENGTH:3,FLASH_LENGTH:2}, [[1,0],[0,-1],[-1,0],[0,1]], game, s),
+      expected, label + ' ' + name);
+  }
+  expect('tail vacates on arrival', false, coil.slice(0,6), [[3,2]]);
+  expect('one step too soon', true, coil.slice(0,7), [[3,2]]);
+  expect('fire beyond cut', true, coil, [[3,2]], [[5,3]]);
+  expect('hole beyond cut', false, coil, [[3,2],[5,3]]);
+  expect('body beyond cut', false, coil, [[3,2]], [], [[5,3],[6,3],[7,3]]);
+  expect('longer escape missed', true, bend, rim);
+  expect('earlier opening', false, bend.slice(0,-1), rim);
+  expect('fire before cut', false, bend, rim, [[4,3]]);
+  const walls = [...rim.slice(1),[1,2],[0,2]];
+  expect('ten free cells for eleven segments', true, bend, [...walls,[0,0]]);
+  expect('eleven free cells for eleven segments', false, bend, walls);
+  console.log(label, '10 fixed cases passed');
+}

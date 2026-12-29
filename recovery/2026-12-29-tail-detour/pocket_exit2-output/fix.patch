@@ -1,0 +1,90 @@
+diff --git a/game/banners.js b/game/banners.js
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -91,30 +91,60 @@
+ function tailToDrop(s) {
+-  const G = GRID_SIZE, h = s.body[0], taken = new Set();
+-  for (const o of theGame.snakes) if (o.alive) for (const c of o.body) taken.add(c.y * G + c.x);
++  const G = GRID_SIZE, h = s.body[0], len = s.body.length, key = c => c.y * G + c.x;
++  const obstacles = new Set(), vacates = new Map(s.body.map((c, j) => [key(c), len - j]));
++  for (const o of theGame.snakes) if (o !== s && o.alive) for (const c of o.body) obstacles.add(key(c));
++  const taken = k => obstacles.has(k) || vacates.has(k);
+   const blocked = k => theGame.holes.has(k) || !!theGame.fires?.has(k);
+   const out = (x, y) => x < 0 || y < 0 || x >= G || y >= G;
+-  // (your own body counts as free where its tail will have left by the time
+-  // your head could crawl there: a coil you can crawl out of is no pocket)
+-  const own = new Map(s.body.map((c, j) => [c.y * G + c.x, j])), len = s.body.length;
+-  const reach = new Map([[h.y * G + h.x, 0]]), todo = [h.y * G + h.x];
+-  let free = 0;
+-  for (let q = 0; q < todo.length && free < len; q++) {
+-    const k = todo[q], x = k % G, y = (k - x) / G, d = reach.get(k) + 1;
+-    for (const [dx, dy] of SIDES4) {
+-      const nx = x + dx, ny = y + dy, n = ny * G + nx;
+-      if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
+-      if (taken.has(n) && !(own.has(n) && d >= len - own.get(n))) continue;
+-      reach.set(n, d); todo.push(n); free++;
+-    }
+-  }
+-  if (free >= s.body.length) return false;
+-  for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
+-    x += s.dir.x; y += s.dir.y;
+-    if (out(x, y)) return false;
+-    const j = s.body.findIndex(c => c.x === x && c.y === y);
+-    if (j < 0) { if (blocked(y * G + x) || taken.has(y * G + x)) return false; continue; }
+-    const bx = x + s.dir.x, by = y + s.dir.y;
+-    return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken.has(by * G + bx);
+-  }
+-  return false;
++  if (!cutAhead()) return false;
++  // Map visits new keys in order. The head itself takes one entry.
++  const reach = new Map([[key(h), 0]]);
++  for (const [k, d] of reach) {
++    const x = k % G, y = (k - x) / G;
++    for (const [dx, dy] of SIDES4) {
++      const nx = x + dx, ny = y + dy, n = ny * G + nx;
++      if (out(nx, ny) || reach.has(n) || blocked(n)) continue;
++      if (taken(n) && d + 1 < (vacates.get(n) ?? Infinity)) continue;
++      reach.set(n, d + 1);
++    }
++    if (reach.size > len) return false;
++  }
++  return !roomToTurn();
++
++  // A shortest crawl may reach a crossing too soon. Try both initial turns
++  // only when the player can steer freely. Avoid food that could hold the tail.
++  function roomToTurn() {
++    if (!s.isPlayer || s.autopilot || s.queue?.length !== 0) return false;
++    if (!(s.stunUntil < theGame.tick && s.leapArmed < theGame.tick && s.flashArmed < theGame.tick)) return false;
++    if (s.grow !== 0 || vacates.size !== len || !Array.isArray(theGame.food)) return false;
++    for (const c of theGame.food) obstacles.add(key(c));
++    return detour(-1) || detour(1);
++  }
++  function detour(side) {
++    const visited = new Set([key(h)]);
++    let { x, y } = h, { x: dx, y: dy } = s.dir;
++    for (let step = 1; step <= len; step++) {
++      const tx = -side * dy, ty = side * dx;
++      const choices = step === 1 ? [[tx, ty]] : [[dx, dy], [tx, ty], [-tx, -ty]];
++      const next = choices.find(([a, b]) => {
++        const n = (y + b) * G + x + a;
++        return !out(x + a, y + b) && !blocked(n) && !obstacles.has(n) && !visited.has(n) && step >= (vacates.get(n) ?? 0);
++      });
++      if (!next) return false;
++      [dx, dy] = next;
++      x += dx; y += dy;
++      visited.add(y * G + x);
++    }
++    return true; // one body length of distinct steps
++  }
++  function cutAhead() {
++    for (let i = 1, x = h.x, y = h.y; i <= TUNE.FLASH_LENGTH; i++) {
++      x += s.dir.x; y += s.dir.y;
++      if (out(x, y)) return false;
++      const j = s.body.findIndex(c => c.x === x && c.y === y);
++      if (j < 0) { if (blocked(y * G + x) || taken(y * G + x)) return false; continue; }
++      const bx = x + s.dir.x, by = y + s.dir.y;
++      return j >= TUNE.MIN_LENGTH && !out(bx, by) && !theGame.holes.has(by * G + bx) && !taken(by * G + bx);
++    }
++    return false;
++  }
+ }

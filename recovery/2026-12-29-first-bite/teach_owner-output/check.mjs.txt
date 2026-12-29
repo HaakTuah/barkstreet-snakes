@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const read = file => readFileSync(file, 'utf8');
+const slice = (s, a, b) => s.slice(s.indexOf(a), b ? s.indexOf(b, s.indexOf(a)) : undefined);
+const talk = read('chatter/talk.js'), source = read('game/lessons.js');
+const unit = [
+  slice(read('game/core.js'), 'const player =', 'const localName'),
+  slice(read('engine/core.js'), 'const hungerRate =', '// How long a meal'),
+  slice(source,'const Lessons =','\n\n{'),
+  slice(talk,'const chatBubbles =','\n').trim(),
+  slice(talk,'const headAt =','\n'), slice(talk,'const taken =','\n'),
+  slice(talk,'function clearBubbles(', 'const lastWordsUp'), slice(talk,'function showBubble('),
+  'const Chatter = {teach:showBubble.voice.teach}; showBubble.voice.status = status; Engine.hungerWarning = hungerWarning;',
+  '({step(){Lessons.announce([])}, frame(){layout(1,480,player())}, clearBubbles, voice:showBubble.voice})',
+].join('\n');
+const T = {HUNGER_MS:12000,HUNGER_WARN_MS:6000,STARVE_EVERY_MS:1500,MIN_LENGTH:3,GRID:24};
+const window = {TUNING:T,SnakeRender:{headPx(s,a,w,h){h.x=s.body[0].x*20+10;h.y=s.body[0].y*20+10}}};
+const document = {createElement:()=>({style:{setProperty(){}},offsetWidth:122,offsetHeight:26,dataset:{},append(){},setAttribute(){},remove(){}})};
+function play(seat,flags={}) {
+  const s = {isPlayer:true,alive:true,body:[{x:12,y:12},{},{}],dir:{x:1,y:0},name:'Q',lastAte:0,nextStarve:12000,ateTick:-1,...flags};
+  const snakes = [{...s,name:'P',body:[{x:1,y:1},{},{}]},s];
+  if(seat===null) snakes.reverse();
+  const g = {snakes,time:5000,tick:40,weather:{kind:'none'},events:[]}, logs=[], banners=[], calls=[];
+  const ctx = {online:seat===null?null:{seat},theGame:g,chatGame:g,T,TUNE:T,window,document,Engine:{suddenDeath:()=>false},landLost:()=>[],newsFree:()=>false,flashedEver:true,
+    toast:t=>banners.push(t),Sound:{play:x=>calls.push(x)},FLAVOR:{youStarvingSmall:'Test',youHungry:['hungry'],youAtThree:['crash']},pick:a=>a[0],
+    status:{},enabled:false,compact:false,performance:{now:()=>1},chatBoardEl:{appendChild(){}},bannerEl:null,COMPACT_CHARS:32,setWords(){},addLog:m=>logs.push(m.name)};
+  const u=runInNewContext(unit,ctx);
+  const step=()=>{u.step();u.frame()};
+  return {s,g,logs,banners,calls,u,step,ctx};
+}
+for (const [seat,flags,expected] of [[null,{},'Q'],[0,{},'P'],[1,{},'Q'],[-1,{},''],[null,{isPlayer:false},''],[1,{alive:false},''],[1,{autopilot:true},'']]) {
+  const r=play(seat,flags);r.step();r.step();
+  assert.equal(r.logs.join(''),expected);assert.equal(r.ctx.status.textContent||'',expected?expected+': Test':'');
+}
+const p=play(null);p.step();p.u.clearBubbles();p.g.tick++;p.step();
+const shrink=play(null);shrink.s.body.push({});shrink.step();shrink.s.body.pop();shrink.g.time=12000;shrink.g.tick++;shrink.step();shrink.step();
+const repeat=play(1);repeat.step();repeat.s.lastAte=5000;repeat.s.nextStarve=17000;repeat.g.tick++;repeat.step();repeat.g.time=10000;repeat.g.tick++;repeat.step();
+console.log({seats:7,stillShowingAfterClear:!!p.u.voice.lesson,atThreeOffered:shrink.banners.includes('crash'),warningEdges:repeat.calls.length,warningLines:repeat.logs.length});
+const b=play(null);
+b.s.body[0]={x:12,y:3};b.g.snakes[1].body[0]={x:12,y:23};
+const toastEl={hidden:false,offsetWidth:180,offsetHeight:34,offsetLeft:240,offsetTop:434,classList:{contains:()=>false,
+  toggle(name,on){if(name==='low')toastEl.offsetTop=on?434:12}}};
+Object.assign(b.ctx,{SLOTS:['','low'],toastEl,bannerEl:toastEl,toastLevel:'round',toastAbove:false,toastFresh:false,toastUnder:false,toastSlot:'low',
+  boardPx:480,GRID_SIZE:24,toastH:34,toastW:180,steerHintOn:false,reducedMQ:{matches:true}});
+b.step();
+runInNewContext(slice(read('game/toasts.js'),'function toastFade()', '// The banner showing')+'\ntoastFade()',b.ctx);
+const box=b.u.voice.lesson.box;
+console.log({box,banner:{x:150,y:toastEl.offsetTop,w:180,h:34},crosses:box.x<330&&box.x+box.w>150&&box.y<toastEl.offsetTop+34&&box.y+box.h>toastEl.offsetTop});

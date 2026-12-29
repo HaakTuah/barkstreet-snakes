@@ -1,0 +1,208 @@
+// Bare paired boards and inert recipients from aimreply. Add one apple to the approach.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const source=readFileSync(new URL('../teach_aimreply-output/check.mjs',import.meta.url),'utf8');
+const start=source.indexOf('const source='), end=source.indexOf('const fixed=');
+assert(start>0 && end>start);
+const fixture=source.slice(start,end).replace('import.meta.url','url')
+  .replace('devices=[{},{}]','devices,apple')
+  .replace('[2,22]','[2,0,apple]')
+  .replace('const fixture=source.slice(start,end)',"const fixture=source.slice(start,end).replace('Render:{}','Render:{},flashFrame(){}')");
+const {setup,row,D,head,reply}=runInNewContext(fixture+'\n({setup,row,D,head,reply})',
+  {assert,readFileSync,runInNewContext,resolve,createRequire,process,console,structuredClone,URL,url:import.meta.url});
+const fixed=process.argv.includes('--fixed');
+const bank='I save extra stamina from food.';
+const refused='I needed more stamina to dash.';
+const refusal='fizzleFlash.resting';
+function startPair(touch,gold,known,prior=0) {
+  const learner=row(1,0,2);
+  for(let y=1;y<=10;y++)learner[0].push([0,y]);
+  const history={youRefill:2,youShield:2};
+  if(known)history[refusal]=2;
+  if(prior)history.youSpatOn=prior;
+  const devices=[0,1].map(()=>({'snake-taught':{...history}}));
+  return setup(touch,learner,row(10,11,9,'up'),[10,10],devices,gold?'golden':'food');
+}
+function approach(f,mode) {
+  const {host:{tick:t},press,move,me}=f;
+  if(t===1){press();press();}
+  if(t===2)press('right');
+  if(t===8&&mode==='dodge')move('left');
+  if(t===9&&mode!=='dodge')move('left');
+  if(t===11)move('down');
+  if(t===12){
+    if(mode!=='slide')move('right');
+    press('up');press('right');
+    assert.deepEqual([...me.queue],[D.up,D.right]);
+  }
+}
+function steer(f,mode) {
+  approach(f,mode);
+  const {host:{tick:t},press,move}=f;
+  if(t===15&&mode==='locked'){press('down');press('right');press('right');}
+  if(t===16)move('down');
+  if(t===17){
+    move('right');
+    if(mode==='right')press('right');
+    if(mode==='down'||mode==='locked')press('down');
+  }
+  if(t===18){move('up');if(mode==='down')press('right');}
+  if(t===19)move('right');
+}
+function checkStart(g,i,gold) {
+  const p=g.snakes[i],e=g.events.find(e=>e.snake===p);
+  if(g.tick===1){
+    assert.equal(e.type,'eat');
+    assert.equal(e.kind,gold?'golden':'food');
+    assert.equal(p.bank,gold?900:300);
+    return;
+  }
+  assert.equal(p.bank,0);
+  if(g.tick===2)assert(e.type==='leap'&&!e.gold);
+  if(g.tick===6)assert(e.type==='fizzle'&&e.flash&&e.why==='resting');
+  if(g.tick===13){
+    assert.equal(e.type,'crash');
+    assert.equal(!!e.shield,gold);
+    assert.equal(e.lost,gold?0:3);
+    assert.equal(p.stunUntil,17);
+    assert.deepEqual([...head(p)],[13,0]);
+  }
+}
+function checkReply(g,i,mode) {
+  const p=g.snakes[i],r=g.snakes[1-i],hit=mode==='down';
+  if(g.tick===10){
+    assert.equal(g.events.find(e=>e.type==='spat').hit,p.id);
+    assert.equal(p.cheek.spitAt,18);
+    assert.equal(p.cheek.power,4);
+  }
+  if(g.tick===19){
+    const shot=g.events.find(e=>e.type==='spit');
+    assert.equal(shot.snake,p);
+    assert.deepEqual([shot.x,shot.y,shot.power],hit?[13,1,5]:[14,0,5]);
+  }
+  if(g.tick===(hit?19:21)){
+    const stop=g.events.find(e=>e.type==='spat');
+    assert.deepEqual([stop.x,stop.y,stop.hit],hit?[13,3,r.id]:[19,0,-1]);
+    assert.equal(r.body.length,hit?3:6);
+  }
+}
+function collision(g,seat,gold){
+  const p=g.snakes[seat];
+  assert.equal(p.body.length,gold?8:3);
+  assert(g.events.some(e=>e.snake===p&&e.type==='crash'&&e.lost===3));
+  wetLanding(g,seat);
+}
+function wetLanding(g,seat){
+  const e=g.events.find(e=>e.type==='spat');
+  assert.equal(e.snake,g.snakes[seat]);
+  assert.deepEqual([e.lx,e.ly],[19,0]);
+  const fruit=g.food.find(food=>food.x===19&&food.y===0);
+  assert.equal(fruit.slideUntil,26);
+  assert.equal(fruit.spitBy,seat?undefined:g.snakes[seat].id);
+}
+const wet='I slide over my wet mushroom.';
+function receipt(f,seat,known,prior,fresh,shot,extra,detail){
+  const tally={youShield:2,youRefill:2,youCharged:1};
+  if(extra===wet)tally.youSpitWet=1;
+  if(known||fresh)tally[refusal]=known?2:1;
+  if(prior||shot)tally.youSpatOn=prior+Number(shot);
+  assert.deepEqual(structuredClone(f.devices[seat]['snake-taught']),tally,detail);
+}
+function expected(t,mode,known,prior,gold,seat){
+  const fresh=t>=6&&!known;
+  const shot=mode!=='dodge'&&mode!=='locked'&&prior<2&&t>=17;
+  const crash=mode==='locked'&&t===21, last=crash&&!gold;
+  let extra='';
+  if(last)extra='At\u00a03, a crash knocks me out.';
+  else if(crash&&(!seat||fixed))extra=wet;
+  return {fresh,shot,crash,last,extra};
+}
+function checkReading(f,seat,mode,known,prior,gold) {
+  const g=seat?f.view:f.local,t=g.tick;
+  const reader=seat?f.guest:f.solo,p=g.snakes[seat];
+  const before=structuredClone(g.snakes),state=reader.layout();
+  assert.deepEqual(structuredClone(g.snakes),before);
+  const {fresh,shot,crash,last,extra}=expected(t,mode,known,prior,gold,seat);
+  const end=mode==='dodge'?13:10;
+  const reading=t<end?(fresh?refused:bank):shot?reply:extra;
+  assert.equal(!!g.told.atThree,last);
+  if(crash) {
+    collision(g,seat,gold);
+    assert.equal(state.text,extra);
+  }
+  const detail=JSON.stringify({seat,t,mode,known,prior,state});
+  assert.equal(state.live,reading?p.name+': '+reading:'',detail);
+  if(t<=6||!reading||t===17)assert.equal(state.text,reading,detail);
+  const history=[bank];
+  if(fresh)history.unshift(refused);
+  if(shot)history.unshift(reply);
+  if(extra)history.unshift(extra);
+  assert.equal(state.log,history.map(line=>p.name+' '+line).join(''),detail);
+  receipt(f,seat,known,prior,fresh,shot,extra,detail);
+  assert.equal(!!g.told.youSpitWet,extra===wet);
+  assert.equal(!!g.told.charged,true);
+  assert.equal(!!g.told.youSpatOn,shot);
+  assert.equal(!!g.told.youMushroomSpit,shot);
+}
+function play(touch,gold,known,mode,prior=0){
+  const f=startPair(touch,gold,known,prior);
+  const {me,host,step,local,view}=f;
+  while(host.tick<(mode==='dodge'?13:21)){
+    steer(f,mode);
+    step();
+    if(host.tick>=13&&host.tick<=17) {
+      assert.deepEqual([...me.queue],mode==='locked'&&host.tick>=16?[D.right]:[]);
+      assert.deepEqual([...f.pending()],[...me.queue]);
+    }
+    for(const [g,i] of [[host,1],[local,0],[view,1]]){
+      checkStart(g,i,gold);
+      if(mode!=='dodge')checkReply(g,i,mode);
+      else assert(!g.snakes[i].cheek);
+    }
+    for(const seat of [0,1])checkReading(f,seat,mode,known,prior,gold);
+  }
+}
+function checkSlide(f,seat) {
+  const g=seat?f.view:f.local,p=g.snakes[seat];
+  const state=(seat?f.guest:f.solo).layout();
+  if(g.tick<21)return;
+  if(g.tick===21)wetLanding(g,seat);
+  const detail=JSON.stringify({seat,t:g.tick,state});
+  const credit=!seat||fixed;
+  assert.equal(state.live,credit?p.name+': '+wet:'',detail);
+  if(g.tick===21)assert.equal(state.text,credit?wet:'',detail);
+  assert.equal(state.log.split(wet).length-1,Number(credit),detail);
+  assert.equal(!!g.told.youSpitWet,credit);
+  receipt(f,seat,false,2,true,false,credit?wet:'',detail);
+}
+function slide(touch,gold){
+  const f=startPair(touch,gold,false,2);
+  while(f.host.tick<24) {
+    approach(f,'slide');
+    if(f.host.tick===17)f.press('right');
+    f.step();
+    for(const [g,i] of [[f.host,1],[f.local,0],[f.view,1]]){
+      checkStart(g,i,gold);
+      checkReply(g,i,'right');
+      if(g.tick===23){
+        assert.deepEqual([...head(g.snakes[i])],[19,0]);
+        assert(!g.snakes[i].cheek);
+        assert(g.food.some(item=>item.x===19&&item.y===0&&item.slideUntil===26));
+      }
+    }
+    for(const seat of [0,1])checkSlide(f,seat);
+  }
+}
+for(const touch of [false,true])for(const gold of [false,true])slide(touch,gold);
+console.log('4 unopposed wet returns passed',fixed?'strict':'with local credit only');
+if(!process.argv.includes('--wet-only')){
+for(const touch of [false,true])for(const gold of [false,true]){
+  for(const mode of ['down','right','locked','dodge'])play(touch,gold,true,mode);
+  play(touch,gold,false,'down',1);
+  play(touch,gold,true,'down',2);
+}
+console.log('24 bank and reply pairs passed, including a miss, a locked shot, an incoming miss and both crash costs.');
+}

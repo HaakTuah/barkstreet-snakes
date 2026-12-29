@@ -1,0 +1,70 @@
+// A plain jump aimed at a lasting bridge, followed by a flash that brings the tail forward.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const require = createRequire(path.resolve('tools/game-files.js'));
+const setup = fs.readFileSync('tools/rules/00-setup.js','utf8').split('\n').slice(7).join('\n');
+const load = vm.compileFunction(setup+'\nreturn {E,T,board,seededWhile};', ['ROOT','require','vm','fs','path']);
+function replay(seat, flash, shield, mode) {
+  const {E,T,board,seededWhile} = load(process.cwd(),require,vm,fs,path);
+  return seededWhile(1, () => {
+    const landing = mode==='land', held = mode==='stay';
+    const rider = [[4,5,6,7].map(y=>[19,held ? y : y+1]), 'up'];
+    const bridge = [[[18,0],[17,0],[16,0],[15,0],[14,0]], 'right'];
+    const g = board(seat ? [bridge,rider] : [rider,bridge]);
+    const r = g.snakes[seat], b = g.snakes[1-seat];
+    g.holes.add(19);
+    b.leaps = 1;
+    if (shield) b.shieldUntil = g.time + T.GOLDEN_SHIELD_MS;
+    const at = c => [c.x,c.y];
+    const tap = s => { E.leap(g,s); E.letGo(g,s); };
+    for (let move=1; move<=5; move++) {
+      assert.ok(g.snakes.every((s,i)=>s.id===i && s.isPlayer && !s.autopilot && s.alive && !s.grow && s.nextStarve>g.time));
+      if (move===1) tap(b);
+      if (move===3 && landing) { tap(r); tap(r); }
+      if (move===4 && flash) E.flash(g,b);
+      E.step(g);
+      if (move===1) assert.ok(b.flight.gold && !b.flight.held);
+      if (move===2) {
+        assert.ok(b.landing && !b.flight);
+        assert.deepEqual(at(b.body[1]),[19,0]);
+        assert.equal(b.body.length,5);
+      }
+      if (landing && (move===3 || move===4)) {
+        assert.ok(r.flight && !r.flight.gold && r.air);
+        assert.deepEqual(at(r.flight.land),[19,0]);
+      }
+      if (move===4) {
+        assert.deepEqual(at(r.body[0]),[19,held ? 0 : 1]);
+        assert.deepEqual(at(b.body.at(-1)),[flash ? 19 : 18,0]);
+        assert.equal(g.events.some(e=>e.snake===b && e.type==='dash' && e.plain),flash);
+      }
+    }
+    assert.ok(!r.flight && b.alive);
+    assert.equal(r.landing,landing);
+    assert.deepEqual(at(r.next),[19,held ? -1 : 0]);
+    assert.deepEqual(at(b.body[0]),[23,0]);
+    const hit = g.events.find(e=>e.snake===b && e.type==='crash');
+    if (!flash) {
+      assert.ok(!hit && r.alive);
+      assert.deepEqual(at(r.body[0]),[19,0]);
+    } else {
+      assert.equal(hit.cause,'hit the edge');
+      assert.equal(hit.lost,shield ? 0 : 2);
+      assert.equal(Boolean(hit.shield),shield);
+      assert.equal(r.alive,held ? shield : !landing);
+    }
+    assert.equal(b.body.some(c=>c.x===19 && c.y===0),!flash || shield);
+    const source = (r.alive && g.events.find(e=>e.snake===r && e.type==='crash')) || r;
+    return [r.alive,at(r.body[0]),r.fatal || '',(source.cause || '').replace(b.name,'bridge'),source.killerId===b.id?'bridge':source.killer || '',b.body.length];
+  });
+}
+for (const [mode,flash,shield] of [['land',false,false],['land',true,false],['land',true,true],['walk',true,true],['stay',true,true],['stay',true,false]]) {
+  const pair = [0,1].map(seat=>replay(seat,flash,shield,mode));
+  console.log(JSON.stringify({mode,flash,shield,riderFirst:pair[0],bridgeFirst:pair[1]}));
+  if (JSON.stringify(pair[0])!==JSON.stringify(pair[1])) process.exitCode=1;
+}

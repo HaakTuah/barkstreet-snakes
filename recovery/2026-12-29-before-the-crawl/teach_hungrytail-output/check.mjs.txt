@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name=>req(name), {main: {path: resolve('tools')}}), process: {argv: []}, console
+});
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return !this.firstElementChild?.firstElementChild ? 185 : 205; }
+  get offsetHeight() { return 44; }
+}
+const speech = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const blocked={x:0,y:0,w:360,h:360};
+// Inert Element and board adapter above from the candidate check.
+// Register the game's real keyboard, pointer and touch listeners.
+// Timer ids are inert. Drive queue transitions directly, never wait.
+const lessonText=read('game/lessons.js');
+const local=[
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  '({Lessons,toast,nextToast,endToast,toastFade,waiting,bannerLog,newsFree,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const row=(x,y,n=5)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+const up=(x,y,n)=>[Array.from({length:n},(_,i)=>[x,y+i]),'up'];
+function setup(touch,bodies,food=[],time=7100,device={}) {
+  const g=seededWhile(7,()=>board(bodies,{food,time}));
+  const [me,other]=g.snakes;
+  g.tick=60;
+  for(const s of g.snakes) {
+    s.lastAte=g.time-1200;
+    s.nextStarve=s.lastAte+T.HUNGER_MS;
+  }
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=180;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+  }}};
+  const performance={now:()=>g.time};
+  const inputs={};
+  const document={body,createElement:tag=>new Element(tag),querySelector:()=>null,
+    addEventListener:(name,fn)=>(inputs[name]??=[]).push(fn)};
+  runInNewContext(speech,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+  api.reset(g);
+  const ctx={theGame:g,Records:{kept:{load:k=>structuredClone(device[k]),save:(k,v)=>device[k]=structuredClone(v)}},online:null,state:'running',Engine:E,DIRS:D,TUNE:T,hosting:()=>false,guesting:()=>false,
+    touchFirst:touch,flashedEver:false,FLAVOR:{weather:{}},inWords:String,
+    pick:xs=>xs[0],Sound:{play(){},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:360,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  const q=runInNewContext(local,ctx);
+  const place=hint=>api.layout(0,360,me,true,()=>{ q.toastFade(); return hint; });
+  const step=(fatal=false)=>{
+    assert(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+    const dying=E.step(g);
+    assert.equal(dying.length, Number(fatal));
+    q.Lessons.announce(dying);
+  };
+  const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+  const key=(key,code,repeat=false)=>fire('keydown',{key,code,repeat});
+  const finger=(dx=0,dy=0)=>{
+    const touch=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+    touch('touchstart',0,0);
+    if(dx||dy)touch('touchmove',dx,dy);
+    touch('touchend',dx,dy);
+  };
+  const click=button=>fire('pointerdown',{pointerType:'mouse',button});
+  return {g,me,other,ctx,fire,api,step,place,key,finger,click,q,toastEl,announcer,status:body.firstElementChild,logEl,
+    get bubble(){return boardEl.firstElementChild}, get label(){return boardEl.firstElementChild?.firstElementChild?.firstElementChild}};
+}
+function banner(u,text) {
+  return !u.toastEl.hidden && !u.toastEl.classList.contains('leaving') && u.toastEl.textContent===text;
+}
+const at=(s,x,y)=>s.alive && s.body[0].x===x && s.body[0].y===y;
+function fork(touch,n,tired,x=16) {
+  const device={};
+  const me=[...up(10,20,4)[0],...up(9,20,4)[0].reverse(),...up(8,20,4)[0],...up(7,20,4)[0].reverse()];
+  const bodies=[[me,'up'],row(x,18,n)];
+  const u=setup(touch,bodies,[[3,3],[4,4],[3,4,'mushroom'],[4,3,'mushroom']],16200,device);
+  u.device=device;
+  const hole=(x,y)=>u.g.holes.add(y*T.GRID+x);
+  for(let y=20;y<T.GRID;y++){hole(6,y);hole(14,y);}
+  for(let x=7;x<=13;x++)if(x!==10)hole(x,19);
+  hole(10,18);
+  if(tired)u.me.restedAt=u.g.time+T.STAMINA_MS;
+  u.api.setEnabled(false);
+  u.api.onSpeak(()=>assert.fail('shared speech'));
+  u.q.toast('Shared news.',2800,'','round');
+  return u;
+}
+function checkLine(u,expected) {
+  const {ctx,device,g,logEl,status}=u;
+  assert(banner(u,'Shared news.'));
+  assert.equal(logEl.children.length,Number(!!expected));
+  for(const [lesson,key] of [['islandHop','islandHop'],['bridgeFirst','bridge']]){
+    const seen=lesson===expected;
+    assert.equal(status.textContent.includes(ctx.FLAVOR[lesson]),seen,lesson+' status');
+    assert.equal(logEl.textContent.includes(ctx.FLAVOR[lesson]),seen,lesson+' log');
+    assert.equal(!!g.told?.[key],seen,key+' this round');
+    assert.equal(device['snake-taught']?.[lesson]||0,Number(seen),lesson+' on device');
+  }
+  if(expected==='islandHop')assert.match(u.label.textContent,ctx.touchFirst?/Tap/:/Space/);
+  if(expected==='bridgeFirst')assert(!u.label);
+}
+
+// Adapter and pocket from supportread. Hunger can spend growth during a
+// long stun. On waking the crawl spends another unit on the same move.
+function approach(touch, wait, grow, stays) {
+  const u=fork(touch,7,true), {g,me,other}=u;
+  other.stunUntil=g.tick+wait;
+  other.grow=grow;
+  other.nextStarve=g.time+E.tickMs(g);
+  other.lastAte=other.nextStarve-T.HUNGER_MS;
+  u.step();u.place();
+  assert.equal(other.nextStarve,g.time);
+  assert(at(me,10,19)&&at(other,16,18));
+  checkLine(u,stays?'bridgeFirst':null);
+  u.step(!stays);
+  assert.equal(other.grow,0);
+  assert.equal(other.body.length,6+grow);
+  assert.equal(other.body.some(c=>c.x===10&&c.y===18),stays);
+  if(!stays){assert(!me.alive&&me.fatal==='boxed');return;}
+  assert(at(me,10,18));
+  u.step();
+  assert(at(me,10,17));
+}
+// The offer was blocked on approach. The next hunger loss becomes due
+// when we're already on the tail, with a free step off onto bark.
+function riding(touch) {
+  const u=fork(touch,7,true), {g,me,other}=u;
+  g.holes.clear();g.holes.add(18*T.GRID+10);
+  other.stunUntil=g.tick+3;
+  u.step();u.place(blocked);
+  checkLine(u,null);
+  other.nextStarve=g.time+E.tickMs(g);
+  other.lastAte=other.nextStarve-T.HUNGER_MS;
+  u.step();u.place();
+  assert(at(me,10,18)&&at(other,16,18));
+  assert.equal(other.nextStarve,g.time);
+  checkLine(u,'bridgeFirst');
+  u.step();
+  assert(at(me,10,17)&&at(other,16,18));
+  assert.equal(other.body.length,6);
+}
+for(const touch of [true,false]){
+  riding(touch);
+  approach(touch,3,1,true);
+  approach(touch,1,2,true);
+  approach(touch,3,0,false);
+  approach(touch,1,1,false);
+}
+// A stunned snake at minimum length cannot eat before hunger takes it.
+// The rider falls even though the neck still covered the hole at entry.
+function smallest(touch,grow) {
+  const u=fork(touch,T.MIN_LENGTH,true,11), {g,me,other}=u;
+  other.stunUntil=g.tick+3;
+  other.grow=grow;
+  other.nextStarve=g.time+E.tickMs(g);
+  other.lastAte=other.nextStarve-T.HUNGER_MS;
+  u.step();u.place();
+  assert(at(me,10,19)&&at(other,11,18));
+  checkLine(u,grow?'bridgeFirst':null);
+  u.step(grow?0:2);
+  if(grow) assert(at(me,10,18)&&at(other,11,18));
+  else assert(other.fatal==='hunger'&&me.fatal==='hole');
+}
+for(const touch of [true,false]){
+  smallest(touch,0);
+  smallest(touch,1);
+}
+console.log('Riding, extended stun, growth and minimum length passed on both inputs.');

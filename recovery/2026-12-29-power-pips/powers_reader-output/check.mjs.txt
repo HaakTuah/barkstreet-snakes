@@ -1,0 +1,134 @@
+// Detached #843 check for a change in pip selection, shared state or star offsets.
+import assert from 'node:assert/strict';
+import {readFileSync, openSync, readSync, closeSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const patch = readFileSync(new URL('../power_marks-output/fix.patch', import.meta.url), 'utf8');
+assert.equal(createHash('sha256').update(patch).digest('hex'), 'cf2cd326b95845dd76b2264f74524b17f119bc1d0fa90b26865fdb02684a2103');
+const file = openSync(new URL('../powers_reader/render/marks.js', import.meta.url), 'r');
+const lines = [], byte = Buffer.alloc(1);
+for (let line = []; lines.length < 184;) {
+  assert.equal(readSync(file, byte), 1);
+  if (byte[0] === 10) {
+    lines.push(Buffer.from(line).toString());
+    line = [];
+  } else line.push(byte[0]);
+}
+closeSync(file);
+// Use the single reviewed hunk. Only drawPips, placement and starsOff enter either context.
+const hunk = patch.trimEnd().split('\n').slice(3);
+const side = omit => hunk.filter(s => !s.startsWith(omit)).map(s => s.slice(1));
+assert.deepEqual(side('+'), lines.slice(24,43));
+const selected = part => [...lines.slice(0,24), ...part, ...lines.slice(43,55), ...lines.slice(157,184)].join('\n');
+function isolate(part) {
+  return runInNewContext(`"use strict";
+    const CELL=32, SIZE=24*CELL, PIP_RING=2.3, STAR_TIP=1.3, anim=new Map();
+    let PIPS=new Float64Array(18), trace=[], marks=[];
+    function drawPip(...a) { marks.push(a); }
+    ${selected(part)}
+    const arc=pipArc;
+    pipArc=(...args)=>{
+      const score=arc(...args);
+      trace.push([args[2],score,PIP_SX,PIP_SY]);
+      return score;
+    };
+    (mode,args,flags)=>{
+      const saved=PIPS;
+      marks=[]; trace=[];
+      if(mode==='star') anim.set(args[0],flags);
+      const value=({place:placePips,draw:drawPips,star:starsOff})[mode](...args);
+      anim.clear();
+      return {value,trace,marks,moved:PIP_MOVED,r:PIP_R,sx:PIP_SX,sy:PIP_SY,same:saved===PIPS,pips:[...PIPS]};
+    }`, {}, {contextCodeGeneration:{strings:false,wasm:false}});
+}
+const before = isolate(side('+')), after = isolate(side('-'));
+const counts = {place:0, draw:0, star:0};
+function compare(mode, args, flags) {
+  const old = structuredClone(before(mode,args,flags));
+  const out = structuredClone(after(mode,args,flags));
+  assert.deepEqual(out,old);
+  counts[mode]++;
+  return out;
+}
+function place(...args) {
+  const out=compare('place',args), t=out.trace;
+  assert.equal(out.value,args[5]+args[6]);
+  assert.equal(out.moved,t.length>1);
+  assert.ok(out.pips.every(Number.isFinite));
+  if (args[7]) {
+    const firstFit=t.findIndex(v=>v[1]===0);
+    if (firstFit>=0) assert.equal(firstFit,t.length-1);
+    else {
+      assert.equal(t.length,126);
+      const best=Math.min(...t.slice(0,-1).map(v=>v[1]));
+      assert.deepEqual(t.at(-1),t.find(v=>v[1]===best));
+    }
+  } else assert.equal(t.length,1);
+  return out;
+}
+const h=32*0.54, mid=384;
+const straight=place(mid,mid,0,h,0,1,0,true);
+assert.equal(straight.moved,false);
+assert.deepEqual(straight.pips.slice(0,3),[mid+(h+6.4),mid,0]);
+const swing=place(16,mid,1.8,h,0,1,0,true);
+assert.deepEqual(swing.trace.map(t=>t[0]),[1.8,1.75]);
+assert.equal(swing.pips[2],1.75);
+const tie=place(16,16,Math.PI/4,h,0,3,3,true);
+assert.deepEqual(tie.trace.slice(0,-1).filter(t=>t[1]===tie.trace.at(-1)[1]).map(t=>t[0]),[Math.PI/4+0.2, Math.PI/4-0.2]);
+assert.equal(tie.trace.at(-1)[0],Math.PI/4+0.2);
+const corner=place(16,16,0,h,0,3,3,true);
+assert.equal(corner.trace.at(-1)[0],12*0.05);
+for (let i=0;i<18;i+=3) {
+  const [x,y,a]=corner.pips.slice(i,i+3);
+  assert.equal(x,16+Math.cos(a)*32+corner.sx);
+  assert.equal(y,16+Math.sin(a)*32+corner.sy);
+  assert.ok(Math.min(x,y)>=10.21-1e-12);
+}
+const zero=place(16,16,0,h,0,0,0,true);
+assert.deepEqual(zero.pips,corner.pips);
+assert.deepEqual([zero.same,zero.moved,zero.sx,zero.sy],[true,false,0,0]);
+const wrapped=place(-64,mid,Math.PI,h,0,0,2,false);
+assert.ok(wrapped.pips[0]<0 && wrapped.sx>0 && !wrapped.moved);
+const big=place(mid,mid,0,1024,0,3,3,true);
+assert.ok(big.pips.some((v,i)=>i%3!==2&&(v<0||v>768)));
+for(let l=0;l<=3;l++) for(let d=0;d<=3;d++) {
+  const n=l+d;
+  const marks=compare('draw',[mid,mid,Math.PI,h,0,l,d,true]).marks;
+  assert.equal(marks.length,n);
+  marks.forEach(([x,y,a,r,leap],i)=>{
+    assert.equal(leap,i<l);
+    assert.equal(r,n>2?3.84:4.48);
+    if(i) {
+      const spacing=(n>2?0.44:0.78)*(i===l?(n>2?1.35:1.6):1);
+      assert.ok(Math.abs(marks[i-1][2]-a-spacing)<1e-12);
+    }
+  });
+  for (const [x,y] of [[0,0],[23,0],[23,23],[0,23],[12,12],[0,12]]) {
+    for (const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      const snake={leaps:l,dashes:d,body:[{x,y}],dir:{x:dx,y:dy}};
+      for(const star of [false,true]) for(const offs of [false,true]) {
+        const result=compare('star',[snake],{star,offs});
+        const cy=y*32+16+result.value;
+        assert.ok(cy>=13.44 && cy<=768-13.44);
+        if(!n) assert.equal(result.value,(y===0?1:-1)*(23.04+(star?8.32:0)));
+        else assert.equal(result.moved,result.trace.length>1);
+      }
+      for(const swell of [0,0.38,0.5]) {
+        const out=place(x*32+16,y*32+16,Math.atan2(dy,dx)+Math.PI,h,swell,l,d,true);
+        assert.equal(out.same,true);
+        const margin=(out.r+2.3)*1.5+1;
+        out.pips.slice(0,n*3).forEach((v,i)=>{
+          if(i%3!==2) assert.ok(v>=margin-1e-12 && v<=768-margin+1e-12);
+        });
+      }
+    }
+  }
+}
+// Deliberate over-cap input exercises allocation and subsequent reuse only.
+const grown=place(mid,mid,0,h,0,4,3,true);
+assert.deepEqual([grown.same,grown.pips.length],[false,21]);
+const small=place(16,16,1,h,0,0,1,true);
+assert.equal(small.same,true);
+assert.deepEqual(small.pips.slice(3),grown.pips.slice(3));
+console.log({counts,tie:tie.trace.at(-1),corner:corner.trace.at(-1),big:big.trace.at(-1)});

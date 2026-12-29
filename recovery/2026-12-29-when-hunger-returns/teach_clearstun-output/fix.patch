@@ -1,0 +1,14 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 335d4fa..ddb04c2 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -955,6 +955,9 @@ const Lessons = {
+   followTurn(game, me) {
+     const input = Lessons.guestTurns.get(me);
+     if (!input || input.tick === game.tick) return;
++    // A crash clears the whole queue, even under a shield. Turns pressed
++    // during the stun after that move still wait for the snake to wake.
++    if (game.events.some(e => e.snake === me && e.type === 'crash')) return Lessons.guestTurns.delete(me);
+     if (input.queue[0] === me.dir) {
+       input.queue.shift();
+       input.missed = 0;

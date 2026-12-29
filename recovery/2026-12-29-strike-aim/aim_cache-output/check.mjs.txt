@@ -1,0 +1,72 @@
+// The warning stays on its target, and a new grip must still leave time to crouch.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('render/bird.js', 'utf8');
+function excerpt(first, end) {
+  const a = source.indexOf(first), b = source.indexOf(end, a);
+  assert(a >= 0 && b > a);
+  return source.slice(a, b);
+}
+const calls = [], events = [], perches = new Map();
+function perch(cell, x, side = 'ledge', flip = 1) {
+  perches.set(cell, {x, y: 790, side, flip});
+}
+perch(12, 100); perch(8, 100, 'left'); perch(34, 300); perch(33, 299); perch(35, 700, 'right', -1);
+const near = {x:300,y:690}, far = {x:300,y:-110};
+let preferred = near;
+const w = {target:[34],last:[],gaze:-1,strikeAt:17,pecks:0};
+const ctx = {
+  GRID:24, CELL:32, ARRIVAL_SPOT:12, birdLayout:0, game:{tick:0}, T:{PECK_AIM_TICKS:17}, reduced:false,
+  spotIn(cells) {calls.push(['spot', cells[0]]); return cells[0];},
+  perchAt(i) {calls.push(['perch', i]); return perches.get(i);},
+  drumChoice(state, i, flip) {assert.equal(state,w); calls.push(['choice',i,flip]); return preferred;},
+  drumTable(n) {calls.push(['table',n]); return [0,20,37,57,100];}
+};
+const before = Object.keys(ctx);
+const A = runInNewContext(excerpt('const B_SETTLE', 'let B_IN') + excerpt('const flightMs', 'const smooth') +
+  excerpt('const plan =', '// ...and after the strike') + '\nplan', ctx);
+assert.deepEqual(Object.keys(ctx).filter(k => !before.includes(k)), ['aimPlan']);
+assert.equal(ctx.aimPlan.name, 'aimPlan');
+assert.equal(ctx.aimPlan.length, 2);
+const descriptor = Object.getOwnPropertyDescriptor(ctx, "aimPlan");
+assert(descriptor.writable && descriptor.enumerable);
+const times = A.times;
+function step(tick, to, expected, ms = 90) {
+  ctx.game.tick = tick;
+  calls.length = 0;
+  assert.equal(ctx.aimPlan(w, ms, to), A);
+  assert.equal(A.times, times);
+  assert(A.drum === near || A.drum === far);
+  assert.equal(A.tx, (w.target[0] % 24) * 32 + 16);
+  assert.equal(A.ty, Math.floor(w.target[0] / 24) * 32 + 16);
+  assert.equal(calls.map(c => c[0][0]).join(''), 's' + (w.last.length ? 's' : '') + expected);
+  events.push(structuredClone({calls, A}));
+}
+step(0, undefined, 'ppct');
+assert.equal(A.prev,12); assert.equal(A.H,210); assert.equal(A.F,242);
+assert.equal(A.from,perches.get(34)); assert.equal(A.hop,perches.get(12));
+assert.deepEqual([...A.times],[-100,-80,-63,-43,0]);
+step(1,1320.01,''); step(1,1320,'c'); step(1,1310,''); step(2,undefined,'');
+preferred = far;
+step(2,960,'c'); assert.equal(A.drum,near); assert.equal(A.chose,2);
+step(2,961,''); step(3,960.01,'c'); assert.equal(A.drum,far);
+assert.equal(A.depart,760); assert.equal(A.H,210);
+preferred = near;
+step(4,960,''); assert.equal(A.drum,far); step(4,960.01,'c');
+assert.equal(A.depart,462); step(5,662,''); step(5,662.01,'c');
+w.gaze = 0; perch(0, 80); step(6,1200,'ppct'); assert.equal(A.prev,0);
+w.last = [33]; step(6,1200,'ppct'); assert.equal(A.hop,null);
+w.last = [34]; step(6,1200,'ppct'); step(6,1200,'');
+w.gaze = 8; step(6,1200,''); assert.equal(A.prev,34);
+w.target = [35]; step(6,1200,'ppct'); w.last = [8]; step(6,1200,'ppct');
+assert.equal(A.from,perches.get(8)); assert.equal(A.hop,null);
+ctx.birdLayout++; perch(8,120,'ledge'); step(6,1200,'ppct'); assert.equal(A.from,perches.get(35));
+w.strikeAt++; step(6,1200,'ppct'); w.pecks++; step(6,1200,'ppct');
+ctx.reduced = true; step(6,1200,'ppct'); assert.deepEqual([...times],[-80,0]);
+step(6,1200,'ppct',100); ctx.T.PECK_AIM_TICKS = 13; step(6,1200,'ppct',100);
+const hop = A.H;
+preferred = far; step(7,970,'c',100); assert.equal(A.drum,far); assert.equal(A.H,hop);
+assert.equal(A.F, 540 * (620 / (540 + A.H0)));
+console.log(process.argv.includes('--trace') ? JSON.stringify(events) : events.length + ' isolated calls passed');

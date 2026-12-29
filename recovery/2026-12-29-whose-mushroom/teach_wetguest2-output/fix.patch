@@ -1,0 +1,26 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 38dfce1..72b9f0d 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -516,12 +516,18 @@ const Lessons = {
+       ? { x: shot.lx, y: shot.ly, power: shot.power, slideUntil: game.tick - 1 + TUNE.OWN_SPIT_TICKS }
+       : previous;
+     if (game.tick >= slideUntil) return;
+-    // A head can take it or the bird can move it on the very tick it lands.
++    const at = Lessons.wetPosition(game, x, y);
++    if (!at) return;
++    return game.food.find(f => f.kind === 'mushroom' && f.x === at.x && f.y === at.y &&
++      f.power === power && f.slideUntil === slideUntil);
++  },
++
++  // A head can take it or the bird can move it on the very tick it lands.
++  wetPosition(game, x, y) {
+     const change = game.events.find(e => (e.type === 'eat' || e.type === 'knock') &&
+       e.kind === 'mushroom' && e.x === x && e.y === y);
+     if (change && change.tx == null) return;
+-    return game.food.find(f => f.kind === 'mushroom' && f.x === (change?.tx ?? x) &&
+-      f.y === (change?.ty ?? y) && f.power === power && f.slideUntil === slideUntil);
++    return { x: change?.tx ?? x, y: change?.ty ?? y };
+   },
+
+   ownWet(game, me, f) {

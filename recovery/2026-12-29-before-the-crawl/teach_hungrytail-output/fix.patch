@@ -1,0 +1,24 @@
+diff --git a/game/banners.js b/game/banners.js
+index 9b7d2e4..1c81776 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -39,12 +39,17 @@ function bridgeNear(s, teaching = false) {
+   const others = theGame.snakes.filter(o => o.alive && o !== s);
+   return others.flatMap(o => {
+     if (teaching && (o.flight || theGame.holes.has(tile(o.body[0])))) return [];
+-    const delay = (o.grow || 0) + Math.max(0, o.stunUntil - theGame.tick);
++    // Hunger due now takes growth or a segment before even a stunned
++    // snake can move (engine/step.js). A rider counts before that loss.
++    const length = o.body.length + (o.grow || 0) - Number(o.nextStarve <= theGame.time);
++    const wait = Math.max(0, o.stunUntil - theGame.tick);
+     return o.body.filter((c, j) => {
+       const distance = Math.abs(c.x - h.x) + Math.abs(c.y - h.y);
+       if (!j || distance > 4 || !theGame.holes.has(tile(c))) return false;
+       if (!teaching) return true;
+-      if (o.body.length - j + delay <= distance || others.some(r => tile(r.body[0]) === tile(c))) return false;
++      const moves = Math.max(0, distance - wait);
++      if (distance && (length < TUNE.MIN_LENGTH || length - j <= moves)) return false;
++      if (others.some(r => tile(r.body[0]) === tile(c))) return false;
+       return !s.body.some((b, i) => i > 0 && tile(b) === tile(c));
+     });
+   });

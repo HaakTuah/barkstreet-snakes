@@ -1,0 +1,132 @@
+// From the inspected checkout, use Node 24 with --permission --allow-fs-read=.
+// plus read access to this script. No game, browser, storage, audio or renderer.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+const read = path => readFileSync(path, 'utf8').split('\n');
+const part = (lines, a, b = a) => lines.slice(a-1, b).join('\n');
+const core = read('game/core.js'), round = read('game/round.js'), cards = read('game/cards.js');
+const hud = read('game/hud.js'), scores = read('scores-screen.js');
+const code = [
+  part(core,242,247), part(core,190,193), part(core,197,209),
+  'const FLAVOR = {',part(core,96),part(core,117,118),part(core,140),'};',
+  part(scores,8),part(scores,10),
+  part(read('records.js'),13), 'Object.assign(Records,{clock,ordinal,MAX_SCORES});',
+  part(round,222,237), part(round,249,303), part(round,317,328),
+  part(cards,7,100), part(hud,52,100), part(read('game/toasts.js'),243)
+].join('\n');
+const board = read('style/small-boards.css');
+function bound(a,b,selector) {
+  assert.ok(part(board,b).includes(selector) && part(board,b).includes('display: none'));
+  return Number(part(board,a).match(/max-height: (\d+)px/)[1]);
+}
+const row = ':has(.name-row:not([hidden])) ';
+const endBadge=bound(118,119,'.card.ended'+row+'.badge'), anyBadge=bound(121,122,'.card'+row+'.badge');
+const endQuip=bound(115,116,'.card.ended'+row+'.flavor'), anyQuip=bound(99,100,'.card'+row+'.flavor');
+const noteLimit=bound(103,104,'.card.noting .name-row:not(:focus-within)');
+assert.match(part(board,104), /\.noting \.badge/);
+assert.match(part(read('style/panels.css'),48), /\.noting #overlay-text, \.card\.noting \.flavor .*display: none/);
+// Apply only the named selectors for the target states at heights above 340.
+function visible(c,h=382) {
+  assert.ok(h>340);
+  const note=c.cardEl.classList.has('noting'), ended=c.cardEl.classList.has('ended');
+  const row=!c.nameRow.hidden, words=!note && !c.cardText.hidden;
+  const name=row && (!note || h>noteLimit || c.document.activeElement===c.nameInput);
+  const badge=!c.badgeEl.hidden && !(row && h<=(ended?endBadge:anyBadge)) && !(note&&h<=noteLimit);
+  const quip=!c.flavorEl.hidden && !note && !(row&&h<=(ended?endQuip:anyQuip));
+  return [words&&'facts',badge&&'best',quip&&'quip',name&&'name',note&&'note'].filter(Boolean).join(' ');
+}
+const blank=()=>{};
+function scenario({prior=17,food=18,overall=2,personal=1,win=false,early=false,named=false}={}) {
+  const calls=[], reward={}, rival={alive:!win,name:'Rival',persona:{win:['Rival line.'],blurb:'Rival note.'}};
+  const me={isPlayer:true,alive:win,eaten:food,cause:'starved',killer:'hunger',fatal:'hunger'};
+  const theGame={snakes:[me,rival],time:161000,withPlayer:true};
+  if(early) theGame.snakes.push({alive:true});
+  const c={calls,me,rival,reward,theGame,best:prior,document:{activeElement:null},online:null,state:'running',
+    newGame:{rounds:new Map([[theGame,reward]])},lastFrame:0,TUNE:{ROUND_END_PAUSE:600},
+    touchFirst:true,firstCard:false,noted:null,performance:{now:()=>0},dotColor:blank,powerWords:()=>'',pick:list=>list[0],
+    Records:{rankOf:()=>({overall:early&&c.state!=='over'?overall-2:overall,personal}),
+      hasName:()=>named,getName:()=>'Sprig',recordPlayer:()=>'row',setBest:blank},
+    Sound:{play:key=>calls.push(key)},Render:{celebrate:s=>calls.push(s?'rival effect':'player effect')},
+    flashFrame:blank,Chatter:{clearBubbles:blank},flushAiResults:blank,updateControls:blank,
+    renderLobby:blank,hideToast:blank,setText:(el,text)=>el.textContent=text};
+  function elem() {
+    const classList=new Set();
+    classList.remove=x=>classList.delete(x);
+    classList.toggle=(x,y)=>y?classList.add(x):classList.delete(x);
+    return {classList,style:{setProperty:blank},setAttribute:blank,contains:()=>false,focus(){c.document.activeElement=this;}};
+  }
+  for(const id of 'overlay cardEl cardTitle cardText flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn cardLinks tagsEl badgeEl nameRow nameRank nameInput bestEl announcer noteEl noteDot noteWho noteHow noteNow'.split(' ')) c[id]=elem();
+  c.overlay.querySelector=()=>c.cardEl;
+  rival.tag={li:{...elem(),querySelector:()=>null}};
+  runInNewContext(code,c,{timeout:500});
+  c.finishSnake(me,{place:win?1:early?3:2,won:win});
+  if(early) c.youDied(); else c.endRound();
+  c.showCard(c.pendingCard);
+  return c;
+}
+const loss=scenario();
+assert.equal(loss.cardTitle.textContent,'Rival wins');
+assert.equal(loss.cardText.textContent,'You ran out of food at your smallest · 2nd place · lasted 2:41 · score 18');
+assert.equal(visible(loss),'facts name');
+assert.equal(loss.document.activeElement,loss.cardEl);
+assert.match(loss.announcer.textContent,/Rival line\. New best: 18! Hall of Fame #2/);
+assert.deepEqual(loss.calls,['rival effect','best','player effect']);
+assert.equal(visible(loss,390),'facts name');
+assert.equal(visible(loss,391),'facts best name');
+assert.equal(visible(loss,419),'facts best name');
+assert.equal(visible(loss,420),'facts best quip name');
+console.log('Runner-up, 382px',visible(loss),loss.calls.join(', '));
+console.log('Live text',loss.announcer.textContent);
+loss.openNote(loss.rival);
+assert.equal(visible(loss),'note');
+assert.equal(visible(loss,455),'note');
+assert.equal(visible(loss,456),'best name note');
+assert.equal(loss.announcer.textContent,'Rival: Rival note.');
+loss.document.activeElement=loss.nameInput;
+assert.equal(visible(loss),'name note');
+loss.closeNote();
+assert.equal(visible(loss),'facts name');
+assert.equal(loss.announcer.textContent,'Rival: Rival note.');
+const win=scenario({win:true,overall:1});
+assert.deepEqual(win.calls,['winBest','player effect','best','player effect']);
+assert.equal(visible(win),'facts best name');
+assert.equal(visible(win,403),'facts best name');
+assert.equal(visible(win,404),'facts best quip name');
+console.log('Win, 382px',visible(win),win.calls.join(', '));
+const early=scenario({early:true,overall:3});
+assert.equal(visible(early),'facts best name');
+assert.equal(early.reward.result.place,3);
+early.theGame.snakes[2].alive=false;
+early.endRound();
+early.showCard(early.pendingCard);
+assert.equal(visible(early),'facts best quip');
+assert.deepEqual(early.calls,['best','player effect','rival effect']);
+assert.equal(early.document.activeElement,early.startBtn);
+const edit=scenario({early:true,overall:3});
+edit.document.activeElement=edit.nameInput;
+edit.nameInput.value='Unfinished';
+edit.theGame.snakes[2].alive=false;
+edit.endRound();
+edit.showCard(edit.pendingCard);
+assert.equal(visible(edit),'facts name');
+assert.equal(edit.nameInput.value,'Unfinished');
+assert.equal(edit.document.activeElement,edit.nameInput);
+const saved=scenario({named:true});
+assert.match(saved.nameRank.textContent,/as Sprig\./);
+assert.equal(visible(saved),'facts name');
+assert.equal(visible(scenario({prior:0})),'facts name');
+assert.equal(visible(scenario({prior:18,overall:3})),'facts name');
+assert.equal(visible(scenario({prior:18,overall:4})),'facts quip');
+assert.equal(visible(scenario({overall:4})),'facts name');
+assert.equal(visible(scenario({overall:10})),'facts name');
+assert.match(scenario({overall:0}).nameRank.textContent,/Top of your own list/);
+assert.equal(visible(scenario({overall:0,personal:2})),'facts best quip');
+for(const prior of [0,18,19]) {
+  const control=scenario({prior});
+  assert.equal(control.best,Math.max(18,prior));
+  assert.equal(control.reward.newBest,false);
+  assert.doesNotMatch(control.announcer.textContent,/New best/);
+  assert.deepEqual(control.calls,['rival effect']);
+}
+console.log('Synthetic checks passed for attribution, controls, thresholds, retained focus and notes.');

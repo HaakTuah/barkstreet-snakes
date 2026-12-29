@@ -1,0 +1,55 @@
+// Trace every exposed side exactly once, in closed loops with the marked cells to their right.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+assert.equal(process.version, 'v24.22.3');
+const GRID = 24;
+function tracer(path) {
+  const source = readFileSync(path, 'utf8').match(/^const N2 = GRID \* GRID,[\s\S]*?^function traceCells\(m\) \{[\s\S]*?^\}/m)[0];
+  return Function('GRID', '"use strict";\n' + source + `
+    return m => {
+      traceCells(m);
+      const n = tAt[tLoops];
+      return [tAt.slice(0, tLoops + 1), tSide.slice(0, n), tX.slice(0, n), tY.slice(0, n)];
+    };`)(GRID);
+}
+const before = tracer(process.argv[2]), after = tracer(process.argv[3]);
+let cases = 0;
+function check(mask) {
+  const copy = mask.slice(), result = after(mask);
+  assert.deepEqual(mask, copy);
+  assert.deepEqual(result, before(copy));
+  const [offsets, sides, xs, ys] = result;
+  const expected = new Set();
+  for (let i = 0; i < mask.length; i++) if (mask[i]) {
+    if (!mask[i - GRID]) expected.add(i * 4);
+    if (i % GRID === GRID - 1 || !mask[i + 1]) expected.add(i * 4 + 1);
+    if (!mask[i + GRID]) expected.add(i * 4 + 2);
+    if (i % GRID === 0 || !mask[i - 1]) expected.add(i * 4 + 3);
+  }
+  const exposed = new Set(expected);
+  assert.equal(offsets[0], 0);
+  for (let l = 1; l < offsets.length; l++) {
+    const start = offsets[l - 1], end = offsets[l];
+    assert.ok(end - start >= 4);
+    for (let j = start; j < end; j++) {
+      const e = sides[j], i = e >> 2, d = e % 4, k = j + 1 === end ? start : j + 1;
+      assert.ok(expected.delete(e));
+      const dx = xs[k] - xs[j], dy = ys[k] - ys[j];
+      assert.deepEqual([dx, dy], [[1,0],[0,1],[-1,0],[0,-1]][d]);
+      assert.equal(2 * xs[j] + dx - dy, 2 * (i % GRID) + 1);
+      assert.equal(2 * ys[j] + dy + dx, 2 * Math.floor(i / GRID) + 1);
+      if (exposed.has(4 * i + (d + 1) % 4)) assert.equal(sides[k] >> 2, i);
+    }
+  }
+  assert.equal(expected.size, 0);
+  cases++;
+}
+for (let bits = 0; bits < 512; bits++) {
+  const mask = new Uint8Array(GRID * GRID);
+  for (let i = 0; i < 9; i++) mask[Math.floor(i / 3) * GRID + i % 3] = bits >> i & 1;
+  check(mask);
+}
+for (const fill of [() => 1, (x,y) => (x+y)%2, (x,y) => Number(x===23 || y===23), () => 0])
+  check(Uint8Array.from({length: GRID * GRID}, (_, i) => fill(i%GRID, Math.floor(i/GRID))));
+console.log(cases, 'synthetic masks passed');

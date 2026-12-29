@@ -1,0 +1,160 @@
+// Check lost border neighbours, flag takeovers and the order and shape of fills on visible land.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+assert.equal(process.version, 'v24.22.3');
+const base = readFileSync(0, 'utf8');
+const candidate = readFileSync('render/flags.js', 'utf8');
+const GRID = 24, N2 = GRID * GRID;
+const mask = cells => {
+  const m = new Uint8Array(N2);
+  for (const c of cells) m[c] = 1;
+  return m;
+};
+
+// Use only the relevant calculations. No frame loop, drawing context or game startup.
+function load(src) {
+  function between(first, after) {
+    const start = src.indexOf(first), end = src.indexOf(after, start);
+    assert(start >= 0 && end > start, first);
+    return src.slice(start, end);
+  }
+  const pre = {specs: [], colors: [], post: [], todo: [], holes: mask([]), step: 1};
+  const fieldSpecs = [], game = {holes: new Set([33]), snakes: []}, log = [];
+  const calc = Function('GRID', 'N2', 'pre', 'fieldSpecs', 'game', 'log', `
+    "use strict";
+    const k = 1.25, LAND_STEPS = 3, TAU = 2 * Math.PI, CELL = 32;
+    let reduced = false;
+    const near = (x,y) => x === y, bends = (a,i) => i === 0, bandR = (a,i) => i + 10;
+    const rectPiece = (...args) => log.push(['rect', ...args]), circle = (...args) => log.push(['circle', ...args]);
+    const ctx = {beginPath: () => log.push('begin'), fill: () => log.push('fill')};
+    const starPath = (a,grow) => log.push(['star',grow]);
+    ${between('function prePlan(target)', 'const preBox =')}
+    ${between('const BEND =', '// A pole as bent,')}
+    ${between('function onShown(', '// Over the snakes: a ripple')}
+    return {prePlan, bendOn, wrapping, look, flagBends, forgetBends, bodyFillsOn, reduce() { reduced = true; }};
+  `)(GRID, N2, pre, fieldSpecs, game, log);
+  return {pre, fieldSpecs, game, log, ...calc};
+}
+
+function plan(src) {
+  const {pre, fieldSpecs, prePlan} = load(src);
+  const cells = [[1], [23], [0,23], [24], [22], [47], [25], [2], [10]];
+  cells.forEach((c, color) => fieldSpecs.push({color, shown: mask(c)}));
+  const plans = [];
+  function strike(target, expected) {
+    prePlan(target);
+    assert.deepEqual(pre.todo.map(r => r.color), expected);
+    assert.deepEqual(pre.holes, mask([33, ...target]));
+    assert.equal(pre.steps, expected.length ? expected.length * 4 + 1 : 0);
+    assert.deepEqual(pre.colors, cells.map((_, i) => i));
+    for (const [i, r] of fieldSpecs.entries()) {
+      assert.equal(pre.specs[i], r);
+      assert.equal(pre.post[i], r.spare.post);
+      assert.deepEqual(r.shown, mask(cells[i]));
+      assert.deepEqual(pre.post[i], mask(cells[i].filter(c => !target.includes(c))));
+    }
+    plans.push(structuredClone(pre));
+  }
+  strike([23, 23, 9], [1, 2, 4, 5]); // no wrap to 24 or neighbour of unclaimed 9
+  const spares = fieldSpecs.map(r => r.spare.post);
+  strike([0, 23], [1, 2, 0, 3, 4, 5]);
+  strike([24], [3, 2, 6]);
+  strike([9], []);
+  fieldSpecs.forEach((r, i) => assert.equal(r.spare.post, spares[i]));
+  return plans;
+}
+
+function poses(src) {
+  const {game, flagBends, bendOn, wrapping, look, forgetBends, reduce} = load(src);
+  const body = (...pairs) => pairs.map(([x,y]) => ({x,y}));
+  const east = {alive: true, body: body([0,0],[0,0],[23,0])};
+  const south = {alive: true, body: body([0,0],[0,23])};
+  const trace = [];
+  function frame(now, owner, wraps = false, x = 0) {
+    const bent = bendOn(x,0,now), b = flagBends.get(x);
+    assert.equal(b?.who, owner);
+    if (b) assert.equal(wrapping(now), wraps);
+    trace.push(structuredClone({bent, b, look}));
+    return bent;
+  }
+  assert.equal(frame(0, undefined), false);
+  const away = {alive: true, body: body([1,3])};
+  const dead = {alive: false, body: body([0,0])};
+  game.snakes = [dead, away, east, south];
+  assert.equal(frame(10, east), false);
+  frame(65, east);
+  assert.deepEqual(look, [0.3,0,0,0.5,0]);
+  game.snakes = [south, east];
+  frame(65, east);
+  east.alive = false;
+  frame(65, south, true);
+  assert.deepEqual(look, [0.3,0,0,0.5,0]);
+  frame(175, south, true);
+  assert.deepEqual(look, [0,1,1,1,1]);
+  frame(324, south, true);
+  frame(325, south);
+  game.snakes = [];
+  frame(326, south);
+  south.body = body([2,0],[2,23]);
+  frame(330, null);
+  frame(1229, null);
+  assert.equal(frame(1230, undefined), false);
+  south.body = body([0,0],[0,23]);
+  game.snakes = [south];
+  frame(1240, south, true);
+  forgetBends(1241);
+  assert.equal(flagBends.size, 0);
+  south.body = body([1,0],[1,23]);
+  frame(1250, south, false, 1);
+  assert.deepEqual(look, [0,1,1,1,1]); // newly planted
+  reduce();
+  south.body = body([0,1],[0,0]);
+  frame(1260, south);
+  assert.deepEqual(look, [0.45,1,1,1,0]); // vertical tail
+  south.alive = false;
+  assert.equal(frame(1270, null), false);
+  const diagonal = {alive: true, body: body([0,0],[23,23])};
+  game.snakes = [diagonal];
+  frame(1280, diagonal);
+  assert.equal(look[4], 0);
+  assert.equal(look[1], 1 / Math.hypot(1,1));
+  assert.equal(look[0], 0.6 * look[1] + 0.45 * look[1]);
+  diagonal.body = body([1,0]);
+  const west = {alive: true, dir: {x: -1, y: 0}, body: body([0,0])};
+  game.snakes = [diagonal, west];
+  frame(1290, west);
+  assert.deepEqual(flagBends.get(0).to, [-0.6,0,1,1,0]);
+  return trace;
+}
+
+function shapes(src) {
+  const {log, bodyFillsOn} = load(src);
+  const a = {n: 4, pts: [16,16,48,48,80,48,112,48], cor: [48,16,80,48,112,48], rad: [6,5,4,3], star: true};
+  const r = {shown: mask([0,26])};
+  r.shown[25] = 2; // only exactly 1 owns a visible point
+  bodyFillsOn(a, 2, r, true);
+  assert.deepEqual(log, [
+    ['rect',80,48,112,48,5], ['rect',48,48,80,48,6],
+    ['rect',16,16,48,16,7], ['rect',48,16,48,48,7],
+    ['circle',48,16,7], 'begin', ['star',2], 'fill'
+  ]);
+  const soft = log.splice(0);
+  a.star = false;
+  bodyFillsOn(a, 3, r);
+  assert.deepEqual(log, [
+    ['rect',80,48,112,48,15], ['rect',48,48,80,48,14],
+    ['rect',16,16,48,16,13], ['rect',48,16,48,48,13],
+    ['circle',80,48,7], ['circle',48,16,13], ['circle',16,16,9]
+  ]);
+  const hard = log.splice(0);
+  bodyFillsOn(a, 2, {shown: mask([1])}, true); // corner alone does not qualify
+  assert.deepEqual(log, []);
+  return [soft, hard, log];
+}
+
+for (const check of [plan, poses, shapes]) {
+  const expected = check(base), actual = check(candidate);
+  assert.deepEqual(actual, expected);
+  console.log(check.name, actual.length, 'passed');
+}

@@ -1,0 +1,87 @@
+// Does an ordinary crawl have a unique answer if admission must match the cell the bridge keeps?
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const require = createRequire(path.resolve('tools/game-files.js'));
+const setup = fs.readFileSync('tools/rules/00-setup.js','utf8');
+const start = setup.indexOf('const ctx =');
+assert(start > 0);
+const {board, seededWhile, E, T} = vm.compileFunction(
+  setup.slice(start) + '\nreturn {board, seededWhile, E, T};',
+  ['ROOT','require','fs','path','vm'])(process.cwd(),require,fs,path,vm);
+assert.deepEqual([T.MIN_LENGTH,T.CRASH_LOSS,T.STUN_TICKS],[3,3,4]);
+
+function once(label, rider, bridge, holes, probe, expected) {
+  function play(seat) {
+    const g = board(seat ? [bridge,rider] : [rider,bridge]);
+    const a = g.snakes[seat], b = g.snakes[1-seat];
+    b.shieldUntil = T.GOLDEN_SHIELD_MS;
+    const key = ([x,y]) => y*T.GRID + x;
+    holes.forEach(p => g.holes.add(key(p)));
+    const seen = new Set();
+    assert.equal(g.snakes.length,2);
+    for (const s of g.snakes) {
+      assert(s.isPlayer && !s.autopilot && s.alive && !s.flight && !s.grow);
+      assert(s.stunUntil < g.tick && s.nextStarve > g.time && s.body.length > T.MIN_LENGTH);
+      assert(!g.holes.has(key([s.body[0].x,s.body[0].y])));
+      s.body.forEach(({x,y},i,cells) => {
+        assert(0 <= x && x < T.GRID && 0 <= y && y < T.GRID);
+        assert(!seen.has(key([x,y])));
+        seen.add(key([x,y]));
+        if (i) assert.equal(Math.abs(x-cells[i-1].x)+Math.abs(y-cells[i-1].y),1);
+        if (i===1) assert(x !== cells[0].x+s.dir.x || y !== cells[0].y+s.dir.y);
+      });
+    }
+    E.step(g);
+    const hit = s => g.events.find(e => e.type==='crash' && e.snake===s);
+    const hb = hit(b);
+    assert(a.alive && b.alive);
+    assert.equal(b.shieldUntil, hb?.shield ? -1 : T.GOLDEN_SHIELD_MS);
+    const kept = b.body.some(c => c.x === probe[0] && c.y === probe[1]);
+    const result = [a.body[0].x,a.body[0].y,hit(a)?.lost ?? null,
+      b.body[0].x,b.body[0].y,hb?.lost ?? null,!!hb?.shield,kept];
+    assert.deepEqual(result,expected,label);
+    if (hb && probe[1]===8) assert.equal(hb.killerId,a.id);
+    if (hb && probe[1]===1) assert.equal(hb.cause,'hit the edge');
+    return result;
+  }
+  const ab = seededWhile(1,()=>play(0));
+  assert.deepEqual(ab,seededWhile(1,()=>play(1)));
+  console.log(label, 'AB=BA', JSON.stringify(ab));
+}
+
+const p = [10,8];
+const a = [[[9,8],[8,8],[8,9],[8,10],[8,11],[8,12],[9,12],[10,12]],'right'];
+const b = [[10,11],[10,10],[10,9],p];
+once('tip',a,[b,'down'],[p],p,[9,8,3,10,11,0,true,true]);
+once('turn away',a,[b,'right'],[p],p,[9,8,3,11,11,null,false,false]);
+once('bark',a,[b,'down'],[],p,[10,8,null,10,12,null,false,false]);
+const longer = [[...a[0].slice(0,6),[8,13],[8,14],[9,14],[10,14]],'right'];
+once('longer tip',longer,[[[10,13],[10,12],...b],'down'],[p],p,[9,8,3,10,13,0,true,true]);
+
+const q = [11,1];
+const edge = [[[10,0],[10,1],[10,2],[11,2],q,[11,0],[12,0]],'up'];
+const freeRider = [[[12,1],[13,1],[14,1],[15,1]],'left'];
+once('open exit',freeRider,edge,[q],q,[12,1,1,10,0,0,true,true]);
+once('pit exit',freeRider,edge,[q,[9,0]],q,[12,1,1,10,0,3,false,false]);
+const short = [[12,1],[13,1],[13,2],[13,3],[12,3],[11,3],[10,3],[9,3],[9,2],[9,1],
+               [9,0],[8,0],[7,0],[6,0],[5,0],[4,0]];
+const long = [...short,[3,0]];
+once('16 toward', [short,'left'],edge,[q],q,[12,1,3,10,0,3,false,false]);
+once('16 clear', [short,'down'],edge,[q],q,[12,2,null,10,0,0,true,true]);
+once('17 toward', [long,'left'],edge,[q],q,[12,1,3,10,0,3,false,false]);
+once('17 clear', [long,'down'],edge,[q],q,[12,2,null,10,0,3,false,false]);
+
+// Two possible decisions on identical inputs. Compare each to the retained support it entails.
+const consistent = (moves,support) => moves === support;
+assert.equal(consistent(false,true),false);  // tip refusal blocks the shielded B
+assert.equal(consistent(true,false),false);  // tip admission frees B
+const freeOnWake = (n,moves) => (moves ? n : 1+T.STUN_TICKS+n-T.CRASH_LOSS) - 10 <= 2+T.STUN_TICKS;
+assert(consistent(false,freeOnWake(16,false)));
+assert(consistent(true,freeOnWake(16,true)));
+assert(consistent(false,freeOnWake(17,false)));
+assert(!consistent(true,freeOnWake(17,true)));
+console.log('Final-retention equivalence has 0, 2 and 1 solutions respectively for tip, 16 and 17.');

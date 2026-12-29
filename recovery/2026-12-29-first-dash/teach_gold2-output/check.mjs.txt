@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const read = p => readFileSync(new URL(p, import.meta.url), 'utf8');
+const code = read(process.argv[2] === 'before' ? '../teach_gold-output/gold.js' : 'gold.js');
+const goldVoice = runInNewContext(read('../teach_truth-output/lines.js') + '\n' + code + '\ngoldVoice');
+const risk = 'My dash. Holes & edges can kill.';
+
+function fixture() {
+  const me = {alive: true, leaps: 0, dashes: 0};
+  const game = {tick: 0, events: []};
+  const f = {me, local: me, game, cells: [], calls: [], warnings: 0, taught: 0, permitted: true};
+  const Chatter = {
+    teach(s, text, opts) {
+      assert.equal(s, me);
+      assert.ok(text.length <= 32);
+      assert.match(text, /\b(My|I)\b/);
+      assert.doesNotMatch(text, /tap|press|space|swipe|click/i);
+      assert.equal(opts.ms, Math.max(2400, Math.min(4200, 1200 + 450 * text.split(/\s+/).length)));
+      assert.equal(opts.still(), true);
+      assert.equal(typeof Object.getOwnPropertyDescriptor(opts, 'avoid').get, 'function');
+      f.calls.push({text, opts});
+      if (f.refuse) return false;
+      // Same-key confirmation retains the installed callback. An active urgent
+      // warning keeps its place until its hold ends or it ceases to apply.
+      if (f.slot?.opts.still()) {
+        if (opts.key === f.slot.opts.key) return true;
+        if (!opts.urgent) return false;
+      }
+      f.slot = f.calls.at(-1);
+      return true;
+    },
+  };
+  f.voice = goldVoice({game: () => f.game, player: () => f.local, Chatter, avoid: () => f.cells,
+    allowWarning: () => f.taught < 2, warningShown: () => { f.warnings++; f.taught++; },
+    selection: () => f.selected, ready: token => token === f.selected && f.permitted});
+  f.step = (leaps, dashes, events = [], higher = false) => {
+    Object.assign(me, {leaps, dashes});
+    f.game.tick++;
+    f.game.events = events.map(e => typeof e === 'string' ?
+      {type: 'eat', kind: e, gold: e === 'beetle', snake: me} : e);
+    const count = f.calls.length;
+    const result = f.voice.update(higher);
+    assert.ok(f.calls.length - count <= 1);
+    return result;
+  };
+  f.show = text => {
+    assert.equal(f.slot.text, text);
+    assert.equal(f.slot.opts.still(), true);
+    f.slot.opts.shown();
+    assert.equal(f.slot.opts.still(), true);
+  };
+  return f;
+}
+
+// These records model the moment before any subsequent movement. In each
+// losing case a later warning has no chance to reach the player.
+for (const outcome of ['edge', 'hole', 'turn']) {
+  const f = fixture();
+  f.step(2, 0, ['beetle']);
+  f.show('I’ve got 2 free golden jumps.');
+  f.step(2, 2, ['leaf']);
+  assert.equal(f.slot.text, risk);
+  assert.equal(f.slot.opts.urgent, true);
+  assert.equal(f.warnings, 0);
+  f.show(risk);
+  f.slot.opts.shown();
+  assert.equal(f.warnings, 1);
+  if (outcome !== 'turn') {
+    f.me.alive = false;
+    f.step(2, 1, [{type: 'dash', snake: f.me, n: outcome === 'edge' ? 3 : 2},
+      {type: 'spill', snake: f.me}, {type: 'death', snake: f.me}]);
+    assert.equal(f.slot.opts.still(), false);
+    assert.equal(f.calls.length, 2);
+  } else {
+    assert.equal(f.step(2, 2), false);
+    assert.equal(f.slot.text, risk);
+    assert.equal(f.calls.at(-1).opts.urgent, false);
+    f.slot = null;
+    assert.equal(f.step(2, 2), true);
+    f.show('My gold — 2 jumps and 2 dashes.');
+  }
+}
+
+for (let leaps = 0; leaps <= 3; leaps++) {
+  for (let dashes = 0; dashes <= 3; dashes++) {
+    const f = fixture();
+    f.step(leaps, dashes, ['spill']);
+    if (!leaps && !dashes) { assert.equal(f.calls.length, 0); continue; }
+    if (leaps && dashes) {
+      f.show(risk);
+      f.slot = null;
+      f.step(leaps, dashes);
+    }
+    const {text} = f.slot;
+    assert.deepEqual(text.match(/\d/g), [leaps, dashes].filter(Boolean).map(String));
+    if (leaps) assert.match(text, leaps === 1 ? / jump[ .]/ : / jumps[ .]/);
+    if (dashes) assert.match(text, dashes === 1 ? / dash[ .]/ : / dashes[ .]/);
+    if (!leaps) assert.ok(text.endsWith('Mind holes & edges.'));
+    else assert.match(text, /gold/);
+    f.show(text);
+    assert.equal(f.step(leaps, dashes), false);
+  }
+}
+
+{
+  const f = fixture();
+  const snake = {...f.me};
+  f.step(2, 2, [{type: 'eat', kind: 'leaf', snake, by: 0}, {type: 'spill', snake: f.me},
+    {type: 'eat', kind: 'beetle', gold: false, snake: f.me}, {type: 'spawn', kind: 'beetle', gold: true},
+    'golden', 'goldcap', 'apple']);
+  assert.equal(f.calls.length, 0);
+  f.step(3, 3, [{type: 'dash', snake: f.me}, 'beetle', 'spill', 'leaf']);
+  f.show(risk);
+  f.step(3, 3, ['leaf']);
+  assert.equal(f.slot.text, risk);
+  assert.equal(f.calls.at(-1).text, 'My gold — 3 jumps and 3 dashes.');
+  f.slot = null;
+  f.step(3, 3);
+  const prior = f.slot;
+  f.show('My gold — 3 jumps and 3 dashes.');
+  f.step(3, 3, ['leaf']);
+  assert.equal(prior.opts.still(), false);
+  assert.notEqual(prior, f.slot);
+  f.show('My gold — 3 jumps and 3 dashes.');
+  assert.equal(f.warnings, 1);
+}
+
+// Stale counts cannot spend a new request even if the same counts return.
+{
+  const f = fixture();
+  f.step(0, 2, ['leaf']);
+  const old = f.slot.opts;
+  f.cells = [{x: 1, y: 4}];
+  assert.equal(old.avoid, f.cells);
+  f.cells = [{x: 3, y: 4}];
+  assert.equal(old.avoid, f.cells);
+  f.me.dashes--;
+  assert.equal(old.still(), false);
+  f.step(0, 1, [{type: 'dash', snake: f.me}]);
+  assert.equal(f.slot.text, 'My 1 dash. Mind holes & edges.');
+  f.step(0, 2, ['leaf']);
+  old.shown();
+  assert.equal(old.still(), false);
+  f.show('My 2 dashes. Mind holes & edges.');
+  f.step(0, 0);
+  assert.equal(f.slot.opts.still(), false);
+}
+
+// A displayed warning outlives count changes while dashes remain. The
+// nonurgent count can change repeatedly before it finally gets room.
+{
+  const f = fixture();
+  f.step(2, 3, ['spill']);
+  f.show(risk);
+  f.step(1, 3, [{type: 'leap', snake: f.me, gold: 1}]);
+  const refused = f.calls.at(-1);
+  assert.equal(refused.text, 'My gold — 1 jump and 3 dashes.');
+  assert.equal(refused.opts.still(), false);
+  refused.opts.shown();
+  f.step(1, 2, [{type: 'dash', snake: f.me}]);
+  assert.equal(f.slot.opts.still(), true);
+  f.slot = null;
+  f.step(1, 2);
+  const blocked = f.slot;
+  f.step(1, 1, [{type: 'dash', snake: f.me}]);
+  assert.equal(blocked.opts.still(), false);
+  blocked.opts.shown();
+  f.show('My gold — 1 jump and 1 dash.');
+  f.step(1, 0);
+  assert.equal(f.slot.opts.still(), false);
+}
+for (const [leaps, dashes, words] of [[0, 1, 'My 1 dash. Mind holes & edges.'], [1, 0, 'I’ve got 1 free golden jump.']]) {
+  const f = fixture();
+  f.step(1, 1, ['spill']);
+  f.show(risk);
+  f.slot = null;
+  f.step(leaps, dashes);
+  f.show(words);
+}
+
+// Two visibly taught rounds, never two offers. The later status still speaks.
+{
+  const f = fixture();
+  for (let round = 0; round < 3; round++) {
+    f.game = {tick: 0, events: []};
+    f.step(2, 2, ['leaf']);
+    if (round < 2) {
+      f.show(risk);
+      f.slot = null;
+      f.step(2, 2);
+    }
+    f.show('My gold — 2 jumps and 2 dashes.');
+    f.step(2, 3, ['leaf']);
+    f.show('My gold — 2 jumps and 3 dashes.');
+  }
+  assert.equal(f.warnings, 2);
+}
+
+for (const change of [f => f.local = null, f => f.local = {...f.me},
+  f => f.me.alive = false, f => f.me.autopilot = true, f => f.game = {...f.game, events: []},
+  f => f.voice.reset()]) {
+  const f = fixture();
+  f.step(1, 2, ['leaf']);
+  const old = f.slot.opts;
+  change(f);
+  assert.equal(old.still(), false);
+  old.shown();
+  f.voice.update();
+  assert.equal(f.warnings, 0);
+  assert.equal(f.calls.length, 1);
+}
+
+// An invisible slot may be confirmed without installing fresh callbacks.
+// Its original receipt can show, but a cancelled one cannot reappear.
+{
+  const f = fixture();
+  f.selected = {};
+  f.step(2, 2, ['spill']);
+  const first = f.slot;
+  f.step(2, 2);
+  assert.equal(f.slot, first);
+  f.selected = {};
+  assert.equal(first.opts.still(), false);
+  f.voice.update();
+  assert.notEqual(f.slot, first);
+  first.opts.shown();
+  assert.equal(f.warnings, 0);
+  const second = f.slot;
+  f.permitted = false;
+  assert.equal(second.opts.still(), false);
+  second.opts.shown();
+  assert.equal(f.voice.update(), false);
+  f.permitted = true;
+  assert.equal(second.opts.still(), false);
+  f.refuse = true;
+  assert.equal(f.voice.update(), false);
+  const rejected = f.calls.at(-1);
+  assert.equal(rejected.opts.still(), false);
+  rejected.opts.shown();
+  assert.equal(f.warnings, 0);
+  f.refuse = false;
+  f.voice.update();
+  f.show(risk);
+  assert.equal(f.warnings, 1);
+  f.selected = null;
+  assert.equal(f.slot.opts.still(), true);
+}
+
+// The caller marks both a last chance to eat and an active edge warning
+// higher. Neither a hidden pickup nor a pending count takes the slot.
+{
+  const f = fixture();
+  f.step(2, 2, ['leaf']);
+  const hidden = f.slot;
+  assert.equal(f.step(2, 2, [], true), false);
+  assert.equal(hidden.opts.still(), false);
+  hidden.opts.shown();
+  f.step(3, 3, ['beetle', 'leaf'], true);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.warnings, 0);
+  f.step(3, 3);
+  f.show(risk);
+  f.slot = null;
+  f.step(3, 3);
+  const count = f.slot;
+  f.step(3, 3, [], true);
+  assert.equal(count.opts.still(), false);
+  count.opts.shown();
+  f.step(3, 2, [{type: 'dash', snake: f.me}], true);
+  assert.equal(f.calls.length, 3);
+  f.step(3, 2);
+  f.show('My gold — 3 jumps and 2 dashes.');
+  assert.equal(f.warnings, 1);
+}
+
+{
+  const f = fixture();
+  f.step(3, 3, ['spill']);
+  const old = f.slot;
+  f.game.tick++;
+  f.game.events = [{type: 'eat', snake: f.me, kind: 'leaf'}];
+  assert.equal(old.opts.still(), false);
+  f.voice.update();
+  assert.notEqual(f.slot, old);
+  old.opts.shown();
+  assert.equal(f.warnings, 0);
+  f.show(risk);
+}
+console.log('Gold pickup delivery records passed.');

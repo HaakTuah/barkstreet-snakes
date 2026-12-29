@@ -1,0 +1,249 @@
+// Golden mushroom speech must track the current deadline and defer to hunger at three.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const read = path => readFileSync(path, 'utf8');
+const lessons = read('game/lessons.js');
+const TUNE = runInNewContext(read('tuning.js'), { window: {} });
+const talk = read('chatter/talk.js');
+const section = (s, from, to) => {
+  const i = s.indexOf(from), j = s.indexOf(to, i);
+  assert.ok(i >= 0 && j > i);
+  return s.slice(i, j);
+};
+const priority = section(talk, 'showBubble.voice = {', '  // Protect both') + '}; showBubble.voice';
+const compact = section(talk, 'const COMPACT_CHARS', ';');
+const eat = snake => ({ type: 'eat', kind: 'goldcap', snake });
+const warning = 'My edges are coming back.';
+const pickup = seconds => 'I wrap edge to edge, up to ' + seconds + 's.';
+
+function setup() {
+  const me = { id: 1, alive: true, ateTick: -1, eaten: 0, grow: 0, wrapUntil: -1,
+    body: [{ x: 1, y: 22 }, {}, {}, {}] };
+  const game = { snakes: [me], tick: 1, time: 0, events: [] };
+  const toasts = [], flashes = [], log = [], sounds = [];
+  const ui = { local: me, hungry: false, me, game, toasts, flashes, log, sounds };
+  const env = { TUNE, FLAVOR: {}, theGame: game, state: 'running', touchFirst: false,
+    player: () => ui.local, isMe: s => s === ui.local, playerAlive: () => !!ui.local?.alive,
+    inWords: String, flashedEver: true, newsFree: () => game.events.some(e => e.type === 'spawn'), landLost: () => [],
+    lineFor: key => key, pick: lines => lines[0],
+    Engine: { flashIn: () => 1, seasonApples: () => 1, suddenDeath: () => false, hungerWarning: () => ui.hungry ? 0 : 1 },
+    toast: text => toasts.push(text), flashFrame: (...args) => flashes.push(args),
+    Sound: {play: key => sounds.push(key)},
+    chatBoardEl: true, performance: { now: () => 0 },
+    showBubble: () => ({ style: {}, remove() {} }),
+  };
+  const voice = runInNewContext(compact + ';\n' + priority, env);
+  env.Chatter = voice;
+  const Lessons = runInNewContext(lessons + '\nLessons', env);
+  function tick(time, events = [], dying = []) {
+    game.time = time;
+    game.events = events;
+    Lessons.announce(dying);
+    return voice.lesson;
+  }
+  function meal(until, time = 0, events = []) {
+    me.wrapUntil = until;
+    return tick(time, [...events, eat(me)]);
+  }
+  function place(fits = true) {
+    const line = voice.lesson;
+    if (!line || env.state !== 'running' || !line.options.still()) return false;
+    line.blocked = !fits;
+    if (!fits) return false;
+    if (!line.side) {
+      assert.ok(line.text.length <= 32);
+      line.side = 'left';
+      log.push(line.text);
+      line.options.shown();
+    }
+    return true;
+  }
+  function inventory() {
+    if (Lessons.wrapReserved()) return false;
+    return voice.teach(me, 'I have a golden dash.', {key:'leaf', urgent:false,
+      ms: 3450, still: () => true, shown: () => {}});
+  }
+  return Object.assign(ui, { env, tick, meal, place, voice, inventory });
+}
+
+{
+  const { me, env, tick, meal, place, voice, log, toasts, flashes } = setup();
+  me.wrapUntil = 12000;
+  tick(10, [eat({...me}), {type:'spawn', kind:'goldcap'}]);
+  assert.equal(voice.lesson, null);
+  assert.deepEqual(toasts, ['goldcap']);
+  env.chatBoardEl = false;
+  assert.equal(meal(12000, 170), null);
+  env.chatBoardEl = true;
+  const first = tick(250);
+  assert.equal(first?.text, pickup(12));
+  assert.equal(first.options.ms, 4200);
+  assert.deepEqual(flashes, [['gold'], ['gold', true]]);
+  assert.equal(place(false), false);
+  env.state = 'paused';
+  assert.equal(first.options.still(), false);
+  first.options.shown();
+  env.state = 'countdown';
+  assert.equal(first.options.still(), false);
+  env.state = 'running';
+  assert.equal(tick(600), first);
+  me.body[0] = {x: 7, y: 2};
+  assert.deepEqual(structuredClone(first.options.avoid),
+    [{x:0,y:2},{x:23,y:2},{x:7,y:0},{x:7,y:23}]);
+  assert.ok(place());
+  assert.ok(place());
+  const next = meal(22000, 2170);
+  assert.equal(next.text, pickup(20));
+  assert.equal(first.options.still(), false);
+  assert.ok(place());
+  voice.drop();
+  assert.equal(tick(19999), null);
+  const almost = tick(20000);
+  assert.equal(almost.text, warning);
+  assert.equal(almost.options.ms, 3450);
+  assert.ok(place());
+  const renewed = meal(33600, 20170);
+  assert.equal(renewed.text, pickup(14));
+  assert.equal(almost.options.still(), false);
+  assert.ok(place());
+  assert.deepEqual(log, [pickup(12), pickup(20), warning, pickup(14)]);
+  assert.deepEqual(toasts, ['goldcap']);
+}
+
+{
+  const { meal, tick, place, log, inventory } = setup();
+  const pending = meal(12000);
+  assert.equal(place(false), false);
+  assert.equal(tick(5800), pending);
+  assert.ok(pending.options.still());
+  tick(5801);
+  assert.equal(pending.options.still(), false);
+  pending.options.shown();
+  assert.ok(inventory());
+  const line = tick(10000);
+  assert.equal(line.text, warning);
+  assert.equal(place(false), false);
+  assert.equal(inventory(), false);
+  assert.equal(tick(11999), line);
+  assert.ok(place());
+  assert.equal(inventory(), false);
+  tick(12000);
+  assert.equal(line.options.still(), false);
+  assert.ok(inventory());
+  assert.deepEqual(log, [warning]);
+}
+
+for (const firstFit of [false, true]) {
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  const old = u.tick(10000);
+  assert.equal(u.place(firstFit), firstFit);
+  u.me.body.pop();
+  u.hungry = true;
+  u.env.chatBoardEl = false;
+  assert.equal(u.tick(10050), old);
+  assert.ok(old.options.still());
+  u.env.chatBoardEl = true;
+  const emergency = u.tick(10100, [{type:'woodpecker'}]);
+  assert.equal(emergency.options.key, 'youStarvingSmall');
+  assert.equal(old.options.still(), false);
+  old.options.shown();
+  assert.equal(u.place(false), false);
+  assert.equal(u.inventory(), false);
+  assert.ok(u.place());
+  assert.equal(u.tick(10200), emergency);
+  assert.equal(u.inventory(), false);
+  u.hungry = false;
+  const next = u.tick(10800);
+  if (!firstFit) {
+    assert.equal(next.text, warning);
+    assert.notEqual(next, old);
+    assert.equal(old.options.still(), false);
+    assert.ok(u.place());
+  }
+  assert.equal(u.log.filter(s => s === warning).length, 1);
+  assert.equal(u.toasts[0], 'woodpecker');
+  assert.deepEqual(u.sounds, ['hungerWarn']);
+}
+
+{
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  u.hungry = true;
+  const first = u.tick(10000);
+  assert.ok(u.toasts.includes(u.env.FLAVOR.youHungry[0]));
+  assert.equal(first.text, warning);
+  u.me.body.pop();
+  assert.equal(u.tick(10100).options.key, 'youStarvingSmall');
+  assert.ok(u.place());
+  u.tick(12000);
+  assert.equal(first.options.still(), false);
+  assert.equal(u.log.length, 1);
+}
+
+{
+  const u = setup();
+  u.me.body.pop();
+  u.hungry = true;
+  u.me.ateTick = 0;
+  assert.equal(u.meal(12000, 170, [{type:'woodpecker'}]).text, pickup(12));
+  assert.ok(u.place());
+  assert.equal(u.toasts[0], 'woodpecker');
+  assert.deepEqual(u.sounds, []);
+}
+
+{
+  const u = setup();
+  u.me.body.pop();
+  const first = u.meal(12000, 1200);
+  assert.equal(u.place(false), false);
+  assert.equal(u.tick(1600), first);
+  assert.equal(u.place(), true);
+  u.voice.drop();
+  assert.equal(u.tick(7000).options.key, 'youAtThree');
+  assert.equal(u.tick(10000).text, warning);
+  assert.equal(u.place(false), false);
+  const renewed = u.meal(24000, 10170);
+  assert.equal(renewed.text, pickup(14));
+  assert.ok(u.place());
+  assert.equal(u.tick(22000).text, warning);
+  assert.ok(u.place());
+  assert.deepEqual(u.log, [pickup(11), pickup(14), warning]);
+}
+
+for (const fit of [false, true]) {
+  const u = setup();
+  u.me.wrapUntil = 12000;
+  const old = u.tick(10000);
+  assert.equal(u.place(fit), fit);
+  u.me.autopilot = true;
+  u.tick(10200);
+  assert.equal(old.options.still(), false);
+  u.voice.drop();
+  u.me.autopilot = false;
+  u.tick(10500);
+  assert.equal(old.options.still(), false);
+  assert.equal(u.place(), !fit);
+  assert.deepEqual(u.log, [warning]);
+}
+
+for (const reason of ['seat', 'autopilot', 'death', 'restart', 'expired', 'renewed', 'watcher', 'over']) {
+  const u = setup();
+  const old = u.meal(12000);
+  if (reason === 'seat') u.local = {...u.me};
+  if (reason === 'autopilot') u.me.autopilot = true;
+  if (reason === 'death') u.me.alive = false;
+  if (reason === 'restart') u.env.theGame = {...u.game};
+  if (reason === 'expired') u.game.time = 12000;
+  if (reason === 'renewed') u.me.wrapUntil = 20000;
+  if (reason === 'watcher') u.local = null;
+  if (reason === 'over') u.env.state = 'over';
+  assert.equal(old.options.still(), false, reason);
+  old.options.shown();
+  assert.equal(u.place(), false, reason);
+  assert.deepEqual(u.log, []);
+}
+console.log('Golden mushroom and live edge speech checks passed.');

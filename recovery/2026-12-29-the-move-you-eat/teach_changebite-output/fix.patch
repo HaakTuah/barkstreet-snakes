@@ -1,0 +1,32 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 909ec23..f990133 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -92,11 +92,14 @@ const Lessons = {
+
+   hungryAtThree(me, warning, current) {
+     const game = theGame, full = !!me.cheek;
+-    // Pick the words for the first visible move. Once read, the need to eat
+-    // after spitting still holds, but “now” no longer fits a newly full mouth.
++    // A full mouth changes when we can eat, even if we already said “now”.
++    // Only a full-mouth line seen before the spit can finish after it.
+     const hungry = () => current() && game.warnedHunger === warning && Engine.hungerWarning(game, me) < 1 &&
+-      (full ? warning.spoken || !!me.cheek : !me.cheek);
+-    Lessons.atThree(me, full ? 'youStarvingFull' : 'youStarvingSmall', hungry, () => { warning.spoken = true; });
++      (full ? warning.fullSpoken || !!me.cheek : !me.cheek);
++    Lessons.atThree(me, full ? 'youStarvingFull' : 'youStarvingSmall', hungry, () => {
++      warning.spoken = true;
++      if (full) warning.fullSpoken = true;
++    });
+   },
+
+   lastLife(me, warning) {
+@@ -105,7 +108,7 @@ const Lessons = {
+     const current = () => game === theGame && isMe(me) && me.alive &&
+       me.eaten === eaten && me.ateTick === ateTick && !Lessons.feeding(game, me) &&
+       me.body.length <= TUNE.MIN_LENGTH;
+-    if (warning && !warning.spoken) {
++    if (warning && !(me.cheek ? warning.fullSpoken : warning.spoken)) {
+       // Food first, even on a shrink midway through an ordinary warning.
+       Lessons.hungryAtThree(me, warning, current);
+     } else if (game.time > 1000 && !game.told?.atThree) {

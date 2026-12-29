@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+
+assert.equal(process.versions.node, '24.22.3');
+const read = p => readFileSync(p, 'utf8');
+const requireTool = createRequire(resolve('tools/game-files.js'));
+const {E,T,D,board,seededWhile} = runInNewContext(read('tools/rules/00-setup.js')+'\n({E,T,D,board,seededWhile})', {
+  require: Object.assign(name => requireTool(name), {main:{path:resolve('tools')}}), process:{argv:[]}, console
+});
+const goldVoice = runInNewContext(read('../teach_truth-output/lines.js')+'\n'+read('../teach_gold2-output/gold.js')+'\ngoldVoice');
+
+const warning = 'My dash. Holes & edges can kill.';
+function checkWarning(line) {
+  assert.equal(line.key,'goldRisk');
+  assert.equal(line.urgent,true);
+  assert.equal(line.text,warning);
+  assert.ok(line.still());
+}
+
+function stage(x,kinds) {
+  const body = [0,1,2,3].map(i=>[x-i,9]);
+  const food = kinds.map((kind,i)=>[x+i+1,9,kind]);
+  const g = seededWhile(1,()=>board([[body,'right'],[[[8,4],[7,4],[6,4],[5,4]],'right']],{food}));
+  for (const f of g.food) {
+    f.expires = 90;
+    if (f.kind === 'beetle') f.gold = 1;
+    if (f.kind === 'spill') Object.assign(f,{leaps:1,dashes:1});
+  }
+  const [me] = g.snakes, offers = [];
+  let keep, warnings = 0;
+  const voice = goldVoice({game:()=>g, player:()=>me, avoid:()=>[], allowWarning:()=>true, warningShown(){warnings++;},
+    Chatter:{teach(s,text,options) {
+      assert.ok(s===me && options.still());
+      offers.push({text,...options});
+      return !(keep?.still() && !options.urgent);
+    }}});
+  function move(action,hold,show=true) {
+    keep = hold;
+    assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    if (action==='dash') E.flash(g,me);
+    if (action==='turn') me.queue.push(D.up);
+    E.step(g);
+    const start = offers.length;
+    const accepted = voice.update();
+    const own = g.events.filter(e=>e.snake===me);
+    assert.ok(offers.length<=start+1);
+    const line = offers[start];
+    if (accepted && show) line.shown();
+    assert.ok(warnings<=1);
+    return {line, accepted, own, eaten:own.filter(e=>e.type==='eat').map(e=>[e.kind,e.gold])};
+  }
+  return {g,me,move,warnings:()=>warnings};
+}
+
+for (const action of ['edge','hole','turn']) {
+  const {g,me,move} = stage(19,['beetle','leaf']);
+  if (action==='hole') g.holes.add(9*T.GRID+23);
+  assert.ok(!g.portals.length && me.wrapUntil<=g.time && !me.dashes && !me.leaps);
+  const beetle = move();
+  assert.deepEqual([...beetle.eaten],[['beetle',true]]);
+  assert.equal(beetle.line.text,'I’ve got 2 free golden jumps.');
+  const leaf = move();
+  assert.deepEqual([...leaf.eaten],[['leaf',false]]);
+  assert.deepEqual([me.body[0].x,me.leaps,me.dashes],[21,2,2]);
+  checkWarning(leaf.line);
+  assert.ok(leaf.accepted);
+  const next = move(action==='turn'?'turn':'dash');
+  if (action==='turn') {
+    assert.deepEqual([me.alive,me.body[0].x,me.body[0].y,me.dashes],[true,21,8,2]);
+    assert.ok(next.accepted && next.line.still());
+    assert.equal(next.line.text,'My gold — 2 jumps and 2 dashes.');
+  } else {
+    assert.deepEqual([...next.own].map(e=>e.type),['dash','spill','death']);
+    const [dash,drop] = next.own;
+    assert.deepEqual([dash.n,dash.plain,drop.leaps,drop.dashes],[action==='hole'?2:3,undefined,2,1]);
+    assert.equal(me.cause,action==='edge'?'dashed into the edge and blew up':'dashed into a woodpecker hole and blew up');
+    assert.ok(!me.alive && me.fatal==='boom' && !next.line && !leaf.line.still());
+  }
+  console.log(action,leaf.line.text,'→',next.line?.text ?? me.cause);
+}
+
+{
+  const {me,move} = stage(18,['beetle','spill','leaf']);
+  me.dashes = 1;
+  const haul = move('dash');
+  assert.equal(haul.own[0].type,'dash');
+  assert.deepEqual([...haul.eaten],[['beetle',true],['spill',false],['leaf',false]]);
+  assert.deepEqual([me.leaps,me.dashes],[3,3]);
+  checkWarning(haul.line);
+  const next = move('turn');
+  assert.ok(next.accepted && next.line.still());
+  assert.equal(next.line.text,'My gold — 3 jumps and 3 dashes.');
+  console.log('dash pickup',haul.line.text,'→',next.line.text);
+}
+for (const held of [0,3]) {
+  const {me,move} = stage(20,['leaf']);
+  me.dashes = held;
+  const leaf = move();
+  assert.deepEqual([...leaf.eaten],[['leaf',false]]);
+  assert.equal(me.dashes,held || 2);
+  assert.equal(leaf.line.text,'My '+me.dashes+' dashes. Mind holes & edges.');
+  console.log('leaf from',held,leaf.line.text);
+}
+
+// Keep the warning in the slot across a turn and a dash. No clock needed.
+{
+  const {me,move} = stage(19,['beetle','leaf']);
+  move();
+  const {line:risk} = move();
+  checkWarning(risk);
+  const turn = move('turn',risk);
+  assert.equal(turn.line.text,'My gold — 2 jumps and 2 dashes.');
+  assert.ok(!turn.accepted && !turn.line.urgent && !turn.line.still() && risk.still());
+  const dash = move('dash',risk);
+  assert.equal(dash.own[0].type,'dash');
+  assert.deepEqual([me.body[0].x,me.body[0].y,me.leaps,me.dashes],[21,5,2,1]);
+  assert.equal(dash.line.text,'My gold — 2 jumps and 1 dash.');
+  assert.ok(!dash.accepted && !dash.line.urgent && !dash.line.still() && risk.still());
+  turn.line.shown();
+  dash.line.shown();
+  const resumed = move();
+  assert.ok(resumed.accepted && resumed.line.still() && !risk.still());
+  assert.equal(resumed.line.text,'My gold — 2 jumps and 1 dash.');
+  console.log('held warning, stale callbacks, release',resumed.line.text);
+}
+
+// Acceptance alone cannot spend the warning if the dash lands before presentation.
+{
+  const {me,move,warnings} = stage(19,['beetle','leaf']);
+  move();
+  const leaf = move(undefined,null,false);
+  checkWarning(leaf.line);
+  assert.ok(leaf.accepted && warnings()===0);
+  const fatal = move('dash');
+  assert.ok(!me.alive && me.fatal==='boom' && !fatal.line && !leaf.line.still());
+  leaf.line.shown();
+  assert.equal(warnings(),0);
+  console.log('hidden warning, fatal dash, late callback',warnings());
+}

@@ -1,0 +1,162 @@
+// Run from the isolated candidate tree, or --main from the pinned main tree.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const main=process.argv.includes('--main'), strict=process.argv.includes('--fixed');
+const src=readFileSync('../teach_snowsmall-output/check.mjs','utf8');
+const {E,T,D,board,up,seededWhile,copy,observe,part}=runInNewContext(
+  src.slice(src.indexOf('const src='),src.indexOf('function play('))+'\nadapter(false)',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,structuredClone,console});
+const right=(x,y,n)=>[Array.from({length:n},(_,i)=>[x-i,y]),'right'];
+function run(touch,route,length=4) {
+  const hit=route==='hit'||route==='long';
+  const spit=route==='wet',air=route==='air',more=route==='dash', golden=air||more;
+  const paid=route==='repaid',jump=route==='jump',answered=route==='answered';
+  const prior=route==='known'||answered||paid, repeat=route==='late',second=route==='repeat',cross=route==='cross';
+  const bite=spit?11:hit?10:jump?4:2;
+  function build(local){
+    const tracks=[up(19,18,4),right(spit?5:prior?4:3,10,spit?6:length)];
+    if(route==='long')tracks[1][0].push([0,11]);
+    if(hit)tracks[0]=[[[13,22],[13,23],[12,23],[11,23]],'up'];
+    if(jump)tracks[0]=up(8,14,4);
+    if(air)tracks[0]=up(6,12,4);
+    const food=[[1,1],[1,2,'mushroom'],[1,3,'mushroom']];
+    if(hit)food[1]=[13,21,'mushroom'];
+    if(spit)food[1]=[6,10,'mushroom'];
+    if(paid||hit||golden)food.push(hit||paid?[2,1]:[air?7:6,10]);
+    food.push(hit?[13,10,'golden']:spit?[14,12]:[golden?5:prior||jump?7:6,10,golden||paid?'golden':'food']);
+    const cells=[...food,...tracks.flatMap(([cs])=>cs)];
+    assert(cells.every(([x,y])=>x>=0&&y>=0&&x<T.GRID&&y<T.GRID));
+    assert.equal(new Set(cells.map(([x,y])=>x+T.GRID*y)).size,cells.length);
+    const game=seededWhile(7,()=>board(local?tracks.toReversed():tracks,{time:58000,season:'normal',food}));
+    game.tick=520;
+    const until=game.time+E.tickMs(game)*(bite-(cross?2:1.5));
+    game.weather={kind:'clear',since:until-T.CLEAR_MAX_MS,until};
+    game.weatherBag=['snow','wind','rain','storm'];
+    for(const f of game.food)f.expires=game.tick+(f.kind==='mushroom'?T.MUSHROOM_TICKS:f.kind==='golden'?T.GOLDEN_TICKS:T.APPLE_TICKS)-10;
+    for(const s of game.snakes){
+      assert(s.isPlayer&&!s.autopilot);
+      s.mealMs=T.HUNGER_MS;
+      s.nextStarve=game.time+11000;
+      s.lastAte=s.nextStarve-T.HUNGER_MS;
+      s.eaten=5;
+      assert(E.hungerWarning(game,s)>=1);
+    }
+    game.told={flashKey:true};
+    game.snakes[local?1:0].name='Fern';
+    return game;
+  }
+  const host=build(false),guest=build(false),local=build(true);
+  const p=host.snakes[1],s=guest.snakes[1],r=local.snakes[0];
+  assert.equal(copy(host,guest).length,0);
+  const swipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:host,TUNE:T,DIRS:D,performance:{now:()=>host.time}});
+  const otherSwipe=runInNewContext(part('game/input.js','function turn(','// A direction: steers')+'\nswipeTo',
+    {Engine:E,theGame:local,TUNE:T,DIRS:D,performance:{now:()=>local.time}});
+  const screens=[observe(local,0,touch,{}),observe(guest,1,touch,{})];
+  const log=[[],[]],episodes=[],results=[[],[]];
+  for(let i=1;i<=bite+4;i++){
+    let action;
+    if(hit){
+      if(i===11){swipe('right',host.snakes[0]);otherSwipe('right',local.snakes[1]);}
+    }else if(jump)action=i===1||i===5?'jump':null;
+    else if(spit)action=i===10?'down':null;
+    else if(golden)action=i===3?(air?'jump':'right'):null;
+    else action=i===(prior?1:2)||i===(repeat?4:3)||(second&&i===4)||(answered&&i===2)?'right':null;
+    if(action)for(let press=0;press<(jump&&i===1?2:1);press++){
+      const before=structuredClone(s);
+      for(const v of screens)v.press(action==='jump'?undefined:action);
+      assert.deepEqual(structuredClone(s),before);
+      if(action==='jump'){E.leap(host,p);E.letGo(host,p);}else swipe(action,p);
+    }
+    assert.equal(E.step(host).length,0);
+    assert.equal(E.step(local).length,0);
+    assert.equal(copy(host,guest).length,0);
+    const view=m=>[m.alive,m.eaten,m.lastAte,m.nextStarve,m.bank,m.restedAt,m.cheek?.spitAt,!!m.flight,...m.body.flatMap(c=>[c.x,c.y])];
+    assert.deepEqual(view(p),view(r));
+    assert.deepEqual(view(p),view(s));
+    assert.equal(p.grow,r.grow);
+    const personal=host.events.filter(e=>e.snake===p);
+    if(i===(cross?1:bite))assert(host.events.some(e=>e.type==='weather'&&e.kind==='snow'));
+    if(i===bite)assert.equal(p.grow,hit||golden||paid?3:1);
+    if(hit&&i===11){
+      assert(host.events.some(e=>e.type==='spat'&&e.hit===p.id));
+      assert.deepEqual([p.cheek.power,p.grow,p.body.length],[4,0,route==='long'?4:3]);
+    }
+    if(spit&&i===10)assert(personal.some(e=>e.type==='spit'));
+    if(spit&&i===12)assert(personal.some(e=>e.type==='spat'&&e.lx===19&&e.ly===10));
+    if(jump&&(i===1||i===5)){
+      assert(personal.some(e=>e.type==='leap'&&!e.gold));
+      assert.equal(E.staminaStep(host,p),i===1?1:0);
+    }
+    if(paid&&(i===1||i===3)){
+      assert(personal.some(e=>e.type==='dash'&&e.plain));
+      assert.equal(E.staminaStep(host,p),0);
+    }
+    if(golden&&i===3)assert.deepEqual([!!p.flight,p.grow,p.eaten],[air,2,air?8:9]);
+    if(golden&&i===4)assert.deepEqual([!!p.flight,p.grow,p.eaten],[false,air?2:1,9]);
+    if((golden||paid)&&i===5)assert(E.hungerWarning(host,p)>=1);
+    if(i===bite)assert(E.hungerWarning(host,p)<1);
+    if(i===bite)assert(host.events.some(e=>e.type==='eat'&&e.snake===p&&e.kind===(hit||golden||paid?'golden':'food')));
+    if(!paid&&!jump&&!hit&&!spit&&!golden&&i===(repeat?4:3))assert(host.events.some(e=>e.type==='fizzle'&&e.snake===p&&e.flash&&e.why==='resting'));
+    for(const [j,v] of screens.entries()){
+      const game=j?guest:local,me=j?s:r;
+      const before=structuredClone(me), n=v.q.bannerLog.length;
+      v.announce();
+      const placed=v.place(false);
+      assert.deepEqual(structuredClone(me),before);
+      if(!main&&j&&!strict){
+        assert.equal(v.q.Lessons.guestMeals.get(s).pending,p.grow);
+        assert.equal(v.q.Lessons.feeding(guest,s),p.grow>0||p.ateTick===host.tick-1);
+      }
+      if(game.warnedHunger&&episodes[j])assert.equal(game.warnedHunger,episodes[j]);
+      episodes[j]=game.warnedHunger;
+      if(i===bite+4)for(let k=0;k<3;k++){
+        const n=v.q.bannerLog.length;v.q.nextToast();
+        if(n<v.q.bannerLog.length&&v.q.bannerLog.at(-1).fate==="shown")assert.equal(v.announcer.textContent,v.q.bannerLog.at(-1).text);
+      }
+      for(const e of v.q.bannerLog.slice(n)){
+        const name=Object.keys(v.flavor).find(k=>v.flavor[k]===e.text||v.flavor[k]?.[0]===e.text);
+        log[j].push([i,name||e.text,e.fate]);
+        if(i!==bite+4&&e.fate==='shown')assert.equal(v.announcer.textContent,e.text);
+      }
+      results[j].push([placed.alarms,placed.key,!!game.told.stamina]);
+    }
+
+  }
+  assert.deepEqual(results[0],results[1]);
+  assert.deepEqual(log[0],log[1]);
+  const f=screens[0].flavor, rows=log[0];
+  const on=(name,fate='queued')=>rows.filter(([,key,how])=>key===name&&how===fate).map(([i])=>i);
+  const key=route==='long'?f.youSpatOn('Fern'):spit?'youSpitWet':f.fizzleFlash.resting;
+  const id=route+' '+(touch?'touch':'keys');
+  if(process.argv.includes('--trace')&&!touch)console.log(route,JSON.stringify(rows));
+  if(!main){
+    const first=cross?1:golden?Infinity:paid?6:bite+1;
+    assert.deepEqual(results[0].map(([n])=>n),results[0].map((_,i)=>Number(i+1>=first)),id);
+    if(route==='hit')assert.equal(results[0][10][1],'youStarvingFull',id);
+    if(cross)assert.equal(results[0][0][1],'youStarvingSmall',id);
+    assert.equal(results[0][bite-1][1],undefined,id);
+    if(golden||hit||paid)assert.deepEqual(on('youShield',paid?'queued':'shown'),[bite],id);
+    if(!spit&&!hit&&!air){
+      assert.deepEqual(on('youStamina','shown'),[jump||more?bite+4:prior?1:2],id);
+      assert.deepEqual(on('youStamina'),jump||more?[bite+1]:[],id);
+    }
+    if(jump||paid||answered)assert.deepEqual(on('youHungry'),[jump?6:paid?6:3],id);
+    if(golden||cross||route==='hit')assert.deepEqual(on('youHungry'),[],id);
+  }
+  if(jump||golden||paid||route==='hit')return;
+  const clash=['long','wet','refusal','known','repeat'].includes(route);
+  const expected=clash&&!main&&!strict?(second?[4]:[]):[repeat?4:answered&&!main?2:bite+1];
+  assert.deepEqual(on(key),expected,id+' first request '+key);
+  assert.deepEqual(on(key,'shown'),expected.length?[bite+4]:[],id+' after manual queue drain');
+  if(clash&&!main){
+    assert.equal(on('youHungry').length,1,id);
+    if(strict)assert(rows.findIndex(e=>e[1]===key)<rows.findIndex(e=>e[1]==='youHungry'),id);
+    else assert.deepEqual(on('youHungry'),[bite+1],id);
+  }
+}
+for(const touch of [false,true])for(const route of ['jump','repaid','answered','long','hit','refusal','known','late','repeat','cross','wet','air','dash'])run(touch,route,['long','hit','refusal'].includes(route)?4:3);
+console.log(main?'main':strict?'fixed':'proposal','26 paired human paths passed.');

@@ -1,0 +1,53 @@
+--- a/render/marks.js
++++ b/render/marks.js
+@@ -254,30 +254,32 @@
+   const jump = s.leapArmed >= s.stunUntil, at = game.time + Math.max(0, s.stunUntil - game.tick) * (timeAt - timeFrom || T.START_TICK); // (the game's clock when it moves again)
+   const flash = s.flashArmed >= s.stunUntil && !(jump && hops(s, s.body[0], q, at)), power = flash || jump;
+   const pts = a.pts, so = starsOff(s);
+-  const d = (q.y && (so < 0) === (q.y < 0) ? Math.abs(so) + CELL * 0.62 : CELL * 0.95) + (power ? CELL * (flash ? 0.18 : 0.28) : 0);
+-  const w = CELL * 0.2, m = CELL * 0.12;
++  const pastStars = q.y && (so < 0) === (q.y < 0);
++  const distance = pastStars ? Math.abs(so) + CELL * 0.62 : CELL * 0.95;
++  const d = distance + (power ? CELL * (flash ? 0.18 : 0.28) : 0);
++  const m = CELL * 0.12;
+   const cx = Math.min(SIZE - m, Math.max(m, pts[0] + q.x * d)), cy = Math.min(SIZE - m, Math.max(m, pts[1] + q.y * d));
+   ctx.lineCap = 'round';
+   ctx.lineJoin = 'round';
+   ctx.beginPath();
+-  if (power) pressMark(cx, cy, q, flash);
+-  else {
+-    ctx.moveTo(cx - q.x * w + q.y * w, cy - q.y * w + q.x * w);
+-    ctx.lineTo(cx, cy);
+-    ctx.lineTo(cx - q.x * w - q.y * w, cy - q.y * w - q.x * w);
+-  }
++  pressMark(cx, cy, q, flash, power);
+   ctx.strokeStyle = INK; ctx.lineWidth = CELL * 0.17; ctx.stroke();
+-  ctx.strokeStyle = !power ? GLINT : (flash ? s.dashes : s.leaps) > 0 ? HONEY : flash ? EMBER : SKY; ctx.lineWidth = CELL * 0.09; ctx.stroke();
+-}
+-// A power asked for, as a mark where the chevron would go (its tip at x,
+-// y, pointing along q), added to the current path: the jump's hop, as on
+-// its chip (an arc up and over, ending in an arrowhead), or the flash's
+-// double chevron.
+-function pressMark(x, y, q, dash) {
+-  const w = CELL * 0.2;
+-  if (dash) {
+-    for (let i = 0; i < 2; i++) {
++  ctx.strokeStyle = accent(); ctx.lineWidth = CELL * 0.09; ctx.stroke();
++
++  function accent() {
++    if (!power) return GLINT;
++    if (flash) return s.dashes > 0 ? HONEY : EMBER;
++    return s.leaps > 0 ? HONEY : SKY;
++  }
++}
++// Add the mark to the current path, tip at x, y pointing along q.
++// A turn has one chevron, a flash two. A jump follows the arc on its chip.
++function pressMark(x, y, q, dash, power = true) {
++  const w = CELL * 0.2;
++  if (dash || !power) {
++    const count = dash ? 2 : 1;
++    for (let i = 0; i < count; i++) {
+       const tx = x - q.x * w * 0.95 * i, ty = y - q.y * w * 0.95 * i;
+       ctx.moveTo(tx - q.x * w + q.y * w, ty - q.y * w + q.x * w);
+       ctx.lineTo(tx, ty);
+       ctx.lineTo(tx - q.x * w - q.y * w, ty - q.y * w - q.x * w);

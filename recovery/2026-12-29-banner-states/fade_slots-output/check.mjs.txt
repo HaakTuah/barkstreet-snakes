@@ -1,0 +1,193 @@
+// On-board banner positions and fade credit. Only selected functions receive synthetic data and call recorders.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const js = readFileSync('game/toasts.js', 'utf8');
+const procedure = name => {
+  const begin = js.indexOf('function ' + name + '(');
+  const end = js.indexOf('\n}', begin);
+  assert(begin >= 0 && end > begin);
+  return js.slice(begin, end + 2);
+};
+const companions = ['endToast', 'hideToast', 'nextToast'].map(procedure).join('\n');
+const original = procedure('toastFade');
+const head = (y, x = 12, dir, queue) => ({alive: 1, body: [{x, y}], dir, queue});
+const up = {x: 0, y: -1}, down = {x: 0, y: 1};
+const high = head(1), low = head(22);
+const still = () => true;
+function fixture(code) {
+  const calls = [], waiting = [], classes = new Set(), shift = [{opacity:0},{opacity:1}];
+  const state = {
+    GRID_SIZE:24, boardPx:240, toastH:8, toastW:40, SLOTS:['','low'], SHIFT:shift,
+    toastEl:{
+      hidden:false,
+      classList:{
+        contains(k){ calls.push(['contains', k]); return classes.has(k); },
+        add(k){ calls.push(['add', k]); classes.add(k); },
+        remove(k){ calls.push(['remove', k]); classes.delete(k); },
+        toggle(k, v){
+          calls.push(['toggle', k, v, state.toastSlot, state.toastUnder, state.toastFresh, state.toastFaded]);
+          if (v) classes.add(k); else classes.delete(k);
+        }
+      },
+      animate(frames, options){ calls.push(['animate', frames === shift, {...options}, state.toastSlot, state.toastUnder]); }
+    },
+    toastLevel:'news', toastKind:'', toastOpts:{}, toastAbove:false, toastUnder:false, toastFresh:true,
+    toastSlot:'', toastFaded:0, toastFadedAt:0, toastLonger:false, toastTimer:4, leaveTimer:0, toastHold:1400, freeAt:2140,
+    steerHintOn:false, hintBox:null, reducedMQ:{get matches(){calls.push(['motion']); return state.reduce;}},
+    theGame:{snakes:[], tick:29, time:6001}, now:100, waiting, calls, classes, bannerText:'one',
+    performance:{now(){ calls.push(['clock']); return state.now; }},
+    TUNE:{BANNER_FADE_MS:240,BANNER_BREATHE_MS:500,LESSON_WAIT_MS:6000},
+    readMs(text){ assert.equal(text,'one'); return 1400; },
+    setTimeout(fn, ms){ calls.push(['schedule', fn.name, ms]); return 9; },
+    clearTimeout(id){ calls.push(['clear', id]); },
+    logBanner(...args){ calls.push(['log', ...args]); },
+    showToast(text){ calls.push(['show', text]); }
+  };
+  runInNewContext(code + '\n' + companions, state);
+  state.step = (snakes, t) => {
+    if (snakes) state.theGame.snakes = snakes;
+    if (t !== undefined) state.now = t;
+    calls.length = 0;
+    assert.equal(state.toastFade(), undefined);
+    return [state.toastSlot, state.toastUnder];
+  };
+  return state;
+}
+
+function exercise(code) {
+  const top = ['', false], foot = ['low', false], covered = ['', true], both = [high, low];
+  const same = assert.deepEqual;
+  const guarded = [['contains','leaving']];
+  const cases = [
+    [[], top], [[head(0,9)], top], [[head(0,10)], foot], [[head(0,13)], foot], [[head(0,14)], top],
+    [[head(-1)],top], [[head(0)], foot], [[head(2)], top], [[high,head(21)], foot],
+    [[high,head(22)], covered], [[high,head(23)], covered], [[high,head(24)], foot],
+    [[{alive:0}], top], [[head(3,12,up)],foot], [[head(4,12,up)],top],
+    [[head(3,12,down,[up])],foot], [[head(3,12,up,[down])],top], [[head(3,12,up,[0])],foot],
+    [[head(0,9,{x:1,y:0})],foot], [[head(0,9,{x:-1,y:0})],top],
+    [[head(3,12,up),head(20,12,down)],top], [[head(3,12,up),low],top],
+    [[high,head(3,12,up),low],covered], [[head(3,12,up),high,low],covered], [[high,low,head(20,12,down)],covered],
+    [[high],covered,{woodpecker:{target:[22*24+12]}}], [[],foot,{woodpecker:{target:[0,12]}}],
+    [[],top,{woodpecker:{target:null}}], [[],top,{fires:new Map([[12,{strike:true,from:29}]])}],
+    [[],top,{fires:new Map([[12,{strike:0,from:30}]])}], [[],foot,{fires:new Map([[12,{strike:1,from:30}]])}],
+    [[low],covered,{fires:new Map([[12,{strike:1,from:30}]])}]
+  ];
+  for (const [snakes, expected, attrs] of cases) {
+    const x = fixture(code);
+    Object.assign(x.theGame, attrs);
+    same(x.step(snakes),expected);
+    same([x.classes.has('low'),x.classes.has('under'),x.toastFresh], [expected[0]==='low',expected[1],false]);
+    assert(!x.calls.some(([k]) => k==='motion' || k==='animate'));
+  }
+  for (const [x,y,on,expected] of [[80,0,1,top],[81,23,1,foot],[139,23,1,foot],[140,0,1,top],[100,24,1,top],[100,23,0,top],[100,206,1,foot],[100,207,1,covered]]) {
+    const f = fixture(code);
+    f.hintBox = {x,y,w:20,h:10}; f.steerHintOn = on;
+    same(f.step(y>100?[high]:[]),expected);
+  }
+  const wide = fixture(code);
+  wide.toastH = 109;
+  same(wide.step([head(12)]), covered);
+  const round = fixture(code);
+  round.toastH = 8.01;
+  same(round.step([head(2)]), foot);
+  for (const attrs of [{theGame:null},{boardPx:0,theGame:{}}]) {
+    const x = Object.assign(fixture(code),attrs,{toastSlot:'low',toastUnder:true,toastFadedAt:5});
+    same(x.step(),top);
+    same(x.calls,[...guarded,['clock'],['toggle','under',false,'low',true,false,95],['toggle','low',false,'low',false,false,95]]);
+  }
+  const f = fixture(code);
+  same(f.step([low]),top);
+  same(f.step(both,300),covered);
+  same(f.calls,[...guarded,['clock'],['toggle','under',true,'',false,false,0]]);
+  same(f.step(both,330),covered);
+  same(f.calls,guarded);
+  same(f.step([high],500),foot);
+  same(f.calls,[...guarded,['clock'],['toggle','under',false,'',true,false,200],['toggle','low',true,'',false,false,200],['motion'],['animate',true,{duration:140,easing:'ease-out'},'low',false]]);
+  same(f.step([head(20,12,down)]),foot);
+  same(f.calls,guarded);
+  same(f.step(both,550),['low',true]);
+  f.reduce = 1;
+  same(f.step([low],650),top);
+  same(f.calls,[...guarded,['clock'],['toggle','under',false,'low',true,false,300],['toggle','low',false,'low',false,false,300],['motion']]);
+  f.endToast();
+  same([f.toastHold,f.freeAt,f.toastLonger],[950,1690,true]);
+  same(f.calls.at(-1),['schedule','endToast',300]);
+  f.now=950; f.endToast();
+  assert(f.classes.has('leaving'));
+  const missing = fixture(code);
+  missing.step([]); delete missing.toastEl.animate;
+  same(missing.step([high]),foot);
+  for (const [duration,kind,level,credit] of [[299,'','round',0],[300,'','round',300],[1600,'','round',1400],[300,'go','round',0],[300,'','asked',0]]) {
+    const x=fixture(code);
+    x.toastKind=kind; x.toastLevel=level; x.step(both,100); x.now+=duration; x.endToast();
+    same(x.toastLonger,!!credit);
+    same(x.toastHold,credit ? x.now+credit : 0);
+    same(x.classes.has('leaving'),!credit);
+  }
+  for (const key of ['above','hidden','leaving']) {
+    const x=fixture(code);
+    x.toastAbove=key==='above'; x.toastEl.hidden=key==='hidden';
+    if (key==='leaving') x.classes.add(key);
+    x.toastLevel='lesson'; x.toastOpts.still=()=>{x.calls.push(['still']);return 1;};
+    x.toastSlot='low'; x.toastUnder=true;
+    same(x.step(both),['low',true]);
+    same(x.calls,key==='above'?[...guarded,['still']]:key==='leaving'?[...guarded,...guarded]:[]);
+    same(x.toastFresh,true);
+  }
+  const kept=fixture(code);
+  kept.toastLevel='lesson'; kept.toastOpts.still=()=>{kept.calls.push(['still']);return 1;};
+  same(kept.step([high]), foot);
+  same(kept.calls,[...guarded,['still'], ...guarded,['toggle','low',true,'',false,false,0]]);
+  const stale=fixture(code);
+  stale.toastFresh=0; stale.toastUnder=1; stale.toastFadedAt=5; stale.toastFaded=20;
+  same(stale.step([],25), top);
+  same(stale.calls,[...guarded,['clock'],['toggle','under',false,'',1,false,40]]);
+  const lesson=fixture(code);
+  lesson.toastLevel='lesson'; lesson.toastAbove=1;
+  lesson.toastOpts.still=()=>{lesson.calls.push(['still']); return 0;};
+  lesson.waiting.push({text:'next',level:'round',opts:{}});
+  lesson.step();
+  same(lesson.calls,[...guarded,['still'],['clear',4],['clock'],['schedule','nextToast',740],...guarded,['add','leaving'],['schedule','',240]]);
+  same([lesson.toastFresh,lesson.toastHold,lesson.toastTimer,lesson.freeAt,lesson.leaveTimer,lesson.waiting.length],[true,0,9,840,9,1]);
+  const queued=fixture(code);
+  queued.waiting.push({text:'old',level:'lesson',at:0,opts:{still}}, {text:'gone',level:'lesson',at:1,opts:{still:()=>0}}, {text:'valid',level:'lesson',at:1,opts:{still}}, {text:'later',level:'round',opts:{}});
+  queued.nextToast();
+  same(queued.calls,[['log','old','lesson','stale'],['log','gone','lesson','skipped'],['show','valid']]);
+  same(queued.waiting.map(w=>w.text),['later']);
+  const fresh=fixture(code);
+  fresh.toastSlot='low'; fresh.toastFresh=1; fresh.toastOpts.still=()=>assert.fail('unexpected');
+  same(fresh.step(both),covered);
+  same(fresh.calls,[...guarded,['clock'],['toggle','under',true,'low',false,false,0],['toggle','low',false,'low',true,false,0]]);
+}
+exercise(original);
+const mistakes = [
+  ['>= half + 0.5','> half + 0.5'], ['y >= GRID_SIZE - rows','y > GRID_SIZE - rows'],
+  ['i <= 2','i < 2'], ['i <= 2','i <= 3'], ['s.queue?.[0] || s.dir','s.dir'],
+  ['if (!s.alive) continue;', 'if (s.alive !== true) continue;'],
+  ['f.from > theGame.tick','f.from >= theGame.tick'],['y0 < toastH + 16','y0 <= toastH + 16'],
+  ['y1 > boardPx','y1 >= boardPx'],['moved && !reducedMQ.matches','moved'],
+  ['now - toastFadedAt','now - toastFadedAt + 1'],['toastFaded +=','toastFaded ='],
+  ['!toastOpts.still()', 'false'],['!toastFresh && slot !== toastSlot','slot !== toastSlot'],
+  ['toastAbove || toastEl.hidden','toastEl.hidden'], ['toastFadedAt = now','toastFadedAt = now - 1'],
+  ['if (toastUnder)', 'if (toastUnder === true)'],['if (faded !== toastUnder)', 'if (faded)'],
+  ['!toastOpts.still()', 'toastOpts.still() !== true'],
+  ['toastFresh = false;', 'toastFresh = true;'],
+  ...(original.includes('const markObstacles') ? [
+  [" && blocked[''] !== 'now'", ''],[" && blocked.low !== 'now'",''],
+  ["blocked[slot] === 'now'", 'blocked[slot]'],["?? SLOTS.find(k => blocked[k] === 'soon')", ''],
+  ['clear === undefined', '!clear'],
+  ] : [
+    ['if (toastFresh || busy[slot])','if (true)'],
+    ['?? clear[0]', '?? "low"'],
+    ['k => !soon[k]', 'k => true']
+  ]),
+  ['duration: 140','duration: 139'],['toastEl.animate?.(', 'toastEl.animate(']
+];
+for (const [a,b] of mistakes) {
+  assert(original.includes(a),a);
+  assert.throws(()=>exercise(original.replace(a,b)),e=>e.code==='ERR_ASSERTION' || (a==='toastEl.animate?.(' && e.name==='TypeError'),a);
+}
+console.log('Banner probes passed. Deliberate errors caught:',mistakes.length);

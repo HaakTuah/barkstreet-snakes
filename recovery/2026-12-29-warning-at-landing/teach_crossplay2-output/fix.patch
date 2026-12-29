@@ -1,0 +1,20 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index ebc33ba..f4cbb5a 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -691,10 +691,12 @@ const Lessons = {
+     });
+   },
+
+-  // A leaf or a dropped dash on the ring can change the queued move
+-  // before it fires. Leave room for the longer dash in that case.
++  // The next move uses the current tick. On the landing move the
++  // snake eats before food expires, so even that last tick counts.
+   dashOnRing(ring) {
++    const landing = theGame.tick + ring.n - 1;
+     return theGame.food.some(f => f.x === ring.x && f.y === ring.y &&
++      (f.expires == null || f.expires >= landing) &&
+       (f.kind === 'leaf' || f.kind === 'spill' && f.dashes > 0));
+   },
+
+# End of patch.

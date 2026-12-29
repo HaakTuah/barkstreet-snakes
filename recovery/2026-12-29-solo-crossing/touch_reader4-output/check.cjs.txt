@@ -1,0 +1,219 @@
+'use strict';
+// Check from a clean review copy. In candidate mode the two patched files
+// arrive concatenated in patch order on stdin, without editing the checkout.
+const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
+assert.equal(process.version,'v24.22.3');
+assert.ok(!fs.existsSync('../STOP'));
+const candidate=process.argv[2]==='candidate';
+const read=f=>fs.readFileSync(f,'utf8');
+const joined=candidate?read(0):read('game/core.js')+read('game/input.js');
+const split=joined.indexOf('// The game controller (see game/core.js): input');
+assert.ok(split>0);
+const core=joined.slice(0,split),input=joined.slice(split),round=read('game/round.js');
+function pick(src,start,end){
+ const a=src.indexOf(start),b=end?src.indexOf(end,a):src.length;
+ assert.ok(a>=0 && b>a,start);
+ return src.slice(a,b);
+}
+const c={window:{}};
+vm.runInNewContext(read('tuning.js'),c);
+const T=c.window.TUNING,G=T.GRID, y=8, key=x=>y*G+x;
+const right={x:1,y:0},left={x:-1,y:0},up={x:0,y:-1},down={x:0,y:1};
+const ec=read('engine/core.js'),step=read('engine/step.js');
+const engine=[
+ pick(ec,'const key =','const WEATHER'),pick(ec,'function tickLength','// The act'),
+ pick(ec,'const hungerLeft =','\n'),pick(read('engine/food.js'),'function shrink('),
+ pick(read('engine/weather.js'),'const burning =','\n'),
+ pick(read('engine/pits.js'),'function bridgeOver','// A head on the ground over'),
+ read('engine/powers.js'),read('engine/portals.js'),
+ pick(step,'function step(game) {','  const bumps = airBumps'),
+ 'if (advance) for (const s of moving) {',
+ pick(step,'    s.body.unshift(s.next);','    if (!s.air && burning'),
+ '} const moved=game.time; game.time+=tickLength(game); game.tick++; if(advance) portals(game,moved); return dying;}',
+ 'this.Engine={step,leap,letGo,flash,leapIn};'
+].join('\n');
+// Scripts share one lexical environment. Load in page order, core before input.
+// Resolve the real move seam, pause and wake functions, real turn queue and touches.
+// The rest of the game and all drawing, sound and timers are inert.
+const coreSrc=pick(core,'const player = () =>','const localName =')+
+ '\nfunction move(){\n'+pick(core,'  if (hosting()) checkAway();','  tickLen = Engine.tickMs')+'\n}';
+const napSrc=pick(round,'function go()','// Start over?')+pick(round,'function resume()','function youDied');
+const touchSrc=[
+ pick(input,'function turn(name','// A friend sees'),
+ pick(input,'const swipes =','// The mouse, over the board'),
+ pick(input,"document.addEventListener('visibilitychange'","// Online the round goes on"),
+ pick(input,"window.addEventListener('blur'"),
+ 'this.active=swipes;'
+].join('\n');
+function setup(flat=false) {
+ const x=flat?6:G-1;
+ const me={id:0,body:[0,1,2,3].map(i=>({x:x-i,y})),alive:true,isPlayer:true,dir:right,queue:[],
+  nextStarve:22000,lastAte:10000,stunUntil:-1,wrapUntil:0,leapArmed:-1,flashArmed:-1,leaps:1,grow:0,bank:0,restedAt:0};
+ const g={tick:134,time:16000,went:true,snakes:[me],spits:[],events:[],holes:new Set([key(flat?7:0),key(flat?8:1)]),fires:new Map(),
+ portals:flat?[]:[{x,y,tx:0,ty:y,dx:1,dy:0,owner:1,shutAt:17500,followed:[],wrappers:[]}]};
+ const events={},timers=new Map(),calls=[];
+ const noop=()=>{},listen=(type,cb)=>{events[type]=cb;};
+ let now=110,id=0;
+ const ctx={T,TUNE:T,GRID:G,GRID_SIZE:G,theGame:g,DIRS:{up,right,left,down},bodyStamp:[],bodyOwner:[],stamp:1,moving0:[],
+   advance:false,state:'running',online:null,hosting:()=>false,guesting:()=>false,tickLen:118,cardShownAt:-1000,boardPx:320,
+   performance:{now:()=>now},window:{addEventListener:listen},document:{addEventListener:listen,hidden:false},
+   setTimeout(cb,ms){assert.equal(ms,T.TAP_JUMP_MS);timers.set(++id,{cb,due:now+ms});return id;},clearTimeout:i=>timers.delete(i),
+   hideSteerHint:noop,Render:{},youHideAt:0,Sound:{unlock:noop},pendingCard:null,toastEl:{hidden:true},toastKind:'',toastLevel:'',
+   toastOpts:{},waiting:[],overlay:{classList:{contains:()=>true}},Chatter:{clearBubbles:noop},showCard:noop,hideCard:noop,
+   hideToast:noop,say:noop,beat:noop,updateControls:noop,FLAVOR:{},pick:noop,touchFirst:true,askingStartOver:false};
+ vm.createContext(ctx);
+ for(const code of [engine,coreSrc,napSrc,pick(read('game/banners.js'),'// Is there something to hop','// Could a routine'),touchSrc]) vm.runInContext(code,ctx);
+ for(const kind of ['leap','letGo','flash']) {
+   const real=ctx.Engine[kind];
+   ctx.Engine[kind]=(...args)=>{calls.push(kind);return real(...args);};
+ }
+ function touch(type,i=1,x=0,y=0){
+   const name='touch'+type;
+   events[name]({type:name,target:{},changedTouches:[{identifier:i,clientX:x,clientY:y}],preventDefault:noop});
+ }
+ function elapse(ms){now+=ms;for(const [i,v] of timers) if(now>=v.due){timers.delete(i);v.cb();}}
+ function hold(){touch('start');elapse(T.TAP_JUMP_MS);}
+ function tap(i=2){touch('start',i);touch('end',i);}
+ function move(advance=false){
+   assert.equal(ctx.state,'running');assert.ok(g.snakes.every(s=>s.isPlayer&&!s.autopilot));
+   ctx.advance=advance;ctx.move();
+ }
+
+ function interrupt(how){
+   if(how==='voluntary') ctx.napNow();
+   else {ctx.document.hidden=how==='visibilitychange'; events[how]();}
+   assert.equal(ctx.state,'paused');
+ }
+ function restoring(){
+   ctx.document.hidden=false;ctx.resume();assert.equal(ctx.state,'countdown');
+ }
+ function wake(){restoring();ctx.go();assert.equal(ctx.state,'running');}
+ function delayWithoutDispatch(ms) {now+=ms;}
+ return {ctx,g,me,calls,touch,elapse,hold,tap,move,interrupt,restoring,wake,delayWithoutDispatch};
+}
+function clearing() {
+  const b=setup(); b.g.holes.clear(); b.me.leaps=0;
+  b.g.snakes.push({...b.me,id:1,queue:[],dir:down,
+    body:[3,2,1,0,-1].map(d=>({x:0,y:y+d})),nextStarve:b.g.time,lastAte:b.g.time-T.HUNGER_MS});
+  return b;
+}
+// Independent observations. Require safe behavior on pending marks, and
+// distinguish unmarked and inherited behavior by comparing the three versions.
+const leapCount=b=>b.calls.filter(k=>k==='leap').length;
+const forced=b=>b.g.events.some(e=>e.type==='leap'&&e.now);
+function intended(label,actual,expected){
+ if(actual!==expected){console.log('FAIL',label,actual,'expected',expected);process.exitCode=1;}
+}
+for(const how of ['blur','visibilitychange']){
+  for(const phase of ['running','paused','waking','awake']){
+    const b=setup();b.hold();
+    if(phase!=='running')b.interrupt('voluntary');
+    if(phase==='waking')b.restoring();
+    if(phase==='awake')b.wake();
+    b.interrupt(how); b.elapse(2200); b.wake(); b.move();
+    intended(how+' during '+phase+' held flight',!!b.me.flight,false);
+    intended(how+' during '+phase+' request',leapCount(b),0);
+  }
+  for(const ending of ['cancel','end']){
+    const b=setup();b.hold();b.interrupt(how);b.elapse(2000);b.wake();b.touch(ending);b.move();
+    intended('old '+ending+' after '+how,leapCount(b),0);
+  }
+  for(const schedule of ['before','during','delayed']){
+    const b=setup(); b.touch('start'); b.elapse(79); b.interrupt(how);
+    if(schedule==='before')b.elapse(100);
+    if(schedule==='during'){b.restoring(); b.elapse(1);b.ctx.go();}
+    else {if(schedule==='delayed')b.delayWithoutDispatch(1200);b.wake();b.elapse(1);}
+    b.move();
+    intended('timer '+schedule+' '+how,leapCount(b),0);
+  }
+}
+// One marked touch, then a truly new action. Repeat with identifier reuse.
+for(const fresh of ['tap','held','reuse','other turn','same turn','held then old end']){
+  const b=setup(); b.hold(); b.interrupt('blur');b.elapse(1400);b.wake();
+  if(fresh==='tap'){b.tap();b.touch('end');}
+  if(fresh==='held'||fresh==='held then old end'){
+    b.touch('start',2); b.elapse(80);
+    if(fresh==='held') b.touch('end',1);
+  }
+  if(fresh==='reuse'){b.touch('cancel');b.hold();}
+  if(fresh.includes('turn')){
+    const id=fresh==='same turn'?1:2;
+    if(id===2)b.touch('start',id);
+    b.touch('move',id,0,-32);
+    assert.equal(b.me.queue[0],up);
+    b.touch('end',id,0,-32);
+    if(id===2)b.touch('end',1);
+    b.move();
+    assert.equal(b.me.dir,up);
+    intended('turn '+fresh,leapCount(b),0);
+  } else {
+    b.move();if(fresh==='held then old end')b.touch('end',1);
+    intended('new '+fresh+' count',leapCount(b),1);
+    intended('new '+fresh+' held',b.me.flight?.held,fresh==='tap'?0:1);
+    if(b.me.flight && fresh!=='tap') {
+      b.touch('end',fresh==='reuse'?1:2);
+      assert.equal(b.me.flight.held,0);
+      assert.equal(b.me.flight.ring.x,2);
+    }
+  }
+}
+{
+  const b=setup(); b.hold(); b.interrupt('voluntary'); b.elapse(1000); b.wake(); b.move();
+  intended('voluntary pause holds',b.me.flight?.held,1);
+}
+{
+  const b=setup(); b.hold(); b.interrupt('voluntary');b.touch('end');b.wake();b.move();
+  assert.equal(leapCount(b),0);
+}
+// Clearing exit with controlled touch age. No collision or landing simulated.
+for(const phase of ['unmarked 79','marked 80','both marked','one marked one early','attempt withdrawn','fresh press before delayed timer','old end alone','voluntary with lift']){
+ const b=clearing();
+ if(phase==='both marked'){b.touch('start',2);}
+ b.touch('start'); b.elapse(phase==='unmarked 79'||phase.includes('delayed timer')?79:80);
+ if(phase==='one marked one early'){b.touch('start',2);b.elapse(1);}
+ if(phase==='attempt withdrawn'){
+   b.move(true);assert.equal(b.me.body[0].x,0);assert.equal(b.me.leapArmed,-1);
+ }
+ b.interrupt(phase==='voluntary with lift'?'voluntary':'visibilitychange');
+ if(phase.includes('delayed timer'))b.delayWithoutDispatch(1200);else b.elapse(1200);
+ b.wake();
+ const count=leapCount(b);
+ if(phase!=='old end alone')b.tap(3);
+ if(phase.includes('delayed timer'))b.elapse(0);
+ else {
+   b.touch('end',1);
+   if(phase.includes('both')||phase.includes('one early')) b.touch('end',2);
+ }
+ b.move();
+ console.log(phase,'new leap calls',leapCount(b)-count,'forced',forced(b),'waiting',b.me.leapArmed>=b.g.tick);
+ if(phase==='marked 80'||phase==='both marked'||phase==='old end alone'){
+   intended(phase+' double',forced(b),false);
+   intended(phase+' calls',leapCount(b)-count,phase==='old end alone'?0:1);
+ }
+}
+console.log('Reached final control');
+// A stale lift can also release a *new* held golden flight.
+for(const [flat,age] of [[true,79],[false,79],[false,80]]) {
+  const b=setup(flat);
+  b.touch('start');b.elapse(age);b.interrupt('blur');b.elapse(1400);b.wake();
+  b.touch('start',2);b.elapse(80);b.move();
+  const held=b.me.flight?.held,prior=b.calls.length;
+  b.touch('end',1);
+  console.log(flat?'flat':'entry',age,'fresh hold',held,'old end calls',b.calls.slice(prior).join(',')||'none','result',b.me.flight?.held);
+  if (age===80) intended('marked old end after fresh hold',b.me.flight?.held,1);
+}
+// A voluntary nap before the timer runs differs from one after the mark.
+for (const age of [79,80]){
+  const b=setup();b.touch('start');b.elapse(age);
+  b.interrupt('voluntary');b.elapse(1200);b.wake();b.move();
+  console.log('voluntary',age,'flight',b.me.flight?.held??'none');
+}
+// A new press on a restored identifier should be independent even if
+// the old touch timer did not dispatch until after wake.
+{
+  const b=clearing();
+  b.touch('start');b.elapse(79);b.interrupt('blur');b.delayWithoutDispatch(1200);b.wake();
+  b.tap(1);b.elapse(0);b.move();
+  console.log('ID reused without old end, delayed timer after fresh tap, forced',forced(b));
+}
+console.log('Finished additional controls');

@@ -1,0 +1,58 @@
+// Check perch geometry alone, including the order of tied positions and the
+// same label exclusions when the bird moves to a button rim.
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const [base, draft] = process.argv.slice(2);
+assert.equal(process.version, 'v24.22.3');
+function geometry(path) {
+  const src = readFileSync(path, 'utf8');
+  const constants = src.match(/^const (?:BIRD_GROW|EYE_BACK|BILL|BIRD_BOX|PERCH_GAP_PX|LEDGE_LOOK|RIM_GRIP|FLIGHT_BACK) = [^\n]+|^let PERCH_NEAR = [^\n]+/gm);
+  assert.equal(constants.length, 9);
+  const fn = src.match(/^function perchFor\(tx, ty\) \{[\s\S]+?^\}/m)[0];
+  return Function('boardRect', 'innerWidth', 'innerHeight', 'BU', 'tx', 'ty',
+    '"use strict"; const CELL=32, SIZE=768;\n' + constants.join('\n') + '\n' + fn + '\nreturn perchFor(tx,ty);');
+}
+const before = geometry(base), after = geometry(draft);
+const board = {x:10, y:20, w:384, left:0, top:0, right:404, bottom:600, ledge:196,
+  upright:true, phone:true, hang:[], words:[], rims:[]};
+const word = (left,right,top=430,bottom=460) => ({left,right,top,bottom});
+const rim = (x,face=-1,top=470,bottom=510) => ({x,face,top,bottom});
+let count = 0;
+function check(label, change, expected, tx=240, ty=304, unit=50) {
+  const b = {...board,...change};
+  const args = [b,b.right,b.bottom,unit,tx,ty];
+  const p = after(...args), old = before(...args);
+  assert.deepEqual(p,old,label);
+  assert.deepEqual(Object.keys(p),Object.keys(old),label);
+  for (const [name,value] of Object.entries(expected)) assert.equal(p[name],value,label + ' ' + name);
+  count++;
+}
+const side = {ledge:0,upright:false,phone:false,bottom:410};
+check('room left',{...side,x:160,right:550},{side:'left'});
+check('room right',{...side,right:550},{side:'right'});
+check('room above',{...side,y:200,bottom:590},{side:'top'});
+check('room below',{...side,bottom:600},{side:'bottom'});
+check('same distance and room',{...side,x:160,right:704},{side:'left'},384);
+check('sideways partial bird',{...side,phone:true,right:486},{side:'right',s:1},528,304,60);
+check('near edge too small',{...side,phone:true,right:486},{side:'right',s:178/240},240,304,60);
+check('low ledge',{bottom:432,ledge:28},{side:'ledge'});
+check('empty ledge',{}, {x:320,y:903.5,side:'ledge',s:1,flip:-1,up:0.3,rim:undefined});
+check('right half',{}, {x:448,flip:1},528);
+check('label moves perch',{words:[word(140,160)]},{x:440.5,flip:-1});
+check('moss adds gap',{hang:[[140,160]]},{x:443.5,flip:-1});
+check('keep wings inside',{words:[word(140,285)]},{flip:-1,x:690.5});
+check('other facing',{words:[word(140,404)]},{flip:1,x:119.5});
+check('no room around labels',{words:[word(0,404)],hang:[[140,160]]},{x:443.5,s:1});
+check('rim would cover label',{words:[word(203,216)],rims:[rim(150.25)]},{x:320,rim:undefined});
+check('no label-free position, rim allowed',{words:[word(0,404)],rims:[rim(150.25)]},{x:328,rim:true});
+check('no label-free position, moss still blocks rim',{words:[word(0,404)],hang:[[206,220]],rims:[rim(150.25)]},{x:320,rim:undefined});
+check('labels just outside vertical range',{words:[word(140,160,382,404),word(140,160,562,574)],rims:[rim(150.25)]},{x:328,rim:true});
+check('label just inside vertical range',{words:[word(140,160,562-1e-7,574)]},{x:440.5});
+check('label touching rim pose',{words:[word(206.75,216)],rims:[rim(150.25)]},{x:328,rim:true});
+check('wrong face or feet',{rims:[rim(193,1),rim(146.25,-1,420,490)]},{rim:undefined});
+check('equal rims, first wins',{rims:[rim(142.25),rim(150.25)]},{x:312,rim:true});
+check('equal rims reversed',{rims:[rim(150.25),rim(142.25)]},{x:328,rim:true});
+check('equal positions',{x:180,right:744,words:[word(248.75,253.75)]},{x:72,flip:-1},16);
+check('near tie',{x:180,right:744,words:[word(248.75-1e-7,253.75-1e-7)]},{x:(248.75-1e-7-180)*2-65.5},16);
+console.log(count + ' synthetic cases matched, with expected outcomes checked');

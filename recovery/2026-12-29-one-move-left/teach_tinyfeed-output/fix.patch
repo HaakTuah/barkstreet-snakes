@@ -1,0 +1,13 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index f990133..816a630 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -132,6 +132,8 @@ const Lessons = {
+   hunger(me, small, warned) {
+     const game = theGame;
+     if (Lessons.feeding(game, me)) return false;
++    // Guests get this move’s meals in the events, without grow or ateTick.
++    if (guesting() && game.events.some(e => e.type === 'eat' && e.snake === me && e.kind !== 'mushroom')) return false;
+     const first = warned && !game.warnedHunger;
+     if (first) {
+       game.warnedHunger = { id: me.id, spoken: false, banner: false };

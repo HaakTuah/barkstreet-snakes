@@ -1,0 +1,53 @@
+// Bridge admission on a single pit. Only the reviewed predicate executes.
+// Run from the pinned checkout. Tail flags, target stamp and crash membership
+// are inputs supplied by hand. No motion, collision loop or fall is simulated.
+import { strict as assert } from 'node:assert'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { runInNewContext } from 'node:vm'
+
+assert.equal(process.version, 'v24.22.3')
+const lines = readFileSync('engine/pits.js', 'utf8').split('\n')
+const source = lines.slice(11,24).join('\n') + '\n'
+assert.equal(createHash('sha256').update(source).digest('hex'),
+  '4dc96e0864a3693f315b3ab6d0d71e0c19a887775c7b73d8071d9c97d119eb35')
+const key = (x,y) => 24*y+x
+const bodyStamp = new Int32Array(24*24)
+const crashes0 = new Map()
+const bridgeAt = runInNewContext(source + 'bridgeAt', {
+  key, stamp: 2, bodyStamp, crashes0, T: { MIN_LENGTH: 3, CRASH_LOSS: 3 }
+})
+
+function check(label, x, row, stamped, expected, options = {}) {
+  const s = { alive: true, body: [11,12,13,14].map(y => ({x,y})), tailMoves: true }
+  const o = { alive: true, body: row.toReversed().map(x => ({x,y:10})),
+              tailMoves: true, ...options.support }
+  const k = key(x,10)
+  const game = { snakes: [s,o], holes: new Set([k]), tick: 7 }
+  if (options.headInHole) game.holes.add(key(o.body[0].x,10))
+  if (options.riderTip) {
+    s.body = [{x,y:11},{x:x-1,y:11},{x:x-1,y:10},{x,y:10}]
+    s.tailMoves = options.riderTip === 'leaves'
+  }
+  bodyStamp.fill(1)
+  if (stamped) bodyStamp[k] = 2
+  crashes0.clear()
+  if (options.crash) crashes0.set(o,{})
+  assert.equal(bridgeAt(game,s,x,10),expected,label)
+}
+const row = [10,11,12,13]
+const paused = { tailMoves:false, stunUntil:8 }
+check('one behind',10,[9,10,11,12],true,true)
+check('departing tip',10,row,false,false)
+check('departing tip even if stamped',10,row,true,false)
+check('growth retained',10,row,true,true,{support:{tailMoves:false,grow:1}})
+check('stun retained',10,row,true,true,{support:paused})
+check('rider tip retained',10,row,true,false,{support:paused,riderTip:'stays'})
+check('rider tip vacated',10,row,true,true,{support:paused,riderTip:'leaves'})
+check('support head on a pit',10,row,true,false,{support:paused,headInHole:true})
+check('four at edge, neck and one more retained',22,[20,21,22,23],true,true,{crash:true})
+check('four at edge, tail trimmed',20,[20,21,22,23],true,false,{crash:true})
+check('minimum neck after edge crash',22,[21,22,23],true,true,{crash:true})
+check('minimum tip before edge crash',21,[21,22,23],false,false)
+check('minimum tip restamped by edge crash',21,[21,22,23],true,true,{crash:true})
+console.log('All admission assertions passed.')

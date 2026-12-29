@@ -1,0 +1,80 @@
+// Reuse only the inert recipients and ordinary board-copy fixture, in place.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const fixture = readFileSync(new URL('../teach_clearturn-output/check.mjs', import.meta.url), 'utf8');
+const start = fixture.indexOf('assert.equal(process.version');
+const end = fixture.indexOf('function setup(', start);
+assert(start >= 0 && end > start);
+const {board, seededWhile, T, E, D, copy, observe} = runInNewContext(
+  fixture.slice(start, end) + '\n({board, seededWhile, T, E, D, copy, observe})',
+  {assert, process, readFileSync, runInNewContext, resolve, createRequire, structuredClone, console});
+
+function stage(second) {
+  const learner = [[[3,12],[2,12],[1,12],[0,12]], 'right'];
+  const other = [[[20,20],[20,21],[20,22],[20,23]], 'up'];
+  const food = [[14,11], [20,6], ...Array.from({length:T.MUSHROOMS}, (_,i) => [i+1,1,'mushroom'])];
+  const game = seededWhile(7, () => board(second ? [other, learner] : [learner, other], {time:T.HUNGER_MS, food}));
+  game.tick = 100;
+  for (const f of game.food) f.expires = game.tick + T.APPLE_TICKS;
+  assert(game.snakes.every(s => s.isPlayer && !s.autopilot));
+  return game;
+}
+
+function check(touch, replace) {
+  const solo = stage(false), moving = stage(true), guest = stage(true);
+  const first = solo.snakes[0], second = moving.snakes[1], copied = guest.snakes[1];
+  assert.equal(copy(moving, guest).length, 0);
+  const local = observe(solo, 0, touch), remote = observe(guest, 1, touch);
+  // The first human's real listeners drive the local board. Replay the same
+  // keys on the other moving board via its ordinary swipe handler.
+  const input = readFileSync('game/input.js', 'utf8');
+  const steer = runInNewContext(input.slice(input.indexOf('function turn('), input.indexOf('// A direction: steers')) + '\nswipeTo',
+    {Engine:E, DIRS:D, TUNE:T, theGame:moving, performance:{now:() => moving.time}});
+  function step(x,y) {
+    assert.equal(E.step(solo).length, 0);
+    assert.equal(E.step(moving).length, 0);
+    assert.equal(copy(moving, guest).length, 0);
+    for (const s of [first,second,copied]) {
+      assert(s.alive);
+      assert.deepEqual([s.body[0].x, s.body[0].y], [x,y]);
+    }
+    for (const screen of [local,remote]) screen.announce();
+  }
+  for (let x = 4; x <= 13; x++) step(x,12);
+  assert.equal(first.body.length,3);
+  for (const dir of ['down','right', ...(replace ? ['down'] : []), 'up']) {
+    const before = structuredClone(copied);
+    local.press(dir);
+    remote.press(dir);
+    steer(dir,second);
+    assert.deepEqual(structuredClone(copied),before);
+  }
+  for (const s of [first,second]) assert.deepEqual([...s.queue],[D.down,D.right,D.up]);
+  for (const screen of [local,remote]) screen.box(true);
+  step(13,13);
+  for (const screen of [local,remote]) screen.box(true);
+  step(14,13);
+  for (const s of [first,second]) assert.deepEqual([...s.queue],[D.up]);
+  assert.equal(copied.queue.length,0);
+  for (const [seat,screen] of [local,remote].entries()) {
+    const hit = screen.box();
+    assert(!hit(14,11),'apple under third turn on seat '+(seat+1));
+    for (let n = 0; n <= 3; n++) assert(!hit(14+n,13) && !hit(14,13-n));
+  }
+  step(14,12);
+  for (const screen of [local,remote]) assert(!screen.box()(14,11));
+  assert(solo.time >= first.nextStarve && moving.time >= second.nextStarve);
+  step(14,11);
+  for (const s of [first,second]) {
+    assert.equal(s.ateTick,solo.tick-1);
+    assert.equal(s.eaten,1);
+    assert.equal(s.grow,1);
+  }
+  for (const screen of [local,remote]) screen.afterMeal();
+}
+for (const touch of [false,true]) for (const replace of [false,true]) check(touch,replace);
+console.log('Down, Right, Up saves both players with either control, including a replaced third turn.');

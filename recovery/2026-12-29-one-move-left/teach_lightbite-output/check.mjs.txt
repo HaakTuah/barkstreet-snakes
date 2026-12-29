@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+const src = readFileSync(resolve('../teach_afterspit-output/check.mjs'), 'utf8');
+const begin = src.indexOf('assert.equal(process.version'), end = src.indexOf('function checkVoice(');
+assert(begin >= 0 && end > begin);
+// Add inert class toggles and a return value on the head position stub for rival speech.
+const { setup, turnOthers, steer, full, urgent } = runInNewContext(
+  src.slice(begin, end)
+    .replace('class Element {', 'class Element { classList = {toggle(){}};')
+    .replace('h.y=(s.body[0].y+0.5)*size/T.GRID;', '$& return h;') + '\n({setup,turnOthers,steer,full,urgent})',
+  { assert, process, readFileSync, runInNewContext, resolve, createRequire, console });
+const turns = {10:'down',18:'left',28:'up',36:'right',44:'down',52:'left',60:'up',76:'right',82:'down',98:'right',102:'up'};
+function move(u,i) {
+  // Orange continues north instead of turning left on move 97.
+  if(i!==97) turnOthers(u,i);
+  if(i===1||i===96) {
+    if(u.ctx.touchFirst) u.finger(i===1?24:0,i===1?0:24);
+    else {
+      const key=i===1?'ArrowRight':'ArrowDown';
+      u.key(key,key);
+      u.fire('keyup',{key,code:key});
+    }
+  }
+  if(turns[i])steer(u,turns[i]);
+}
+const at = s => [s.body[0].x,s.body[0].y];
+function checkTurn(u,apple,words) {
+  const {g,me,ctx,api,status} = u;
+  assert.deepEqual(at(me),[15,17]);
+  assert(me.cheek && me.cheek.spitAt===101 && g.food.includes(apple) && me.nextStarve<=g.time);
+  const other=g.snakes[2];
+  assert.deepEqual(at(other),[18,15]);
+  api.replay(other,'Pfft…');
+  u.place();
+  assert.equal(status.children,words);
+  assert.equal(ctx.boardEl.children.length,2);
+  for(const el of ctx.boardEl.children) {
+    if(el.style.visibility==='hidden') {
+      assert.equal(el.textContent,'Pfft…');
+      continue;
+    }
+    const [x,y]=el.style.transform.match(/-?\d+/g).map(Number);
+    const cell=360/ctx.TUNE.GRID;
+    for(const [a,b] of [[15,17],[15,16],[15,15],[15,14],[16,17],[17,17],[18,17]]) {
+      assert(x+el.offsetWidth<=a*cell || x>=(a+1)*cell || y+el.offsetHeight<=b*cell || y>=(b+1)*cell,
+        el.textContent+' over '+[a,b]);
+    }
+  }
+}
+function replay(touch,open) {
+  const u=setup(touch),{g,me,status}=u;
+  const apple=g.food.find(f=>f.kind==='food' && f.x===15 && f.y===16);
+  assert(apple && !g.tick && !g.warnedHunger);
+  let warning,words;
+  for(let i=1;i<=102;i++) {
+    move(u,i);
+    if(i===102) checkTurn(u,apple,words);
+    u.step();
+    u.place(i>=93 && i<open);
+    if(i===37) warning=g.warnedHunger;
+    if(i===92) assert.equal(status.textContent,'Green: '+urgent);
+    if(i===93) assert(me.cheek && me.body.length===3);
+    if(i>=93 && i<=101) {
+      assert.equal(g.warnedHunger,warning);
+      assert.equal(status.textContent,i<open?'':'Green: '+full);
+      if(i>=open) {
+        words ??= status.children;
+        assert.equal(status.children,words);
+      }
+    }
+  }
+  assert.deepEqual(at(me),[15,16]);
+  assert(me.alive && !me.cheek && !g.food.includes(apple) && me.eaten===1 && me.grow===1 && me.ateTick===101);
+  assert(g.events.some(e=>e.snake===me && e.type==='spit'));
+  assert(!status.textContent && !g.warnedHunger);
+  assert.equal(u.cues.filter(k=>k==='hungerWarn').length,1);
+  assert.deepEqual(Array.from(u.logEl.children,e=>e.textContent),['Orange Pfft…','Green '+full,'Green '+urgent]);
+  assert.equal(u.bubble.textContent,'Pfft…');
+  assert.notEqual(u.bubble.style.visibility,'hidden');
+}
+for(const touch of [false,true]) for(const open of [93,101]) replay(touch,open);
+console.log('Four turns to a last-move meal. One alarm each. Both lines delivered and the pressed route clear.');

@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+const src=readFileSync(resolve('../teach_afterspit-output/check.mjs'),'utf8');
+const start=src.indexOf('assert.equal(process.version'),end=src.indexOf('function checkVoice(');
+assert(start>=0&&end>start);
+const {setup,turnOthers,steer,E,D,full,urgent}=runInNewContext(
+  src.slice(start,end)+'\n({setup,turnOthers,steer,E,D,full,urgent})',
+  {assert,process,readFileSync,runInNewContext,resolve,createRequire,console});
+
+function dash(u,right){
+  if(u.ctx.touchFirst) return u.finger(right?24:0,right?0:24);
+  const key=right?'ArrowRight':'ArrowDown';
+  u.key(key,key);
+  u.fire('keyup',{key,code:key});
+}
+function replay(touch,extra,open){
+  const u=setup(touch),{me,g}=u;
+  const apple=g.food.find(f=>f.kind==='food'&&f.x===15&&f.y===16);
+  assert(apple&&g.tick===0&&!g.warnedHunger&&!g.told);
+  const turns={10:'down',18:'left',28:'up',36:'right',44:'down',52:'left',60:'up',
+    76:'right',82:'down',98:'right',102:'up'};
+  const at=(x,y)=>assert(me.body[0].x===x&&me.body[0].y===y);
+  const log=()=>Array.from(u.logEl.children,e=>e.textContent);
+  let warning,advice=false;
+  for(let i=1;i<=102;i++){
+    turnOthers(u,i);
+    if(i===1||extra&&i===96) dash(u,i===1);
+    if(turns[i])steer(u,turns[i]);
+    assert.equal(g.time>=me.nextStarve,i===102);
+    u.step(!extra&&i===102);
+    u.place(i<open);
+    const events=g.events.filter(e=>e.snake===me);
+    const has=type=>events.some(e=>e.type===type);
+    assert.equal(has('dash'),i===1||extra&&i===96);
+    assert.equal(has('crash'),i===71);
+    assert.equal(has('spit'),i===102);
+    assert.equal(events.find(e=>e.type==='eat')?.kind,i===93?'mushroom':i===102&&extra?'food':undefined);
+    if(i===37)warning=g.warnedHunger;
+    if(i===71)at(5,0);
+    if(i>=72&&i<=101){
+      assert.equal(g.warnedHunger,warning);
+      assert(me.alive&&me.body.length===3&&me.eaten===0&&g.food.includes(apple));
+      if(i<open)assert(!warning.spoken&&!log().length&&!u.status.textContent);
+      if(i===92&&open<=92){
+        assert(warning.spoken);
+        assert.deepEqual(log(),['Green '+urgent]);
+        assert.equal(u.status.textContent,'Green: '+urgent);
+        assert.equal(u.bubble.textContent,urgent);
+        assert.equal(u.bubble.style.visibility,'');
+      }
+      if(i===93)at(11,12);
+      if(i>=93){
+        assert.equal(me.cheek.spitAt,101);
+        assert(!u.status.textContent.includes(urgent));
+        if(u.bubble?.style.visibility===''){
+          assert.equal(u.bubble.textContent,full);
+          assert.equal(u.status.textContent,'Green: '+full);
+          assert.equal(log().filter(x=>x==='Green '+full).length,1);
+          advice=true;
+        }
+      }
+      if(i===101)at(15,extra?17:16);
+    }
+  }
+  at(15,extra?16:15);
+  assert(!me.cheek&&!g.warnedHunger&&!u.bubble&&!u.status.textContent);
+  assert.equal(me.alive,extra);
+  if(extra)assert(me.eaten===1&&me.grow===1&&me.ateTick===101&&!g.food.includes(apple));
+  else assert(!me.eaten&&me.fatal==='hunger'&&g.food.includes(apple));
+  assert.equal(u.cues.filter(k=>k==='hungerWarn').length,1);
+  assert.deepEqual(Array.from(u.q.bannerLog.filter(b=>b.text===u.q.FLAVOR.youMushroomSpit),b=>b.fate),['queued']);
+  assert.equal(log().length,Number(open<=92)+Number(advice));
+  if(open===93)assert(advice);
+  if(open===102)assert(!advice);
+  console.log(touch?'touch':'keyboard',extra?'saved':'lost','open',open,'full advice',advice);
+  return advice===(open<102);
+}
+let missing=0;
+for(const touch of [false,true])for(const extra of [false,true])for(const open of [1,92,93,102])
+  if(!replay(touch,extra,open))missing++;
+assert.equal(missing,0,'A newly full mouth needs its own advice even if the ordinary hunger warning was visible');

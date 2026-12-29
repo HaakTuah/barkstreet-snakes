@@ -1,0 +1,109 @@
+// #843. Test press order and identity at equal times, stun recovery and the dash guard.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('game/input.js', 'utf8');
+const first = source.indexOf('function turn(name, p = player()) {');
+const last = source.indexOf('\n}', source.indexOf('function moved(p) {')) + 2;
+assert.ok(first >= 0 && last > first);
+const dirs = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, up: { x: 0, y: -1 }, down: { x: 0, y: 1 } };
+const { left: L, right: R, up: U, down: D } = dirs;
+for (const d of Object.values(dirs)) Object.freeze(d);
+const game = { tick: 20 };
+const body = Object.freeze([Object.freeze({ x: 0, y: 2 }), Object.freeze({ x: 23, y: 2 })]);
+let clock, reads, cap, presses = 0;
+const dashes = [];
+const ctx = {
+  DIRS: Object.freeze(dirs), theGame: game,
+  player() { assert.fail('wrong seat'); },
+  performance: { now() { reads++; return clock; } },
+  Engine: { flash(g, seat) { assert.equal(g, game); dashes.push(seat); } },
+  TUNE: { CHORD_MS: 60, POWER_AFTER_TURN_MS: 300, get QUEUE() { cap++; return 3; } },
+};
+runInNewContext(source.slice(first, last), ctx);
+
+function press(p, name, at, expected, swipe = false, dash = false, times = 1) {
+  const array = p.queue, oldCount = dashes.length, facing = p.dir, stunUntil = p.stunUntil;
+  reads = cap = 0;
+  clock = at;
+  assert.equal((swipe ? ctx.swipeTo : ctx.turn)(name, p), undefined);
+  assert.equal(reads, times);
+  if (stunUntil > game.tick) assert.equal(cap, 0);
+  assert.equal(p.dir, facing);
+  assert.equal(p.body, body);
+  assert.equal(p.stunUntil, stunUntil);
+  assert.equal(array, p.queue);
+  assert.equal(array.length, expected.length);
+  expected.forEach((d, i) => assert.equal(array[i], d));
+  assert.equal(dashes.length, oldCount + Number(dash));
+  if (dash) assert.equal(dashes.at(-1), p);
+  presses++;
+}
+function stamp(value, dir, at, tick) {
+  assert.deepEqual(Object.keys(value).sort(), tick === undefined ? ['at', 'dir'] : ['at', 'dir', 'tick']);
+  assert.equal(value.at, at);
+  assert.equal(value.dir, dir);
+  assert.equal(value.tick, tick);
+  return Object.freeze(value);
+}
+
+const a = { body, dir: R, queue: [], stunUntil: 21 };
+const b = { body, dir: R, queue: [], stunUntil: 20 };
+press(a, 'left', 2, []);
+const early = stamp(a.heldReverse, L, 2, 20);
+press(a, 'left', 2, []);
+assert.notEqual(a.heldReverse, early);
+stamp(a.heldReverse, L, 2, 20);
+press(b, 'left', 2, []);
+const other = stamp(b.heldReverse, L, 2, 20);
+assert.notEqual(a.heldReverse, other);
+
+// Equality with stunUntil takes ordinary input. Same clock origin, opposite sides of expiry.
+game.tick = 21;
+press(a, 'up', 61.99, [U, L], true);
+const up = stamp(a.turnedAt, U, 61.99);
+assert.equal(a.heldReverse, null);
+press(b, 'up', 62, [U], true);
+stamp(b.turnedAt, U, 62);
+assert.equal(b.heldReverse, null);
+press(a, 'left', 62, [U, L], true, true, 0);
+assert.equal(a.turnedAt, up);
+press(b, 'up', 361.99, [U], true);
+press(b, 'up', 362, [U], true, true);
+
+// A synthetic full queue with held input. Neither a refused fourth turn nor a
+// correction spends the held input, even when the press time matches the stamp.
+const c = { body, dir: R, queue: [U, L, D], stunUntil: 20, heldReverse: other, turnedAt: up };
+press(c, 'right', 370, [U, L, D]);
+assert.equal(c.turnedAt, up);
+assert.equal(c.heldReverse, other);
+press(c, 'up', 370, [U, L, U]);
+const correction = stamp(c.turnedAt, U, 370);
+press(c, 'down', 370, [U, L, D]);
+assert.notEqual(c.turnedAt, correction);
+stamp(c.turnedAt, D, 370);
+assert.equal(c.heldReverse, other);
+
+// Crash facing up, neck to the left. Direct reverse after a legal turn
+// preserves both memories. Repeating the same choice while stunned restamps it.
+const d = { body, dir: U, queue: [], stunUntil: 24, heldReverse: other };
+press(d, 'down', 400, [D]);
+const down = stamp(d.turnedAt, D, 400);
+assert.equal(d.heldReverse, null);
+press(d, 'down', 400, [D]);
+assert.notEqual(d.turnedAt, down);
+const again = stamp(d.turnedAt, D, 400);
+press(d, 'left', 401, [D, L]);
+assert.equal(d.turnedAt, again);
+assert.equal(d.heldReverse, null);
+press(d, 'left', 402, [D, L]);
+const pending = stamp(d.heldReverse, L, 402, 21);
+press(d, 'up', 403, []);
+assert.equal(d.turnedAt, again);
+assert.equal(d.heldReverse, pending);
+press(d, 'down', 470, [D, L]);
+stamp(d.turnedAt, D, 470);
+assert.equal(d.heldReverse, null);
+console.log(presses, 'focused presses passed including', dashes.length, 'inert flash requests');

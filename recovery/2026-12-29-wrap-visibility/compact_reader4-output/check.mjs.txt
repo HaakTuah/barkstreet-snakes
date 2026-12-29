@@ -1,0 +1,52 @@
+// Independent ideal CSS arithmetic. No files, game, DOM, drawing or other scripts.
+import assert from 'node:assert/strict';
+assert.equal(process.version, 'v24.22.3');
+const near = (a,b) => assert(Math.abs(a-b)<1e-5);
+const scale=9/12, radius=.9*scale, chip=9+2, gap=1.5;
+const gutterL=2.25, gutterR=1.75, margin=-4, parentGap=4;
+const strip=gutterL+gutterR+3*chip+2*gap;
+near(strip+margin,2*(11+2*3)+2);
+const center=parentGap+margin+gutterL+chip/2;
+const positions=[center,center+chip+gap,center+2*(chip+gap)];
+assert.deepEqual(positions,[7.75,20.25,32.75]);
+const outerLeft=gutterL+1+(1.5-.9)*scale;
+const outerRight=gutterR+1+(12-10-.9)*scale;
+near(outerLeft-3,.7);
+near(outerRight-3,.575);
+// Default meet. The SVG is centered vertically in an 11 x 13 chip.
+const hopX=1+1.5*scale, hopY=6.5+4.5*scale;
+const depth=5.5-Math.hypot(5.5-hopX,hopY-7.5);
+assert(depth>1 && depth<2 && depth-radius<1);
+const chord=Math.hypot(1.4,3);
+const offset=Math.abs(9.3-3*Math.sqrt(16-chord**2/4)/chord-6);
+const arcInset=chip/2-(4+.9+offset)*scale;
+const arrowInset=chip/2-(9.2-6+.9)*scale;
+const loopClear=Math.min(arcInset,arrowInset)-(3-gap);
+assert(loopClear>.32);
+function ease(t) {
+  let lo=0,hi=1;
+  for(let i=0;i<48;i++) {
+    const u=(lo+hi)/2;
+    if(u*u*(1.74-.74*u)<t) lo=u; else hi=u;
+  }
+  return lo*lo*(3-2*lo);
+}
+function shake(age) {
+  const p=ease(age/260);
+  return p<.25 ? -12*p : p<.6 ? -3+6*(p-.25)/.35 : 3*(1-p)/.4;
+}
+const stagger=chip+2*gap+shake(100/3)-shake(400/3);
+near(stagger,9.296468);
+near(chip+2*gap-6,8);
+// Hypothetical surviving same-start effects. Length box includes any empty edge.
+const age=110, length=32, p=ease(age/280);
+assert(p>.35);
+const expansion=.225*length*(1-p)/.65;
+const clearance=right=>parentGap+right-shake(age)-expansion;
+const before=clearance(3+(12-10-.9)*11/12), after=clearance(outerRight);
+assert(before>0 && after<0);
+const print=(label,...values)=>console.log(label,...values.map(x=>x.toFixed(3)));
+print('Action gap, prior stagger and opposing extremes',stagger,chip+2*gap-6);
+print('Minimum ideal action box to loop ink',loopClear);
+print('Hop start center and outer stroke depths',depth,depth-radius);
+print('Synthetic flash ink to length box on main and proposal',before,after);

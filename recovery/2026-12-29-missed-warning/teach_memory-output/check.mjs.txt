@@ -1,0 +1,100 @@
+// Teaching by showing, lines 38–49 and 178–185. Only visible personal lessons count.
+import assert from 'node:assert/strict';
+import { voiceMemory } from './memory.js';
+
+const once = ['youCrash', 'youShield', 'youAtThree', 'youCrashToThree', 'youSpatOn',
+  'youMushroomSpit', 'youDropTail', 'dropTail'];
+const changed = ['youHungry', 'youGoldBeetle', 'youLeaf', 'youSpill', 'youGoldcap', 'wrapEnding', 'youSnipped'];
+const lines = Object.fromEntries([...once, ...changed, 'youStarvingSmall'].map(key => [key, 'line']));
+lines.fizzle = lines.fizzleFlash = { resting: 'line', landing: 'line' };
+const { offer, round, tellAgain } = voiceMemory(lines);
+const me = { alive: true }, rival = { alive: true };
+const ask = (state, key, opts = {}) => offer(state, { player: me, subject: me, key, ...opts });
+const show = (state, key, opts) => ask(state, key, opts).shown(state, me, true);
+const next = state => round(state.taught);
+
+let state = round();
+for (const key of ['seasonRule', 'powersFirst', 'flashKey', 'fizzle', 'unknown']) assert.equal(ask(state, key), null);
+for (const opts of [{ player: null }, { subject: rival }, { subject: null }]) {
+  assert.equal(ask(state, 'youShield', opts), null);
+}
+const missed = ask(state, 'youShield');
+assert.equal(missed.shown(state, me, false), state);
+assert.equal(missed.shown(state, rival, true), state);
+for (const field of ['alive', 'autopilot']) {
+  me[field] = field === 'autopilot';
+  assert.equal(ask(state, 'youShield'), null);
+  assert.equal(missed.shown(state, me, true), state);
+  me[field] = !me[field];
+}
+state = next(state);
+assert.equal(missed.shown(state, me, true), state);
+assert.deepEqual(state.taught, {});
+for (const n of [1, 2]) {
+  const duplicate = ask(state, 'youShield');
+  const before = state;
+  state = show(state, 'youShield');
+  assert.equal(before.taught.youShield ?? 0, n - 1);
+  assert.equal(duplicate.shown(state, me, true), state);
+  assert.equal(ask(state, 'youShield'), null);
+  assert.deepEqual(state.taught, { youShield: n });
+  state = next(next(state)); // a round without this rule costs nothing
+}
+assert.equal(ask(state, 'youShield'), null);
+for (const key of ['fizzle', 'fizzleFlash']) for (const why of ['resting', 'landing']) {
+  state = show(state, key, { why });
+  assert.equal(ask(state, key, { why }), null);
+}
+
+for (const key of changed) {
+  state = round();
+  assert.equal(ask(state, key), null);
+  for (const n of [1, 2]) {
+    const event = Symbol();
+    const missedEvent = ask(state, key, { event });
+    assert.equal(missedEvent.shown(state, me, false), state);
+    state = show(state, key, { event });
+    assert.equal(ask(state, key, { event }), null);
+    state = show(state, key, { event: Symbol() });
+    assert.deepEqual(state.taught, { [key]: n });
+    state = next(state);
+  }
+  assert.equal(ask(state, key, { event: Symbol() }), null);
+}
+
+state = round();
+for (let i = 0; i < 4; i++) {
+  const event = Symbol();
+  if (i < 2) state = show(state, 'youHungry', { event });
+  else assert.equal(ask(state, 'youHungry', { event }), null);
+  state = show(state, 'youStarvingSmall', { event }); // escalation during this warning
+  assert.equal(ask(state, 'youStarvingSmall', { event }), null);
+  state = show(state, 'youStarvingSmall', { event: Symbol() });
+  if (i < 2) state = show(state, 'youCrash');
+  state = show(state, 'youCrashToThree');
+  assert.equal(ask(state, 'youCrashToThree'), null);
+  assert.equal(ask(state, 'youAtThree'), null);
+  state = show(next(state), 'youAtThree');
+  assert.equal(ask(state, 'youAtThree'), null);
+  state = next(state);
+}
+assert.deepEqual(state.taught, { youCrash: 2, youHungry: 2 });
+for (const [first, covered] of [['youCrashToThree', 'youCrash'], ['youSpatOn', 'youMushroomSpit'], ['youDropTail', 'dropTail']]) {
+  state = round();
+  const pending = ask(state, covered);
+  assert.equal(ask(state, first).shown(state, me, false), state);
+  assert.ok(ask(state, covered));
+  state = show(state, first);
+  assert.equal(pending.shown(state, me, true), state);
+  assert.equal(ask(state, covered), null);
+  assert.ok(ask(next(state), covered));
+}
+state = show(next(state), 'youDropTail');
+assert.equal(ask(next(state), 'youDropTail'), null);
+const old = ask(state, 'youShield');
+state = tellAgain();
+assert.deepEqual(state.taught, {});
+assert.equal(old.shown(state, me, true), state);
+assert.ok(ask(state, 'youDropTail'));
+assert.ok(ask(state, 'youHungry', { event: Symbol() }));
+console.log('Personal lesson memory checks passed.');

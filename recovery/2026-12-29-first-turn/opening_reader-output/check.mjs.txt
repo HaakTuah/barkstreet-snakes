@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+// From the pinned checkout, no engine, UI, game setup, rendering, timers or movement.
+assert.equal(process.versions.node, '24.22.3');
+const read = name => readFileSync(name, 'utf8');
+const input = read('game/input.js');
+function block(source, start, end) {
+  const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a);
+  return source.slice(a, b);
+}
+const directions = block(read('ai/core.js'), 'const DIRS =', 'const DIR_LIST');
+const spawns = block(read('engine/core.js'), 'const SPAWNS =', '// Occupancy grids');
+const turn = block(input, 'function turn(', '// A direction:');
+const values = block(read('tuning.js'), '  QUEUE:', '  TAP_JUMP_MS:');
+const tune = Object.fromEntries([...values.matchAll(/^  (\w+): ([\d.]+),/gm)].map(([, k, v]) => [k, Number(v)]));
+const test = runInNewContext([directions, spawns, turn, '({ DIRS, SPAWNS, turn, swipeTo })'].join('\n'), {
+  performance: { now: () => 0 }, theGame: { tick: 0 }, TUNE: tune,
+  Engine: { flash: (_g, p) => { p.dashAsked = true; } },
+});
+const { DIRS, SPAWNS } = test;
+const name = d => Object.keys(DIRS).find(k => DIRS[k] === d);
+function head({ x, y, dir }) {
+  return { dir, body: [{ x, y }, { x: x - dir.x, y: y - dir.y }], stunUntil: 0, queue: [] };
+}
+// One request per seat. Countdown uses turn, with no power.
+const results = SPAWNS.map(spawn => {
+  const p = head(spawn);
+  test.turn('down', p);
+  return name(p.dir) + ' -> ' + (p.queue.length ? 'turn ' + name(p.queue[0]) : p.heldReverse ? 'held reverse' : 'straight');
+});
+assert.deepEqual([...results], ['right -> turn down', 'down -> straight', 'left -> turn down', 'up -> held reverse']);
+console.log(...results);
+// These are already-classified inputs. No gesture recognition or timing under test.
+const straight = head(SPAWNS[0]), hook = head(SPAWNS[0]);
+test.swipeTo('down', straight);
+test.swipeTo('right', hook);
+test.swipeTo('down', hook);
+assert.equal(straight.queue[0], DIRS.down);
+assert.equal(hook.queue[0], DIRS.down);
+assert.ok(!straight.dashAsked && hook.dashAsked);
+console.log('Running, fresh Down only queues a turn. Right then Down also requests a dash.');

@@ -1,0 +1,179 @@
+diff --git a/game/lessons.js b/game/lessons.js
+index 6d41b80..3761980 100644
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -35,12 +35,12 @@ const Lessons = {
+     return me.grow > 0 || (me.ateTick >= 0 && me.ateTick === game.tick - 1);
+   },
+
+-  atThree(me, key, still, shown) {
+-    const game = theGame, text = FLAVOR[key];
++  speak(me, key, text, urgent, still, shown) {
++    const game = theGame;
+     const ms = Math.min(4200, Math.max(2400, 1200 + 450 * text.split(/\s+/).length));
+     const live = () => !me.autopilot && still();
+-    if (live()) Chatter.teach(me, text, {
+-      key, ms, urgent: key === 'youStarvingSmall', still: live,
++    return live() && Chatter.teach(me, text, {
++      key, ms, urgent, still: live,
+       // Read at placement, even after a move. Keep a meal one turn away visible.
+       get avoid() {
+         const head = me.body[0];
+@@ -50,6 +50,93 @@ const Lessons = {
+     });
+   },
+
++  atThree(me, key, still, shown) {
++    Lessons.speak(me, key, FLAVOR[key], key === 'youStarvingSmall', still, shown);
++  },
++
++  goldMeal(e) {
++    return e.type === 'eat' && (e.kind === 'leaf' || e.kind === 'spill' || e.kind === 'beetle' && e.gold);
++  },
++
++  jumped: false,
++  pickedGold(me) {
++    let grabbed;
++    for (const e of theGame.events) if (e.snake === me) {
++      if (e.type === 'leap') Lessons.jumped = true;
++      if (e.type === 'dash') flashedEver = true;
++      if (Lessons.goldMeal(e)) (grabbed ||= {})[e.kind] = true;
++    }
++    return grabbed;
++  },
++
++  // A first mixed count could be followed by a fatal dash before another line.
++  goldLine(p, risk) {
++    const game = theGame, me = p.me;
++    const key = risk ? 'goldRisk' : 'goldHeld';
++    const text = risk ? FLAVOR.goldRisk : FLAVOR.youSpill(me);
++    const ticket = p[key] ||= { leaps: me.leaps, dashes: me.dashes };
++    const still = () => game === theGame && isMe(me) && me.alive && game.goldPickup === p &&
++      p.tick === game.tick && p[key] === ticket &&
++      (risk ? me.dashes > 0 : me.leaps === ticket.leaps && me.dashes === ticket.dashes);
++    const shown = () => {
++      if (risk) (game.told ||= {}).goldRisk = true;
++      else { p.unread = false; p.goldRisk = null; }
++    };
++    // The totals wait out a visible warning, including through a second meal.
++    if (!Lessons.speak(me, key, text, risk || !p.goldRisk, still, shown)) p[key] = null;
++  },
++
++  // One dash can take several meals. Use the final holdings even at the cap.
++  goldPickup(me, warned) {
++    const game = theGame;
++    if (!me?.alive || me.autopilot) { game.goldPickup = null; return; }
++    if (game.goldPickup?.me !== me) game.goldPickup = null;
++    const grab = game.goldPickup?.tick !== game.tick ? Lessons.pickedGold(me) : null;
++    if (!me.leaps && !me.dashes) { game.goldPickup = null; return; }
++    if (!grab && !game.goldPickup) return;
++    const p = game.goldPickup ||= { me };
++    p.tick = game.tick;
++    if (grab) { flashFrame('gold', true); p.unread = true; }
++    p.jump = Lessons.controlCue(p.jump, me.leaps, Lessons.jumped, grab?.beetle);
++    p.dash = Lessons.controlCue(p.dash, me.dashes, flashedEver, grab?.leaf);
++    Lessons.refreshGold(p, grab, warned);
++  },
++
++  refreshGold(p, grab, warned) {
++    const me = p.me;
++    if (grab || p.goldHeld?.leaps !== me.leaps || p.goldHeld?.dashes !== me.dashes) p.goldHeld = null;
++    if (warned && me.body.length <= TUNE.MIN_LENGTH && !Lessons.feeding(theGame, me)) {
++      p.goldRisk = p.goldHeld = null;
++      return;
++    }
++    // Wrap never protects against holes. Defer counts while the banner warns about edges.
++    const left = me.wrapUntil - theGame.time, ending = left > 0 && left <= TUNE.WRAP_WARN_MS;
++    const risk = !!(me.dashes && (me.leaps || ending) && !theGame.told?.goldRisk);
++    if (!me.dashes || !theGame.told?.goldRisk && (grab || !risk)) p.goldRisk = null;
++    if (ending) p.goldHeld = null;
++    if (p.unread && (risk || !ending)) Lessons.goldLine(p, risk);
++  },
++
++  // A spill can change either count. Only replace a cue whose own count changed.
++  controlCue(cue, count, used, teach) {
++    if (!count || used || (!cue && !teach)) return null;
++    return cue?.count === count ? cue : { count, pending: true };
++  },
++
++  goldCue(me) {
++    const game = theGame, p = game.goldPickup;
++    const dash = p?.dash?.pending, cue = dash ? p.dash : p?.jump;
++    if (!cue?.pending) return false;
++    const still = () => game === theGame && isMe(me) && me.alive && !me.autopilot &&
++      game.goldPickup === p && p.tick === game.tick && (dash
++        ? p.dash === cue && !flashedEver && me.dashes === cue.count
++        : p.jump === cue && !Lessons.jumped && me.leaps === cue.count);
++    if (!still()) return false;
++    cue.pending = false;
++    toast(dash ? FLAVOR.youLeaf(cue.count) : FLAVOR.youGoldBeetle(cue.count), 3000, 'gold', 'lesson', { still });
++    return true;
++  },
++
+   lastLife(me, warning) {
+     const game = theGame;
+     const { eaten, ateTick } = me;
+@@ -96,6 +183,7 @@ const Lessons = {
+     // Even a tick taken by higher-priority news can separate two warnings.
+     const warned = me?.alive && Engine.hungerWarning(theGame, me) < 1;
+     if (!warned || theGame.warnedHunger?.id !== me.id) theGame.warnedHunger = null;
++    Lessons.goldPickup(me, warned);
+     const alive = theGame.snakes.filter(s => s.alive);
+     if (dying.length && !theGame.firstBlood) {
+       theGame.firstBlood = true;
+@@ -176,9 +264,7 @@ const Lessons = {
+       if (e.type === 'spat' && me?.alive && e.hit === me.id && once('spatOn')) { once('mushroom'); return toast(FLAVOR.youSpatOn(who(e.snake, true)), 2800, 'warn', 'lesson'); } // (round six B: hit by one; it teaches the aim, as a first mushroom would)
+       if (!me || !isMe(e.snake || {}) && e.by !== me.id) continue; // (the rest is about you)
+       if (e.type === 'squash' && once('squash')) return toast(FLAVOR.youSquash, 2600, 'you', 'lesson');
+-      if (e.type === 'eat' && e.gold) { flashFrame('gold', true); return toast(FLAVOR.youGoldBeetle(e.snake.leaps), 3000, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'spill') { flashFrame('gold', true); return toast(FLAVOR.youSpill(e.snake), 2800, 'gold', 'lesson'); }
+-      if (e.type === 'eat' && e.kind === 'leaf') { flashFrame('gold', true); return toast(FLAVOR.youLeaf(e.snake.dashes), 3200, 'gold', 'lesson'); }
++      if (Lessons.goldMeal(e)) continue; // Key cues follow the step's other news.
+       if (e.type === 'eat' && e.kind === 'goldcap') { flashFrame('gold', true); return toast(FLAVOR.youGoldcap(Math.round((me.wrapUntil - theGame.time) / 1000)), 3000, 'gold', 'lesson'); } // (a second one adds to the first: the real total)
+       if (e.type === 'eat' && e.kind === 'beetle') flashFrame('beetle');
+       if (e.type === 'eat' && e.kind === 'golden') { flashFrame('gold', true); if (TUNE.GOLDEN_SHIELD_MS && once('shield')) return toast(FLAVOR.youShield, 3000, 'gold', 'lesson'); } // (2u+: the bubble shows while you read)
+@@ -186,7 +272,6 @@ const Lessons = {
+       if (e.type === 'eat' && e.kind === 'mushroom' && once('mushroom')) return toast(FLAVOR.youMushroomSpit, 2600, 'warn', 'lesson'); // (round six B: it comes back up, aimed by steering)
+       if (e.type === 'eat' && e.snake.bank > 0 && once('charged')) return toast(FLAVOR.youCharged, 3000, 'you', 'lesson'); // (2u+: the first meal that banks stamina: you're charged as you read)
+       if ((e.type === 'leap' && !e.gold || e.type === 'dash' && e.plain) && Engine.staminaStep(theGame, e.snake) === 0 && once('stamina')) return toast(FLAVOR.youStamina, 3000, 'you', 'lesson'); // (the first plain power that leaves you tired: the look shows while you read, and wakes as the bar comes back)
+-      if (e.type === 'dash' && e.snake === me) flashedEver = true; // (you know the key: no more telling)
+       if (e.type === 'dash' && !e.plain && once('dash')) return toast(FLAVOR.youDashFirst, 2800, 'gold', 'lesson');
+       const refused = e.type === 'fizzle' && (e.flash ? FLAVOR.fizzleFlash : FLAVOR.fizzle)[e.why];
+       if (refused && once((e.flash ? 'fizzleFlash' : 'fizzle') + e.why)) return toast(refused, 1800, 'warn', 'lesson');
+@@ -199,8 +284,10 @@ const Lessons = {
+       if (e.type === 'cut' && e.by != null) return toast(FLAVOR.youSnipped(theGame.snakes[e.by]?.name || 'Someone'), 2200, 'warn', 'lesson');
+       if (e.type === 'alight') { flashFrame('kill'); if (once('alight')) return toast(pick(FLAVOR.youAlight), 2600, 'fire', 'lesson'); } // (later burns: the flames and the -1s say it)
+     }
++    if (Lessons.goldCue(me)) return; // A larger announcement or the other power took the earlier slot.
+     // A few seconds in, your flash ready and never used yet (this visit): its key, once a round.
+-    if (me?.alive && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson');
++    const plain = () => me?.alive && isMe(me) && !me.autopilot && !me.dashes;
++    if (plain() && !flashedEver && theGame.time >= 6000 && Engine.flashIn(theGame, me) === 0 && newsFree() && once('flashKey')) return toast(FLAVOR.flashKey, 3200, 'you', 'lesson', { still: () => plain() && !flashedEver });
+     if (me?.alive && me.leapArmed >= 0 && me.leapArmed === theGame.tick - 1 && !theGame.events.some(e => e.snake === me && (e.type === 'leap' || e.type === 'dash' || e.type === 'fizzle')) ) { // (it ran out: too early, with a hurdle on the line, or nothing to hop at all)
+       const early = hurdleAhead(me, 8);
+       if (once(early ? 'leapEarly' : 'leapNothing')) return toast(early ? FLAVOR.leapEarly : FLAVOR.leapNothing, 2600, 'you', 'lesson');
+@@ -208,7 +295,7 @@ const Lessons = {
+     // Another snake lying across a pit near you: bridges, once.
+     if (me?.alive && theGame.tick % 4 === 2 && newsFree() && !theGame.told?.bridge && bridgeNear(me) && once('bridge')) return toast(FLAVOR.bridgeFirst, 3000, 'you', 'lesson');
+     // In a pocket smaller than you, your own body one thick in front and your flash ready: dropping your tail, once.
+-    if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson');
++    if (plain() && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.dropTail && !theGame.told?.youDropTail && Engine.flashIn(theGame, me) === 0 && tailToDrop(me) && once('dropTail')) return toast(FLAVOR.dropTail, 3000, 'you', 'lesson', { still: plain });
+     // 2y, a landing to take: a flier's ring you could crawl to before it's down; and your own ring, a rival's head that could. Once each.
+     if (me?.alive && !me.flight && theGame.tick % 4 === 1 && newsFree() && !theGame.told?.ringRace && ringsInReach(me).length && once('ringRace')) return toast(FLAVOR.ringRace, 2800, 'you', 'lesson');
+     if (me?.alive && me.flight?.ring && theGame.tick % 2 === 0 && newsFree() && !theGame.told?.youRingRaced && theGame.snakes.some(o => o !== me && o.alive && !o.flight && ringsInReach(o).includes(me)) && once('youRingRaced')) return toast(FLAVOR.youRingRaced, 2800, 'warn', 'lesson');
+@@ -289,7 +376,14 @@ const Lessons = {
+       }],
+       ['spill', 'Spilled powers', `Knocked out (never just bumped), a snake drops the golden jumps and dashes it held where its head fell: a gold coin with its pips round it. Grab it before it fades and they’re yours, up to ${TUNE.LEAP_MAX} of each.`, {
+         spillFirst: 'A snake knocked out drops its powers. Grab them!', // (round six B, part 6: the first spill anyone sees)
+-        youSpill: s => `Spilled powers: now ${[s.leaps ? `${s.leaps} golden jump${s.leaps === 1 ? '' : 's'}` : '', s.dashes ? `${s.dashes} golden dash${s.dashes === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' and ')}.`, // (what you hold after the grab, not what it gave: full already, it gives nothing)
++        goldRisk: 'My dash. Holes & edges can kill.',
++        youSpill: ({ leaps, dashes }) => {
++          const jump = leaps === 1 ? 'jump' : 'jumps';
++          const dash = dashes === 1 ? 'dash' : 'dashes';
++          if (!dashes) return `I’ve got ${leaps} free golden ${jump}.`;
++          if (!leaps) return `My ${dashes} ${dash}. Mind holes & edges.`;
++          return `My gold — ${leaps} ${jump} and ${dashes} ${dash}.`;
++        },
+       }],
+     ]],
+     ['Your powers', [

@@ -1,0 +1,364 @@
+// Inert recipients and listener fixture adapted from snowmeal and firstdash.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+assert.equal(process.version,'v24.22.3');
+const read = file => readFileSync(file, 'utf8');
+const req = createRequire(resolve('tools/game-files.js'));
+
+const rules = {window:{},console,Math:Object.create(Math)};
+for(const f of req('./game-files.js')('.'))runInNewContext(read(f),rules);
+const {SnakeEngine:E,TUNING:T}=rules.window,D=E.DIRS;
+const humans=['Green','Pear','Orange','Peach'].map((name,i)=>({name,color:['#4ade80','#da4e80','#ff9900','#ffbbaa'][i]}));
+function part(file, start, stop) {
+  const src=read(file), a=src.indexOf(start), b=src.indexOf(stop,a);
+  assert(a>=0 && b>a);
+  return src.slice(a,b);
+}
+class Element {
+  flags = new Set(); classList = { toggle:(k,v)=>v ? this.flags.add(k) : this.flags.delete(k) };
+  children = []; style = { setProperty() {} }; dataset = {}; attributes = {};
+  constructor(tag) { this.tag = tag; }
+  get textContent() { return this.children.map(c => c.textContent ?? c).join(''); }
+  set textContent(x) { this.children = x ? [x] : []; }
+  get firstElementChild() { return this.children.find(c => c instanceof Element); }
+  append(...cs) {
+    for (const c of cs) {
+      if (c instanceof Element) { c.remove(); c.parent = this; }
+      this.children.push(c);
+    }
+  }
+  appendChild(c) { this.append(c); }
+  prepend(c) { this.children.unshift(c); c.parent = this; }
+  replaceChildren(...cs) { this.children = []; this.append(...cs); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  querySelector() { return null; }
+  closest() { return null; }
+  get offsetWidth() { return this.className==='bubble lesson' ? lessonWidth : 80; }
+  get offsetHeight() { return !this.firstElementChild?.firstElementChild ? 20 : 44; }
+}
+const lessonWidth=140;
+const chatterCode = ['chatter/talk.js','chatter/moments.js'].map(read).join('\n');
+const lessonText=read('game/lessons.js');
+const local=[
+  'const ringDist = (h, ring) => Math.abs(h.x - ring.x) + Math.abs(h.y - ring.y);',
+  'const inRingReach = (h, ring) => ring.n >= 2 && ringDist(h, ring) <= ring.n - 1;',
+  part('game/core.js','const player =','const localName ='),
+  part('game/input.js','const KEYS =','// A mouse press in a run'),
+  part('game/core.js','const who =','// A death as'),
+  'Object.assign(FLAVOR,{'+part('game/core.js','  youSnip:', '  newBest:')+'});',
+  read('game/toasts.js'), read('game/banners.js'), lessonText,
+  part('game/round.js','newGame.rounds =',"// A round's rivals"),
+  part('game/round.js','function go()','function pause()'),
+  '({Lessons,player,toastFade,swipeTo,turn,newGame,go,powerOf,endToast,hold:()=>toastHold,free:()=>freeAt,fade:()=>leaveTimer})'
+].join('\n');
+function receiver(){
+  const el=new Element('div'), flags=new Set();
+  el.addEventListener=()=>{};
+  el.style.removeProperty=()=>{};
+  el.classList={contains:x=>flags.has(x),add:x=>flags.add(x),remove:(...xs)=>xs.forEach(x=>flags.delete(x)),
+    toggle:(x,b)=>b?flags.add(x):flags.delete(x)};
+  return el;
+}
+const source=read('online.js').split('\n');
+const section=(first,last)=>source.slice(first-1,last).join('\n');
+const Online=runInNewContext([section(102,102),section(108,116),section(142,471),'({tick,apply})'].join('\n'),{window:{TUNING:T}});
+function copy(g,guest) {
+  return Online.apply(guest,Online.tick(g,{holesFrom:guest.holes.size,tickLen:E.tickMs(g)}),D);
+}
+function device(seat,touch,size) {
+  const records={};
+  runInNewContext(read('records.js'),{window:records});
+  const Records=records.SnakeRecords;
+  assert.equal(Records.kept.isKept(),false);
+  let g,me,offset=0;
+  const body=receiver(),boardEl=receiver(),logEl=receiver(),overlay=receiver(),toastEl=receiver(),canvasEl=receiver(),announcer=receiver();
+  toastEl.hidden=true;
+  toastEl.offsetLeft=size/2;toastEl.offsetTop=0;
+  boardEl.querySelector=q=>q==='.toast'?toastEl:null;
+  overlay.classList.add('hidden');
+  const window={TUNING:T,SnakeRender:{headPx(s,_,size,h){
+    h.x=(s.body[0].x+0.5)*size/T.GRID;
+    h.y=(s.body[0].y+0.5)*size/T.GRID;
+    return h;
+  }}};
+  const performance={now:()=>offset + (g?.time || 0)};
+  const inputs={}, sounds=[];
+  const document={body,addEventListener:(type,fn)=>(inputs[type]??=[]).push(fn),createElement:tag=>new Element(tag),querySelector:()=>null};
+  runInNewContext(chatterCode,{window,ZH:{},document,performance,addEventListener(){},
+    ResizeObserver:class{observe(){}}, MutationObserver:class{observe(){} takeRecords(){return [1]}}});
+  const api=window.SnakeChatter;
+  api.init({boardEl,logEl});
+
+  assert(api.isEnabled());api.onSpeak(()=>assert.fail("shared speech"));
+  const ctx={theGame:g,Records,online:{seat,room:{send:()=>true,broadcast(){},rtt:()=>0}},state:'lobby',Engine:E,DIRS:D,TUNE:T,hosting:()=>!seat,guesting:()=>!!seat,
+    touchFirst:touch,powersTold:false,helpEl:{getClientRects:()=>[]},flashedEver:false,FLAVOR:runInNewContext('({'+part('game/core.js','  go: [','  pause: [')+part('game/core.js','  weather: {','  weatherWatch:')+part('game/core.js','  season: {','  seasonMark:')+'})'),inWords:String,
+    pick:xs=>xs[0],flashFrame(){}, Sound:{weather(){},play(k){sounds.push(k)},unlock(){}},performance,Chatter:api,document,boardEl,overlay,canvasEl,
+    announcer,toastEl,boardPx:size,GRID_SIZE:T.GRID,steerHintOn:false,youHideAt:0,hideSteerHint(){},Render:{setGame(){},setViewer(){}},
+    params:new Set(['debug']),recordsEl:{hidden:true},pickerEl:{hidden:true},nameInput:receiver(),
+    glowEl:null, setTimeout:fn=>fn,clearTimeout(){},cardShownAt:-Infinity,reducedMQ:{matches:true}};
+  Object.assign(ctx,{
+    pinnedActs:null, SnakeAI:{POOL:[]},planSent:false,waking:false,
+    markYou(on){ctx.steerHintOn=on},hideCard(){},updateControls(){},leadWanted:()=>0,
+    buildTags(){},buildOpponents(){},updateHud(){},hintBox:{x:0,y:0,w:0,h:0}
+  });
+  Records.undeal=()=>{};
+  ctx.hideSteerHint=()=>{ctx.steerHintOn=false};
+  const q=runInNewContext(local,ctx);
+  function create(seed){
+    offset+=g?.time || 0;
+    rules.Math.random=()=>seed/4294967296;
+    q.newGame({humans,personas:[]});
+    g=ctx.theGame;
+    me=q.player();
+    assert.equal(g.seed,seed);
+    assert.equal(me,g.snakes[seat]);
+    assert.equal(g.season,'normal');
+    assert(g.snakes.every(s=>s.isPlayer && !s.autopilot && !s.eaten && !s.grow && s.body.length===4));
+    ctx.state='countdown';
+    return g;
+  }
+
+  function press(dir){
+    const fire=(type,data)=>inputs[type].forEach(fn=>fn({type,target:canvasEl,preventDefault(){},...data}));
+    if(touch) {
+      const finger=(type,x,y)=>fire(type,{changedTouches:[{identifier:1,clientX:120+x,clientY:120+y}]});
+      const x=dir?D[dir].x*50:0,y=dir?D[dir].y*50:0;
+      finger('touchstart',0,0);
+      if(dir) finger('touchmove',x,y);
+      finger('touchend',x,y);
+    } else {
+      const key=dir?'Arrow'+dir[0].toUpperCase()+dir.slice(1):' ';
+      fire('keydown',{key,code:dir?key:'Space',repeat:false});
+      fire('keyup',{key,code:dir?key:'Space'});
+    }
+  }
+
+  function layout(){
+    const h=me.body[0];
+    Object.assign(ctx.hintBox,{x:Math.min(size-160,Math.max(0,h.x*size/24-70)),y:h.y*size/24+40,w:160,h:22});
+    api.layout(0,size,me,true,()=>{ q.toastFade();return ctx.steerHintOn && ctx.hintBox; });
+    const line = boardEl.children.find(c=>c.className==='bubble lesson' && c.style.visibility!=='hidden')?.textContent;
+    const history = Array.from(logEl.children,c=>c.textContent);
+    if(line){
+      assert.equal(history[0],me.name+' '+line);
+      assert.equal(body.firstElementChild.textContent,me.name+': '+line);
+    }
+    return {line,history,status:body.firstElementChild.textContent,held:q.Lessons.voiceHeld?.(),tally:structuredClone(Records.kept.load('snake-taught',{}))};
+  }
+  function begin(){
+    const initial=!ctx.powersTold;
+    q.go();
+    assert(g.went && ctx.state==='running' && g.tick===0 && g.time===0);
+    assert.equal(toastEl.textContent,initial&&touch?'Tap jumps. Swipe ahead dashes.':'Slither!');
+    assert.equal(q.Lessons.guestMeals.has(me),false);
+    const first=layout();
+    assert(!first.line && !first.history.length);
+    return first.tally;
+  }
+  function observe(){
+    ctx.tickLen=E.tickMs(g);
+    if(q.hold() && performance.now()>=q.hold()) q.endToast();
+    if(q.fade() && performance.now()>=q.free()-T.BANNER_BREATHE_MS) q.fade()();
+    if(!seat)api.update();
+    q.Lessons.announce([]);
+    const shown=layout();
+    const record=q.Lessons.guestMeals.get(me);
+    if(g.tick<25)assert(!g.warnedHunger);
+    return {...shown,record,warning:g.warnedHunger};
+  }
+  return {create,begin,observe,press,q,flavor:ctx.FLAVOR};
+}
+function opener(seat,touch,size=576) {
+  const a=device(0,touch,size), b=device(1,touch,size);
+  const learner=seat?b:a;
+  function start(seed){
+    const g=a.create(seed),mirror=b.create(113);
+    assert(!copy(g,mirror).length);
+    const initial=[a.begin(),b.begin()][seat];
+    const p=g.snakes[seat];
+    function press(dir){
+      learner.press(dir);
+      if(seat) {
+        // Offline, replay the same actions through the host's gameplay functions.
+        if(dir)a.q.swipeTo(dir,p);
+        else{a.q.powerOf(p,'leap');a.q.powerOf(p,'letgo');}
+      }
+    }
+    function step(){
+      assert.equal(E.step(g).length,0);
+      assert(!g.events.some(e=>['crash','cut'].includes(e.type)));
+      assert(!copy(g,mirror).length);
+      const shown=[a.observe(),b.observe()][seat];
+      const q=mirror.snakes[seat];
+      const state=s=>[s.eaten,s.restedAt,s.bank,s.nextStarve,s.body.length,s.body[0].x,s.body[0].y,!!s.flight];
+      assert.deepEqual(state(q),state(p));
+      return shown;
+    }
+    return {g,p,initial,press,step,turn:(j,dir)=>a.q.turn(dir,g.snakes[j]),f:learner.flavor};
+  }
+  return start;
+}
+const others=[{8:'down',14:'left',22:'up',30:'right'},
+ {4:'right',6:'up',10:'left',13:'down',17:'right',20:'up',24:'left',27:'down',31:'right'},
+ {12:'down',14:'right',30:'up'},{9:'left',11:'up',18:'right',23:'down'}];
+function bank(start,seat,skip,prior=0){
+  const {g,p,initial,press,step,turn,f}=start([552,1578][seat]);
+  const path=seat ? {...(skip?{1:'left',2:'down'}:{}),[skip?13:12]:'left',22:'up',27:'right'} :
+    {...(skip?{1:'up',2:'right'}:{}),[skip?11:10]:'up',13:'right',16:'down',27:'right'};
+
+  assert.equal(initial.youCharged||0,prior);
+  for(let i=1;i<=31;i++){
+    for(let j=0;j<4;j++)if(j!==seat && others[j][i])turn(j,others[j][i]);
+    if(path[i])press(path[i]);
+    if(i===2){press();press();}
+    if(i===31){
+      assert.deepEqual([p.body[0].x,p.body[0].y],[seat?14:21,11]);
+      assert.equal(Math.round(E.flashIn(g,p)),skip?284:0);
+      assert(g.food.some(f=>f.kind==='food'&&f.x===(seat?16:23)&&f.y===11));
+      press('right');
+    }
+    const shown=step();
+    const event=type=>g.events.find(e=>e.type===type&&e.snake===p);
+    if(i===1){
+      assert.deepEqual([g.time,p.eaten,p.grow,p.ateTick,p.bank,p.body.length],[170,+!skip,+!skip,skip?-1:0,skip?0:300,4]);
+      if(seat){
+        assert.equal(shown.record.bite,skip?-1:1);
+        assert(shown.record.pending===0 || strict && shown.record.pending===p.grow);
+      }
+      const expected=!skip&&prior<2;
+      assert.equal(shown.line,expected?f.youCharged:undefined);
+      assert.equal(shown.tally.youCharged||0,prior+Number(expected));
+
+    }
+    if(i===2){
+      assert(event('leap') && p.flight);
+      assert.deepEqual([p.grow,p.bank,p.restedAt,p.body.length],[0,0,skip?5970:5670,skip?4:5]);
+      if(!skip && prior<2) {
+        assert.deepEqual(Array.from(g.events.filter(e=>e.snake===p),e=>e.type),['leap']);
+        assert.equal(E.staminaStep(g,p),1);
+        assert.equal(shown.history.length,1);
+        assert.equal(Math.round(g.time-170),153);
+        reading(shown,f);
+      }
+    }
+    if(seat && i>1)assert.equal(shown.record.pending,p.grow);
+    if(!skip && prior<2 && i>=3 && i<=30){
+      assert(!g.events.some(e=>e.snake===p));
+      reading(shown,f);
+    }
+    if(i===29)assert(E.flashIn(g,p)>0);
+    if(i===30)assert(Math.abs(E.flashIn(g,p)-Math.max(0,(skip?3970:3670)-g.time))<1e-6);
+    if(i===31){
+      assert.equal(event('fizzle')?.why,skip?'resting':undefined);
+      assert.equal(!!event('dash')?.plain,!skip);
+      assert.equal(event('eat')?.kind,skip?undefined:'food');
+      assert.equal(p.eaten,skip?0:2);
+      if(!skip)assert.equal(shown.line,prior<2?f.youStamina:undefined);
+    }
+  }
+}
+const strict=process.argv.includes('--fixed');
+function reading(shown,f){
+  if(strict)assert.equal(shown.line,f.youCharged,'An unchallenged bank line should finish reading');
+  else {
+    assert(!shown.held);
+    assert.equal(shown.line,undefined);
+    assert.equal(shown.status,'');
+  }
+}
+function saving(start,seat,miss){
+  const {g,p,initial,press,step,turn,f}=start(887);
+  const bite=seat?22:19;
+  const path=seat?{1:'left',9:'up',14:'left',15:'down',18:'right',20:'up'}:{1:'up',4:'right',11:'down',15:'right',16:'up'};
+  path[bite+Number(!miss)]='right';
+  const alt=[{3:'down',11:'left',15:'up',17:'right'}, ...others.slice(1)];
+  for(let i=1;i<=25;i++){
+    for(let j=0;j<4;j++)if(j!==seat && alt[j][i])turn(j,alt[j][i]);
+    if(path[i])press(path[i]);
+    const shown=step();
+    if(seat)assert.equal(shown.record.pending,p.grow);
+    if(i===bite-1){
+      assert(p.cheek && p.body.length===3 && p.eaten===0);
+      assert.equal(shown.line,initial.youMushroomSpit===2?f.youAtThree:f.youMushroomSpit);
+    }
+    if(i>=bite){
+      assert(!p.cheek);
+      if(!miss){
+        const grown=Math.min(3,i-bite);
+        assert.deepEqual([p.body.length,p.grow,p.bank,p.eaten],[3+grown,3-grown,900,3]);
+        if(i===bite)assert(g.events.some(e=>e.snake===p&&e.type==='eat'&&e.kind==='golden'&&e.x===13&&e.y===0));
+        assert(!shown.warning);
+        assert([f.youRefill,f.youShield,f.youCharged].includes(shown.line));
+      } else {
+        assert.deepEqual([p.body.length,p.grow,p.bank,p.eaten],[3,0,0,0]);
+        if(i===25){
+          assert(shown.warning.spoken);
+          assert.equal(shown.line,f.youStarvingSmall);
+        }
+      }
+    }
+  }
+}
+function plain(start,seat,action,blocked=false){
+  const {g,p,initial,press,step,turn,f}=start([552,1578][seat]);
+  const path=seat?{12:'left',22:'up',27:'right',31:'down'}:{10:'up',13:'right',16:'down',27:'right',31:'down'};
+  const dash={early:1,spend:2,later:5}[action], learned=initial.youStamina===2;
+  const deadline=170+3900;
+  for(let i=1;i<=(dash===1?3:dash?dash+1:34);i++){
+    for(let j=0;j<4;j++)if(j!==seat && others[j][i])turn(j,others[j][i]);
+    if(path[i])press(path[i]);
+    if(i===dash)press(seat?'down':'right');
+    const shown=step();
+    if(i===1){
+      assert.equal(p.eaten,1);
+      assert.equal(p.ateTick,0);
+      assert.equal(p.grow,1);
+      if(seat)assert.equal(shown.record.bite,1);
+    }
+    if(i===dash){
+      assert(g.events.some(e=>e.snake===p&&e.type==='dash'&&e.plain));
+      assert.equal(p.bank,0);
+      assert.equal(E.staminaStep(g,p),0);
+      if(!learned){
+        assert.equal(shown.line,f.youStamina);
+        assert.equal(shown.tally.youStamina,(initial.youStamina||0)+1);
+      } else {
+        assert.deepEqual(Array.from(g.events.filter(e=>e.snake===p),e=>e.type),['dash']);
+        assert.equal(shown.history.length,1);
+        reading(shown,f);
+      }
+    }
+    if(dash===1 || blocked){
+      assert(!shown.tally.youCharged);
+      if(i===1 && blocked){
+        assert.equal(shown.held,'youCharged');
+        assert(!shown.line && !shown.history.length);
+      }
+    } else {
+      assert.equal(shown.tally.youCharged,1);
+      if(!dash || i<dash){
+        assert.equal(p.bank,300);
+        assert.equal(shown.history.length,1);
+        assert.equal(shown.line,g.time<deadline?f.youCharged:undefined);
+      }
+    }
+  }
+}
+for(const seat of [0,1])for(const touch of [false,true]){
+  bank(opener(seat,touch),seat,true);
+  const start=opener(seat,touch);
+  for(let i=0;i<3;i++)bank(start,seat,false,i);
+  const gold=opener(seat,touch);
+  for(const miss of [false,false,false,true])saving(gold,seat,miss);
+  for(const action of ['hold','spend'])plain(opener(seat,touch),seat,action);
+  for(const dash of ['spend','later']){
+    const later=opener(seat,touch);
+    for(const action of ['early','early',dash])plain(later,seat,action);
+  }
+  if(seat===0)plain(opener(seat,touch,360),seat,'spend',true);
+}
+console.log('66 opening paths passed, including both seats and controls.');

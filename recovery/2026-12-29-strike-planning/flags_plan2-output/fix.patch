@@ -1,0 +1,58 @@
+diff --git a/render/flags.js b/render/flags.js
+index 46fc58f6..829787ca 100644
+--- a/render/flags.js
++++ b/render/flags.js
+@@ -68,35 +68,35 @@ function prebuildStep(w) {
+ function prePlan(target) {
+   pre.k = k; pre.plan = null;
+   pre.specs.length = pre.post.length = pre.colors.length = pre.todo.length = 0;
++  // Mark only cells that lose land until we've found all their neighbours.
+   pre.holes.fill(0);
+-  for (const h of game.holes) pre.holes[h] = 1;
+-  for (const c of target) pre.holes[c] = 1;
+   for (const r of fieldSpecs) {
+     r.spare ||= { layer: null, glow: null, X: 0, Y: 0, any: false, shared: [], sharedAt: [], sharedTo: [], post: new Uint8Array(N2) };
+     const m = r.spare.post;
+     m.set(r.shown);
+-    for (const c of target) m[c] = 0;
+-    pre.specs.push(r); pre.post.push(m); pre.colors.push(r.color);
+-  }
+-  for (const r of fieldSpecs) {
+     let cut = false;
+-    for (const c of target) if (r.shown[c]) { cut = true; break; }
++    for (const c of target) {
++      if (r.shown[c]) { cut = true; pre.holes[c] = 1; }
++      m[c] = 0;
++    }
++    pre.specs.push(r); pre.post.push(m); pre.colors.push(r.color);
+     if (cut) pre.todo.push(r);
+   }
+-  const cuts = pre.todo.length;
+-  for (const o of fieldSpecs) {
+-    if (pre.todo.includes(o)) continue;
+-    let beside = false;
+-    for (let j = 0; j < cuts && !beside; j++) {
+-      const r = pre.todo[j];
+-      for (const c of target) {
+-        if (!r.shown[c]) continue;
+-        const m = o.shown, x = c % GRID;
+-        if (m[c] || (x > 0 && m[c - 1]) || (x < GRID - 1 && m[c + 1]) || (c >= GRID && m[c - GRID]) || (c < N2 - GRID && m[c + GRID])) { beside = true; break; }
++  for (const r of fieldSpecs) {
++    if (pre.todo.includes(r)) continue;
++    const m = r.shown;
++    for (const c of target) {
++      if (!pre.holes[c]) continue;
++      const x = c % GRID;
++      if ((x > 0 && m[c - 1]) || (x < GRID - 1 && m[c + 1]) ||
++          (c >= GRID && m[c - GRID]) || (c < N2 - GRID && m[c + GRID])) {
++        pre.todo.push(r);
++        break;
+       }
+     }
+-    if (beside) pre.todo.push(o);
+   }
++  for (const h of game.holes) pre.holes[h] = 1;
++  for (const c of target) pre.holes[c] = 1;
+   pre.steps = pre.todo.length ? 1 + pre.todo.length * (1 + LAND_STEPS) : 0; // (none cut: nothing to make)
+   if (!pre.steps) pre.step = 1; // (and nothing to swap: it stays not ready)
+ }

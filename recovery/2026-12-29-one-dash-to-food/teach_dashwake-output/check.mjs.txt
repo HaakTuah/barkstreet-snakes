@@ -1,0 +1,129 @@
+// Run from a checkout with the adjacent readyagain and keepgoing fixtures.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { runInNewContext, compileFunction } from 'node:vm';
+
+const before = process.argv[2] === '--before';
+assert.deepEqual(process.argv.slice(2), before ? ['--before'] : []);
+
+function fixture(file, stop, names) {
+  const source = readFileSync(file, 'utf8');
+  const a = source.indexOf('assert.equal(process.version'), b = source.lastIndexOf(stop);
+  assert(a > 0 && b > a);
+  const helpers = {assert, readFileSync, createRequire, resolve, runInNewContext};
+  const load = compileFunction(source.slice(a,b) + '\nreturn {' + names + '}', Object.keys(helpers));
+  return load(...Object.values(helpers));
+}
+const game = fixture('../teach_readyagain-output/check.mjs', 'for(const touch of [true,false])',
+  'seats,recharge,duringWake,opening,drive,longWay,nearMeal,advance,E,stamina');
+const wake = fixture('../teach_keepgoing-output/check.mjs','full();',
+  'launch,verify,powers,stamina,refusal');
+
+// The second nap can come before the first Ready beat finishes, or after
+// it returns the list but before the first announcement gets its turn.
+function again(touch, beat, quick) {
+  const d = wake.launch(touch), {q, ctx, press, key} = d;
+  const original = Array.from(q.waiting, w => w.at);
+  assert(original[0] < original[1]);
+  const prior = [...ctx.announcer.writes, 'Awake.', 'Awake.'];
+  press('pause');
+  press('start');
+  assert.equal(ctx.toastEl.textContent, 'Ready…');
+  if (beat) q.beat();
+  if (quick) {
+    key('restart');
+    if (touch) press('secondary');
+    else key('pause');
+  } else {
+    press('pause');
+    press('start');
+    assert.equal(ctx.toastEl.textContent, 'Ready…');
+    q.beat();
+  }
+  const lost = before && (!beat || quick);
+  const lines = lost ? [] : [...(touch ? [wake.powers] : []), wake.stamina, wake.refusal];
+  if (!lost) {
+    const ages = before ? [ctx.theGame.time,ctx.theGame.time] : original;
+    if (quick && !touch) ages.shift();
+    assert.deepEqual(Array.from(q.waiting.slice(-ages.length), w => w.at), ages);
+  }
+  wake.verify(d, lines, prior, quick);
+}
+
+function choose(touch, action) {
+  const d = game.opening(touch,552), {q, ctx, press} = d;
+  game.drive(d, game.longWay, 67, 21);
+  const {theGame:g, toastEl} = ctx;
+  const ready = q.FLAVOR.flashKey;
+  assert.equal(toastEl.textContent, ready);
+  assert.equal(game.E.flashIn(g,q.player()), 0);
+  const first = q.player().body[0];
+  press('pause');
+  press('start');
+  q.beat();
+  const prior = [...ctx.announcer.writes];
+  if (action) press(action);
+  const dash = action === 'left';
+  game.advance(d, dash ? [['dash',0]] : []);
+  const h = q.player().body[0];
+  assert.deepEqual([h.x,h.y], action === 'down' ? [first.x,first.y+1] : [first.x-(dash?2:1),first.y]);
+  assert.equal(ctx.flashedEver, dash && !before);
+  assert.equal(game.E.flashIn(g,q.player()) > 0, dash);
+  const lines = [...(dash && !before ? [] : [ready]), ...(dash ? [game.stamina] : [])];
+  for (const line of lines) {
+    q.nextToast();
+    assert.equal(toastEl.textContent, line);
+    assert(!toastEl.hidden);
+    if (line !== lines.at(-1)) q.endToast();
+  }
+  assert.deepEqual(Array.from(ctx.announcer.writes), [...prior,...lines]);
+  assert.equal(q.waiting.length, 0);
+  d.silentChatter();
+}
+
+// Here hunger has a warning object while live and null after the meal.
+// Check it and both possible announcements with the original queue ages.
+function meal(touch, eat) {
+  const d = game.opening(touch,12), {q, ctx, press} = d;
+  const g = ctx.theGame;
+  game.drive(d, game.nearMeal, 37, 38);
+  const warning = q.FLAVOR.youHungry[0];
+  assert.deepEqual(structuredClone(g.warnedHunger),
+    {id:0, spoken:false, banner:true, deferred:false, sounded:true});
+  assert.equal(ctx.toastEl.textContent, game.stamina);
+  assert.deepEqual(Array.from(q.waiting,w => w.text), [warning]);
+  const stamp = q.waiting[0].at;
+  press('pause');
+  press('start');
+  q.beat();
+  assert.equal(q.waiting[1].at,stamp);
+  q.nextToast();
+  if (eat) {
+    game.drive(d,game.nearMeal,38,38);
+    assert.deepEqual(structuredClone(q.player().body[0]), {x:7,y:0});
+    assert.equal(g.warnedHunger,null);
+  }
+  assert.equal(game.E.hungerWarning(g,q.player()) < 1, !eat);
+  assert.equal(q.player().eaten, Number(eat));
+  q.endToast();
+  q.nextToast();
+  assert.equal(q.waiting.length,0);
+  assert.equal(ctx.toastEl.classList.contains('leaving'), eat);
+  assert.deepEqual(ctx.announcer.writes, ['Go.',game.stamina,'Awake.',game.stamina,...(eat ? [] : [warning])]);
+  d.silentChatter();
+}
+
+for (const touch of [true,false]) {
+  again(touch,false,false);
+  again(touch,true,false);
+  again(touch,true,true);
+  game.seats(touch);
+  game.recharge(touch);
+  for (const eat of [true,false]) meal(touch,eat);
+  for (const action of ['flash','jump',null]) game.duringWake(touch, action);
+  for (const action of ['left','down',null]) choose(touch,action);
+}
+console.log(before ? 'Parent losses and stale advice reproduced' : 'Current advice and original waits verified',
+  'on both inputs through 6 repeated naps, 2 paired starts, 2 recharges, 4 meal trials and 12 wake decisions');
