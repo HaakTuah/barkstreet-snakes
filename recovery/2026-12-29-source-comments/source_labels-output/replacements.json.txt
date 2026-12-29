@@ -1,0 +1,10 @@
+[
+  {
+    "path": "tools/chatter/00-lines-and-chinese.js",
+    "first": 112,
+    "last": 112,
+    "lines": [
+      "// The owner wrote Mason's joke. Its pattern may recur so the line can stay unchanged."
+    ]
+  }
+]

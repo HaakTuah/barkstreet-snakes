@@ -1,0 +1,163 @@
+[
+  {
+    "path": "ai/leaps.js",
+    "first": 160,
+    "last": 161,
+    "lines": [
+      "// A well-timed landing can cut off a rival, as the owner noted.",
+      "// Here's what that use of flight is worth in apples."
+    ]
+  },
+  {
+    "path": "ai/leaps.js",
+    "first": 211,
+    "last": 213,
+    "lines": [
+      "// log, with a jump's worth of stamina back before I've filled it up).",
+      "// The owner (30 October 2026) wanted rivals to check for a way off",
+      "// a small island before jumping onto it. The moves I'd live there,"
+    ]
+  },
+  {
+    "path": "engine/powers.js",
+    "first": 18,
+    "last": 18,
+    "lines": [
+      "// go no longer brings it down (2y, the owner chose a full five tiles)."
+    ]
+  },
+  {
+    "path": "engine/woodpecker.js",
+    "first": 169,
+    "last": 172,
+    "lines": [
+      "// To avoid isolated patches, the owner wanted the log to stay in one",
+      "// piece (2s, 31 October 2026). The owner later allowed islands only",
+      "// along the edge (3+, 9 November 2026, #611). The pieces that will",
+      "// fall must be clear before the strike. The log is the"
+    ]
+  },
+  {
+    "path": "render/food.js",
+    "first": 842,
+    "last": 843,
+    "lines": [
+      "// The owner found it hard to tell when the mushroom would come out",
+      "// (2 November 2026). The bulge counts down to the spit. It swells from a"
+    ]
+  },
+  {
+    "path": "render/hunger.js",
+    "first": 6,
+    "last": 7,
+    "lines": [
+      "// The snake used to plump up all at once. The owner wanted players",
+      "// to see the meal travel down the snake. From the head, each"
+    ]
+  },
+  {
+    "path": "tools/layout/00-screens.js",
+    "first": 14,
+    "last": 16,
+    "lines": [
+      "// wherever the header is over the board, it's never smaller.",
+      "// The owner wanted to preserve the play area on phones, so the",
+      "// help and the chatter give way instead."
+    ]
+  },
+  {
+    "path": "tools/layout/15-the-perch-clear-of-words.js",
+    "first": 11,
+    "last": 12,
+    "lines": [
+      "// the owner accepted a slight overlap with the row to keep the bird",
+      "// at full size). At that width only its size is checked."
+    ]
+  },
+  {
+    "path": "tools/render/04-scorch-rainbows-jumps-bridges.js",
+    "first": 213,
+    "last": 214,
+    "lines": [
+      "// 20 October, reported a distortion over pits. The snake was slimmer",
+      "// there and its round segments bulged above its line, a"
+    ]
+  },
+  {
+    "path": "tools/rules/10-beetles.js",
+    "first": 15,
+    "last": 15,
+    "lines": [
+      "  // The owner wanted an overall beetle escape rate of at least one third (2w). If you head straight at it from outside"
+    ]
+  },
+  {
+    "path": "tools/rules/10-beetles.js",
+    "first": 112,
+    "last": 112,
+    "offset": 2,
+    "lines": [
+      "// The owner reported two or even all three burrows close together. To keep them apart, a dig nearer than"
+    ]
+  },
+  {
+    "path": "tools/rules/15-round-six-b.js",
+    "first": 66,
+    "last": 66,
+    "offset": 2,
+    "lines": [
+      "// 2r (the owner, 30 October 2026). Before jumping, check for a way off a small island. Skip it if you can't leave in time."
+    ]
+  },
+  {
+    "path": "tools/rules/15-round-six-b.js",
+    "first": 67,
+    "last": 67,
+    "lines": [
+      "  // Gobbler, 26 long, folded on a strip it can't live on, with a golden jump and its plain one"
+    ]
+  },
+  {
+    "path": "tools/rules/21-the-log-in-one-piece.js",
+    "first": 2,
+    "last": 2,
+    "lines": [
+      "// The owner wanted to prevent isolated patches (31 October 2026). The land: a field, a one-cell neck on its right, and a"
+    ]
+  },
+  {
+    "path": "tools/rules/34-islands-that-stay.js",
+    "first": 2,
+    "last": 3,
+    "lines": [
+      "// Islands must touch the edge. Players must see in advance which pieces will fall (the owner, 9 November 2026, #611).",
+      "// See 38-the-woodpecker, \"The log stays one piece\"; engine/woodpecker.js, cutLoose."
+    ]
+  },
+  {
+    "path": "tuning.js",
+    "first": 10,
+    "last": 10,
+    "offset": 28,
+    "lines": [
+      "// green apples on the board at all times (eaten or rotted, another drops somewhere). With beetles supplying more food, the owner felt meals were a little too plentiful. Round six A reduced the apple count from three to two."
+    ]
+  },
+  {
+    "path": "tuning.js",
+    "first": 40,
+    "last": 40,
+    "offset": 28,
+    "lines": [
+      "// ...taking this many ticks (it stays put, and can still be caught), then it's underground, as after a dive. The owner wanted an overall beetle escape rate of at least one third (2w). The dig time is under BEETLE_DIG_FEAR, so a head coming straight at it from as far as the dig starts is late; one already nearer, or cutting in, still catches it (chased beetles got away: at 6, 25/26% on seeds 3/11, the race the head's; at 5, 33/32%; at 4, 41/38%)"
+    ]
+  },
+  {
+    "path": "tools/rules/28-food-seasons.js",
+    "first": 2,
+    "last": 2,
+    "lines": [
+      "// The owner proposed varying the food supply by round (queue, 29 October 2026). Each round draws lean, normal or"
+    ]
+  }
+]
