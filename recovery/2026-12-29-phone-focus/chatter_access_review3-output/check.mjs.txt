@@ -1,0 +1,72 @@
+// Guard private registrations, two-pass focus, and the limit of a single callback's decision.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {createContext, runInContext} from 'node:vm';
+
+assert.match(process.versions.node, /^24\./);
+const page = readFileSync('game/screen.js','utf8').split('\n');
+const patch = readFileSync('../chatter_access3-output/fix.patch','utf8').split('\n');
+const keep = (i,j) => patch.slice(i-1,j).filter(l=>l[0] !== '-').map(l=>l.slice(1));
+const source = [...page.slice(175,187),patch[8].slice(1), ...page.slice(189,216), ...keep(17,18), ...keep(42,68)].join('\n');
+assert.equal(createHash('sha256').update(source).digest('hex'), 'bb5f5f4c0242aa2fdb245faadc2b5203f19416f987fedae1c6d891121fe7a3a9');
+
+async function check(order) {
+  const {promise, resolve} = Promise.withResolvers();
+  const events = [], hooks = new Map(), attrs = {}, fits = [];
+  const capture = (key, fn) => { assert.ok(!hooks.has(key)); hooks.set(key,fn); };
+  const observer = key => class {
+    constructor(fn) { capture(key,fn); }
+    observe(el,opt) {
+      assert.equal(el, key === 'box' ? panel : log);
+      if (key === 'line') assert.equal(opt.childList,true);
+    }
+  };
+  const fonts = {get ready() { capture('ready', promise); return promise; }, addEventListener:capture};
+  const document = {fonts:order === 'absent' ? undefined : fonts,activeElement:null};
+  let yielded = false, wrapped = false;
+  const top = () => wrapped && !yielded ? 620.32 : 562;
+  const panel = {
+    dataset:{}, classList:{toggle(){}}, getBoundingClientRect:()=>({height:628-top(),bottom:628}),
+    setAttribute(k,v){ attrs[k]=v; }, set tabIndex(n){attrs.tabindex=n;},
+    removeAttribute(k){events.push(k); delete attrs[k];},
+    blur(){events.push('blur'); document.activeElement=null;}
+  };
+  const log = {hidden:false, children:[], getBoundingClientRect:()=>({top:top()+2,bottom:top()+24.6})};
+  const ctx = createContext({
+    document,window:{addEventListener:capture},ResizeObserver:observer('box'),MutationObserver:observer('line'),
+    chatterEl:panel,chatlogEl:log,chatOpen:false,chatChoice:false,chatFit:'',CHAT_SHOWN:5,innerHeight:630,
+    chatFolds:()=>true, chatScrolls:()=>false, speedEl:{hidden:true},
+    fadeChatter(){assert.equal(ctx.chatFit,panel.dataset.fit);fits.push(ctx.chatFit);},
+    mainEl:{classList:{remove(){yielded=false;},add(){yielded=true;}}},
+    helpEl:{getClientRects:()=>wrapped?[{}]:[],getBoundingClientRect:()=>({height:88.32}),scrollWidth:300,clientWidth:278},
+    getComputedStyle:()=>({lineHeight:'17.6',paddingTop:'3',paddingBottom:'6',borderBottomWidth:'1',borderTopWidth:'1'})
+  });
+  runInContext(source,ctx);
+  const column = runInContext('fitColumn',ctx);
+  assert.equal(runInContext('typeof setChatterButton + typeof refitChatter',ctx),'undefinedundefined');
+  assert.equal(hooks.get('resize'),column);
+  assert.equal(hooks.get('line'),hooks.get('box'));
+  if (document.fonts) assert.equal(hooks.get('loadingdone'),column);
+  assert.deepEqual([...hooks.keys()],document.fonts?['box','line','ready','resize','loadingdone']:['box','line','resize']);
+  assert.equal(column(),undefined);
+  document.activeElement=panel;
+  wrapped=true;
+  resolve(fonts);
+  resolve(fonts);
+  if (order === 'promise first') await promise;
+  hooks.get('resize')({type:'resize'});
+  await promise;
+  if (document.fonts) {
+    hooks.get('loadingdone')({type:'loadingdone'});
+    hooks.get('loadingdone')({type:'loadingdone'});
+  }
+  hooks.get('line')([{}],{});
+  hooks.get('box')([{}],{});
+  assert.deepEqual(attrs,{'aria-expanded':'false',role:'button',tabindex:0});
+  assert.equal(document.activeElement,order === 'promise first'?null:panel);
+  assert.deepEqual(events,order === 'promise first'?['blur','aria-expanded','role','tabindex']:[]);
+  assert.equal(fits.length,document.fonts?10:5);
+  console.log(order, fits.join(' '), events.includes('blur')?'blurred':'retained');
+}
+for (const order of ['resize first','promise first','absent']) await check(order);

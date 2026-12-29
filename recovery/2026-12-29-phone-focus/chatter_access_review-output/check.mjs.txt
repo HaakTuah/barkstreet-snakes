@@ -1,0 +1,49 @@
+// Expose a provisional blur when help yields and a focused phone strip fits again.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
+
+assert.match(process.versions.node, /^24\./);
+const rows = readFileSync('game/screen.js', 'utf8').split('\n');
+const patch = readFileSync('../chatter_access-output/fix.patch', 'utf8').split('\n');
+const proposal = [...rows.slice(175,187), patch[8].slice(1), ...rows.slice(189,215),
+  ...patch.slice(16,21).map(s => s.slice(1)), ...rows.slice(215,217)];
+function reviewed(lines, digest) {
+  const source = lines.join('\n');
+  assert.equal(createHash('sha256').update(source).digest('hex'), digest);
+  return source;
+}
+const column = reviewed(rows.slice(238,251), '14a830ecf3487dbd34db0241f10a530b4d1b90701f58088542444ec04955c6c5');
+function probe(source, wantBlur) {
+  let helpHidden = true;
+  const top = () => 532 + (helpHidden ? 30 : 88.32);
+  const fits = [], blur = [], attrs = {}, document = {activeElement: null};
+  const chatterEl = {
+    dataset: {}, classList: {toggle() {}},
+    getBoundingClientRect: () => ({height: 628 - top(), bottom: 628}),
+    setAttribute(k,v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; },
+    set tabIndex(v) { attrs.tabindex = v; },
+    blur() { blur.push([helpHidden, this.dataset.fit]); document.activeElement = null; }
+  };
+  const ctx = {
+    document, chatterEl, innerHeight: 630, chatFit: '', chatOpen: false, chatChoice: false,
+    CHAT_SHOWN: 5, chatFolds: () => true, chatScrolls: () => false,
+    chatlogEl: {children: [], hidden: false, getBoundingClientRect: () => ({top: top()+2, bottom: top()+24.6})},
+    getComputedStyle: () => ({lineHeight: '17.6', paddingTop: '3', paddingBottom: '6', borderBottomWidth: '1', borderTopWidth: '1'}),
+    mainEl: {classList: {remove() { helpHidden = false; }, add() { helpHidden = true; }}},
+    helpEl: {getClientRects: () => [{}], getBoundingClientRect: () => ({height: 88.32}), scrollWidth: 300, clientWidth: 278},
+    fadeChatter() { fits.push(ctx.chatFit); }
+  };
+  const fitColumn = runInNewContext(source + '\n' + column + '\nfitColumn', ctx);
+  fitColumn();
+  document.activeElement = chatterEl;
+  fitColumn();
+  assert.deepEqual(fits, ['none','strip','none','strip']);
+  assert.deepEqual(attrs, {'aria-expanded':'false', role:'button', tabindex:0});
+  assert.deepEqual(blur, wantBlur ? [[false,'none']] : []);
+  assert.equal(document.activeElement === chatterEl, !wantBlur);
+  console.log(fits.join(' '), 'blur requests:', blur.length);
+}
+probe(reviewed(rows.slice(175,217), '53a20dc8759c68fd71b4c8019b46802b551793ab874f5e4b12ac088e239aab4e'), false);
+probe(reviewed(proposal, 'b62f8c50a491c6f6f4aaa9052484fd51ed8f469255bb573d40d7b9e64e15a865'), true);

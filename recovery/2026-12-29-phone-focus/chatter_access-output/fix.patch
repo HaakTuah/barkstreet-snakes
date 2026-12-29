@@ -1,0 +1,24 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -185,8 +185,7 @@
+     chatOpen = box.height > 0 && chatterHead.getBoundingClientRect().bottom + pad + CHAT_OPEN_ROWS * (row + 4) <= Math.min(box.bottom, innerHeight) + 0.5;
+   } else if (folds) chatOpen = chatChoice;
+   const folded = folds && !chatOpen;
+-  if (folds) { chatterEl.setAttribute('aria-expanded', String(!folded)); chatterEl.setAttribute('role', 'button'); chatterEl.tabIndex = 0; }
+-  else { chatterEl.removeAttribute('aria-expanded'); chatterEl.removeAttribute('role'); chatterEl.removeAttribute('tabindex'); }
++  if (folds) chatterEl.setAttribute('aria-expanded', String(!folded)); // Reserve the caret's width while measuring.
+   chatterEl.classList.toggle('folded', folded);
+   if (!chatlogEl.hidden) {
+     const box = chatterEl.getBoundingClientRect();
+@@ -213,6 +212,11 @@
+   }
+   if (fit === 'none' || fit === 'off') for (const li of lines) li.classList.remove('gone', 'cut');
+   chatterEl.dataset.fit = chatFit = fit;
++  if (folds && fit !== 'none') { chatterEl.setAttribute('role', 'button'); chatterEl.tabIndex = 0; }
++  else {
++    if (folds && document.activeElement === chatterEl) chatterEl.blur();
++    chatterEl.removeAttribute('aria-expanded'); chatterEl.removeAttribute('role'); chatterEl.removeAttribute('tabindex');
++  }
+   fadeChatter();
+ };
+ new ResizeObserver(() => fitChatter()).observe(chatterEl);

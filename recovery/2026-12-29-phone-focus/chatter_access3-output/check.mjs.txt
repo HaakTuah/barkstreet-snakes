@@ -1,0 +1,158 @@
+// Guard the fold button's final visibility and focus across both passes and standalone callbacks.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+let source = readFileSync('game/screen.js', 'utf8');
+if (process.argv[2] === '--proposal') {
+  const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8');
+  const hunks = patch.split(/^@@.*@@.*\n/m).slice(1);
+  assert.ok(hunks.length);
+  for (const hunk of hunks) {
+    const lines = hunk.trimEnd().split('\n');
+    const side = sign => lines.filter(r => r[0] !== sign).map(r => r.slice(1)).join('\n');
+    assert.equal(source.split(side('+')).length, 2);
+    source = source.replace(side('+'), () => side('-'));
+  }
+}
+const start = source.indexOf('const fitChatter =');
+const end = source.indexOf('Chatter.init(', start);
+assert.ok(start > 0 && end > start);
+const script = source.slice(start, end);
+let passed = 0, failed = 0;
+const errors = new Map();
+let callbackLoss = 0;
+
+for (const choice of [null,false,true]) for (const filled of [false,true]) {
+  const attrs = new Map(), hooks = {}, other = {};
+  let height, phone, yielded, wrapped, measured, blur, lostTab, passes;
+  const helpHeight = () => wrapped==='tall' ? 99 : 88.32;
+  const room = () => yielded || !wrapped ? height : Math.max(0,630 - 2 - (532 + helpHeight()));
+  const section = {
+    dataset:{}, classList:{toggle(){},remove(){}},
+    setAttribute(k,v){ attrs.set(k,String(v)); },
+    removeAttribute(k){
+      if (k === 'tabindex' && attrs.has(k)) lostTab++;
+      attrs.delete(k);
+    },
+    set tabIndex(v){ attrs.set('tabindex',String(v)); },
+    getBoundingClientRect(){ return {height:room(),bottom:room()}; },
+    blur(){ blur++; if (ctx.document.activeElement === this) ctx.document.activeElement = null; }
+  };
+  const log = {
+    hidden:false, children:filled ? [{classList:{remove(){}},getBoundingClientRect:()=>({top:4})}] : [],
+    getBoundingClientRect(){
+      measured.push(attrs.get('aria-expanded'));
+      return section.dataset.fit === 'strip' ? {top:2,bottom:24.6} : {top:24,bottom:51.6};
+    }
+  };
+  const observer = name => class {
+    constructor(fn){ hooks[name] = () => fn([{}],this); }
+    observe(){}
+  };
+  const fonts = {
+    ready:{then(fn){ hooks.ready = () => fn(fonts); }},
+    addEventListener(key,fn){ hooks[key] = () => fn({type:key}); }
+  };
+  const ctx = {
+    innerHeight:630,innerWidth:375,scrollY:0,
+    window:{addEventListener:fonts.addEventListener},document:{fonts,activeElement:null},
+    ResizeObserver:observer('box'),MutationObserver:observer('line'),
+    chatChoice:choice,chatOpen:false,chatFit:'',CHAT_SHOWN:5,CHAT_OPEN_ROWS:3,
+    chatFolds:()=>phone,chatScrolls:()=>false,fadeChatter(){ passes.push(ctx.chatFit); },
+    mainEl:{classList:{remove(){yielded=false;},add(){yielded=true;}}},
+    footEl:{getBoundingClientRect:()=>({bottom:532+(yielded?30:helpHeight())})},
+    helpEl:{getClientRects:()=>wrapped?[{}]:[],getBoundingClientRect:()=>({height:helpHeight()}),
+      clientWidth:130,get scrollWidth(){return wrapped==='overflow'?132:131;}},
+    speedEl:{hidden:true}, chatterEl:section, chatlogEl:log, chatterHead:{getBoundingClientRect:()=>({bottom:24})},
+    getComputedStyle:el=>el===log ? {
+      lineHeight:'17.6',get paddingTop(){return section.dataset.fit==='strip'?'1':'3';},
+      get paddingBottom(){return section.dataset.fit==='strip'?'2':'6';},
+      get borderTopWidth(){return section.dataset.fit==='strip'?'1':'0';},borderBottomWidth:'1'
+    } : {minHeight:'30',paddingTop:'0',paddingBottom:'0'}
+  };
+  const scope = runInNewContext(script + '\n[typeof fitChatter, typeof fitColumn, typeof setChatterButton, typeof refitChatter]',ctx);
+  if (scope.join() !== 'function,function,undefined,undefined') {
+    failed++;
+    const key='unexpected script bindings: '+scope.join();
+    errors.set(key,(errors.get(key)??0)+1);
+  } else passed++;
+
+  function check(hook,h,expected,options={}) {
+    height=h;
+    wrapped=options.help;
+    phone=!options.wide;
+    log.hidden=!!options.off;
+    ctx.speedEl.hidden=!options.speed;
+    blur=lostTab=0;
+    measured=[]; passes=[];
+    const active=!!options.active;
+    if (!options.keep) ctx.document.activeElement=active?section:other;
+    const initial = ctx.document.activeElement;
+    hooks[hook]();
+    const wantButton=phone && ['strip','full'].includes(expected);
+    const expanded=choice ?? h===120;
+    const release=active && phone && expected==='none';
+    const problems=[];
+    if (ctx.chatFit!==expected || section.dataset.fit!==expected) problems.push('fit');
+    if (ctx.chatChoice!==choice) problems.push('preference');
+    const trace=options.two?'none,'+expected:expected;
+    if (passes.join(',')!==trace) problems.push('passes');
+    if (wantButton && (!measured.length || measured.at(-1)!==String(expanded))) problems.push('caret');
+    for (const [key,value] of [['aria-expanded',String(expanded)],['role','button'],['tabindex','0']]) {
+      if (attrs.get(key)!==(wantButton?value:undefined)) problems.push(key);
+    }
+    if (blur!==Number(release) || ctx.document.activeElement!==(release?null:initial)) problems.push('blur');
+    if (wantButton && active && lostTab) problems.push('transient tabindex removal');
+    if (problems.length) {
+      failed++;
+      const error=[hook,trace,problems.join('/')].join(' ');
+      errors.set(error,(errors.get(error)??0)+1);
+    } else passed++;
+  }
+
+  for (const hook of ['resize','loadingdone']) {
+    check(hook,66,'strip');
+    check(hook,66,'strip',{active:true,help:'overflow',two:true});
+    check(hook,66,'strip',{active:true,help:'tall',two:true});
+    check(hook,66,'none',{active:true,help:'wrap'});
+    check(hook,66,'strip');
+    check(hook,24,'none',{active:true,help:'overflow',two:true});
+    check(hook,25,'strip');
+    check(hook,24,'none',{active:true,speed:true,two:true});
+  }
+  for (const hook of ['box','line','ready']) {
+    check(hook,1,'none');
+    check(hook,25,'strip');
+    check(hook,0,'none',{active:true});
+    check(hook,120,choice===false?'strip':'full');
+    check(hook,23,'none',{active:true});
+    check(hook,24,'none');
+    check(hook,25,'strip');
+  }
+  check('resize',25,'off',{off:true});
+  check('resize',25,'strip');
+  check('resize',120,'full',{wide:true});
+  check('resize',120,choice===false?'strip':'full');
+
+  for (const hook of ['resize','loadingdone','ready','box','line']) {
+    check(hook,25,'off',{off:true,active:true});
+    check(hook,25,'strip');
+    check(hook,120,'full',{wide:true,active:true});
+    check(hook,25,'strip');
+    check(hook,0,'none',{wide:true,active:true});
+    check(hook,25,'strip');
+  }
+
+  // Order diagnostic. A line arrives with the help still present, then an
+  // independent column fit lets the same help yield. No event loop is claimed.
+  check('resize',66,'strip');
+  check('line',66,'none',{active:true,help:'overflow'});
+  const released = blur===1 && ctx.document.activeElement===null;
+  check('resize',66,'strip',{keep:true,help:'overflow',two:true});
+  if (released && ctx.document.activeElement===null) callbackLoss++;
+}
+console.log({passed,failed,skipped:0,callbackLoss});
+for (const [name,n] of errors) console.log(n,name);
+if (failed) process.exitCode=1;

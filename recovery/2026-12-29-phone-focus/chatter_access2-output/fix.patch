@@ -1,0 +1,60 @@
+--- a/game/screen.js
++++ b/game/screen.js
+@@ -185,8 +185,7 @@
+     chatOpen = box.height > 0 && chatterHead.getBoundingClientRect().bottom + pad + CHAT_OPEN_ROWS * (row + 4) <= Math.min(box.bottom, innerHeight) + 0.5;
+   } else if (folds) chatOpen = chatChoice;
+   const folded = folds && !chatOpen;
+-  if (folds) { chatterEl.setAttribute('aria-expanded', String(!folded)); chatterEl.setAttribute('role', 'button'); chatterEl.tabIndex = 0; }
+-  else { chatterEl.removeAttribute('aria-expanded'); chatterEl.removeAttribute('role'); chatterEl.removeAttribute('tabindex'); }
++  if (folds) chatterEl.setAttribute('aria-expanded', String(!folded)); // Reserve the caret's width while measuring.
+   chatterEl.classList.toggle('folded', folded);
+   if (!chatlogEl.hidden) {
+     const box = chatterEl.getBoundingClientRect();
+@@ -214,10 +213,20 @@
+   if (fit === 'none' || fit === 'off') for (const li of lines) li.classList.remove('gone', 'cut');
+   chatterEl.dataset.fit = chatFit = fit;
+   fadeChatter();
+-};
+-new ResizeObserver(() => fitChatter()).observe(chatterEl);
+-new MutationObserver(() => fitChatter()).observe(chatlogEl, { childList: true });
+-document.fonts?.ready.then(fitChatter);
++  return folds;
++};
++// Only the final fit decides whether the panel keeps its button and focus.
++const setChatterButton = folds => {
++  if (folds && chatFit !== 'none') { chatterEl.setAttribute('role', 'button'); chatterEl.tabIndex = 0; }
++  else {
++    if (folds && document.activeElement === chatterEl) chatterEl.blur();
++    chatterEl.removeAttribute('aria-expanded'); chatterEl.removeAttribute('role'); chatterEl.removeAttribute('tabindex');
++  }
++};
++const refitChatter = () => setChatterButton(fitChatter());
++new ResizeObserver(refitChatter).observe(chatterEl);
++new MutationObserver(refitChatter).observe(chatlogEl, { childList: true });
++document.fonts?.ready.then(refitChatter);
+ // Watching, the speed buttons take a row of the row under the board (in
+ // the column beside the board, and on a phone on its side); where, with
+ // them, the chatter would have no room for a row of words (a phone on its
+@@ -238,16 +247,14 @@
+ // come round again).
+ const fitColumn = () => {
+   mainEl.classList.remove('help-yields');
+-  fitChatter();
++  let folds = fitChatter();
+   const h = helpEl.getClientRects().length && helpEl.getBoundingClientRect();
+-  if (h && (helpEl.scrollWidth > helpEl.clientWidth + 1 || (h.height > parseFloat(getComputedStyle(footEl).minHeight) + 0.5 && footEl.getBoundingClientRect().bottom + scrollY > innerHeight + 0.5))) { // (squeezed, or taller than the row and taking it off the screen)
++  const squeezed = h && (helpEl.scrollWidth > helpEl.clientWidth + 1 || (h.height > parseFloat(getComputedStyle(footEl).minHeight) + 0.5 && footEl.getBoundingClientRect().bottom + scrollY > innerHeight + 0.5));
++  if (squeezed || (!speedEl.hidden && !chatlogEl.hidden && chatFit === 'none')) {
+     mainEl.classList.add('help-yields');
+-    fitChatter();
+-    return;
+-  }
+-  if (speedEl.hidden || chatlogEl.hidden || chatFit !== 'none') return;
+-  mainEl.classList.add('help-yields');
+-  fitChatter();
++    folds = fitChatter();
++  }
++  setChatterButton(folds);
+ };
+ window.addEventListener('resize', fitColumn, { passive: true });
+ document.fonts?.addEventListener?.('loadingdone', fitColumn);

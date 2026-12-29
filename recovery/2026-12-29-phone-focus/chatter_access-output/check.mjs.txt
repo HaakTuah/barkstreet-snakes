@@ -1,0 +1,88 @@
+// No fold button without a phone panel. Keep sizing and the chosen state on return.
+// From the pinned clone root, run with Node 24. Use --proposal for the in-memory diff.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+let source = readFileSync('game/screen.js', 'utf8');
+if (process.argv[2] === '--proposal') {
+  const patch = readFileSync(new URL('fix.patch', import.meta.url), 'utf8');
+  for (const hunk of patch.split(/^@@.*@@.*\n/m).slice(1)) {
+    const rows = hunk.trimEnd().split('\n');
+    const side = sign => rows.filter(r => r[0] !== sign).map(r => r.slice(1)).join('\n');
+    const old = side('+');
+    assert.equal(source.split(old).length, 2, 'unique hunk required');
+    source = source.replace(old, () => side('-'));
+  }
+}
+const body = source.match(/^const fitChatter = \(\) => \{[\s\S]*?^\};$/m)?.[0];
+assert.ok(body);
+const failures = [];
+let count = 0;
+for (const populated of [false, true]) for (const choice of [null, false, true]) {
+  const attrs = new Map();
+  const section = {
+    dataset: {}, classList: { remove() {}, toggle() {} },
+    setAttribute: (k,v) => attrs.set(k,String(v)), removeAttribute: k => attrs.delete(k),
+    set tabIndex(n) { attrs.set('tabindex', String(n)); },
+    getBoundingClientRect: () => ({height, bottom:height}),
+    blur() { if (ctx.document.activeElement === this) ctx.document.activeElement = null; }
+  };
+  // Synthetic short-phone strip. 2 px top margin, two borders, 1+2 padding,
+  // 17.6 px of text. A blank log also gets a row via :empty::before.
+  let height, phone, measured;
+  const log = {
+    children: populated ? [{classList:{remove(){}}, getBoundingClientRect:()=>({top:4})}] : [], hidden: false,
+    getBoundingClientRect() {
+      measured = attrs.get('aria-expanded');
+      const strip = section.dataset.fit === 'strip';
+      return strip ? {top:2, bottom:24.6} : {top:24, bottom:51.6};
+    }
+  };
+  const ctx = {
+    chatterEl:section, chatlogEl:log, chatterHead:{getBoundingClientRect:()=>({bottom:24})},
+    document:{activeElement:null}, innerHeight:500, chatOpen:false, chatChoice:choice,
+    CHAT_OPEN_ROWS:3, CHAT_SHOWN:5, chatFit:'', chatFolds:()=>phone, chatScrolls:()=>false,
+    fadeChatter() {},
+    getComputedStyle:el=>el!==log ? {paddingTop:'0',paddingBottom:'0'} : ({
+      lineHeight:'17.6', get paddingTop(){return section.dataset.fit==='strip'?'1':'3';},
+      get paddingBottom(){return section.dataset.fit==='strip'?'2':'6';},
+      get borderTopWidth(){return section.dataset.fit==='strip'?'1':'0';}, borderBottomWidth:'1'
+    })
+  };
+  const fit = runInNewContext(body + '\nfitChatter', ctx);
+  const other = {};
+  const open = choice !== false;
+  for (const [h, expected, mode, expanded] of [
+    [1,'none','phone'], [120,'full','phone',true], [0,'none','phone'], [120,'full','phone',true],
+    [23,'none','phone'], [24,'none','phone'], [25,'strip','phone',choice===true],
+    [25,'off','off'], [25,'strip','phone',choice===true], [120,'full','wide'],
+    [120,'full','phone',true]
+  ]) {
+    height = h;
+    phone = mode !== 'wide';
+    log.hidden = mode === 'off';
+    measured = undefined;
+    const wasActive = attrs.has('tabindex');
+    ctx.document.activeElement = wasActive ? section : other;
+    fit();
+    const asButton = expanded !== undefined;
+    const want = asButton && open && expanded;
+    const target = expected === 'full' && asButton && !want ? 'strip' : expected;
+    const expectFocus = !wasActive ? other : target === 'none' ? null : section;
+    const problems = [];
+    if (ctx.chatFit !== target || section.dataset.fit !== target) problems.push('fit');
+    if (ctx.chatChoice !== choice) problems.push('choice');
+    if (h && phone && !log.hidden && measured !== String(choice ?? (h === 120))) problems.push('measurement');
+    for (const [key, value] of [['role','button'],['tabindex','0'],['aria-expanded',String(want)]]) {
+      if (attrs.get(key)!==(asButton?value:undefined)) problems.push(key);
+    }
+    if (ctx.document.activeElement !== expectFocus) problems.push('focus request');
+    if (problems.length) failures.push([populated?'line':'empty',choice,mode,h,target,problems.join(',')]);
+    count++;
+  }
+}
+console.log(count-failures.length,'passed,',failures.length,'failed, 0 skipped');
+for (const row of failures) console.log(...row);
+process.exitCode = failures.length ? 1 : 0;
