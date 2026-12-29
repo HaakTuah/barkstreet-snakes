@@ -1,0 +1,107 @@
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -37,9 +37,10 @@
+     const warning = { seat: me.id };
+     theGame.warnedHunger = warning;
+     Sound.play('hungerWarn');
+-    const still = () => theGame.warnedHunger === warning && isMe(me) && me.alive
+-      && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
+-    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    const retired = () => theGame.warnedHunger !== warning;
++    const still = () => !retired() && isMe(me) && me.alive
++      && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
++    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still, retired }, true);
+   },
+
+   news(dying) {
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -151,23 +151,55 @@ const waiting = []; // banners waiting their turn: { text, ms, kind, level, opts
+ const bannerLog = params.has('debug') ? [] : null; // (?debug: every banner and what became of it, for the tests and the audit)
+ const logBanner = (text, level, fate) => { if (bannerLog && bannerLog.length < 2000) bannerLog.push({ t: Math.round(performance.now()), gt: theGame?.time ?? 0, text, level, fate }); };
+ const readMs = text => Math.min(TUNE.BANNER_MAX_MS, TUNE.BANNER_BASE_MS + TUNE.BANNER_WORD_MS * text.trim().split(/\s+/).length);
+-function toast(text, ms = 2800, kind = '', level = 'news', opts = {}) {
+-  const now = performance.now();
+-  if (level !== 'round' && !overlay.classList.contains('hidden')) return logBanner(text, level, 'card'); // (a card's up)
+-  if (kind === 'go' || level === 'asked') { // (at once)
+-    if (level === 'asked' && !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked')
+-      waiting.unshift({ text: bannerText, ms: 0, kind: toastKind, level: toastLevel, opts: toastOpts, at: theGame?.time ?? 0 }); // (what the note interrupts goes back to the front of the line)
+-    return showToast(text, ms, kind, level, opts);
++// The queue admits new banners and chooses the next to show. Both use the
++// same clock to record why a lesson was let go.
++var { toast, nextToast } = (() => {
++  const lateLesson = w => w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS;
++  function reserveLesson(refresh) {
++    const count = waiting.filter(w => w.level === 'lesson').length;
++    if (count < 3) return true;
++    // A note may have put the interrupted lesson back ahead of three.
++    if (!refresh || count > 3) return false;
++    // A false still() can turn true again. Only a retired warning is gone
++    // for good. Leave a rule paired with the news it follows.
++    const i = waiting.findIndex((w, j) => w.level === 'lesson'
++      && !waiting[j + 1]?.opts.follows && w.opts.retired?.());
++    if (i < 0) return false;
++    const [old] = waiting.splice(i, 1);
++    logBanner(old.text, old.level, lateLesson(old) ? 'stale' : 'skipped');
++    return true;
+   }
+-  if (now < freeAt || waiting.length) { // (one showing, going, or taking its breather: this one waits its turn)
+-    if (level === 'lesson' && waiting.filter(w => w.level === 'lesson').length >= 3) return logBanner(text, level, 'dropped');
+-    waiting.push({ text, ms, kind, level, opts, at: theGame?.time ?? 0 });
+-    logBanner(text, level, 'queued');
+-    if (!toastTimer) toastTimer = setTimeout(nextToast, Math.max(0, freeAt - now));
+-    return;
++  // Only a new warning asks for a refresh. Waking replays the saved options alone.
++  function toast(text, ms = 2800, kind = '', level = 'news', opts = {}, refresh = false) {
++    const now = performance.now();
++    if (level !== 'round' && !overlay.classList.contains('hidden')) return logBanner(text, level, 'card'); // (a card's up)
++    if (kind === 'go' || level === 'asked') { // (at once)
++      if (level === 'asked' && !toastEl.hidden && !toastEl.classList.contains('leaving') && toastKind !== 'go' && toastLevel !== 'asked')
++        waiting.unshift({ text: bannerText, ms: 0, kind: toastKind, level: toastLevel, opts: toastOpts, at: theGame?.time ?? 0 }); // (what the note interrupts goes back to the front of the line)
++      return showToast(text, ms, kind, level, opts);
++    }
++    if (now < freeAt || waiting.length) { // (one showing, going, or taking its breather: this one waits its turn)
++      if (level === 'lesson' && !reserveLesson(refresh)) return logBanner(text, level, 'dropped');
++      waiting.push({ text, ms, kind, level, opts, at: theGame?.time ?? 0 });
++      logBanner(text, level, 'queued');
++      if (!toastTimer) toastTimer = setTimeout(nextToast, Math.max(0, freeAt - now));
++      return;
++    }
++    showToast(text, ms, kind, level, opts);
+   }
+-  showToast(text, ms, kind, level, opts);
+-}
++  // The first waiting banner that may still show: a lesson whose moment has
++  // passed, or that no longer holds, is let go.
++  function nextToast() {
++    toastTimer = 0;
++    while (waiting.length) {
++      const w = waiting.shift();
++      if (lateLesson(w)) { logBanner(w.text, w.level, 'stale'); continue; }
++      if (w.opts.still && !w.opts.still()) { logBanner(w.text, w.level, 'skipped'); continue; }
++      return showToast(w.text, w.ms, w.kind, w.level, w.opts);
++    }
++  }
++  return { toast, nextToast };
++})();
+ function showToast(text, ms, kind, level, opts) {
+   const now = performance.now(), hold = kind === 'go' || level === 'asked' ? ms : readMs(text);
+   clearTimeout(toastTimer); clearTimeout(leaveTimer); leaveTimer = 0;
+@@ -203,17 +235,6 @@ function endToast() {
+   }
+   hideToast(true);
+ }
+-// The first waiting banner that may still show: a lesson whose moment has
+-// passed, or that no longer holds, is let go.
+-function nextToast() {
+-  toastTimer = 0;
+-  while (waiting.length) {
+-    const w = waiting.shift();
+-    if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) { logBanner(w.text, w.level, 'stale'); continue; }
+-    if (w.opts.still && !w.opts.still()) { logBanner(w.text, w.level, 'skipped'); continue; }
+-    return showToast(w.text, w.ms, w.kind, w.level, w.opts);
+-  }
+-}
+ // Gone at once (a card is coming up: the banners waiting go with it), or
+ // faded out (its time is up, or its tag tapped again), the next waiting
+ // after a breather. It settles in with a short drop and fades out, and

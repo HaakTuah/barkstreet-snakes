@@ -1,0 +1,57 @@
+// Run in the unchanged checkout with the hunger and waiting patches as arguments.
+// Synthetic UI stubs with separate plain scripts. No app startup, browser or game steps.
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import assert from 'node:assert/strict';
+const read = name => readFileSync(name, 'utf8');
+const source = Object.fromEntries(['game/lessons.js', 'game/toasts.js'].map(name => [name, read(name)]));
+for (const arg of process.argv.slice(2)) {
+  let name;
+  for (const hunk of read(arg).split(/(?=^--- a\/|^@@ -)/m)) {
+    if (hunk.startsWith('--- a/')) { name = hunk.split('\n')[0].slice(6); continue; }
+    if (!hunk.startsWith('@@ -')) continue;
+    const lines = hunk.split('\n').slice(1);
+    const side = sign => lines.filter(s => s.startsWith(sign) || s.startsWith(' ')).map(s => s.slice(1)).join('\n');
+    const before = side('-');
+    assert.equal(source[name].split(before).length, 2);
+    source[name] = source[name].replace(before, () => side('+'));
+  }
+}
+const cls = new Set(), element = {
+  hidden:true, classList:{contains:key=>cls.has(key), add:key=>cls.add(key), remove:(...keys)=>keys.forEach(k=>cls.delete(k))},
+  style:{removeProperty(){}}, dataset:{}, addEventListener(){}
+};
+const c = createContext({
+  document:{getElementById:key=>key==='toast'?element:null, querySelector:()=>null},
+  toast:element, addEventListener(){}, Chatter:{onBubble(){}, clearBubbles(){}}, Sound:{play(){}},
+  performance:{now:()=>0}, setTimeout:()=>1, clearTimeout(){}, params:new Set(['debug']),
+  boardPx:0, overlay:{classList:{contains:()=>true}}, announcer:{}, state:'running', online:null,
+  pendingCard:null, waking:false, playerAlive:()=>true, touchFirst:false, hosting:()=>false,
+  FLAVOR:{weather:{}, pause:['pause'], wake:'wake', wakeBeat:'ready', awake:'back'},
+  pick:lines=>lines[0], inWords:String, Engine:{seasonApples:()=>1,hungerWarning:()=>0.5},
+  me:{id:0, alive:true, body:Array(4)}, theGame:{time:1000,went:true}, updateControls(){}, hideCard(){}
+});
+const run = js => runInContext(js,c);
+run('var window = globalThis');
+run(read('tuning.js'));
+run('const TUNE = window.TUNING, toastEl = document.getElementById("toast"), isMe = s=>s===me; function showCard(){hideToast()}');
+for(const file of ['game/round.js', 'game/banners.js', 'game/lessons.js']) run(source[file] || read(file));
+assert.equal(run('window.toast===toastEl'),true);
+run(source['game/toasts.js']);
+assert.equal(run('toast===window.toast && nextToast===window.nextToast && typeof toast==="function" && typeof nextToast==="function"'),true);
+assert.equal(run('toastEl===document.getElementById("toast")'),true);
+assert.equal(run('typeof lateLesson+typeof reserveLesson'), 'undefinedundefined');
+run('const lesson = t=>toast(t, 2800, "", "lesson"); lesson("showing"); Lessons.warnHunger(me,true); lesson("a"); lesson("b"); theGame.time+=800; Lessons.warnHunger(me,false)');
+assert.equal(run('waiting.map(w=>w.text).join("|")==="a|b|"+FLAVOR.youHungry[0]'),true);
+assert.equal(run('waiting[2].at'),1800);
+// A wake restarts the age of waiting lessons and attempts four admissions.
+run('theGame.time+=200; pause(); resume(); beat()');
+assert.equal(run('waiting.map(w=>w.text).join("|")'),'showing|a|b');
+assert.equal(run('waiting.every(w=>w.at===2000)'),true);
+assert.equal(run('bannerLog.at(-1).fate==="dropped" && bannerLog.at(-1).text===FLAVOR.youHungry[0]'),true);
+console.log('Separate loader and warning replacement verified. Wake drops the fourth lesson and restarts the others at wake time.');
+// If the old and new warnings fit before a nap, replay must not invoke new-arrival eviction.
+run('hideToast(); lesson("initial"); Lessons.warnHunger(me,true); lesson("a"); Lessons.warnHunger(me,false); pause(); resume(); beat()');
+assert.equal(run('waiting[1].text===FLAVOR.youStarvingSmall && waiting[1].opts.retired()'),true);
+assert.equal(run('bannerLog.at(-1).fate==="dropped" && bannerLog.at(-1).text===FLAVOR.youHungry[0]'),true);
+console.log('Replayed options alone do not evict a saved retired warning.');

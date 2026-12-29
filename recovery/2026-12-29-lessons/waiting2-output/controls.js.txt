@@ -1,0 +1,31 @@
+// Append to waiting.mjs for the closure variant. Queue ownership and pressure guards.
+{
+  const original=fixture(), changed=build();
+  const exported=f=>Object.getOwnPropertyNames(f.scope).sort();
+  assert.deepEqual(exported(changed),exported(original));
+  assert.equal(changed.run("typeof reserveLesson + ' ' + typeof lateLesson"),'undefined undefined');
+  assert.equal(changed.run('typeof toast + " " + typeof nextToast'),'function function');
+}
+for(const protectedPair of [false,true]){
+  const {scope,game,list,advance,spoken,log}=build();
+  const post=(s,opts={},refresh=false)=>scope.toast(s,100,'','lesson',opts,refresh);
+  scope.toast('lead',100,'','round');
+  let sampled=0;
+  post('A');
+  game.time=200;
+  post('old',{still:()=>false,retired:()=>{sampled++;return true}});
+  game.time=300;
+  post('B',{follows:protectedPair},true);
+  assert.equal(sampled,0);
+  const prev=list();
+  post('ordinary');
+  assert.equal(sampled,0);
+  assert.equal(log().at(-1)[1],'dropped');
+  game.time=500;
+  post('new',{},true);
+  assert.equal(sampled,protectedPair?0:1);
+  assert.deepEqual(list(),protectedPair?prev:[['A',0],['B',300],['new',500]]);
+  advance(4280);
+  assert.deepEqual(spoken,[[0,'lead'],[2140,'A'],[4280,'B']]);
+}
+console.log('Same public bindings, private helpers, non-refresh drop, no under-cap sampling, protected follows and FIFO passed.');

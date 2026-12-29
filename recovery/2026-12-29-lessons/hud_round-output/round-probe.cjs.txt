@@ -1,0 +1,176 @@
+// Full HUD texts before and after the split are supplied as two file arguments.
+'use strict';
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { createContext, runInContext } = require('node:vm');
+assert.equal(process.version, 'v24.22.3');
+
+function observe(source, guest, touchFirst) {
+  const trace = [], log = (...data) => trace.push(data), nodes = new Map();
+  let serial = 0, draws = 0, bestBumps = 0;
+  const writes = (key, value) => new Proxy(value, {
+    set(obj, k, v) {
+      log(key, k, v);
+      obj[k] = k === 'textContent' ? String(v) : v;
+      return true;
+    }
+  });
+  function element(id) {
+    if (nodes.has(id)) return nodes.get(id);
+    const classes = new Set(), attrs = {}, children = new Map();
+    const el = writes(id, {
+      id, textContent: '', hidden: true, dataset: writes(id+'.data',{}), attrs,
+      style: writes(id+'.style',{setProperty(k,v) { this[k] = v; }}),
+      classList: {
+        toggle(k,on) { log(id,k,on); if (on) classes.add(k); else classes.delete(k); },
+        add(k) { this.toggle(k,true); }, remove(k) { this.toggle(k,false); }, contains:k=>classes.has(k)
+      },
+      setAttribute(k,v) { attrs[k] = v; log(id,k,v); },
+      replaceChildren(...args) { log(id,'replace',...args); }, append(e) { log(id,'append',e.id); },
+      addEventListener() {}, contains:()=>false,
+      querySelector(q) {
+        if (q === 'button.name' && !this.innerHTML.includes('<button')) return null;
+        if (q === '.jump' || q === '.flash') {
+          if (!this.innerHTML.includes('chip '+q.slice(1))) return null;
+          return element(id+q+(++serial));
+        }
+        if (!children.has(q)) children.set(q,element(id+q));
+        return children.get(q);
+      }
+    });
+    nodes.set(id,el);
+    return el;
+  }
+  const seasonEl = element('season'), bestEl = element('best'), scoreEl = element('score');
+  const seat = guest ? 1 : 0;
+  const player = () => box.theGame.snakes[seat];
+  function newGame() { assert.fail('Only the registry is used'); }
+  newGame.rounds = new WeakMap();
+  const metric = key => (g,s) => {
+    assert.equal(g,box.theGame);
+    assert.equal(g.snakes[s.id],s);
+    assert.ok(s.alive);
+    if (key === 'rest') assert.equal(s,player());
+    log('read',s.id,key,s[key]);
+    return s[key];
+  };
+  const box = createContext({
+    newGame, player, isMe:s=>s===player(), best:4, bestEl, scoreEl, seasonEl,
+    $:element, document:{createElement:t=>element(t+(++serial)),addEventListener(){}},
+    tagsEl:element('tags'), overlay:element('overlay'), opponentsEl:element('opponents'),
+    ResizeObserver:class { observe(){} }, addEventListener(){}, window:{devicePixelRatio:2},
+    performance:{now:()=>1}, touchFirst, FLAVOR:{seasonMark:{lean:'Lean',plentiful:'Plenty'}},
+    guidePic:(k,n)=>k+n, fitColumn:()=>log('fit'), say:v=>log('say',v),
+    shownCard:null, howYouDied:s=>'Cause '+s.cause,
+    Engine:{hungerLeft:metric('left'), hungerWarning:metric('warning'), leapIn:metric('rest'), flashIn:metric('rest')},
+    Render:{markOf:()=>null, colorOf:s=>s.color, ready:(s,k)=>log('ready',s.id,k)},
+    Sound:{play:k=>log('sound',k)}, TAG_BUMP:'size', CROWNED:'crown', knock:e=>log('knock',e.id),
+    bump(e,k) { if (e===bestEl) bestBumps++; log('bump',e.id,k); },
+    TUNE:{HUNGER_MS:1000,JUMP_STAMINA_MS:500,DASH_STAMINA_MS:500}
+  },{codeGeneration:{strings:false,wasm:false}});
+  runInContext(source,box);
+  function draw(force) {
+    log('draw',++draws,force);
+    assert.equal(force ? box.updateHud(true) : box.updateHud(),undefined);
+  }
+  function board(season) {
+    const snakes = Array.from({length:seat+3},(_,id)=>({
+      id, name:'Unit'+id, color:'blue', alive:true, isPlayer:id<=seat,
+      persona:id>seat ? {blurb:'Synthetic rival', ink:'green'} : null,
+      body:{length:3}, eaten:0, left:1000, warning:1, leaps:0, dashes:0, wrapUntil:0, rest:100
+    }));
+    const game = new Proxy(Object.preventExtensions({time:0,season,snakes}), {
+      get(g,k) { assert.ok(!["went","passedBest","steered"].includes(k)); return g[k]; },
+      set(g,k,v) { assert.equal(k,"time"); g[k] = v; return true; }
+    });
+    const round = writes(season,{chosen:false,went:false,steered:false,passedBest:false,toldField:false,
+      result:null,entryId:null,newBest:false,celebrated:false,carveOffered:null,dealt:[]});
+    newGame.rounds.set(game,round);
+    box.theGame = game;
+    box.buildTags();
+    draw(true);
+    assert.ok(seasonEl.hidden && !round.passedBest);
+    assert.equal(scoreEl.textContent,'0');
+    if (guest) {
+      round.roundId = 'fixture';
+      snakes[0].eaten = 9;
+      snakes[seat].eaten = 2;
+      draw(true);
+      assert.equal(scoreEl.textContent,'2');
+      assert.equal(bestEl.textContent,String(box.best));
+      assert.equal(snakes[0].tag.pow.hidden,true);
+      assert.equal(snakes[seat].tag.pow.hidden,false);
+    }
+    return {game,round,me:player(),rival:snakes.at(-1)};
+  }
+  const first = board('lean');
+  const {me, rival, round} = first;
+  round.went = true;
+  Object.assign(me,{eaten:5,rest:0});
+  draw();
+  assert.equal(seasonEl.attrs['aria-label'],'Lean');
+  assert.equal(seasonEl.hidden,false);
+  assert.equal(round.passedBest,true);
+  assert.equal(bestBumps,1);
+  me.eaten = 6;
+  draw();
+  assert.equal(bestEl.textContent,'6');
+  assert.equal(bestBumps,1);
+  Object.assign(me,{alive:false,cause:'test'});
+  draw();
+  box.best = 6; // Synthetic external record update following the death draw.
+  box.shownCard = {reward:true};
+  box.openNote(rival);
+  const note = element('rival-note'), now = note.querySelector('.now'), cause = element('note-cause');
+  assert.equal(cause.textContent,'Cause test');
+  assert.equal(note.hidden,false);
+  assert.equal(now.hidden,true);
+  Object.assign(rival,{leaps:1,wrapUntil:1100,warning:0.999,left:125});
+  draw();
+  assert.equal(now.textContent,'Holding 1 golden jump. The edges wrap for it.');
+  assert.equal(now.hidden,false);
+  assert.equal(rival.tag.bar.style.transform,'scaleX(0.13)');
+  assert.equal(rival.tag.li.classList.contains('starving'),true);
+  assert.match(rival.tag.state.textContent,/, starving/);
+  first.game.time = 1100;
+  Object.assign(rival,{warning:1,left:1000});
+  draw();
+  assert.equal(now.textContent,'Holding 1 golden jump.');
+  assert.equal(rival.tag.li.classList.contains('starving'),false);
+  assert.doesNotMatch(rival.tag.state.textContent,/starving/);
+  assert.equal(cause.textContent,'Cause test');
+  // The forced draw can precede closeNote when the card changes.
+  const second = board('plentiful');
+  const pendingText = now.textContent;
+  assert.equal(newGame.rounds.get(first.game),round);
+  assert.equal(round.passedBest,true);
+  assert.equal(bestEl.textContent,String(box.best));
+  assert.equal(seasonEl.attrs['aria-label'],'');
+  assert.equal(note.hidden,false);
+  box.closeNote();
+  assert.equal(note.hidden,true);
+  assert.equal(cause.textContent,'');
+  second.round.went = true;
+  assert.equal(box.best,6);
+  second.me.eaten = 7;
+  draw();
+  assert.equal(seasonEl.attrs['aria-label'],'Plenty');
+  assert.equal(second.round.passedBest,true);
+  assert.equal(bestBumps,2);
+  draw();
+  assert.equal(bestBumps,2);
+  assert.deepEqual(trace.filter(e=>e[0]==='season'&&e[1]==='replace').map(e=>e.slice(2)),
+    [['lean52'],[],['plentiful52']]);
+  return {draws,trace,pendingText,keys:Object.keys(box.updateHud)};
+}
+const inputs = process.argv.slice(2).map(file=>readFileSync(file,'utf8'));
+assert.equal(inputs.length,2);
+for (const guest of [false,true]) for (const touch of [false,true]) {
+  const [before,after] = inputs.map(src=>observe(src,guest,touch));
+  assert.deepEqual(before.keys,[]);
+  assert.deepEqual(after.keys,['tag']);
+  assert.deepEqual(before.trace,after.trace);
+  assert.equal(before.pendingText,after.pendingText);
+  if (!guest && !touch) console.log("During board swap before close:",after.pendingText);
+  console.log(guest?'Guest':'Local',touch?"touch":"keyboard",before.draws,'HUD draws and',before.trace.length,'events matched');
+}
