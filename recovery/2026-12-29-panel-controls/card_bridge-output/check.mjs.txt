@@ -1,0 +1,214 @@
+// Designs 42 and 43. Keyboard targeting, draft preservation and the single celebration.
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+function compile(fd, selector, digest) {
+  const matches = readFileSync(fd, 'utf8').match(selector);
+  assert.equal(matches?.length, 1);
+  assert.equal(createHash('sha256').update(matches[0]).digest('hex'), digest);
+  return new Script(matches[0]);
+}
+const main = compile(3, /^function showCard\(card\) \{\n[\s\S]*?^\}\n/gm,
+  '3a3cc1fdfb15d47c455a74cead06f8ca429264e68318c7277d75540698216636');
+const split = compile(0, /^var showCard;\n\{\n[\s\S]*?^\}\n/gm,
+  'f9eb09b1857b3666f893d840e6b1b1884bbebd1ebee3c1cf9394d3bf9f20f488');
+
+function exercise(script, swap = false) {
+  const trace = [], snapshots = [], ids = new Map(), page = {}, dom = {}, objects = {}, rewards = {};
+  const value = item => ids.get(item) ?? item;
+  let active = null, dialog = 'panel', place, saved = '', nested = null, turn = 0;
+  const state = { state: 'ready', best: 54, CARVE: 'Keyboard prompt', firstCard: true, shownCard: null,
+    cardActions: null, howRow: null, namingEntry: null };
+  const mark = (op, ...args) => { trace.push([turn, op, ...args.map(value)]); };
+  function observe(label, obj) {
+    const ref = new Proxy(obj, {
+      get(t,k) { mark('read ' + label + '.' + k, t[k]); return t[k]; },
+      set(t,k,v) { mark('write ' + label + '.' + k, v); t[k] = v; return true; }
+    });
+    ids.set(ref, label);
+    return ref;
+  }
+  for (const k of Object.keys(state)) Object.defineProperty(page, k, {
+    get() { mark('read ' + k, state[k]); return state[k]; },
+    set(v) { mark('write ' + k, v); state[k] = v; }
+  });
+  const elements = 'overlay panel spare cardTitle cardText flavorEl opponentsEl hintEl helpEl startBtn watchBtn howBtn friendsBtn cardLinks tagsEl nameRow nameInput nameRank badgeEl';
+  for (const id of elements.split(' ')) {
+    const data = dom[id] = { classes: id === 'overlay' ? ['hidden'] : [] };
+    const methods = {
+      classList: {
+        toggle(k,v) {
+          mark('toggle', id, k, v);
+          data.classes = data.classes.filter(x => x !== k);
+          if (v) data.classes.push(k);
+        },
+        remove(k) { mark('remove', id, k); data.classes = data.classes.filter(x => x !== k); }
+      },
+      focus(options) {
+        assert.deepEqual(structuredClone(options), { preventScroll: true });
+        mark('focus', id, structuredClone(options));
+        active = objects[id];
+      }
+    };
+    if (id === 'tagsEl') methods.style = observe('style', dom.style = {});
+    if (id === 'overlay') methods.querySelector = selector => {
+      assert.equal(selector, '.card');
+      mark('query', selector, dialog);
+      return objects[dialog];
+    };
+    for (const [key, method] of Object.entries(methods)) {
+      Object.defineProperty(data, key, { value: method });
+      ids.set(method, id + '.' + key);
+    }
+    objects[id] = observe(id, data);
+    Object.defineProperty(page, id, { get() { mark('lookup ' + id); return objects[id]; } });
+  }
+  const snake = observe('subject', { alive: false });
+  Object.assign(page, {
+    document: { get activeElement() { mark('active', active); return active; } },
+    hideToast() { mark('hideToast'); }, closeNote() {},
+    renderLobby(x) { assert.equal(x, undefined); mark('renderLobby', x); },
+    setText(el,t) { mark('text', el, t); el.textContent = t; },
+    Sound: { play(key) { mark('play', key); } },
+    Render: { celebrate() {
+      mark('celebrate');
+      if (nested) { const again = nested; nested = null; again(); mark('resume'); }
+    } },
+    flashFrame(...args) { mark('frame', ...args); },
+    FLAVOR: { newBest(n) { mark('newBest', n); return 'Best ' + n; } },
+    Records: {
+      hasName() { mark('hasName', !!saved); return !!saved; },
+      getName() { mark('getName', saved); return saved; }
+    },
+    yourRank(id) { mark('rank', id); return place; },
+    player() { mark('player'); return snake; },
+    announcement(c) { mark('announce', c, dom.badgeEl.hidden, dom.nameRow.hidden, dom.nameRank.textContent); return 'spoken'; },
+    say(t) { mark('say', t); if (swap) dialog = 'spare'; },
+    updateControls() { mark('controls'); }
+  });
+  const own = Object.getOwnPropertyNames(page);
+  script.runInNewContext(page);
+  const show = page.showCard;
+  assert.equal(show.name, 'showCard');
+  assert.equal(show.length, 1);
+  assert.deepEqual(Object.keys(show), []);
+  function reward(id, fresh) {
+    const payload = rewards[id] = { entryId: id, celebrated: false, newBest: fresh, carveOffered: null };
+    return observe('reward.' + id, payload);
+  }
+  function display(label, card, target, offer = false, badge = false) {
+    const prior = turn;
+    turn = label;
+    const item = observe('card.' + label, card);
+    const start = trace.length;
+    assert.equal(show(item), undefined);
+    const here = trace.slice(start).filter(([t]) => t === turn);
+    const rows = op => here.filter(([,k]) => k === op);
+    assert.equal(here.at(-1)[1], 'controls');
+    assert.equal(rows('query').length, script === split ? 1 : target ? 4 : 3);
+    assert.equal(rows('lookup overlay').length, rows('query').length + 1);
+    assert.equal(rows('read overlay.querySelector').length, rows('query').length);
+    assert.deepEqual(rows('focus').map(row => row[2]), target ? [target] : []);
+    assert.equal(active, objects[target ?? 'nameInput']);
+    assert.equal(dom.nameRow.hidden, !offer);
+    assert.equal(dom.badgeEl.hidden, !badge);
+    assert.equal(dom.panel.scrollTop, 0);
+    assert.equal(rows('say').length, card.quiet ? 0 : 1);
+    assert.deepEqual(Object.getOwnPropertyNames(page), [...own, 'showCard']);
+    const globals = Object.fromEntries(Object.entries(state).map(([k,v]) => [k, value(v)]));
+    snapshots.push(structuredClone({ label, dom, globals, rewards, active: value(active) }));
+    turn = prior;
+  }
+  if (swap) {
+    display('replace', { title: 'Replace', primary: 'Choose' }, script === split ? 'panel' : 'spare');
+    return { trace, snapshots };
+  }
+
+  const actions = { primary() { assert.fail('unexpected action'); } };
+  ids.set(actions, 'actions');
+  display('open', { title: 'Open', primary: 'Begin', how: 'Keys', actions }, 'panel');
+  assert.equal(state.cardActions, actions);
+  display('again', { title: 'Again', primary: 'Begin', secondary: 'Rest' }, 'startBtn');
+  state.state = 'countdown';
+  display('tick', { title: '2', beat: true, primary: 'Move', quiet: true }, 'panel');
+  state.state = 'paused';
+  display('wake', { title: 'Rest', focusCard: true, primary: 'Continue' }, 'panel');
+  display('alternate', { title: 'Hold', secondary: 'Back' }, 'watchBtn');
+  state.state = 'running';
+  const score = reward('eligible', false);
+  place = observe('place', { overall: 2, personal: 2 });
+  const card = { title: 'Stopped', text: 'Finished', primary: 'Reset', reward: score, how: 'Tips', howRow: 'heat' };
+  display('eligible', card, 'panel', true);
+  assert.equal(dom.nameRank.textContent, 'Hall of Fame #2. Keyboard prompt');
+  active = objects.nameInput;
+  dom.nameInput.value = 'draft-17';
+  state.state = 'over';
+  display('editing', { ...card, title: 'Results' }, null, true);
+  assert.equal(rewards.eligible.carveOffered, 'Results');
+  place = observe('place', { overall: 8, personal: 2 });
+  display('demoted', { ...card, title: 'Revised' }, null);
+  assert.equal(rewards.eligible.carveOffered, 'Results');
+  assert.equal(dom.nameInput.value, 'draft-17');
+  display('absent', { title: 'No entry', quiet: true }, null);
+  assert.equal(dom.nameInput.value, 'draft-17');
+  assert.equal(state.namingEntry, 'eligible');
+  active = null;
+  display('missing-id', { title: 'Unsaved', primary: 'Leave', reward: reward('', true) }, 'startBtn');
+  saved = 'Fern-17';
+  const personal = reward('single', true);
+  place = observe('place', { overall: 0, personal: 1 });
+  const solo = { title: 'Solo', primary: 'Reset', reward: personal };
+  display('personal', solo, 'panel', true, true);
+  assert.equal(dom.nameRank.textContent, 'Top of your own list, as Fern-17.');
+  assert.equal(dom.nameInput.value, saved);
+  display('redraw', { ...solo, quiet: true }, 'panel', true, true);
+  display('suppressed', { ...solo, title: 'Next' }, 'startBtn', false, true);
+  display('clear', { title: 'Clear', reward: null }, 'panel');
+  assert.equal(state.namingEntry, 'single');
+
+  saved = '';
+  place = observe('place', { overall: 6, personal: 2 });
+  const shared = reward('recursive', true);
+  const first = { title: 'Outer', primary: 'Reset', reward: shared };
+  nested = () => {
+    assert.equal(rewards.recursive.celebrated, true);
+    display('inside', { ...first, title: 'Inside' }, 'panel', true, true);
+  };
+  display('outside', first, 'startBtn', false, true);
+  assert.equal(nested, null);
+  assert.equal(rewards.recursive.carveOffered, 'Inside');
+  assert.equal(value(state.shownCard), 'card.inside');
+  const effects = trace.filter(([,op]) => ['play','celebrate','frame'].includes(op));
+  assert.deepEqual(effects, ['personal','outside'].flatMap(t =>
+    [[t,'play','best'], [t,'celebrate'], [t,'frame','win',true]]));
+  return { trace, snapshots };
+}
+
+const a = exercise(main), b = exercise(split);
+const count = (x,op) => x.trace.filter(([,k]) => k === op).length;
+function retainFirst(x) {
+  const found = new Set(), kept = [];
+  for (let i = 0; i < x.trace.length; i++) {
+    const [turn,op] = x.trace[i];
+    if (op === 'query') {
+      assert.deepEqual(x.trace.slice(i-2,i+1), [[turn,'lookup overlay'],
+        [turn,'read overlay.querySelector','overlay.querySelector'],[turn,'query','.card','panel']]);
+      if (found.has(turn)) { kept.splice(-2); continue; }
+      found.add(turn);
+    }
+    kept.push(x.trace[i]);
+  }
+  assert.equal(found.size, x.snapshots.length);
+  return kept;
+}
+assert.deepEqual(b.snapshots, a.snapshots);
+assert.deepEqual(retainFirst(a), b.trace);
+for (const x of [a,b]) console.log(x.snapshots.length, 'calls,', x.trace.length, 'events,',
+  count(x,'query'), 'queries,', count(x,'lookup overlay'), 'overlay reads,',
+  count(x,'active'), 'active reads,', count(x,'focus'), 'focus calls');
+const target = script => exercise(script, true).snapshots[0].active;
+assert.deepEqual([target(main), target(split)], ['spare', 'panel']);
+console.log('Replacement during speech: main focuses spare, split focuses original panel.');

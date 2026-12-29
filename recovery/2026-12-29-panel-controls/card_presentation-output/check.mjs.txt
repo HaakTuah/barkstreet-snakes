@@ -1,0 +1,207 @@
+// Designs 42 and 43. One reward spans two cards. A redraw must preserve an active edit.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+const hash = text => createHash('sha256').update(text).digest('hex');
+const original = readFileSync(0, 'utf8');
+const current = process.argv[2] === '--base' ? original : readFileSync('game/cards.js', 'utf8');
+assert.equal(hash(original), '71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a');
+function isolate(text) {
+  const parts = text.split(/^(function showCard\(card\) \{\n[\s\S]*?^\}\n)/m);
+  assert.equal(parts.length, 3);
+  return parts;
+}
+const [head, base, tail] = isolate(original);
+const [before, candidate, after] = isolate(current);
+assert.equal(head, before);
+assert.equal(tail, after);
+assert.equal(hash(base), '3a3cc1fdfb15d47c455a74cead06f8ca429264e68318c7277d75540698216636');
+if (process.argv[2] !== '--base') assert.equal(hash(candidate), 'ec126c78d79aafc824398a0507006f016046aa299a24979eabcdd51dc526f304');
+
+const results = [];
+function run(source, touch) {
+  const trace = [], labels = new Map(), history = [];
+  const record = (op, ...args) => { trace.push([op, ...args.map(x => labels.get(x) ?? x)]); };
+  function watch(label, target) {
+    const object = new Proxy(target, {
+      get(t, k) { record('read ' + label + '.' + k, t[k]); return t[k]; },
+      set(t, k, v) { record('write ' + label + '.' + k, v); t[k] = v; return true; }
+    });
+    labels.set(object, label);
+    return object;
+  }
+  const dom = {}, page = {}, styles = {};
+  const globals = { shownCard: null, firstCard: true, cardActions: null, howRow: null,
+    namingEntry: null, state: 'ready', best: 23, online: null, CARVE: touch ? 'Tap' : 'Tab' };
+  for (const key of Object.keys(globals)) Object.defineProperty(page, key, {
+    get() { record('read ' + key, globals[key]); return globals[key]; },
+    set(v) { record('write ' + key, v); globals[key] = v; }
+  });
+  let active = null, card, rank, me, name;
+  const names = 'cardTitle cardText flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn cardLinks tagsEl badgeEl nameRow nameRank nameInput overlay dialog';
+  for (const id of names.split(' ')) {
+    const elem = dom[id] = { classes: id === 'overlay' ? ['hidden'] : [] };
+    const methods = {
+      style: watch(id + '.style', styles[id] = {}),
+      classList: {
+        toggle(k, v) {
+          record(id + '.toggle', k, v);
+          elem.classes = elem.classes.filter(x => x !== k);
+          if (v) elem.classes.push(k);
+        },
+        remove(k) { record(id + '.remove', k); elem.classes = elem.classes.filter(x => x !== k); }
+      },
+      focus(opts) {
+        record('focus', id, structuredClone(opts));
+        assert.deepEqual(structuredClone(opts), { preventScroll: true });
+        active = page[id];
+      }
+    };
+    if (id === 'overlay') methods.querySelector = selector => {
+      record('query', selector);
+      assert.equal(selector, '.card');
+      return page.dialog;
+    };
+    for (const [key, value] of Object.entries(methods)) Object.defineProperty(elem, key, { value });
+    for (const [key, value] of Object.entries(methods)) labels.set(value, id + '.' + key);
+    page[id] = watch(id, elem);
+  }
+  const returns = (op, fn) => (...args) => {
+    const value = fn(...args);
+    record(op, ...args, '=>', value);
+    return value;
+  };
+  Object.assign(page, {
+    document: { get activeElement() { record('active', active); return active; } },
+    hideToast() { record('hideToast'); }, closeNote() { record('closeNote'); },
+    setText(el, value) { assert.equal(el, page.cardText); record('setText', el, value); el.textContent = value; },
+    renderLobby(parts) { record('renderLobby', parts); },
+    player: returns('player', () => me),
+    FLAVOR: { newBest: returns('newBest', v => 'Best ' + v) },
+    Sound: { play(key) { record('play', key); } },
+    Render: { celebrate() { record('celebrate'); } },
+    flashFrame(...args) { record('flash', ...args); },
+    yourRank: returns('rank', () => rank),
+    Records: { hasName: returns('hasName', () => !!name), getName: returns('getName', () => name) },
+    announcement(c) {
+      assert.equal(c, card);
+      record('announce', c, dom.badgeEl.hidden, dom.badgeEl.textContent, dom.nameRow.hidden, dom.nameRank.textContent);
+      return 'message';
+    },
+    say(text) { record('say', text); }, updateControls() { record('controls'); }
+  });
+  const priorGlobals = Object.getOwnPropertyNames(page);
+  const show = new Script(source + '\nshowCard').runInNewContext(page);
+  assert.deepEqual(Object.getOwnPropertyNames(page), [...priorGlobals, 'showCard']);
+  const ownKeys = Reflect.ownKeys(show);
+  const rewards = {};
+  function reward(key, newBest, entryId = key) {
+    const value = rewards[key] = { entryId, newBest, celebrated: false, carveOffered: null };
+    return watch(key, value);
+  }
+  function step(state, props, focus, options = {}) {
+    globals.state = state;
+    globals.online = options.online ? { role: options.online } : null;
+    name = options.name;
+    me = options.spectator ? null : watch('player', { alive: !!options.alive });
+    rank = watch('places', { overall: options.overall ?? 0, personal: options.personal ?? 2 });
+    if (options.edit) { active = page.nameInput; dom.nameInput.value = 'draft'; }
+    if (options.blur) active = null;
+    dom.dialog.scrollTop = 91;
+    const id = history.length;
+    card = watch('card' + id, props);
+    trace.length = 0;
+    assert.equal(show(card), undefined);
+    assert.deepEqual(Reflect.ownKeys(show), ownKeys);
+    assert.deepEqual(Object.getOwnPropertyNames(page), [...priorGlobals, 'showCard']);
+    assert.equal(globals.shownCard, card);
+    assert.equal(globals.cardActions, props.actions || null);
+    assert.equal(globals.howRow, props.howRow || null);
+    assert.equal(dom.dialog.scrollTop, 0);
+    assert.equal(dom.dialog.classes.includes('ended'), state === 'over' && !!me && !options.alive);
+    assert.equal(dom.dialog.classes.includes('beat'), !!props.beat);
+    assert.equal(styles.tagsEl.visibility, state === 'lobby' ? 'hidden' : '');
+    assert.equal(dom.nameRow.hidden, !options.offer);
+    assert.equal(dom.badgeEl.hidden, !options.badge);
+    assert.equal(dom.startBtn.hidden, !props.primary);
+    assert.equal(dom.watchBtn.hidden, !props.secondary);
+    assert.equal(dom.cardLinks.hidden, !props.friends && !props.how);
+    assert.equal(dom.hintEl.hidden, state !== 'ready');
+    assert.equal(dom.helpEl.hidden, state === 'ready');
+    assert.equal(dom.cardTitle.textContent, props.title);
+    assert.equal(dom.cardText.textContent, props.text || '');
+    assert.equal(trace.at(-1)[0], 'controls');
+    assert.deepEqual(trace.filter(([op]) => op === 'focus').map(row => row[1]), focus ? [focus] : []);
+    assert.equal(active, focus ? page[focus] : page.nameInput);
+    const effects = ['play', 'celebrate', 'flash', 'newBest', 'rank', 'announce', 'say'];
+    assert.deepEqual(trace.map(row => row[0]).filter(op => effects.includes(op)), [
+      ...(options.fanfare ? ['play', 'celebrate', 'flash'] : []), ...(options.badge ? ['newBest'] : []),
+      ...(options.ranked ? ['rank'] : []), ...(!props.quiet ? ['announce', 'say'] : [])
+    ]);
+    const snapshot = Object.fromEntries(Object.entries(globals).map(([k,v]) => [k, labels.get(v) ?? v]));
+    const elements = Object.fromEntries(Object.entries(dom).map(([k, el]) => [k, { ...el, style: styles[k] }]));
+    history.push(structuredClone({ id, trace, elements, globals: snapshot, rewards, active: labels.get(active) }));
+  }
+
+  const leave = () => assert.fail('Buttons must not act during presentation');
+  const actions = { secondary: leave };
+  labels.set(actions, 'leave actions');
+  const play = { title: 'Start', primary: 'Play', secondary: 'Watch', friends: true, how: 'Guide', opponents: true };
+  step('ready', play, 'dialog');
+  step('ready', play, 'startBtn');
+  step('countdown', { title: '3', primary: 'Go', beat: true, quiet: true }, 'dialog');
+  step('paused', { title: 'Nap', primary: 'Wake', focusCard: true }, 'dialog');
+  step('lobby', { title: 'Room', lobby: { players: true }, secondary: 'Leave', actions },
+    'watchBtn', { online: 'guest' });
+  step('countdown', { title: 'Wait', beat: true, quiet: true }, 'dialog', { online: 'guest' });
+  step('over', { title: 'Scores' }, 'dialog', { spectator: true });
+  step('over', { title: 'Empty', reward: reward('empty', true, null) }, 'dialog', { alive: true });
+
+  const death = { title: 'Out', primary: 'Again', secondary: 'Watch', text: 'Score', flavor: '*waves*',
+    how: 'Guide', howRow: 'hunger', reward: reward('first', false) };
+  step('running', death, 'dialog', { ranked: true, overall: 3, offer: true });
+  assert.equal(dom.flavorEl.textContent, 'waves');
+  assert.equal(dom.nameRank.textContent, 'Hall of Fame #3. ' + globals.CARVE);
+  assert.equal(globals.namingEntry, 'first');
+  step('over', { ...death, title: 'Done' }, 'startBtn', { ranked: true, overall: 3 });
+  assert.equal(rewards.first.carveOffered, 'Out');
+  step('over', { ...death, reward: reward('outside', false) }, 'startBtn', { ranked: true, overall: 4, personal: 1 });
+  assert.equal(globals.namingEntry, 'first');
+
+  step('running', { ...death, reward: reward('prior', false) }, 'dialog', { ranked: true, overall: 1, offer: true });
+  const best = { ...death, reward: reward('best', true) };
+  const named = { name: 'Sprig', overall: 10, ranked: true, badge: true, offer: true };
+  step('running', best, 'dialog', { ...named, fanfare: true });
+  assert.equal(dom.nameRank.textContent, 'Hall of Fame #10, as Sprig.');
+  assert.equal(dom.nameInput.value, 'Sprig');
+  assert.equal(dom.badgeEl.textContent, 'Best 23');
+  assert.equal(rewards.best.celebrated, true);
+  step('paused', { title: 'Pause', primary: 'Wake' }, 'startBtn');
+  step('running', { ...best, quiet: true }, 'dialog', named);
+  step('over', { ...best, title: 'Done' }, null, { ...named, edit: true });
+  assert.equal(dom.nameInput.value, 'draft');
+  assert.equal(rewards.best.carveOffered, 'Done');
+  assert.equal(globals.namingEntry, 'best');
+  step('over', { ...best, title: 'Done' }, 'dialog', { ...named, blur: true });
+  const personal = { title: 'Personal', reward: reward('own', true), primary: null, secondary: 'Leave',
+    actions, lobby: { players: true } };
+  const guest = { ranked: true, badge: true, offer: true, personal: 1, online: 'guest' };
+  step('over', personal, 'dialog', { ...guest, fanfare: true });
+  assert.equal(dom.nameRank.textContent, 'Top of your own list. ' + globals.CARVE);
+  step('over', personal, 'dialog', { ...guest, name: 'Bud' });
+  assert.equal(dom.nameRank.textContent, 'Top of your own list, as Bud.');
+  step('over', { ...personal, title: 'Other' }, 'watchBtn', { ...guest, offer: false });
+  step('over', { ...personal, primary: 'Play', reward: reward('off', true) },
+    'startBtn', { online: 'host', alive: true, fanfare: true, ranked: true, badge: true });
+  return history;
+}
+for (const touch of [false, true]) {
+  const expected = run(base, touch);
+  const actual = run(candidate, touch);
+  assert.deepEqual(actual, expected);
+  results.push(...expected);
+}
+console.log((candidate === base ? 'base replay' : 'patch comparison') + ', ' + results.length + ' matched cards, ' + results.reduce((n,r) => n + r.trace.length, 0) + ' events');

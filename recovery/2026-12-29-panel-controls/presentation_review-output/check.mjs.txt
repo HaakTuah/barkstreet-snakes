@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+assert.match(process.version, /^v24\./);
+const fail = () => assert.fail('unexpected access');
+function challenge(file, expected) {
+  const text = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(text).digest('hex'), expected);
+  const source = text.match(/^function showCard\(card\) \{\n[\s\S]*?^\}$/m)[0];
+  const log = [], note = (...args) => log.push(args);
+  const page = { firstCard:true, CARVE:'Edit', state:'running', best:8, document:{}, hideToast:note, closeNote:note,
+    setText:()=>{}, renderLobby:parts=>parts?.before(), player:()=>null, announcement:()=>page.nameRow.hidden, say:note,
+    updateControls:()=>note('end'), Render:{celebrate:()=>note('burst')}, flashFrame:note, FLAVOR:{newBest:String},
+    Records:{hasName:()=>false,getName:fail}, yourRank:id=>{note(id); return rank} };
+  for (const key of 'cardTitle cardText flavorEl opponentsEl hintEl helpEl startBtn watchBtn friendsBtn howBtn cardLinks tagsEl badgeEl nameRow nameRank nameInput overlay dialog'.split(' '))
+    page[key] = {style:{},classList:{toggle:note,remove:note},focus:o=>note('focus',key,o.preventScroll)};
+  page.overlay.querySelector = selector => {assert.equal(selector,'.card'); return page.dialog};
+  const show = runInNewContext(source + '\nshowCard', page);
+  const focus = () => log.filter(([k])=>k==='focus').map(([,id])=>id);
+  const a = {entryId:'a', newBest:false, get celebrated(){fail()}};
+  let rank = {overall:2, get personal(){fail()}};
+  page.document.activeElement = page.nameInput;
+  page.nameInput.value = 'draft';
+  show({title:'A',reward:a});
+  assert.equal(page.firstCard,true);
+  page.state = "over";
+  rank = {overall:4, personal:2};
+  show({title:'B',reward:a});
+  assert.deepEqual([page.nameRow.hidden,page.nameInput.value,page.namingEntry,a.carveOffered],[true,'draft','a','A']);
+  page.document.activeElement = null;
+  page.state = 'lobby';
+  show({title:'Join',secondary:'Back',get focusCard(){fail()},reward:{entryId:null,get newBest(){fail()}}});
+  show({title:'Room',secondary:'Back'});
+  assert.deepEqual(focus(),['dialog','watchBtn']);
+  assert.equal(page.tagsEl.style.visibility,'hidden');
+  page.state = 'over';
+  const b = {entryId:'b',newBest:true};
+  const card = {title:'First',lobby:{before(){card.reward=b}},primary:'Next'};
+  page.Sound = {play(key){assert.equal(b.celebrated,true); note(key); card.reward=null; b.entryId='c'}};
+  rank = {overall:8,get personal(){fail()}};
+  show(card);
+  assert.deepEqual([page.namingEntry,page.tagsEl.style.visibility,page.nameRank.textContent],['c','','Hall of Fame #8. Edit']);
+  rank = {overall:0,personal:1};
+  show({...card,title:'Second',reward:b});
+  assert.deepEqual([page.nameRow.hidden,page.nameRank.textContent,b.carveOffered],[true,'Top of your own list. Edit','First']);
+  page.Records.hasName = () => {page.document.activeElement=page.nameInput; return false};
+  page.nameInput.value = 'new draft';
+  show({...card,title:'Third',reward:b});
+  assert.deepEqual([page.nameRow.hidden,page.nameInput.value,b.carveOffered],[false,'new draft','Third']);
+  assert.deepEqual(focus(),['dialog','watchBtn','dialog','startBtn']);
+  assert.equal(log.filter(([k])=>k==='best').length,1);
+  return log;
+}
+const base = challenge('game/cards.js','71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a');
+assert.deepEqual(challenge(0,'884260dd88e5aa545cb5f18278d583fdb69fad7de35cb680c09aa07bab123e6b'),base);
+console.log('7 matched displays, %d logged calls per side',base.length);

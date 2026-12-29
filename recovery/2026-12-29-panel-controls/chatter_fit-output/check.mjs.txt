@@ -1,0 +1,135 @@
+// Guard the fold controls and whole-line decisions in fitChatter alone.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+function select(source) {
+  const match = source.match(/^const fitChatter = \(\) => \{\n[\s\S]*?^\};(?=\nnew ResizeObserver\(\(\) => fitChatter\(\)\))/m);
+  assert.ok(match, 'expected fitChatter before its observer');
+  return [match[0], source.replace(match[0], '')];
+}
+const [before, rest] = select(readFileSync(0, 'utf8'));
+const [after, unchanged] = select(readFileSync('game/screen.js', 'utf8'));
+assert.ok(rest === unchanged, 'unexpected change outside fitChatter');
+
+// A sequence shares its lines, attributes and choice. Rectangles are supplied
+// in read order so an extra layout read or skipping a recheck fails directly.
+function probe(source, count, steps) {
+  const history = [], attrs = {}, events = [];
+  const log = (...args) => { events.push(args); };
+  let input, bottoms, folded, dataFit;
+  const measured = (target, values) => new Proxy(values, {
+    get(obj, key) { log(target, key); return obj[key]; }
+  });
+  const children = Array.from({length: count}, (_, i) => {
+    const flags = new Set(['gone', 'cut']);
+    return {
+      flags,
+      classList: {
+        remove(...keys) { log(i, 'remove', ...keys); for (const k of keys) flags.delete(k); },
+        add(k) { log(i, 'add', k); flags.add(k); }
+      },
+      style: {setProperty(k, value) { log(i, k, value); this[k] = value; }},
+      getBoundingClientRect() { log(i, 'rect'); return {top: input.lineTop ?? 12}; }
+    };
+  });
+  const chatterEl = {
+    dataset: {set fit(v) { log('fit', v); dataFit = v; }},
+    setAttribute(k, v) { log('set', k, v); attrs[k] = v; },
+    removeAttribute(k) { log('remove', k); delete attrs[k]; },
+    set tabIndex(v) { log('tab', v); attrs.tabindex = v; },
+    classList: {
+      remove(k) { log('remove', k); assert.equal(k, 'folded'); folded = false; },
+      toggle(k, v) { log('toggle', k, v); assert.equal(k, 'folded'); folded = v; }
+    },
+    getBoundingClientRect() { log('box'); return measured('box', {height: input.height ?? 100, bottom: input.bottom ?? 100}); }
+  };
+  const chatlogEl = {
+    get hidden() { log('hidden'); return !!input.hidden; },
+    get children() { log('children'); return children; },
+    get clientHeight() { log('client'); return input.client; },
+    get scrollHeight() { log('scrollHeight'); return input.scroll; },
+    getBoundingClientRect() {
+      log('log');
+      assert.ok(bottoms.length, 'unexpected rectangle read');
+      return measured('rect', {top: 10, bottom: bottoms.shift()});
+    }
+  };
+  const env = {
+    innerHeight: 100, CHAT_OPEN_ROWS: 3, CHAT_SHOWN: 5, chatFit: '', chatOpen: false, chatChoice: null,
+    chatterEl, chatlogEl,
+    chatterHead: {getBoundingClientRect() { log('head'); return {bottom: 20}; }},
+    chatFolds() { log('folds'); return !!input.phone; },
+    chatScrolls() { log('scrolls'); return input.scroll !== undefined; },
+    fadeChatter() { log('fade', env.chatFit, dataFit); },
+    getComputedStyle(el) {
+      const target = el === chatlogEl ? 'log' : children.indexOf(el);
+      assert.notEqual(target, -1);
+      log('style', target);
+      const values = target === 'log'
+        ? {lineHeight: input.row ?? '17px', paddingTop: '1px', paddingBottom: '2px', borderBottomWidth: '1px', borderTopWidth: '1px'}
+        : {paddingTop: '0px', paddingBottom: '0px'};
+      return measured(target, values);
+    }
+  };
+  const fit = runInNewContext('"use strict";\n' + source + '\nfitChatter', env);
+  const keys = Reflect.ownKeys(env);
+  for (input of steps) {
+    events.length = 0;
+    bottoms = [...input.reads];
+    env.chatChoice = input.choice ?? null;
+    env.innerHeight = input.viewport ?? 100;
+    assert.equal(fit(), undefined);
+    assert.deepEqual(bottoms, [], input.name);
+    assert.deepEqual(Reflect.ownKeys(env), keys);
+    assert.deepEqual(Reflect.ownKeys(fit), ['length', 'name']);
+    assert.equal(env.chatChoice, input.choice ?? null);
+    assert.equal(env.chatOpen, input.open ?? false, input.name);
+    assert.equal(env.chatFit, input.fit, input.name);
+    assert.equal(dataFit, input.fit);
+    assert.deepEqual(events.at(-1), ['fade', input.fit, input.fit]);
+    const button = input.phone && !input.hidden;
+    assert.deepEqual(attrs, button ? {'aria-expanded': String(!!input.open), role: 'button', tabindex: 0} : {});
+    assert.equal(folded, !!button && !input.open);
+    assert.deepEqual(children.map(c => [...c.flags].join()), children.map((_, i) =>
+      i >= (input.keep ?? count) ? 'gone' : !i && input.cut && input.fit !== 'none' ? 'cut' : ''), input.name);
+    assert.deepEqual(events.filter(e => e[1] === '--rows'), input.cut ? [[0, '--rows', input.cut]] : []);
+    assert.equal(children[0]?.style['--rows'], input.saved ?? input.cut);
+    assert.equal(events.filter(e => e[0] === 'box' && e.length === 1).length, input.hidden ? 0 : button && input.choice == null ? 2 : 1);
+    history.push([...events]);
+  }
+  return history;
+}
+let cases = 0;
+function check(count, ...steps) {
+  const expected = probe(before, count, steps);
+  assert.deepEqual(probe(after, count, steps), expected);
+  cases += steps.length;
+}
+
+check(1,
+  {name:'three rows at tolerance', phone:true, viewport:86.5, open:true, fit:'full', reads:[87,87]},
+  {name:'just below, cut to one', phone:true, viewport:86.49, fit:'strip', reads:[75,75,32.5], cut:1},
+  {name:'auto reopens', phone:true, row:'normal', open:true, fit:'full', reads:[85,85], saved:1},
+  {name:'hidden phone clears button', phone:true, hidden:true, choice:false, open:true, fit:'off', reads:[], saved:1},
+  {name:'manual fold in tall box', phone:true, choice:false, fit:'strip', reads:[60,32,32], saved:1},
+  {name:'manual open below threshold', phone:true, choice:true, bottom:65.5, open:true, fit:'full', reads:[66,66], saved:1},
+  {name:'manual open without caption space', phone:true, choice:true, bottom:65.49, open:true, fit:'strip', reads:[62,62], saved:1},
+  {name:'desktop clears button', choice:false, open:true, fit:'full', reads:[66,66], saved:1});
+check(7,
+  {name:'cap then hide oldest', fit:'full', keep:3, reads:[122,104,84,84,84]},
+  {name:'cap alone on repeat', fit:'full', keep:5, reads:[99,99,99]},
+  {name:'scroll restores all', client:20, scroll:150, fit:'full', reads:[100.5]},
+  {name:'too short to scroll', client:19, scroll:150, fit:'none', reads:[100]},
+  {name:'short content', client:8, scroll:8, fit:'full', reads:[90]});
+check(0,
+  {name:'empty log', fit:'full', reads:[27]},
+  {name:'empty log without room', fit:'none', reads:[101]},
+  {name:'zero height phone', height:0, phone:true, fit:'none', reads:[0]});
+check(2,
+  {name:'fractional rows', row:'16.25px', viewport:47.5, fit:'strip', keep:1, cut:2, reads:[92,75,48]},
+  {name:'newest still too tall', viewport:49, fit:'none', cut:2, reads:[92,75,50]},
+  {name:'less than one row', viewport:31.99, fit:'none', saved:2, reads:[92,75,75]},
+  {name:'off', hidden:true, fit:'off', saved:2, reads:[]});
+console.log(cases, 'fits passed with identical traces', before === after ? '(original)' : '(candidate)');

@@ -1,0 +1,77 @@
+// Guard live inset reads, a detached line during a nested fit and publication before fade.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
+
+assert.match(process.versions.node, /^24\./);
+const base = readFileSync('game/screen.js', 'utf8').split('\n');
+const patch = readFileSync('../chatter_fit-output/fit.patch', 'utf8').split('\n');
+const hunk = (a, b) => patch.slice(a - 1, b).filter(x => x[0] !== '-').map(x => x.slice(1));
+const candidate = [...hunk(6, 60), ...base.slice(200, 208), ...hunk(62, 71)];
+
+function check(lines, expected) {
+  const source = lines.join('\n');
+  assert.equal(createHash('sha256').update(source).digest('hex'), expected);
+  const trace = [], fades = [], attrs = {};
+  let data = 'strip', bottom = 92.49, nested = false, cut = false, rowCount = 0;
+  const line = {
+    classList: {remove() { cut = false; }, add(k) { assert.equal(k, 'cut'); cut = true; }},
+    getBoundingClientRect: () => ({top: 18}),
+    style: {setProperty(k, v) {
+      assert.equal(k, '--rows');
+      rowCount = v;
+      if (nested) {
+        nested = false;
+        log.children = [];
+        log.hidden = true;
+        fit();
+        log.hidden = false;
+      }
+    }}
+  };
+  const log = {children: [line], hidden: false,
+    getBoundingClientRect() { trace.push(['rect', cut]); return {top: 10, bottom: cut ? 38.5 : 80}; }};
+  const panel = {
+    getBoundingClientRect: () => ({height: bottom, bottom}),
+    setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; },
+    set tabIndex(v) { attrs.tabindex = v; },
+    classList: {remove() {}, toggle(k, v) { trace.push([k, v]); }},
+    dataset: {set fit(v) { trace.push(['publish', v, env.chatFit]); data = v; }}
+  };
+  const env = {
+    chatlogEl: log, chatterEl: panel, chatterHead: {getBoundingClientRect: () => ({bottom: 20})},
+    chatOpen: false, chatChoice: null, chatFit: '', CHAT_OPEN_ROWS: 3, CHAT_SHOWN: 5, innerHeight: 100,
+    chatFolds: () => true, chatScrolls: () => false,
+    getComputedStyle(el) {
+      const target = el === log ? 'log' : 'line';
+      trace.push(['style', target, data]);
+      return new Proxy({}, {get(_, key) {
+        trace.push([target, key, data]);
+        if (el === line) return '0px';
+        return {paddingTop: data === 'full' ? 3 : 1, paddingBottom: data === 'full' ? 6 : 2,
+          lineHeight: 17, borderBottomWidth: 1, borderTopWidth: 1}[key] + 'px';
+      }});
+    },
+    fadeChatter() { fades.push([data, env.chatFit, cut]); }
+  };
+  const fit = runInNewContext(source + '\nfitChatter', env);
+  fit();
+  assert.deepEqual([data, rowCount, cut, attrs['aria-expanded']], ['strip', 1, true, 'false']);
+  bottom = 92.5;
+  fit();
+  assert.deepEqual([data, cut, attrs['aria-expanded']], ['full', false, 'true']);
+  bottom = 0;
+  fit();
+  assert.deepEqual(attrs, {'aria-expanded': 'false', role: 'button', tabindex: 0});
+  bottom = 92.49;
+  nested = true;
+  fit();
+  assert.deepEqual(attrs, {});
+  assert.deepEqual(fades, [['strip','strip',true], ['full','full',false], ['none','none',false],
+    ['off','off',false], ['strip','strip',true]]);
+  return trace;
+}
+const original = check(base.slice(175, 217), '53a20dc8759c68fd71b4c8019b46802b551793ab874f5e4b12ac088e239aab4e');
+assert.deepEqual(check(candidate, 'd9d7e78eff4e5eb9f18b1d055cfd14bbeb624bcd74861c9c53d370853b325d05'), original);
+console.log('Five fits per version, including one nested fit. Matched events:', original.length);
