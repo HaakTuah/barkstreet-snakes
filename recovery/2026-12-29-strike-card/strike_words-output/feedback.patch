@@ -1,0 +1,13 @@
+diff --git a/game/core.js b/game/core.js
+index 34d2c92f..2e5d4f9a 100644
+--- a/game/core.js
++++ b/game/core.js
+@@ -200,7 +200,7 @@ const yourCause = p => p.killer === 'self' ? 'bit yourself' : causeFor(p);
+ const WHY_OUT = { tiny: ' at your smallest', boxed: ' with nowhere to turn', shorter: ', and it was longer', even: ', the same length: both out' };
+ const howYouDied = p => {
+   if (p.fatal === 'hunger') return 'You ran out of food at your smallest'; // (under "Starved!": not "You starved" again)
+-  if (p.fatal === 'pecked') return 'The woodpecker struck right under your head'; // (only a head in the patch is out: a body over it bridges it)
++  if (p.fatal === 'pecked') return 'The woodpecker’s strike caught your head'; // (in a fight, even beside the marked tile)
+   if (p.fatal === 'fire') return 'The flames got you at your smallest';
+   if (p.fatal === 'cut') return `${theGame.snakes[p.killerId]?.name || 'A'}’s dash cut you right behind the head`;
+   const k = p.killerId != null ? theGame.snakes[p.killerId] : null;

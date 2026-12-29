@@ -1,0 +1,46 @@
+// Node 24 at the reviewed root. Check isolated formatting, including the
+// unadorned page fixture and the list punctuation heard by a screen reader.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+assert.equal(process.versions.node.split('.')[0], '24');
+function lines(file, start, end) {
+  return readFileSync('game/' + file + '.js', 'utf8').split('\n').slice(start - 1, end).join('\n');
+}
+const base = lines('core', 190, 209);
+const spoken = lines('cards', 94, 100);
+const old = 'The woodpecker struck right under your head';
+const now = 'The woodpecker’s strike caught your head';
+assert.equal(base.split(old).length, 2);
+for (const [variant, source] of [['original', base], ['candidate', base.replace(old, now)]]) {
+  const scope = createContext({
+    badgeEl: { hidden: true }, nameRow: { hidden: true }, nameRank: {},
+    theGame: { snakes: [] }, isMe: () => false,
+  }, { codeGeneration: { strings: false, wasm: false } });
+  const run = expr => runInContext(expr, scope, { timeout: 300 });
+  run(source + '\n' + spoken);
+  const strike = { fatal: 'pecked', cause: 'got pecked by the woodpecker' };
+  const fall = { fatal: 'hole', cause: 'fell into a woodpecker hole' };
+  const wall = { killer: 'wall', killerId: null };
+  scope.samples = [
+    strike, fall, { ...wall, ...strike }, { ...wall, ...fall },
+    { ...wall, fatal: 'tiny', cause: 'hit a woodpecker hole' },
+    { ...wall, fatal: 'boom', cause: 'dashed into a woodpecker hole and blew up' },
+  ];
+  const facts = Array.from(run('samples.map(howYouDied)'));
+  const common = variant === 'original' ? old : now;
+  const dropped = 'You fell into a woodpecker hole';
+  assert.deepEqual(facts, [common, dropped, common, dropped,
+    'You hit a woodpecker hole at your smallest', 'You dashed into a woodpecker hole and blew up']);
+  assert.equal(facts[0] === now && facts[1] === dropped, variant === 'candidate');
+  for (const title of ['Pecked!', 'Drilled!', 'Draw', 'Twig wins']) {
+    scope.sample = { title, text: facts[2] + ' · 3rd place · score 2' };
+    if (title === 'Draw') scope.sample.text = facts[2] + ' · shared 1st · lasted 2:10 · score 2';
+    if (title === 'Twig wins') scope.sample.text = facts[2] + ' · 2nd place · lasted 2:10 · score 2';
+    const expected = title === 'Draw' ? 'Draw. ' + common + ', shared 1st, lasted 2:10, score 2.'
+      : title === 'Twig wins' ? 'Twig wins. ' + common + ', 2nd place, lasted 2:10, score 2.'
+      : title + ' ' + common + ', 3rd place, score 2.';
+    assert.equal(run('announcement(sample)'), expected);
+  }
+  console.log(variant, 'proposed assertion', facts[0] === now ? 'passes' : 'fails', '· six fact lines and four spoken strings as expected');
+}

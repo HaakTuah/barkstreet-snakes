@@ -1,0 +1,35 @@
+// From the checkout root with Node 24. Evaluate only howYouDied, with fictional inputs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+const source = readFileSync('game/core.js', 'utf8');
+const matches = [...source.matchAll(/^const howYouDied = p => \{[^]*?^\};/gm)];
+assert.equal(matches.length, 1, 'expected one feedback function');
+const deaths = [
+  // With the mark at (9,9), the first head is beside it, the second on it.
+  // The death fields contain no strike location. These are inputs, not collision tests.
+  ...[[10, 3], [9, 3], [9, 6]].map(([x, length]) => ({
+    fatal: 'pecked', cause: 'got pecked by the woodpecker', killer: 'wall', killerId: null,
+    body: Array.from({ length }, (_, i) => ({ x, y: 9 + i })),
+  })),
+  { fatal: 'hole', cause: 'fell into a woodpecker hole', killer: 'wall', killerId: null },
+  { fatal: 'even', cause: 'crashed head-on into Twig', killer: 'Twig', killerId: 0 },
+];
+const actual = runInNewContext(`${matches[0][0]}\ndeaths.map(howYouDied)`, {
+  deaths, theGame: { snakes: [{ name: 'Twig' }] },
+  yourCause: p => p.cause, WHY_OUT: { even: ', the same length: both out' },
+}, { codeGeneration: { strings: false, wasm: false }, timeout: 1000 });
+const strike = 'The woodpecker’s strike caught your head';
+const expected = [strike, strike, strike, 'You fell into a woodpecker hole', 'You crashed head-on into Twig, the same length: both out'];
+const labels = ['fight beside mark', 'fight on mark', 'direct cut', 'fall', 'rival head-on'];
+for (const [i, text] of expected.entries()) {
+  try {
+    assert.equal(actual[i], text);
+    console.log('pass', labels[i]);
+  } catch (error) {
+    console.error('fail', labels[i], error.message);
+    process.exitCode = 1;
+  }
+}

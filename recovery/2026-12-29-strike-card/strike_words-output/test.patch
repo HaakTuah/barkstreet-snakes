@@ -1,0 +1,16 @@
+diff --git a/tools/ui/02-desktop-death-and-round-cards.js b/tools/ui/02-desktop-death-and-round-cards.js
+index 80aaaf31..027f96d3 100644
+--- a/tools/ui/02-desktop-death-and-round-cards.js
++++ b/tools/ui/02-desktop-death-and-round-cards.js
+@@ -88,3 +88,11 @@ check(p.book && p.spot === 'fire' && p.spotIn && p.pageTop > 0 && p.focus === 'r
+ await mouse(await at('#records-close'));
+ p = await P();
+ check(!p.book, '...and a click on its × closes the book');
++
++// A head beside the marked tile can die in a fight. A direct peck has the same verdict.
++const [peck, fall] = await ev(`[
++  { fatal: 'pecked', cause: 'got pecked by the woodpecker' },
++  { fatal: 'hole', cause: 'fell into a woodpecker hole' },
++].map(howYouDied)`);
++check(peck === 'The woodpecker’s strike caught your head' && fall === 'You fell into a woodpecker hole',
++  'the death card explains a strike anywhere in reach and distinguishes a fall', `${peck} / ${fall}`);

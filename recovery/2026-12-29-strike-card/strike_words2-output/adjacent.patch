@@ -1,0 +1,26 @@
+diff --git a/tools/rules/30-outline-floor-fight.js b/tools/rules/30-outline-floor-fight.js
+index 40f9e9d2..3693f5a5 100644
+--- a/tools/rules/30-outline-floor-fight.js
++++ b/tools/rules/30-outline-floor-fight.js
+@@ -101,8 +101,8 @@ const cornerPlan = cx => {
+
+ { // The fight's strike: a head in its plus takes a crash (CRASH_LOSS off, stunned), never a fall: the tile under a head
+   // stays; at its smallest, out ("Pecked!").
+-  const strike = len => {
+-    const g = cutBoard([[line(9, 9, len), 'right'], [line(2, 20, 3), 'right']], rect(0, 0, 23, 23));
++  const strike = (len, headX = 9) => {
++    const g = cutBoard([[line(headX, 9, len), 'right'], [line(2, 20, 3), 'right']], rect(0, 0, 23, 23));
+     g.woodpecker.zone = [K(9, 9), K(10, 9), K(8, 9), K(9, 8), K(9, 10)]; g.woodpecker.target = [K(9, 9)]; g.woodpecker.strikeAt = g.tick;
+     const before = g.snakes[0].body.length;
+     feed(g); quiet(g);
+@@ -111,6 +111,10 @@ const cornerPlan = cx => {
+   const a = strike(6), b = strike(3);
+   check('part 2: a head in the fight\'s plus at the strike takes a crash: tail off and a stun, its tile no hole', a.s.alive && a.s.body.length === a.before - T.CRASH_LOSS && a.s.stunUntil > a.g.tick && a.crash && !a.g.holes.has(K(9, 9)), `${a.s.body.length} long, crash ${!!a.crash}`);
+   check('...and at its smallest it is out, "Pecked!"', !b.s.alive && b.s.fatal === 'pecked');
++  const beside = seededWhile(301, () => strike(T.MIN_LENGTH, 8));
++  check('...a head beside the mark is pecked too, but only the marked tile becomes a hole',
++    !beside.s.alive && beside.s.fatal === 'pecked' && beside.s.cause === 'got pecked by the woodpecker'
++    && beside.g.holes.size === 1 && beside.g.holes.has(K(9, 9)) && !beside.g.holes.has(K(8, 9)));
+ }
+
+ { // The rivals: on a piece its mark will drop, a rival walks off it before the strike (the search alone reads the mark as
