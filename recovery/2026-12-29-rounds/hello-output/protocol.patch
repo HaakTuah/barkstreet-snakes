@@ -1,0 +1,11 @@
+--- a/docs/design/22-play-with-friends-online.md
++++ b/docs/design/22-play-with-friends-online.md
+@@ -70,7 +70,7 @@
+
+ ### The protocol's rules
+
+-- **Protocol 22** (`VERSION` in `online.js`, whose comment lists every bump). A change to any message's shape bumps it;
++- **Protocol 32** (`VERSION` in `online.js`, whose comment lists every bump). A change to any message's shape bumps it;
+   so does a change in meaning that both sides must play by (a rule, with no message changed). A drawing-only change,
+   drawn by each screen from what it already has, needs none.
+ - **Everything from the network is checked and clamped** before it's stored or drawn: names, colours, dates and

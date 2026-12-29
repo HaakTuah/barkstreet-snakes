@@ -1,0 +1,92 @@
+// From an unchanged checkout, pass the hunger patch and optionally the waiting patch.
+// Only the banner queue, lessons and pure hunger/timing helpers run. No engine steps.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+const read = name => readFileSync(name, 'utf8');
+const source = Object.fromEntries(['game/lessons.js', 'game/toasts.js'].map(name => [name, read(name)]));
+for (const arg of process.argv.slice(2)) {
+  let name;
+  for (const hunk of read(arg).split(/(?=^--- a\/|^@@ -)/m)) {
+    if (hunk.startsWith('--- a/')) { name = hunk.split('\n')[0].slice(6); continue; }
+    if (!hunk.startsWith('@@ -')) continue;
+    const lines = hunk.split('\n').slice(1);
+    const side = sign => lines.filter(s => s.startsWith(sign) || s.startsWith(' ')).map(s => s.slice(1)).join('\n');
+    const before = side('-');
+    assert.equal(source[name].split(before).length, 2);
+    source[name] = source[name].replace(before, () => side('+'));
+  }
+}
+const core = read('engine/core.js'), flavor = read('game/core.js');
+let now = 0, seq = 0;
+const timers = new Map();
+const me = {id:0, alive:true, body:Array(4), lastAte:0, nextStarve:12000, bank:0};
+const game = {season:'lean', weather:{kind:'clear'}, time:0, tick:0, withPlayer:true, snakes:[me], events:[]};
+const {T, Lessons, Engine, bannerLog, waiting, words} = runInNewContext([
+  read('tuning.js'), 'const T = window.TUNING, TUNE = T;',
+  core.slice(core.indexOf('function tickLength('), core.indexOf('// Mark every living')),
+  'const Engine = {hungerWarning, mealLasts, tickLength, suddenDeath:()=>false, seasonApples:()=>1};',
+  'const FLAVOR = {go:["Go!"], weather:{},' + flavor.slice(flavor.indexOf('  season: {'), flavor.indexOf('  seasonMark:')) + '};',
+  source['game/toasts.js'], source['game/lessons.js'],
+  '({T, Lessons, Engine, bannerLog, waiting, words:FLAVOR})'
+].join('\n'), {
+  window:{}, params:new Set(['debug']), document:{querySelector(){}}, boardPx:0,
+  overlay:{classList:{contains(){return true}}}, toastEl:{hidden:true,classList:{contains(){return false}, remove(){},add(){}},dataset:{},style:{removeProperty(){}},addEventListener(){}},
+  announcer:{}, theGame:game, touchFirst:false, player:()=>me, isMe:s=>s===me, guesting:()=>false, online:null,
+  flashedEver:true, seasonsTold:new Set(['lean']), pick:a=>a[0], newsFree:()=>false, inWords:String,
+  Sound:{play(){}}, landLost:()=>[], performance:{now:()=>now}, setTimeout(fn,ms){timers.set(++seq,{fn,at:now+ms});return seq}, clearTimeout:id=>timers.delete(id),
+});
+// Regular round-clock sample times only. No movement or AI is run.
+const samples = [0];
+for (let tick=0; samples.at(-1)<12300; tick++) {
+  const time = samples.at(-1);
+  samples.push(time + Engine.tickLength({time, tick}));
+}
+function to(ms) {
+  for (;;) {
+    const [id, next] = [...timers].sort((a,b)=>a[1].at-b[1].at)[0] || [];
+    if (!next || next.at>ms) break;
+    timers.delete(id);
+    now = next.at;
+    game.time = samples.findLast(t=>t<=now);
+    next.fn();
+  }
+  now = ms;
+  game.time = samples.findLast(t=>t<=now);
+}
+// Sparse round-clock samples. At length 4 the first natural warning would be after 4500.
+// A mushroom takes the player to 3 earlier. Its spit goes off the board after 9 ticks.
+function tell(tick, ...events) {
+  to(samples[tick]);
+  game.tick = tick;
+  game.events=events;
+  Lessons.announce([]);
+}
+Lessons.atGo();
+me.body.length = 3;
+tell(33, {type:'eat', snake:me, kind:'mushroom'});
+tell(34);
+tell(33+T.CHEEK_TICKS, {type:'spat', snake:me, hit:-1, lx:null});
+// Rested snake eats a plain apple at tick 46. Growth occurs on its next move.
+const ate = samples[46];
+me.nextStarve = ate + Engine.mealLasts(game);
+me.lastAte = me.nextStarve - T.HUNGER_MS;
+me.bank = T.STAMINA_FOOD_MS;
+tell(47, {type:'eat', snake:me, kind:'food'});
+assert.equal(waiting.length, 3);
+me.body.length = 4;
+tell(48);
+assert(!game.warnedHunger);
+tell(53);
+assert(!game.warnedHunger);
+tell(54);
+assert(game.warnedHunger);
+assert.equal(waiting.length, 3);
+to(12300);
+const label = text => ['youStarvingSmall','youAtThree','youCharged','youHungry'].find(k=>[words[k]].flat().includes(text));
+const fates = bannerLog.filter(w=>label(w.text)).map(w=>[w.t, label(w.text), w.fate]);
+console.log(fates, {meal:Math.round(ate), shrink:Math.round(me.nextStarve), waitAtShow:process.argv.length===4 ? Math.round(samples.findLast(t=>t<=12220)-samples[54]) : null});
+assert(fates.some(([t,k,f])=>k==='youCharged' && f==='shown' && t===6980));
+assert(Engine.hungerWarning(game, me) < 1);
+assert(!fates.some(([,k,f])=>k==='youStarvingSmall' && f==='shown'));
+assert(fates.some(([t,k,f])=>k==='youHungry' && (process.argv.length===4 ? t===12220 && f==='shown' : f==='dropped')));

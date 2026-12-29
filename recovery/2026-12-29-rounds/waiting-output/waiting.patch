@@ -1,0 +1,55 @@
+--- a/game/lessons.js
++++ b/game/lessons.js
+@@ -37,9 +37,10 @@
+     const warning = { seat: me.id };
+     theGame.warnedHunger = warning;
+     Sound.play('hungerWarn');
+-    const still = () => theGame.warnedHunger === warning && isMe(me) && me.alive
+-      && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
+-    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still });
++    const retired = () => theGame.warnedHunger !== warning;
++    const still = () => !retired() && isMe(me) && me.alive
++      && Engine.hungerWarning(theGame, me) < 1 && (!small || me.body.length <= TUNE.MIN_LENGTH);
++    toast(small ? FLAVOR.youStarvingSmall : pick(FLAVOR.youHungry), 2800, 'warn', 'lesson', { still, retired }, true);
+   },
+
+   news(dying) {
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -151,7 +151,8 @@
+ const bannerLog = params.has('debug') ? [] : null; // (?debug: every banner and what became of it, for the tests and the audit)
+ const logBanner = (text, level, fate) => { if (bannerLog && bannerLog.length < 2000) bannerLog.push({ t: Math.round(performance.now()), gt: theGame?.time ?? 0, text, level, fate }); };
+ const readMs = text => Math.min(TUNE.BANNER_MAX_MS, TUNE.BANNER_BASE_MS + TUNE.BANNER_WORD_MS * text.trim().split(/\s+/).length);
++const lateLesson = w => w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS;
+-function toast(text, ms = 2800, kind = '', level = 'news', opts = {}) {
++function toast(text, ms = 2800, kind = '', level = 'news', opts = {}, refresh = false) {
+   const now = performance.now();
+   if (level !== 'round' && !overlay.classList.contains('hidden')) return logBanner(text, level, 'card'); // (a card's up)
+   if (kind === 'go' || level === 'asked') { // (at once)
+@@ -160,7 +161,16 @@
+     return showToast(text, ms, kind, level, opts);
+   }
+   if (now < freeAt || waiting.length) { // (one showing, going, or taking its breather: this one waits its turn)
+-    if (level === 'lesson' && waiting.filter(w => w.level === 'lesson').length >= 3) return logBanner(text, level, 'dropped');
++    const lessons = level === 'lesson' ? waiting.filter(w => w.level === 'lesson').length : 0;
++    if (lessons >= 3) {
++      // Only a retired lesson is gone for good. A false still() can turn true again.
++      // Only a new warning refreshes the queue. Naps replay the saved options alone.
++      const i = refresh && lessons === 3 ? waiting.findIndex((w, j) => w.level === 'lesson'
++        && !waiting[j + 1]?.opts.follows && w.opts.retired?.()) : -1;
++      if (i < 0) return logBanner(text, level, 'dropped');
++      const [old] = waiting.splice(i, 1);
++      logBanner(old.text, old.level, lateLesson(old) ? 'stale' : 'skipped');
++    }
+     waiting.push({ text, ms, kind, level, opts, at: theGame?.time ?? 0 });
+     logBanner(text, level, 'queued');
+     if (!toastTimer) toastTimer = setTimeout(nextToast, Math.max(0, freeAt - now));
+@@ -209,7 +219,7 @@
+   toastTimer = 0;
+   while (waiting.length) {
+     const w = waiting.shift();
+-    if (w.level === 'lesson' && theGame && theGame.time - w.at > TUNE.LESSON_WAIT_MS) { logBanner(w.text, w.level, 'stale'); continue; }
++    if (lateLesson(w)) { logBanner(w.text, w.level, 'stale'); continue; }
+     if (w.opts.still && !w.opts.still()) { logBanner(w.text, w.level, 'skipped'); continue; }
+     return showToast(w.text, w.ms, w.kind, w.level, w.opts);
+   }

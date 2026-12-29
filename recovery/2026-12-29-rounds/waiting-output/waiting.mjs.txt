@@ -1,0 +1,231 @@
+// Can a retired warning block a fresh warning? Run in an untouched checkout after both stop checks.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import vm from 'node:vm';
+assert(!existsSync('../STOP'));
+assert.equal(process.versions.node,'24.22.3');
+const read = path => readFileSync(path,'utf8');
+function part(code,start,end) {
+  const a=code.indexOf(start), b=code.indexOf(end,a);
+  assert(a>=0 && b>a,start);
+  return code.slice(a,b);
+}
+function apply(file,patch) {
+  const rows=file.split('\n');
+  const hunks=patch.split(/^@@ -/m).slice(1);
+  assert(hunks.length);
+  for (const h of hunks.reverse()) {
+    const [range,...lines]=h.replace(/\n$/,'').split('\n'), at=parseInt(range)-1;
+    const before=lines.filter(s=>!s.startsWith('+')).map(s=>s.slice(1));
+    assert.deepEqual(rows.slice(at,at+before.length),before);
+    rows.splice(at,before.length,...lines.filter(s=>!s.startsWith('-')).map(s=>s.slice(1)));
+  }
+  return rows.join('\n');
+}
+const base=apply(read('game/lessons.js'),read('../hunger2-output/hunger.patch'));
+const toasts=read('game/toasts.js');
+const core=read('game/core.js'), round=read('game/round.js');
+function fixture(lessons=base,queue=toasts) {
+  const spoken=[],sounds=[],styles=new Set(), jobs=new Map();
+  let wall=0,id=0,card=false;
+  const me={id:0,isPlayer:true,body:Array(6),alive:true,grow:0,eaten:0,bank:0,restedAt:0,wrapUntil:0};
+  const game={time:0,tick:0,events:[],season:'lean',weather:{kind:'wind'},snakes:[me],acts:{frenzy:150000},told:{charged:true}};
+  const scope=vm.createContext({window:{},theGame:game,online:null,Engine:{},state:'running',
+    pendingCard:false,waking:false,napToast:null,napOver:null,touchFirst:false,Chatter:{clearBubbles(){}},
+    showCard(){card=true; run('hideToast()')},hideCard(){card=false},updateControls(){},
+    document:{querySelector(){}},overlay:{classList:{contains:()=>!card}},
+    toastEl:{hidden:true,dataset:{},classList:{contains:k=>styles.has(k),remove:(...ks)=>ks.forEach(k=>styles.delete(k)),add:k=>styles.add(k)},addEventListener(){}},
+    params:{has:()=>true}, performance:{now:()=>wall},
+    setTimeout(fn,ms){jobs.set(++id,{at:wall+ms,fn});return id},clearTimeout(i){jobs.delete(i)},
+    announcer:{set textContent(s){spoken.push([wall,s])}},
+    FLAVOR:{weather:{wind:['A blustery spell: windfall apples.']},wrapEnding:()=>['edges'],youStarvingSmall:'small',youAtThree:['three'],youHungry:['hungry'],pause:['pause']},
+    Sound:{play:s=>sounds.push(s)},pick:arr=>arr[0],flashedEver:true,flashFrame(){},landLost:()=>[],newsFree:()=>false
+  },{codeGeneration:{strings:false,wasm:false}});
+  const run=src=>vm.runInContext(src,scope,{timeout:500});
+  run([read('tuning.js'),'const T=window.TUNING; var TUNE=T;',
+    part(read('engine/core.js'),'function tickLength(', '// Mark every living body'),
+    part(read('engine/food.js'),'function consume(', '// Mushrooms come back'),
+    part(read('engine/powers.js'),'const spent =', '// How long until it can jump'),
+    'Object.assign(Engine,{hungerWarning,suddenDeath});',
+    part(core,'const player =','const localName ='),
+    'function placeToast(){} function toastFade(){}',
+    part(queue,'let toastTimer','function toastFade()'),
+    part(queue,'let toastLevel','// (Pops only scale'),
+    part(round,'function go()', '// Start over?'),
+    part(lessons,'const Lessons =','\n{\n  const secs =')
+  ].join('\n'));
+  function advance(t) {
+    assert(t>=wall);
+    while(jobs.size) {
+      const [key,event]=[...jobs].sort((a,b)=>a[1].at-b[1].at)[0];
+      if(event.at>t)break;
+      wall=event.at;
+      jobs.delete(key);
+      event.fn();
+    }
+    wall=t;
+  }
+  const list=()=>JSON.parse(run('JSON.stringify(waiting.map(w=>[w.text,w.at]))'));
+  const log=()=>JSON.parse(run('JSON.stringify(bannerLog.map(w=>[w.text,w.fate]))'));
+  return {scope,run,advance,me,game,spoken,sounds,list,log};
+}
+function episode(build,fixed) {
+  const {scope,run,game:g,me:s,advance,list,spoken,sounds,log}=build();
+  const {tickLength,consume}=scope;
+  const times=[0];
+  for(let t=0;t<385;t++)times.push(times[t]+tickLength({tick:t,time:times[t]}));
+  const origin=times[345];
+  // Start with wrap from a golden mushroom and a meal four ticks before the weather banner.
+  s.wrapUntil=times[258]+scope.TUNE.WRAP_MS;
+  s.nextStarve=times[341]+8400; s.lastAte=s.nextStarve-12000;
+  function deliver(i) {
+    g.tick=344+i; g.time=times[g.tick]; g.events=[];
+    if(i===0)g.events.push({type:'weather',kind:'wind'});
+    if(s.grow){s.body.push({});s.grow--}
+    if(i===1)consume(g,s,{kind:'mushroom'});
+    if(s.cheek?.spitAt===g.tick)s.cheek=null; // shot away from food
+    if(i===14){assert.equal(s.cheek,null);consume(g,s,{kind:'food'});assert.equal(s.mealMs,8400)}
+    g.time=times[++g.tick];
+    advance(g.time-origin);
+    run('Lessons.announce([])');
+  }
+  for(let i=0;i<15;i++)deliver(i);
+  assert.deepEqual(list().map(x=>x[0]),['small','three','edges']);
+  assert.equal(s.body.length,3);
+  assert(g.warnedHunger);
+  deliver(15);
+  assert.equal(s.body.length,4); assert.equal(g.warnedHunger,false);
+  for(let i=16;i<=21;i++)deliver(i);
+  assert.equal(g.warnedHunger,false);
+  const old=run('waiting.slice()');
+  deliver(22);
+  assert(old.every(w=>!w.opts.still()));
+  assert.deepEqual(sounds,['hungerWarn','hungerWarn']);
+  assert.equal(log().at(-1)[1],fixed?'queued':'dropped');
+  assert(list().length<=3);
+  for(let i=23;i<=35;i++)deliver(i);
+  assert.deepEqual(spoken.slice(1),fixed?[[3740,'hungry']]:[]);
+  console.log(log().map(([s,v])=>s+'='+v).join(' '));
+}
+episode(()=>fixture(),false);
+const [first,second]=read('../waiting-output/waiting.patch').trimEnd().split(/^--- a\/game\/toasts.js/m);
+const patched=apply(base,first), changed=apply(toasts,second);
+const build=()=>fixture(patched,changed);
+episode(build,true);
+// Compare surrounding behaviour using independently controlled round and reading clocks.
+for(const make of [fixture,build]){
+  const fixed=make===build;
+  function setup(){
+    const f=make();
+    const post=(name,level='lesson',opts={})=>f.scope.toast(name,100,'',level,opts);
+    const offer=(name='new')=>f.scope.toast(name,100,'warn','lesson',{},true);
+    const warning=()=>{
+      f.me.lastAte=f.game.time-6100;
+      f.me.nextStarve=f.game.time+5900;
+      f.run('Lessons.announce([])');
+    };
+    const recover=()=>{
+      f.me.lastAte=f.game.time-6000; // exactly 6000 left at length 6
+      f.me.nextStarve=f.game.time+6000;
+      f.run('Lessons.announce([])');
+      assert.equal(f.game.warnedHunger,false);
+    };
+    return {...f,post,offer,warning,recover};
+  }
+  // No predicate is sampled early. An unknown lesson without methods remains eligible.
+  for(const mode of ['valid','recovers','no-methods']){
+    const {post,offer,advance,spoken,log}=setup();
+    let ok=mode==='valid',calls=0;
+    post('lead','round');
+    post('one','lesson',mode==='no-methods'?{}:{still:()=>{calls++;return ok}});
+    post('two');post('three');offer('four');
+    assert.equal(log().at(-1)[1],'dropped');assert.equal(calls,0);
+    ok=true;advance(6420);
+    assert.deepEqual(spoken,[[0,'lead'],[2140,'one'],[4280,'two'],[6420,'three']]);
+  }
+  // A small warning can become inapplicable in snow without its token being retired.
+  {
+    const {post,offer,warning,me,game,run,log,advance,spoken}=setup();
+    game.weather.kind='snow';me.body.length=3;
+    post('lead','round'); warning(); post('a');post('b');
+    me.body.length=4;
+    assert.equal(run('waiting[0].opts.still()'),false);
+    offer('c');assert.equal(log().at(-1)[1],'dropped');
+    me.body.length=3;advance(2140);assert.deepEqual(spoken.at(-1),[2140,'small']);
+  }
+  for(const age of [6000,6001]){
+    const {post,offer,game,log,spoken,advance,warning,recover,list,scope}=setup();
+    post('lead','round');warning();post('kept');post('also');
+    game.time=age;recover();
+    // If the token changed, admission needn't call the engine again.
+    delete scope.Engine.hungerWarning;
+    const prev=list();
+    offer();
+    assert.deepEqual(list().slice(0,2),fixed?prev.slice(1):prev.slice(0,2));
+    advance(2140);
+    assert.deepEqual(log().find(([s,v])=>s==='hungry'&&v!=='queued'),['hungry',age===6000?'skipped':'stale']);
+    assert.deepEqual(spoken.slice(1),age===6000?[[2140,'kept']]:fixed?[[2140,'new']]:[]);
+  }
+  // A card blocks a new lesson even if there would be space after reclamation.
+  {
+    const {post,offer,warning,recover,scope,list,log,advance,spoken}=setup();
+    post('lead','round');warning();post('a');post('b');recover();
+    scope.overlay.classList.contains=()=>false;
+    const prev=list();offer();assert.deepEqual(list(),prev);assert.equal(log().at(-1)[1],'card');
+    scope.hideToast();assert.deepEqual(list(),[]);advance(8000);assert.equal(spoken.length,1);
+  }
+  // Follows gets its time with the news, however long the news waited.
+  {
+    const {post,offer,warning,recover,list,game,advance,spoken}=setup();
+    post('lead','round');warning();post('bird','round');post('rule','lesson',{follows:true});
+    game.time=6100;post('kept');recover();offer();
+    game.time=6200;advance(2140);
+    assert.deepEqual(list()[0],['rule',6200]);
+    game.time=8000;advance(6420);
+    assert.deepEqual(spoken,[[0,'lead'],[2140,'bird'],[4280,'rule'],[6420,'kept']]);
+  }
+  // A note interrupts a lesson even with all three waiting. Another arrival cannot bring it above the cap.
+  {
+    const {post,offer,advance,game,list,warning,recover,log,spoken}=setup();
+    post('first');warning();post('a');post('b');recover();
+    advance(500);game.time=500;post('note','asked');
+    const before=list();assert.deepEqual(before,[['first',500],['hungry',0],['a',0],['b',0]]);
+    offer();assert.deepEqual(list(),before);assert.equal(log().at(-1)[1],'dropped');
+    advance(5620);
+    assert.deepEqual(spoken,[[0,'first'],[500,'note'],[1340,'first'],[3480,'a'],[5620,'b']]);
+  }
+  // Nap restores even age-expired lessons with new timestamps. Eviction on age would change this.
+  {
+    const {post,offer,advance,game,list,scope,log,spoken,run}=setup();
+    post('lead','round');post('old');post('a');post('b');
+    game.time=6001;offer();assert.equal(log().at(-1)[1],'dropped');
+    scope.pause();advance(2000);run("waking=true; toast('ready',100,'go','round',{quiet:true});go()");
+    assert.deepEqual(list(),[['lead',6001],['old',6001],['a',6001],['b',6001]]);
+    advance(9160);
+    assert.deepEqual(spoken,[[0,'lead'],[2740,'lead'],[4880,'old'],[7020,'a'],[9160,'b']]);
+  }
+  console.log(fixed?'candidate':'base','guard cases passed');
+}
+// Restoring a nap replays what was showing plus waiting. Preserve its original cap even with a retired token.
+for(const make of [fixture,build]){
+  const {scope,me,game,run,list,advance}=make();
+  run("toast('showing',0,'','lesson')");
+  me.lastAte=-6100;me.nextStarve=5900;run('Lessons.announce([])');
+  run("toast('a',0,'','lesson');toast('b',0,'','lesson')");
+  me.lastAte=0;me.nextStarve=12000;run('Lessons.announce([])');
+  scope.pause();advance(2000);run("waking=true; toast('ready',100,'go','round',{quiet:true});go()");
+  assert.deepEqual(list().map(w=>w[0]),['showing','hungry','a']);
+}
+// A lesson arriving after the admission will have to wait if the warning shows.
+for(const make of [fixture,build]) {
+  const {scope,me,game,run,advance,spoken}=make();
+  run("toast('lead',0,'','round')");
+  me.lastAte=-6100;me.nextStarve=5900;run('Lessons.announce([])');
+  run("for(const word of ['a','b'])toast(word,0,'','lesson',{still:()=>false})");
+  me.lastAte=0;me.nextStarve=12000;run('Lessons.announce([])');
+  me.lastAte=-6100;me.nextStarve=5900;run('Lessons.announce([])');
+  advance(2200);scope.toast('later',100,'','lesson');
+  advance(4280);
+  assert.deepEqual(spoken.at(-1),[make===fixture?2200:4280,'later']);
+}
+console.log('Retired nap case and later arrival timing difference verified.');

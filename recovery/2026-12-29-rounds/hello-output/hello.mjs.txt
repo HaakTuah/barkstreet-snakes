@@ -1,0 +1,156 @@
+// #783. A late friend watches the current round, then plays in the next (design 22, Hosting and joining).
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+function extracts(text, digest) {
+  assert.equal(createHash('sha256').update(text).digest('hex'), digest, 'expected the inspected friends.js + round.js');
+  const names = ['hostLineUp', 'lobbyRivals', 'sendLobby', 'fromFriend', 'startOnlineRound', 'newGame', 'dealLineUp'];
+  const map = text.match(/^newGame\.rounds = new WeakMap\(\);$/m)[0];
+  return [map, ...names.map(name => {
+    const start = text.indexOf('\nfunction ' + name + '(');
+    const end = text.indexOf('\n}\n', start);
+    assert.ok(start >= 0 && end > start, name);
+    return text.slice(start, end + 2);
+  })].join('\n');
+}
+const main = extracts(readFileSync('game/friends.js', 'utf8') + readFileSync('game/round.js', 'utf8'),
+  'b5d485a78c2c789e04258aab15aa76550cad42a166a1f2ef509a247a7a01cdbc');
+const late = extracts(readFileSync(0, 'utf8'), '52b1d665010e0169aa691a29ab0a5d6fd6dade42aa017a7d66d1d4270bb375cc');
+
+const noop = () => {};
+const host = { id: 'host', name: 'Sprout', color: '#4ade80', owner: 'seed1', host: true };
+const friend = { id: 'p1', name: 'Bud', color: '#fde047', owner: 'seed2' };
+const seats = [{ name: 'Sprout', color: host.color, peer: 'host', owner: host.owner },
+  { name: 'Bud', color: friend.color, peer: 'p1', owner: friend.owner }];
+
+function play(code, moved, when) {
+  const events = [], calls = [];
+  const record = (to, message) => events.push({ to, ...structuredClone(message) });
+  const room = { admit: id => record(id, { t: 'admit' }), send: record, broadcast: msg => record('*', msg) };
+  const online = { role: 'host', room, players: [{ ...host }], seat: 0, lineup: null,
+    shared: new Map([[host.owner, { color: host.color, entries: [] }]]) };
+  const deals = [['sniper', 'ghost'], ['creeper', 'star'], ['wildcard', 'capricious']];
+  const pool = [...deals.flat(), 'drab'];
+  const notices = [];
+  let deal = 0;
+  let turn = 0;
+  const c = {
+    online, theGame: null, state: 'lobby', hosting: () => true, guesting: () => false,
+    player: () => c.theGame.snakes[0], pinnedActs: null, TUNE: { OPPONENTS: 3 }, SnakeAI: { POOL: pool },
+    Engine: {
+      createGame: ({ humans, personas }) => ({ holes: new Set(), snakes: [
+        ...humans.map((h, id) => ({ id, isPlayer: true, name: h.name, color: h.color })),
+        ...personas.map((personaKey, i) => ({ id: humans.length + i, personaKey, persona: {} })),
+      ] }), tickMs: () => 100,
+    },
+    Records: {
+      seats: () => [null, null, 'drab'], deal: () => [...deals[deal++]], undeal: noop,
+      cleanShared: scores => scores, importShared: noop,
+    },
+    Online: {
+      VERSION: 32, MAX_PEOPLE: 4, HUMAN_COLORS: [host.color, friend.color, '#c4b5fd', '#7dd3fc'],
+      cleanName: name => name, newCode: () => 'FERNS',
+      round(...args) {
+        calls.push(args);
+        return { t: 'round' }; // Observe the controller's arguments only.
+      },
+    },
+    Date: { now: () => 36 + turn }, pick: () => 'Line ' + turn, FLAVOR: { rivals: [], friendJoined: n => n, friendJoinedPhone: n => n },
+    start: { countdown: () => { c.state = 'countdown'; } }, beat: noop, updateControls: noop, lobbyPlayers: { hidden: true },
+    Render: { setGame: noop, setViewer: noop }, Sound: { weather: noop }, Chatter: { reset: noop }, leadWanted: () => 0,
+    markYou: noop, hideToast: noop, buildTags: noop, buildOpponents: noop, updateHud: noop,
+    toast: name => notices.push(['toast', name]), setStatus: name => notices.push(['status', name]),
+  };
+  runInNewContext(code, c, { contextCodeGeneration: { strings: false, wasm: false } });
+  const owner = board => moved ? c.newGame.rounds.get(board) : board;
+  function verifyRound(board, people, chosen) {
+    assert.equal(calls.length, 1);
+    const args = calls.shift();
+    assert.equal(args.length, moved ? 5 : 4);
+    const round = owner(board);
+    assert.equal(args[0], board);
+    assert.equal(args[1], round.humans);
+    assert.deepEqual(structuredClone(args[1]), seats.slice(0, people));
+    assert.equal(args[2], 'Line ' + turn);
+    assert.equal(args[3], 'FERNS' + (36 + turn).toString(36));
+    assert.equal(round.rivalsLine, args[2]);
+    assert.equal(round.roundId, args[3]);
+    assert.equal(round.chosen, chosen);
+    if (moved) {
+      assert.equal(args[4], chosen);
+      for (const field of ['humans', 'rivalsLine', 'roundId', 'chosen', 'spent', 'dealt', 'told', 'firstBlood'])
+        assert.ok(!Object.hasOwn(board, field), field);
+    }
+    assert.equal(round.spent, true);
+    assert.equal(board.snakes.length, 4);
+    assert.deepEqual(board.snakes.filter(s => s.peer).map(s => s.peer), seats.slice(0, people).map(s => s.peer));
+    const rivals = [...deals[turn - 1], 'drab'].slice(0, 4 - people);
+    assert.deepEqual(board.snakes.filter(s => s.persona).map(s => s.personaKey), rivals);
+  }
+  function startBoard(people) {
+    turn++;
+    const previous = c.theGame;
+    c.startOnlineRound();
+    assert.equal(c.state, 'countdown');
+    assert.deepEqual(events.splice(0), [{ to: '*', t: 'round' }]);
+    const board = c.theGame;
+    assert.notEqual(board, previous);
+    if (previous) assert.notEqual(c.newGame.rounds.get(board), c.newGame.rounds.get(previous));
+    verifyRound(board, people, people === 1); // The pinned last rival loses its seat with two players.
+    assert.equal(owner(board).told, undefined);
+    assert.equal(owner(board).firstBlood, undefined);
+    return board;
+  }
+
+  // A start card's rivals pass to the room when it opens (hostRoom).
+  c.newGame({ humans: [{ name: host.name, color: host.color }] });
+  const card = owner(c.theGame);
+  online.lineup = { keys: [...card.dealt, 'drab'], fresh: card.dealt };
+  card.dealt = [];
+  const old = when === 'lobby' ? c.theGame : startBoard(1);
+  const memory = owner(old);
+  if (when !== 'lobby') {
+    c.state = 'over';
+    Object.assign(memory, { told: { beetle: true }, firstBlood: true });
+  }
+  const before = structuredClone(memory);
+  if (when !== 'lobby') startBoard(1);
+  const active = c.theGame;
+  const activeBefore = structuredClone(owner(active));
+  c.state = when;
+  c.fromFriend(friend.id, { t: 'hello', v: 32, name: friend.name, owner: friend.owner, scores: [] });
+  assert.equal(c.state, when);
+  assert.deepEqual(notices, [[when === 'lobby' ? 'status' : 'toast', friend.name]]);
+  assert.equal(c.theGame, active);
+  assert.deepEqual(structuredClone(owner(active)), activeBefore);
+  assert.deepEqual(structuredClone(online.players), [host, friend]);
+  assert.deepEqual([...online.shared.keys()], [host.owner, friend.owner]);
+  const expected = [
+    { to: 'p1', t: 'admit' }, { to: 'p1', t: 'welcome', name: friend.name },
+    { to: '*', t: 'lobby', players: [host, friend].map(({ id, name, color, host }) => ({ id, name, color, host: !!host })),
+      lineup: deals[turn].map(key => ({ key, chosen: false })) },
+    { to: 'p1', t: 'scores', from: [host, friend].map(({ color }) => ({ color, entries: [] })) },
+  ];
+  if (when !== 'lobby') {
+    expected.push({ to: 'p1', t: 'round' });
+    verifyRound(active, 1, true);
+    if (when === 'running') expected.push({ to: 'p1', t: 'phase', s: 'go' });
+    c.state = 'over';
+  }
+  assert.deepEqual(events.splice(0), expected);
+  assert.equal(calls.length, 0);
+  const next = startBoard(2);
+  assert.equal(next.snakes[1].owner, friend.owner);
+  assert.deepEqual(structuredClone(owner(active)), activeBefore);
+  assert.equal(owner(old), memory);
+  assert.deepEqual(structuredClone(memory), before);
+}
+for (const [name, code, moved] of [['main', main, false], ['late', late, true]]) {
+  for (const when of ['lobby', 'countdown', 'running']) {
+    play(code, moved, when);
+    console.log(name, when, 'ok');
+  }
+}
