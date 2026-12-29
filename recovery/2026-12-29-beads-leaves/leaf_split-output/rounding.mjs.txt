@@ -1,0 +1,48 @@
+// From the pinned checkout, then with leaves.patch applied, on Node 24.22.3:
+// git show 626653aed2edf3842c4e19ae5f5fdf1189582b7c:render/core.js | node ../leaf_split-output/rounding.mjs before
+// node ../leaf_split-output/rounding.mjs after < render/core.js
+// node ../leaf_split-output/rounding.mjs controls < render/core.js
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const mode = process.argv[2];
+assert.ok(['before', 'after', 'controls'].includes(mode));
+const parts = readFileSync(0, 'utf8').match(/^function drawLeaves\(now, dt\) \{[^]*?^\}/gm);
+assert.equal(parts?.length, 1);
+const [source] = parts;
+const calm = 'now + (4500 + Math.random() * 6500)';
+assert.equal(source.split(calm).length, mode === 'before' ? 1 : 2);
+
+const start = 1520.1, sample = 0.125 + 2 ** -42;
+const earlier = 6832.600000001477, later = 6832.600000001478;
+assert.equal(start + (4500 + sample * 6500), earlier);
+assert.equal(start + 4500 + sample * 6500, later);
+
+function check(declaration, deadline, count) {
+  let calls = 0;
+  const noop = () => {}, fallen = [];
+  const scope = {
+    reduced: false, quality: 2, sky: { wind: 0, storm: 0 }, nextLeaf: 1520, fallen,
+    Math: Object.assign(Object.create(Math), { random() { calls++; return sample; } }),
+    CELL: 32, SIZE: 768, TAU: 2 * Math.PI, SPRITE: 2, LEAVES: ['a'],
+    shadowAt: noop, leafSprite: noop,
+    ctx: { save: noop, translate: noop, rotate: noop, scale: noop, drawImage: noop, restore: noop },
+  };
+  runInNewContext(declaration, scope);
+  scope.drawLeaves(start, 0);
+  assert.equal(scope.nextLeaf, deadline);
+  const first = fallen[0];
+  scope.drawLeaves(earlier, 0);
+  assert.equal(fallen.length, 1);
+  assert.equal(calls, 8);
+  scope.drawLeaves(later, 0);
+  assert.equal(fallen.length, count);
+  assert.equal(calls, count * 8);
+  assert.equal(scope.fallen, fallen);
+  assert.equal(fallen[0], first);
+  console.log('deadline', deadline, 'leaves at later instant', count, 'samples', calls);
+}
+check(source, earlier, 2);
+if (mode === 'controls') check(source.replace(calm, 'now + 4500 + Math.random() * 6500'), later, 1);

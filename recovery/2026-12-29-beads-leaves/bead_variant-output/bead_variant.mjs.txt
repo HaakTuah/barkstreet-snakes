@@ -1,0 +1,40 @@
+// Run with Node --expose-internals from the patched tree, passing base render/food.js on stdin.
+// Only the selector definitions run. The candidate and synthetic input are parsed, never executed.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const acorn = createRequire(import.meta.url)('internal/deps/acorn/acorn/dist/acorn');
+const check = readFileSync('tools/markup-test.js', 'utf8');
+const start = check.indexOf('const GIVEN = ');
+const end = check.indexOf('// The check itself first,', start);
+assert.ok(start >= 0 && end > start);
+const { parse, functions, given, sinks } = runInNewContext(
+  check.slice(start, end) + '\n;({parse, functions, given, sinks})', { acorn }
+);
+
+function findings(src, registered) {
+  const ast = parse(src + '\nel.innerHTML = drawBead(g, v);');
+  const fns = new Map();
+  functions(ast, fns);
+  assert.equal(fns.get('beadOf').type, 'FunctionDeclaration');
+  assert.equal(fns.has('drawBead'), registered);
+  if (registered) assert.equal(fns.get('drawBead').type, 'ArrowFunctionExpression');
+  const writes = sinks(ast);
+  assert.equal(writes.length, 1);
+  return Array.from(given(writes[0], fns));
+}
+
+for (const text of [readFileSync(0, 'utf8'), readFileSync('render/food.js', 'utf8')]) {
+  const signature = 'const drawBead = (g, v) => {';
+  assert.equal(text.split(signature).length, 2);
+  assert.deepEqual(findings(text, true), []);
+  const changed = text.replace(signature, signature + '\n  return s.name;');
+  assert.deepEqual(findings(changed, true), ['.name (in drawBead)']);
+  const wrapped = changed.replace(signature, 'const drawBead = (() => {\n  return (g, v) => {')
+    .replace('// Mushrooms come back up', '})();\n// Mushrooms come back up');
+  assert.deepEqual(findings(wrapped, false), []);
+}
+console.log('Both direct arrows registered. Both synthetic return flows detected. Both wrapper controls missed as expected.');

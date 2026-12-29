@@ -1,0 +1,133 @@
+// Feed the reviewed base render/food.js on stdin, run from a working tree with the patch applied.
+// Only these declarations run. Every dependency, including the drawing target, is a local stand-in.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+function parts(source) {
+  const start = source.indexOf('\nfunction beadOf(');
+  const end = source.indexOf('\n// How big something popping in', start);
+  const draw = source.indexOf('\nconst drawBead = ', end);
+  const tail = source.indexOf('\n// Mushrooms come back up', draw);
+  assert.ok(0 < start && start < end && end < draw && draw < tail);
+  return { pair: source.slice(start, end) + source.slice(draw, tail),
+    rest: source.slice(0, start) + source.slice(end, draw) + source.slice(tail) };
+}
+const base = parts(readFileSync(0, 'utf8'));
+const edit = parts(readFileSync('render/food.js', 'utf8'));
+assert.equal(base.rest === edit.rest, true, 'another region differs');
+assert.notEqual(base.pair, edit.pair);
+
+function probe(code) {
+  let log, spec, s, g, fills, dashes, size;
+  const read = (k, value) => { log.push(['get', k]); return value; };
+  const sandbox = {
+    get lastNow() { return read('lastNow', 123); },
+    animOf(subject, now) {
+      assert.equal(subject, s);
+      log.push(['animOf', now]);
+      return { get fills() { return read('fills', fills); } };
+    },
+    coatOf(subject) { assert.equal(subject, s); return read('coatOf', spec.look); },
+    colorOf(subject) { assert.equal(subject, s); return read('colorOf', spec.color); },
+    get MARKS() { return read('MARKS', new Proxy({ a: 'spots', b: 'rings', c: 'dots' }, {
+      get: (t, k) => read('mark.' + k, t[k])
+    })); },
+    get CELL() { return read('CELL', size); },
+    get TAU() { return read('TAU', Math.PI * 2); },
+    get STARS() { return read('STARS', [[-0.3, 0.4], [0.65, -0.1], [0, 0]]); },
+    star(x, y, r, target) { assert.equal(target, g); log.push(['star', x, y, r]); }
+  };
+  const api = vm.runInNewContext(code + '\n;({ beadOf, drawBead })', sandbox);
+  assert.equal(sandbox.beadOf, api.beadOf);
+  assert.equal(Object.hasOwn(sandbox, 'drawBead'), false);
+  for (const [name, fn] of Object.entries(api)) {
+    assert.equal(fn.name, name);
+    assert.equal(fn.length, 2);
+    assert.equal(Object.hasOwn(fn, 'prototype'), name === 'beadOf');
+  }
+  function generate(test) {
+    log = [];
+    spec = test;
+    let reads = 0;
+    s = Object.freeze({
+      get persona() { return read('persona', test.persona); },
+      get personaKey() { return read('key.' + reads, reads++ ? test.later : test.key); }
+    });
+    fills = new Proxy(Object.freeze(test.fills), { get: (t, k) => read('fill.' + k, t[k]) });
+    return [api.beadOf(s, ...test.span), log];
+  }
+  function draw(variant, cell) {
+    log = [];
+    size = cell;
+    dashes = new Set();
+    const state = { globalAlpha: 0.45, lineCap: 'square' };
+    const methods = ['beginPath', 'arc', 'moveTo', 'lineTo', 'quadraticCurveTo', 'closePath',
+      'ellipse', 'stroke', 'fill', 'setLineDash'];
+    g = new Proxy(state, {
+      set(t, k, v) { log.push(['set', k, v]); t[k] = v; return true; },
+      get(t, k) {
+        if (!methods.includes(k)) return read(k, t[k]);
+        log.push(['get', k]);
+        return function (...args) {
+          assert.equal(this, g);
+          if (k === 'setLineDash') {
+            assert.ok(!dashes.has(args[0]));
+            dashes.add(args[0]);
+            args[0] = [...args[0]];
+          }
+          log.push([k, ...args]);
+        };
+      }
+    });
+    const v = { split(separator) { log.push(['split', separator]); return variant.split(separator); } };
+    return [api.drawBead(g, v), log, state];
+  }
+  return { generate, draw };
+}
+
+const before = probe(base.pair), after = probe(edit.pair);
+const cases = [];
+const fills = ['#f00', '#0ff', '#234', '#234', '#abc', '#aaa'];
+const profiles = [
+  ['ghost', 'wildcard'], ['ghost', 'plain'], ['mason', 'wildcard'], ['mason', 'copycat'],
+  ['colonist', 'copycat'], ['ouroboros', 'copycat'], ['plain', 'copycat'], ['plain', 'plain'],
+  ['plain', 'plain', true, 'a', 'copycat'], ['plain', 'copycat', true, 'a', 'plain'],
+  ...['a', 'b', 'c', 'absent'].map(color => ['mason', 'copycat', false, color])
+];
+for (const [look, key, persona = true, color = 'absent', later = key] of profiles) {
+  for (const span of [[0], [1], [2], [3], [4], [0, 3], [1, 3], [2, 4], [3, 6], [0, 6], [1, 1], [4, 2]]) {
+    cases.push({ look, key, later, persona, color, span, fills });
+  }
+}
+for (const sample of [[null, '#ffa'], ['red', ''], ['#', undefined], [], [0, '#123']]) {
+  cases.push({ look: 'plain', key: 'plain', persona: true, span: [0, 2], fills: sample });
+}
+const marks = ['', 'ghost', 'marble', 'marble2', 'strap', 'strap2', 'cross', 'stars', 'spots', 'dots',
+  'diamond', 'rings', 'copy', 'unknown'];
+const variants = new Set(['', '#123', '#92400e|', '||', '#456|copy|#aaa|unused', '|ghost|']);
+for (const mark of marks) for (const suffix of ['', '|#cba']) variants.add('#abc|' + mark + suffix);
+for (const test of cases) {
+  const expected = before.generate(test);
+  assert.deepEqual(after.generate(test), expected, JSON.stringify(test));
+  variants.add(expected[0]);
+}
+for (const variant of variants) for (const cell of [16, 27.5]) {
+  assert.deepEqual(after.draw(variant, cell), before.draw(variant, cell), variant);
+}
+
+// These controls must expose a real difference in an observation on a fixed input.
+function control(find, replace, run) {
+  assert.equal(edit.pair.split(find).length, 2);
+  const changed = probe(edit.pair.replace(find, replace));
+  assert.notDeepEqual(run(changed), run(before), find);
+}
+control("mark = 'cross'", "mark = 'strap'", p => p.generate(cases.find(t => t.look === 'colonist' && t.span[1] === 3)));
+control('fill(j - 1)', 'fill(j)', p => p.generate(cases[0]));
+control('!s.persona)', '!s.persona && !s.persona)', p => p.generate(cases.find(t => !t.persona && t.span[0] === 1)));
+control('g.setLineDash([]);', '', p => p.draw('#123|copy', 16));
+control('0.72', '0.73', p => p.draw('#123|ghost', 16));
+control('Math.PI * 3 / 4', 'Math.PI * 2 / 4', p => p.draw('#123|stars|#456', 16));
+control('r * 0.22', 'r * 0.23', p => p.draw('#123|stars', 16));
+console.log('Matched', cases.length, 'generation cases and', variants.size * 2, 'command traces. Detected 7 controls.');

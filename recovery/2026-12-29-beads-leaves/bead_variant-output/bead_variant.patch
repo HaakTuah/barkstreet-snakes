@@ -1,0 +1,113 @@
+diff --git a/render/food.js b/render/food.js
+index 75d7f89a..fbaec8ab 100644
+--- a/render/food.js
++++ b/render/food.js
+@@ -180,16 +180,19 @@ function beadFill(e) {
+ function beadOf(s, i, j = i + 1) {
+   const fills = animOf(s, lastNow).fills, fill = k => { const c = fills[k]; return c && c[0] === '#' ? c : '#a16207'; };
+   const look = coatOf(s), wild = s.personaKey === 'wildcard';
++  const segmentMark = k => {
++    if (look === 'ghost') return 'ghost';
++    if (wild) return k === 2 || k === 3 ? 'stars' : '';
++    if (!k) return '';
++    if (!s.persona) return MARKS[colorOf(s)] || '';
++    if (look === 'mason') return k % 4 === 3 ? 'marble2' : 'marble';
++    if (look === 'colonist') return k % 2 ? 'strap' : 'strap2';
++    if (look === 'ouroboros') return 'diamond';
++    return s.personaKey === 'copycat' ? 'copy' : '';
++  };
+   let mark = '';
+   for (let k = i; k < j; k++) {
+-    const m = look === 'ghost' ? 'ghost'
+-      : wild ? (k === 2 || k === 3 ? 'stars' : '')
+-      : !k ? ''
+-      : !s.persona ? MARKS[colorOf(s)] || ''
+-      : look === 'mason' ? (k % 4 === 3 ? 'marble2' : 'marble')
+-      : look === 'colonist' ? (k % 2 ? 'strap' : 'strap2')
+-      : look === 'ouroboros' ? 'diamond'
+-      : s.personaKey === 'copycat' ? 'copy' : '';
++    const m = segmentMark(k);
+     if (!mark || m === 'marble2') mark = m || mark; // (a rose vein shows)
+     else if (m && m !== mark && look === 'colonist') mark = 'cross'; // (both straps: its cross-belts)
+   }
+@@ -736,49 +739,54 @@ const beadSprite = v => {
+ };
+ const drawBead = (g, v) => {
+   const c = CELL, r = c * 0.26, [fill, mark, fill2] = v.split('|');
+-  const disc = (x, y, rr) => { g.beginPath(); g.arc(x, y, rr, 0, TAU); g.fill(); };
+   if (mark === 'ghost') g.globalAlpha = 0.72;
+   g.fillStyle = 'rgba(255,244,226,0.5)';
+-  disc(0, 0, r + c * 0.05);
++  g.beginPath(); g.arc(0, 0, r + c * 0.05, 0, TAU); g.fill();
+   g.fillStyle = fill;
+-  disc(0, 0, r);
++  g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+   if (fill2) { g.fillStyle = fill2; g.beginPath(); g.arc(0, 0, r, -Math.PI / 4, Math.PI * 3 / 4); g.fill(); g.beginPath(); g.arc(0, 0, r, 0, TAU); } // (its stretch's tail end, the lower half)
+   g.strokeStyle = 'rgba(30,20,8,0.5)';
+   g.lineWidth = c * 0.03;
+   g.stroke();
+   g.fillStyle = 'rgba(30,41,59,0.6)';
+-  if (mark === 'marble' || mark === 'marble2') {
+-    g.strokeStyle = mark === 'marble2' ? 'rgba(176,92,104,0.85)' : 'rgba(100,116,139,0.6)';
+-    g.lineWidth = c * 0.03;
+-    g.lineCap = 'round';
+-    g.beginPath();
+-    g.moveTo(-r * 0.7, -r * 0.45); g.quadraticCurveTo(0, r * 0.1, r * 0.75, -r * 0.2);
+-    g.moveTo(-r * 0.15, r * 0.75); g.quadraticCurveTo(r * 0.05, r * 0.35, r * 0.6, r * 0.45);
+-    g.stroke();
+-  } else if (mark === 'strap' || mark === 'strap2' || mark === 'cross') {
+-    g.strokeStyle = '#fef3c7';
+-    g.lineWidth = c * 0.07;
+-    g.beginPath();
+-    const d = r * 0.7;
+-    if (mark !== 'strap2') { g.moveTo(-d, -d); g.lineTo(d, d); }
+-    if (mark !== 'strap') { g.moveTo(d, -d); g.lineTo(-d, d); }
+-    g.stroke();
+-  } else if (mark === 'stars') {
++  if (mark === 'stars') {
+     g.fillStyle = '#ffffff';
+     for (const [dx, dy] of STARS) star(dx * r, dy * r, r * 0.22, g);
+   } else if (mark === 'spots' || mark === 'dots') {
+     g.fillStyle = 'rgba(58,38,20,0.45)';
++    const disc = (x, y, rr) => { g.beginPath(); g.arc(x, y, rr, 0, TAU); g.fill(); };
+     if (mark === 'dots') disc(0, 0, r * 0.32);
+     else { disc(-r * 0.38, r * 0.12, r * 0.18); disc(r * 0.38, -r * 0.12, r * 0.18); }
+   } else if (mark === 'diamond') {
+     g.fillStyle = 'rgba(58,36,8,0.75)';
+     g.beginPath(); g.moveTo(0, -r * 0.6); g.lineTo(r * 0.6, 0); g.lineTo(0, r * 0.6); g.lineTo(-r * 0.6, 0); g.closePath(); g.fill();
+-  } else if (mark === 'rings' || mark === 'copy') {
+-    g.strokeStyle = mark === 'copy' ? 'rgba(255,255,255,0.75)' : 'rgba(58,38,20,0.5)';
+-    g.lineWidth = c * 0.04;
+-    if (mark === 'copy') g.setLineDash([c * 0.07, c * 0.07]);
+-    g.beginPath(); g.arc(0, 0, r * (mark === 'copy' ? 0.75 : 0.55), 0, TAU); g.stroke();
+-    g.setLineDash([]);
++  } else {
++    const strokeMark = (g, c, r, mark) => {
++      if (mark === 'marble' || mark === 'marble2') {
++        g.strokeStyle = mark === 'marble2' ? 'rgba(176,92,104,0.85)' : 'rgba(100,116,139,0.6)';
++        g.lineWidth = c * 0.03;
++        g.lineCap = 'round';
++        g.beginPath();
++        g.moveTo(-r * 0.7, -r * 0.45); g.quadraticCurveTo(0, r * 0.1, r * 0.75, -r * 0.2);
++        g.moveTo(-r * 0.15, r * 0.75); g.quadraticCurveTo(r * 0.05, r * 0.35, r * 0.6, r * 0.45);
++        g.stroke();
++      } else if (mark === 'strap' || mark === 'strap2' || mark === 'cross') {
++        g.strokeStyle = '#fef3c7';
++        g.lineWidth = c * 0.07;
++        g.beginPath();
++        const d = r * 0.7;
++        if (mark !== 'strap2') { g.moveTo(-d, -d); g.lineTo(d, d); }
++        if (mark !== 'strap') { g.moveTo(d, -d); g.lineTo(-d, d); }
++        g.stroke();
++      } else if (mark === 'rings' || mark === 'copy') {
++        g.strokeStyle = mark === 'copy' ? 'rgba(255,255,255,0.75)' : 'rgba(58,38,20,0.5)';
++        g.lineWidth = c * 0.04;
++        if (mark === 'copy') g.setLineDash([c * 0.07, c * 0.07]);
++        g.beginPath(); g.arc(0, 0, r * (mark === 'copy' ? 0.75 : 0.55), 0, TAU); g.stroke();
++        g.setLineDash([]);
++      }
++    };
++    strokeMark(g, c, r, mark);
+   }
+   g.fillStyle = 'rgba(255,255,255,0.55)'; // the gloss
+   g.beginPath(); g.ellipse(-r * 0.32, -r * 0.38, r * 0.3, r * 0.2, -0.6, 0, TAU); g.fill();

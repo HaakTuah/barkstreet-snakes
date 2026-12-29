@@ -1,0 +1,95 @@
+// Run from a checkout. Evaluate the single declaration against inert recorders.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const file = 'render/core.js';
+const declaration = source => {
+  const parts = source.match(/^function drawLeaves\(now, dt\) \{[^]*?^\}/gm);
+  assert.equal(parts?.length, 1);
+  return parts[0];
+};
+const base = declaration(readFileSync(0, 'utf8'));
+const current = declaration(readFileSync(file, 'utf8'));
+const mode = process.argv[2];
+assert.ok(['before', 'after', 'controls'].includes(mode));
+
+const leaf = (x, y, col) => ({ x, y, vx: -4, vy: 10, rot: 1, spin: -1, ph: 0.2, col });
+const left = leaf(-64, 0, 'left'), right = leaf(832, 30, 'right'), bottom = leaf(2, 800, 'bottom');
+const cases = [
+  [0, [], [[20, 0], [1520, 1], [1520.1, 10, 0.3], [1521, 18]]],
+  [0, [], [[10, 1, 0.31], [210, 16, 1], [211, 16, 1]]],
+  [900, [], [[200, 0, 0, 0.5], [901, 250, 0, 0.5]]],
+  [10, [left], [[20, 16, 1, 0, true], [21, 16, 0, 0, false, 1], [22, 16, 0, 0, false, 0]]],
+  [10, [left, right, bottom], [[11, 0], [12, 20], [13, 1]]],
+  [900, [leaf(-65, 0), left, leaf(833, 0), right, leaf(0, 801), bottom], [[20, 0]]],
+  [0, [], [[20, 16, 0, 0, false, 0], [30, 16, 1, 0, true]]],
+  [0.1, [], [[1.1, 1, 1], [1.2, 1, 0]]],
+];
+function record(source, [nextLeaf, initial, frames]) {
+  const log = [], fallen = structuredClone(initial);
+  const calls = name => (...args) => { log.push([name, ...args]); };
+  const ctx = Object.fromEntries(['save', 'translate', 'rotate', 'scale', 'drawImage', 'restore'].map(n => [n, calls(n)]));
+  const inputs = [nextLeaf ? 0.123 : 0, 0.125, 0.87, 0.59, 0.19, 0.73, 0.25, 0.99, 0.47, 0.28];
+  const scope = {
+    CELL: 32, SIZE: 768, TAU: 2 * Math.PI, SPRITE: 2, LEAVES: ['a', 'b', 'c', 'd'],
+    nextLeaf, fallen, ctx, shadowAt: calls('shadow'), leafSprite(col) { calls('sprite')(col); return col; },
+    Math: Object.create(Math, { random: { get() {
+      log.push(['lookup', scope.nextLeaf, fallen.length]);
+      return () => {
+        const value = inputs.shift();
+        assert.notEqual(value, undefined);
+        log.push(['random', value, scope.nextLeaf, fallen.length]);
+        return value;
+      };
+    } } }),
+  };
+  runInNewContext(source, scope);
+  assert.equal(scope.drawLeaves.name, 'drawLeaves');
+  assert.equal(scope.drawLeaves.length, 2);
+  return frames.map(([now, dt, wind = 0, storm = 0, reduced = false, quality = 2]) => {
+    Object.assign(scope, { reduced, quality, sky: {
+      get wind() { calls('wind')(); return wind; }, get storm() { calls('storm')(); return storm; },
+    } });
+    assert.equal(scope.drawLeaves(now, dt), undefined);
+    assert.equal(scope.fallen, fallen);
+    return structuredClone({ next: scope.nextLeaf, fallen, log: log.splice(0) });
+  });
+}
+const traces = source => cases.map(c => record(source, c));
+const expected = traces(base);
+assert.equal(expected[0][0].next, 1520);
+assert.equal(expected[0][1].fallen.length, 0);
+assert.equal(expected[0][2].fallen.length, 1);
+assert.equal(expected[1][0].next, 210);
+assert.equal(expected[2][0].next, 900);
+assert.equal(expected[3][0].next, 10);
+assert.deepEqual(expected[3][0].log, []);
+assert.deepEqual(expected[4].map(t => t.fallen.length), [3, 1, 2]);
+assert.deepEqual(expected[5][0].fallen.map(l => l.col), ['left', 'right', 'bottom']);
+assert.deepEqual(expected[6].map(t => t.log), [[], []]);
+if (mode === 'before') assert.equal(current, base);
+else assert.notEqual(current, base);
+assert.deepEqual(traces(current), expected);
+console.log(mode, cases.length, 'cases matched across', expected.flat().length, 'calls');
+if (mode === 'controls') {
+  const faults = [
+    ['blow > 0.3', 'blow >= 0.3'],
+    ['nextLeaf - now > 700', 'nextLeaf - now >= 700'],
+    ['now > nextLeaf', 'now >= nextLeaf'],
+    ['fallen.length < 3', 'fallen.length <= 3'],
+    ['now + (250 + Math.random() * 600)', 'now + 250 + Math.random() * 600'],
+    ['Math.random() * SIZE', 'Math.random() * Math.random() * SIZE'],
+    ['(Math.random() - 0.5) * 30', '(Math.random() - 0.5) * 31'],
+    ['l.x < -CELL * 2', 'l.x <= -CELL * 2'],
+    ['ctx.rotate(l.rot);', ''],
+    ['fallen.length = 0;', 'nextLeaf = 0; fallen.length = 0;'],
+  ];
+  for (const [from, to] of faults) {
+    assert.equal(current.split(from).length, 2);
+    const mutant = current.replace(from, to);
+    assert.notDeepEqual(traces(mutant), expected, from);
+  }
+  console.log(faults.length, 'in-memory changes detected');
+}

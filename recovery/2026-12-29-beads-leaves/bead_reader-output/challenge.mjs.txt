@@ -1,0 +1,44 @@
+// Run from the unedited project root with the reviewed candidate file on standard input.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
+assert.equal(process.versions.node, '24.22.3');
+const { stripComments } = createRequire(process.cwd() + '/scripts/unused.js')('./js-text.js');
+for (const source of [readFileSync('render/food.js', 'utf8'), readFileSync(0, 'utf8')]) {
+  const {code, shape} = stripComments(source);
+  const lines = code.split('\n'), brackets = shape.split('\n');
+  const ranges = [];
+  for (const [name, start] of [['beadOf', 'function beadOf('], ['drawBead', 'const drawBead = ']]) {
+    const first = lines.findIndex(line => line.startsWith(start));
+    assert.ok(first > 0);
+    let depth = 0, last = first;
+    do {
+      const line = brackets[last++];
+      depth += (line.match(/[{[(]/g) || []).length - (line.match(/[}\])]/g) || []).length;
+    } while (depth > 0);
+    assert.equal(depth, 0);
+    assert.equal(lines[first].split(name).length, 2);
+    assert.deepEqual(lines.flatMap((line, k) => (k < first || k >= last) &&
+      new RegExp('\\b' + name + '\\b').test(line) ? [k + 1] : []), [name === 'beadOf' ? 165 : first - 1]);
+    ranges.push([first + 1, last]);
+  }
+  const read = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
+  const pair = read('function beadOf(', '// How big something popping in') +
+    read('const beadSprite = ', '// Mushrooms come back up');
+  const fills = Array.from({length: 14}, (_, i) => '#' + i.toString(16).repeat(3));
+  const env = {animOf: () => ({fills}), lastNow: 1, coatOf: s => s.look, GRID: 2,
+    sprites: new Map(), sprite: (name, variant, callback) => callback};
+  const api = runInNewContext(pair + '\n;({beadOf, drawBead, beadSprite})', env);
+  for (const variant of ['#123|cross', '#123|marble2', '#123|cross']) assert.equal(api.beadSprite(variant), api.drawBead);
+  for (const [look, i, j, expect] of [['mason', 5, 10, '#555|marble2|#999'],
+    ['colonist', 8, 13, '#888|cross|#ccc'], ['mason', 8, 11, '#888|marble|#aaa'],
+    ['colonist', 0, 2, '#000|strap|#111']]) {
+    assert.equal(api.beadOf({look, persona: {}}, i, j), expect);
+  }
+  let count = 0;
+  const stop = new Error('later segment');
+  const probe = {look: 'colonist', get persona() { if (++count === 3) throw stop; return {}; }};
+  assert.throws(() => api.beadOf(probe, 8, 13), error => error === stop);
+  console.log('Declaration ranges', ranges, 'and identity, four spans and late exception verified.');
+}
