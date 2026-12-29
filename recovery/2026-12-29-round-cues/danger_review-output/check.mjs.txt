@@ -1,0 +1,42 @@
+// Design 21. A guest's danger includes other human seats and every live blocker.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+assert.equal(process.versions.node.split('.')[0], '24');
+const lines = readFileSync('game/round.js', 'utf8').split('\n');
+const diff = readFileSync('../danger_levels-output/danger.patch', 'utf8').trimEnd().split('\n').slice(5);
+const section = omit => diff.filter(s => s[0] !== omit).map(s => s.slice(1));
+assert.deepEqual(section('+'), lines.slice(475,491));
+function compile(body, hash) {
+  const code = [...lines.slice(473,475), ...body, ''].join('\n');
+  assert.equal(createHash('sha256').update(code).digest('hex'), hash);
+  return new Script('"use strict";\n' + code + 'dangerOf()');
+}
+const before = compile(section('+'), '8327a61ab3e8b7f376e531b42ab889ae83a78e54b559aeeb0e5cf76baf48b5b2');
+const after = compile(section('-'), 'b9b759b6b63712750e99b6dff1b1ebb7ca214eed4cef9dff77f923f07445341f');
+const clear = [157,156,155];
+const cases = [
+  ['middle human nearest', 8, [], [], .75, clear],
+  ['four cells south', 10, [], [], .25, clear],
+  ['five cells south', 11, [], [], 0, clear],
+  ['last seat tail', 10, [], [13,6], .85, [157]],
+  ['last seat dominates room', 8, [156], [13,6], .85, [157]],
+  ['hole on second', 10, [156], [], .5, [157,156]],
+  ['adjacent beats first hole', 7, [157], [], 1, [157]],
+];
+for (const [name, y, holes, tail, score, keys] of cases) {
+  for (const script of [before, after]) {
+    const snake = (x, y, isPlayer = true) => ({ alive: true, isPlayer, body: [{x,y}] });
+    const me = { ...snake(14,6), dir: {x:-1, y:0} };
+    const last = snake(13,1,false);
+    if (tail.length) for (let j = 2; j <= tail[1]; j++) last.body.push({x:tail[0], y:j});
+    const snakes = [snake(1,8), snake(14,y), me, last];
+    const actual = [];
+    const theGame = { snakes, holes: { has(key) { actual.push(key); return holes.includes(key); } } };
+    const result = script.runInNewContext({ GRID_SIZE:24, player: () => me, theGame });
+    assert.equal(result, score, name);
+    assert.deepEqual(actual, keys, name);
+  }
+}
+console.log(cases.length, 'paired cases passed, 0 failed, 0 skipped');

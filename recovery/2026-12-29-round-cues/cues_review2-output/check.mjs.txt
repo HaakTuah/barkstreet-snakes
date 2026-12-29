@@ -1,0 +1,115 @@
+// #843, designs 21/38. At 4x speed a settlement remembers misses and latches before calling out.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { hash } from 'node:crypto';
+import vm from 'node:vm';
+assert.match(process.version, /^v24\./);
+function region(input, digest) {
+  const text = readFileSync(input, 'utf8');
+  assert.equal(hash('sha256', text), digest);
+  const start = 'let drumDue = ', end = '\nfunction sounds(dying, wasAlive) {';
+  for (const mark of [start, end]) assert.equal(text.split(mark).length, 2);
+  const declaration = text.slice(text.indexOf(start), text.indexOf('\n}', text.indexOf(start)) + 2);
+  assert.equal(declaration, text.slice(text.indexOf(start), text.indexOf(end)));
+  return declaration;
+}
+const base = region('game/round.js', '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+const patch = region(0, '88b5135fd1302d2e93608959491d3458700be58d0f93162a28056aaa4fed6919');
+const look = { target: [], came: 1, gaze: 0, lookAt: 10, struckAt: -1, x: 0 };
+const land = { target: [], struckAt: 10, x: 0 };
+const aim = { ...land, target: [7], strikeAt: 10 };
+function run(source, wrap = false) {
+  const A = {}, B = {}, trace = [];
+  let now, action, home;
+  function log(label) {
+    const [d, dg, k, kg] = now();
+    const ref = g => g === A ? 'A' : g === B ? 'B' : g === null ? '-' : assert.fail();
+    trace.push([label, d, ref(dg), k, ref(kg)]);
+    if (label === action) throw fault;
+  }
+  const fault = Error('injected');
+  const page = vm.createContext({
+    state: 'running', tickLen: 30,
+    Engine: { tickMs(g) { assert.equal(g, page.theGame); log('tick'); return 120; } },
+    Render: { birdHome() { log('home'); return home; } },
+    at(x) { assert.equal(x, 0); log('pan'); return { pan: -0.75 }; },
+    Sound: {
+      drumBlows(n) { assert.equal(n, 0); log('blows'); return [0, 320]; },
+      play(name, opts) {
+        assert.deepEqual(structuredClone(opts), name === 'drum'
+          ? { strike: 0, rate: 4, delay: 0.04, from: 0, pan: -0.75 }
+          : { settle: true, pan: -0.75 });
+        log(name);
+        if (action === 'again') { action = ''; page.birdSounds(); }
+        return 9;
+      }
+    }
+  });
+  now = new vm.Script(source + '\n() => [drumDue, drumGame, kikAt, kikGame]').runInContext(page);
+  const original = page.birdSounds;
+  assert.equal(original.length, 0);
+  assert.equal(original.name, 'birdSounds');
+  assert.equal(Object.hasOwn(original, 'settle'), false);
+  assert.equal('settle' in page, false);
+  const shape = Reflect.ownKeys(original).map(key => {
+    const { value, ...flags } = Object.getOwnPropertyDescriptor(original, key);
+    return [key, key === 'prototype' ? value.constructor === original : value, flags];
+  });
+  if (wrap) page.birdSounds = Object.freeze(() => original());
+  function frame(board, bird, elapsed, calls, mode = '', returnTime = 200) {
+    action = mode; home = returnTime;
+    const tick = 10 + elapsed / 120, start = trace.length;
+    page.drawAlpha = tick - Math.floor(tick);
+    page.theGame = Object.assign(board, { tick: Math.floor(tick) + 1, woodpecker: Object.freeze(bird) });
+    if (['pan', 'call', 'home'].includes(mode)) assert.throws(() => page.birdSounds(), e => e === fault);
+    else assert.equal(page.birdSounds(), undefined);
+    assert.equal(trace.slice(start).map(row => row[0]).join(' '), calls);
+    log('end');
+  }
+  frame(A, look, 3570, 'tick pan call tick', 'again');
+  assert.deepEqual(trace[1], ['pan', -1, '-', -12, 'A']);
+  frame(B, look, 3600, 'tick');
+  frame(B, look, 0, 'tick');
+  frame(A, look, -30, 'tick pan', 'pan');
+  frame(A, look, 0, 'tick');
+  frame(A, land, 240, 'tick home', 'home');
+  frame(A, land, 240, 'tick home', '', Infinity);
+  frame(A, land, 240, 'tick home pan call', 'call', 240);
+  assert.deepEqual(trace.at(-3), ['pan', -1, '-', 10, 'A']);
+  frame(A, land, 240, 'tick');
+  frame(B, land, 1200, 'tick home');
+  frame(B, land, 240, 'tick');
+  frame(A, land, 1170, 'tick home pan call tick', 'again');
+  frame(A, aim, -480, 'tick blows pan drum tick', 'again');
+  frame(A, { ...look, lookAt: 11 }, 120, 'tick pan call');
+  frame(A, aim, -480, 'tick');
+  page.tickLen = 120;
+  frame(B, { ...look, lookAt: 11 }, 1020, 'tick');
+  page.tickLen = 30;
+  frame(B, { ...look, lookAt: 11 }, 1050, 'tick');
+  page.tickLen = 120;
+  frame(B, land, 450, 'tick home');
+  page.tickLen = 30;
+  frame(B, land, 480, 'tick');
+  return { trace, shape };
+
+}
+const old = run(base);
+assert.deepEqual(run(patch), old);
+assert.deepEqual(run(base, true), old);
+assert.deepEqual(run(patch, true), old);
+const mistakes = [
+  ['< 900 * rate', '<= 900 * rate'], ['< 250 * rate', '<= 250 * rate'],
+  ['since < home', 'since <= home'], ['> 40 * rate', '>= 40 * rate'],
+  ['kikGame === theGame', 'true'], ['w, tp, ms, rate);', 'w, tp, ms, 2);'],
+  [/((?:kikAt = -2 - w.lookAt; kikGame = theGame;))\n      ([^\n]*)/, '$2\n      $1']
+];
+for (const [from, to] of mistakes) {
+  const bad = patch.replace(from, to);
+  assert.notEqual(bad, patch);
+  for (const wrap of [false, true]) {
+    assert.throws(() => assert.deepEqual(run(bad, wrap).trace, old.trace), { code: 'ERR_ASSERTION' });
+  }
+}
+console.log('Matched', old.trace.filter(row => row[0] === 'end').length, 'frames,', old.trace.length,
+  'checkpoints. Caught', mistakes.length, 'faults. Matched direct and forwarding calls, own keys and descriptor flags.');

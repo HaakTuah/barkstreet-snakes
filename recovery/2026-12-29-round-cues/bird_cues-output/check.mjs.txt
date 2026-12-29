@@ -1,0 +1,139 @@
+// Designs 21 and 38. Each drawn aim, new watch and return home gets at most one cue per board.
+// Supply the trusted original round.js on stdin and run from a reviewed checkout with Node 24.
+const assert = process.getBuiltinModule('node:assert/strict');
+const { readFileSync } = process.getBuiltinModule('node:fs');
+const vm = process.getBuiltinModule('node:vm');
+
+function extract(source) {
+  const start = 'let drumDue = -1, drumGame = null, kikAt = -1, kikGame = null;\nfunction birdSounds() {';
+  const end = '\nfunction sounds(dying, wasAlive) {';
+  assert.equal(source.split(start).length, 2, 'missing or ambiguous bird selector');
+  assert.equal(source.split(end).length, 2, 'missing or ambiguous following selector');
+  assert(source.indexOf(start) < source.indexOf(end));
+  return source.slice(source.indexOf(start), source.indexOf(end));
+}
+
+function exercise(source) {
+  const calls = [], reads = [], trace = [];
+  const A = {}, B = {};
+  const id = game => {
+    assert(game === A || game === B || game === null, 'unknown game reference');
+    return game === A ? 'A' : game === B ? 'B' : null;
+  };
+  let homeTime;
+  const page = vm.createContext({
+    Engine: {
+      tickMs(...args) {
+        assert.equal(args.length, 1);
+        assert.equal(args[0], page.theGame);
+        calls.push(['tick', id(args[0])]);
+        return 128;
+      }
+    },
+    Render: { birdHome(...args) { calls.push(['home', ...args]); return homeTime; } },
+    Sound: {
+      drumBlows(...args) { calls.push(['blows', ...args]); return [0, 125, 320]; },
+      play(...args) { calls.push(['play', ...structuredClone(args)]); return 'ignored'; }
+    },
+    at(...args) { calls.push(['at', ...args]); return { pan: args[0] === 3 ? -0.6 : 0.7 }; }
+  });
+  const inspect = vm.runInContext(source + '\n() => [drumDue, drumGame, kikAt, kikGame]', page);
+  assert.equal(page.birdSounds.length, 0);
+  let drum = [-1, null], kik = [-1, null];
+
+  // Offsets in board milliseconds from tick 20. Binary fractions keep every edge exact.
+  function frame(label, game, bird, offset, expected, options = {}) {
+    const { rate = 1, state = 'running' } = options;
+    calls.length = reads.length = 0;
+    homeTime = options.homeTime ?? 192;
+    page.theGame = game;
+    page.state = state;
+    page.tickLen = 128 / rate;
+    const position = 20 + offset / 128;
+    page.drawAlpha = position - Math.floor(position);
+    if (game) {
+      game.tick = Math.floor(position) + 1;
+      game.woodpecker = bird && new Proxy(Object.freeze(bird), {
+        get(obj, key) { reads.push([key, calls.length]); return obj[key]; }
+      });
+    }
+    const result = page.birdSounds();
+    assert.equal(result, undefined, label);
+    assert.deepEqual(calls, expected, label);
+    if ('drum' in options) drum = [options.drum, id(game)];
+    if ('kik' in options) kik = [options.kik, id(game)];
+    const [due, dg, at, kg] = inspect();
+    const stateAfter = [due, id(dg), at, id(kg)];
+    assert.deepEqual(stateAfter, [...drum, ...kik], label);
+    trace.push({ label, calls: calls.slice(), reads: reads.slice(), stateAfter, result });
+  }
+
+  const watch = { x: 3, target: [], gaze: 0, came: 19, lookAt: 20, struckAt: -1 };
+  const home = { ...watch, x: 17, struckAt: 20 };
+  const aim = { ...watch, target: [1], strikeAt: 20, pecks: 3 };
+  const a = ['tick', 'A'], b = ['tick', 'B'], land = ['home'], blows = ['blows', 3];
+  const left = [['at', 3], ['play', 'call', { settle: true, pan: -0.6 }]];
+  const right = [['at', 17], ['play', 'call', { settle: true, pan: 0.7 }]];
+  const roll = (rate, delay, from, strike = 3) => [
+    ['at', 3], ['play', 'drum', { strike, rate, delay, from, pan: -0.6 }]
+  ];
+
+  frame('no board', null, null, 0, []);
+  frame('no bird', A, null, 0, []);
+  frame('paused', A, aim, -320, [], { state: 'paused' });
+  frame('no gaze', A, { ...watch, gaze: -1 }, 0, [a]);
+  frame('arrival', A, { ...watch, came: 20 }, 0, [a]);
+  frame('earlier look', A, { ...watch, came: 21 }, 0, [a]);
+
+  frame('target suppresses watch even when early', A, aim, -361, [a, blows]);
+  frame('40 ms lead', A, aim, -360, [a, blows, ...roll(1, 0.04, 0)], { drum: 20 });
+  frame('same aim, replaced bird', A, { ...aim }, -359, [a]);
+  frame('new game, 39 ms lead', B, aim, -359, [b, blows, ...roll(1, 0.039, 0)], { drum: 20 });
+  frame('fast just early', A, aim, -401, [a, blows], { rate: 2 });
+  frame('fast 40 ms lead', A, aim, -400, [a, blows, ...roll(2, 0.04, 0)], { rate: 2, drum: 20 });
+  frame('new strike, no peck count', A, { ...aim, pecks: undefined, strikeAt: 21 }, -192,
+    [a, ['blows', 0], ...roll(1, 0, 0, 0)], { drum: 21 });
+  frame('fast late start', A, aim, -1, [a, blows, ...roll(2, 0, 319)], { rate: 2, drum: 20 });
+  frame('at strike, latch miss', B, aim, 0, [b, blows], { drum: 20 });
+  frame('no replay of miss', B, aim, -20, [b]);
+  frame('just after strike', A, aim, 1, [a, blows], { drum: 20 });
+  frame('other board after miss', B, aim, -320, [b, blows, ...roll(1, 0, 0)], { drum: 20 });
+  frame('after strike, target suppresses landing', A, { ...aim, struckAt: 20 }, 192,
+    [a, blows], { drum: 20 });
+  frame('latched target still suppresses landing', A, { ...aim, struckAt: 20 }, 193, [a]);
+
+  frame('new watch', A, watch, 899, [a, ...left], { kik: -22 });
+  frame('same look', A, { ...watch }, 0, [a]);
+  frame('new game, same look', B, watch, 0, [b, ...left], { kik: -22 });
+  frame('watch expires exactly', A, watch, 900, [a], { kik: -22 });
+  frame('speed change cannot revive watch', A, watch, 901, [a], { rate: 2 });
+  frame('watch miss stays silent', A, watch, 10, [a]);
+  frame('next look after expiry', A, { ...watch, lookAt: 21 }, 1029, [a], { kik: -23 });
+  frame('fast watch inside', A, watch, 1799, [a, ...left], { rate: 2, kik: -22 });
+  frame('fast watch expires', B, watch, 1800, [b], { rate: 2, kik: -22 });
+
+  frame('return time unknown', A, home, 300, [a, land], { homeTime: Infinity });
+  frame('still returning', A, home, 191, [a, land]);
+  frame('landing despite gaze', A, home, 192, [a, land, ...right], { kik: 20 });
+  frame('already landed', A, home, 193, [a]);
+  frame('new game, same landing', B, home, 193, [b, land, ...right], { kik: 20 });
+  frame('last millisecond', A, home, 441, [a, land, ...right], { kik: 20 });
+  frame('landing expires exactly', B, home, 442, [b, land], { kik: 20 });
+  frame('speed change cannot revive landing', B, home, 443, [b], { rate: 2 });
+  frame('landing miss stays silent', B, home, 192, [b]);
+  frame('later landing expired', B, { ...home, struckAt: 21 }, 571, [b, land], { kik: 21 });
+  frame('fast landing inside', A, home, 691, [a, land, ...right], { rate: 2, kik: 20 });
+  frame('fast landing expires', B, home, 692, [b, land], { rate: 2, kik: 20 });
+  frame('watch replaces landing latch', B, watch, 0, [b, ...left], { kik: -22 });
+  frame('landing replaces watch latch', B, home, 192, [b, land, ...right], { kik: 20 });
+  frame('strike at tick zero', A, { ...home, struckAt: 0 }, -2368, [a, land, ...right], { kik: 0 });
+  frame('drum latch survives calls', A, aim, -320, [a]);
+  return trace;
+}
+
+const original = extract(readFileSync(0, 'utf8'));
+const candidate = extract(readFileSync('game/round.js', 'utf8'));
+const before = exercise(original), after = exercise(candidate);
+assert.deepEqual(after, before);
+console.log(before.length + ' frames per version, all expectations and traces match (' +
+  (original === candidate ? 'same source' : 'changed source') + ')');

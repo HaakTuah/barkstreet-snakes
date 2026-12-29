@@ -1,0 +1,94 @@
+// Design 21. The larger danger comes from a live rival head or too little clear space ahead.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
+
+assert.equal(process.versions.node.split('.')[0], '24');
+const hash = source => createHash('sha256').update(source).digest('hex');
+const main = '8327a61ab3e8b7f376e531b42ab889ae83a78e54b559aeeb0e5cf76baf48b5b2';
+function compile(file, allowed) {
+  // Only an inspected declaration may run, never other controller code.
+  const code = readFileSync(file, 'utf8').match(/^function dangerOf\(\) \{\n[\s\S]*?^\}\n/gm);
+  assert.equal(code?.length, 1);
+  assert.ok(allowed.includes(hash(code[0])), 'Unrecognized function');
+  return new Script('"use strict";\n' + code[0] + 'dangerOf()');
+}
+const base = compile(0, [main]);
+const candidate = 'b9b759b6b63712750e99b6dff1b1ebb7ca214eed4cef9dff77f923f07445341f';
+const current = compile('game/round.js', [process.argv[2] === '--before' ? main : candidate]);
+
+const ahead = [45, 46, 47]; // Grid side 10, facing east from (4,4).
+const cases = [
+  ['no player', { absent: true }, 0, []],
+  ['dead player', { dead: true }, 0, []],
+  ['no board', { noGame: true }, 0, []],
+  ['open', {}, 0, ahead],
+  ['overlap', { rivals: [[44]] }, 1, ahead],
+  ['nearest first', { rivals: [[34], [20]] }, 1, ahead],
+  ['nearest last', { rivals: [[20], [33]] }, .75, ahead],
+  ['diagonal', { rivals: [[23]] }, .5, ahead],
+  ['four away', { rivals: [[22]] }, .25, ahead],
+  ['five away', { rivals: [[12]] }, 0, ahead],
+  ['dead head and body', { deadRival: [45, 46] }, 0, ahead],
+  ['live head ahead', { rivals: [[45]] }, 1, [45]],
+  ['own body', { tail: [34, 35, 45] }, .85, [45]],
+  ['own tail second', { tail: [34, 35, 36, 46] }, .5, [45, 46]],
+  ['other body', { rivals: [[18, 28, 38, 48, 47, 46, 45]] }, .85, [45]],
+  ['other tail second', { rivals: [[18, 28, 38, 48, 47, 46]] }, .5, [45, 46]],
+  ['third blocked', { rivals: [[18, 28, 38, 48, 47]] }, 0, ahead],
+  ['wall now', { head: 49 }, .85, []],
+  ['west edge', { head: 41, dir: [-1, 0] }, .5, [40]],
+  ['north edge', { head: 24, dir: [0, -1] }, 0, [14, 4]],
+  ['south edge', { head: 84, dir: [0, 1] }, .5, [94]],
+  ['west hole', { dir: [-1, 0], holes: [43] }, .85, [43]],
+  ['south hole', { dir: [0, 1], holes: [64] }, .5, [54, 64]],
+  ['north hole', { dir: [0, -1], holes: [14] }, 0, [34, 24, 14]],
+  ['outside horizon', { holes: [43, 54, 48] }, 0, ahead],
+  ['hole before bodies', { holes: [45], rivals: [[45]] }, 1, [45]],
+  ['space dominates', { holes: [45], rivals: [[33]] }, .85, [45]],
+  ['proximity dominates', { holes: [46], rivals: [[33]] }, .75, [45, 46]],
+  ['equal contributions', { holes: [46], rivals: [[23]] }, .5, [45, 46]]
+];
+
+function run(script, { head = 44, dir = [1, 0], tail = [], rivals = [], holes = [], deadRival, absent, dead, noGame }) {
+  const trace = [], probes = [];
+  function watch(name, obj) {
+    return new Proxy(Object.freeze(obj), {
+      get(target, key) { trace.push(name + '.' + String(key)); return target[key]; },
+      has(target, key) { trace.push(name + ' has ' + String(key)); return key in target; }
+    });
+  }
+  const snake = (name, cells, alive) => watch(name, {
+    alive, dir: watch(name + '.dir', { x: dir[0], y: dir[1] }),
+    body: watch(name + '.body', cells.map((n, i) => watch(name + i, { x: n % 10, y: Math.floor(n / 10) })))
+  });
+  const me = snake('self', [head, ...tail], !dead);
+  const snakes = [me, ...rivals.map((cells, i) => snake('r' + i + '.', cells, true))];
+  if (deadRival) snakes.push(snake('out', deadRival, false));
+  const game = watch('board', {
+    snakes: watch('snakes', snakes),
+    holes: watch('holes', { has(n) { trace.push('probe ' + n); probes.push(n); return holes.includes(n); } })
+  });
+  const result = script.runInNewContext({
+    player() { trace.push('player'); return absent ? null : me; },
+    get theGame() { trace.push('game'); return noGame ? null : game; },
+    get GRID_SIZE() { trace.push('size'); return 10; }
+  }, { contextCodeGeneration: { strings: false, wasm: false } });
+  return { result, probes, trace };
+}
+
+const records = [];
+for (const [name, fixture, expected, probes] of cases) {
+  const before = run(base, fixture);
+  assert.equal(before.result, expected, name);
+  assert.deepEqual(before.probes, probes, name);
+  if (fixture.absent) assert.deepEqual(before.trace, ['player']);
+  if (fixture.dead) assert.deepEqual(before.trace, ['player', 'self.alive']);
+  if (fixture.noGame) assert.deepEqual(before.trace, ['player', 'self.alive', 'game']);
+  if (fixture.deadRival) assert.ok(!before.trace.includes('out.body'));
+  if (name === 'hole before bodies') assert.ok(!before.trace.includes('snakes.some'));
+  assert.deepEqual(run(current, fixture), before, name);
+  records.push([name, before]);
+}
+console.log(cases.length, 'passed, 0 failed, 0 skipped. Trace SHA-256', hash(JSON.stringify(records)));

@@ -1,0 +1,29 @@
+diff --git a/game/round.js b/game/round.js
+index 5ded07d0..286bde95 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -373,7 +373,13 @@ function birdSounds() {
+     if (to > 40 * rate) return;
+     drumDue = w.strikeAt; drumGame = theGame;
+     if (-to < long) Sound.play('drum', { strike: w.pecks || 0, rate, delay: Math.max(0, to) / rate / 1000, from: Math.max(0, -to), ...at(w.x) });
+-  } else if (w.gaze >= 0 && w.struckAt < 0 && w.lookAt > w.came && !(kikAt === -2 - w.lookAt && kikGame === theGame)) { // (entry 6: watching, a soft "kik!" as it lands at each new vantage)
++  } else birdSounds.settle(w, tp, ms, rate);
++}
++
++// A new vantage and a return home share one call. Remember even a missed
++// landing, so a later frame at a different speed cannot replay it.
++birdSounds.settle = (w, tp, ms, rate) => {
++  if (w.gaze >= 0 && w.struckAt < 0 && w.lookAt > w.came && !(kikAt === -2 - w.lookAt && kikGame === theGame)) {
+     kikAt = -2 - w.lookAt; kikGame = theGame;
+     if ((tp - w.lookAt) * ms < 900 * rate) Sound.play('call', { settle: true, ...at(w.x) });
+   } else if (w.struckAt >= 0 && !(kikAt === w.struckAt && kikGame === theGame)) {
+@@ -382,7 +388,8 @@ function birdSounds() {
+     kikAt = w.struckAt; kikGame = theGame;
+     if (since - home < 250 * rate) Sound.play('call', { settle: true, ...at(w.x) });
+   }
+-}
++};
++
+ function sounds(dying, wasAlive) {
+   const me = player();
+   let knocked = false;

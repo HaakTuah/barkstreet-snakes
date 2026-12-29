@@ -1,0 +1,32 @@
+diff --git a/game/round.js b/game/round.js
+index 5ded07d0..2ef7a12d 100644
+--- a/game/round.js
++++ b/game/round.js
+@@ -373,14 +373,19 @@ function birdSounds() {
+     if (to > 40 * rate) return;
+     drumDue = w.strikeAt; drumGame = theGame;
+     if (-to < long) Sound.play('drum', { strike: w.pecks || 0, rate, delay: Math.max(0, to) / rate / 1000, from: Math.max(0, -to), ...at(w.x) });
+-  } else if (w.gaze >= 0 && w.struckAt < 0 && w.lookAt > w.came && !(kikAt === -2 - w.lookAt && kikGame === theGame)) { // (entry 6: watching, a soft "kik!" as it lands at each new vantage)
+-    kikAt = -2 - w.lookAt; kikGame = theGame;
+-    if ((tp - w.lookAt) * ms < 900 * rate) Sound.play('call', { settle: true, ...at(w.x) });
+-  } else if (w.struckAt >= 0 && !(kikAt === w.struckAt && kikGame === theGame)) {
+-    const since = (tp - w.struckAt) * ms, home = Render.birdHome();
+-    if (since < home) return;
+-    kikAt = w.struckAt; kikGame = theGame;
+-    if (since - home < 250 * rate) Sound.play('call', { settle: true, ...at(w.x) });
++  } else settle(w, tp, ms, rate);
++
++  // Remember even a missed landing so a change of speed cannot replay it.
++  function settle(w, tp, ms, rate) {
++    if (w.gaze >= 0 && w.struckAt < 0 && w.lookAt > w.came && !(kikAt === -2 - w.lookAt && kikGame === theGame)) {
++      kikAt = -2 - w.lookAt; kikGame = theGame;
++      if ((tp - w.lookAt) * ms < 900 * rate) Sound.play('call', { settle: true, ...at(w.x) });
++    } else if (w.struckAt >= 0 && !(kikAt === w.struckAt && kikGame === theGame)) {
++      const since = (tp - w.struckAt) * ms, home = Render.birdHome();
++      if (since < home) return;
++      kikAt = w.struckAt; kikGame = theGame;
++      if (since - home < 250 * rate) Sound.play('call', { settle: true, ...at(w.x) });
++    }
+   }
+ }
+ function sounds(dying, wasAlive) {
