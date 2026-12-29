@@ -1,0 +1,70 @@
+// Run with the pinned source tree as working directory. No engine, canvas or game boot.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+const lines = (file, first, last) => readFileSync(file, 'utf8').split('\n').slice(first - 1, last).join('\n');
+const isolated = [lines('render/jumps.js',112,162), lines('game/banners.js',87,90)].join('\n');
+const c = (x,y) => ({x,y});
+const north = c(0,-1), south = c(0,1), east = c(1,0);
+const now = 139500, tick = 90;
+const gate = { x:9, y:0, dx:0, dy:-1, tx:9, ty:23, owner:2, followed:[], wrappers:[] };
+const open = [{...gate, shutAt:now+2000-10*tick}];
+const reverse = [{...open[0], y:23, dy:1, ty:0}];
+const soon = [{...gate, shutAt:now+2000-22*tick}];
+const tight = [{...gate, shutAt:now+2000-21*tick}];
+const longWrap = now+12000-132*tick, shortWrap = now+12000-133*tick;
+// Handwritten distances on this single clear lane, with first crossing on move two.
+// A timed gate here has neither a spanning wrapper nor a flight over the entry.
+const validSecond = p => p.x === 9 && p.y === 0 && p.dx === 0 && p.dy === -1
+  && p.tx === 9 && p.ty === 23 && p.shutAt > now+tick;
+assert.deepEqual([open,reverse,[],tight,soon].map(ps=>ps.some(validSecond)),[true,false,false,true,false]);
+assert.ok(longWrap > now+tick && shortWrap <= now+tick && shortWrap > now);
+const live = (id,dir,body) => ({id,alive:true,dir,body,grow:0,flight:null,stunUntil:-1,wrapUntil:-1});
+const lane = (...ys) => ys.map(y=>c(9,y));
+const across = (...xs) => xs.map(x=>c(x,22));
+const target = c(9,22), first = lane(1,2,3,4);
+const via = h => h.y - gate.y + 1 + gate.ty - target.y;
+assert.deepEqual(first.slice(0,2).map(via), [3,4]);
+assert.ok(via(first[0]) < 4 && via(first[0]) >= 3);
+const route = lane(1,0,23,22,21);
+assert.deepEqual(route[via(first[0])],target);
+assert.deepEqual(route.slice(-first.length).reverse()[1],target); // neck at touchdown
+assert.equal(5-2+1,4); // four moves left to land after flying two
+assert.deepEqual(c(5,22-4),c(5,18)); // north instead, four clear steps
+
+const distant = {...live(2,east,[]),alive:false}; // prior opener no longer in play
+function draw(n, body, portals, {dir=north,wrapUntil=-1,reduced=true}={}) {
+  // Independent snapshots after a held gold hop from (3,22) over a hole at (4,22).
+  const h = 9-n, flier = live(0,east,across(h,h-1,h-2,h-3));
+  const rival = {...live(1,dir,body),wrapUntil};
+  const ring = {...target,n};
+  flier.flight = {dir:east,flown:6-n,gold:1,held:1,over:[],land:c(h+1,22),ring};
+  const game = {time:now+(4-n)*tick, snakes:[flier,rival,distant], portals};
+  const strokes = [], arcs = [];
+  const ctx = { beginPath(){}, arc(x,y,r){arcs.push([x,y,r])}, stroke(){strokes.push(this.strokeStyle)} };
+  const env = {game,theGame:game,ctx,CELL:10,viewerId:0,anim:new Map(),INK:'ink',SKY:'sky',HONEY:'honey',
+    reduced,frameDt:15,colorOf:s=>'snake'+s.id,mix:(base,by,k)=>[base,by,k]};
+  const {drawLandings,takerOf,ringsInReach,ringDist} = runInNewContext(isolated+
+    '\n({drawLandings,takerOf,ringsInReach,ringDist})',env);
+  drawLandings(0);
+  assert.deepEqual(arcs,[[95,225,3.8]]);
+  assert.equal(strokes.length,2);
+  assert.equal(strokes[0],'ink');
+  return [ringDist(body[0],ring),ringDist(body[1],ring),ringsInReach(rival).includes(flier),
+    takerOf(flier,ring)?.id ?? null,strokes[1]];
+}
+const honey=[21,20,false,null,'honey'];
+for (const ps of [open,reverse,[],tight,soon]) assert.deepEqual(draw(4,first,ps),honey);
+for (const wrapUntil of [longWrap, shortWrap]) assert.deepEqual(draw(4,first,[],{wrapUntil}),honey);
+assert.deepEqual(draw(4,first,open,{reduced:false}),honey);
+assert.deepEqual(draw(3,lane(0,1,2,3),open),[22,21,false,null,'honey']);
+const race = k => ['honey','snake1',k];
+assert.deepEqual(draw(2,lane(23,0,1,2),[{...open[0],followed:[1]}]),[1,22,true,1,race(1)]);
+assert.deepEqual(draw(1,lane(22,23,0,1),[{...open[0],followed:[1]}]),[0,1,false,null,'honey']);
+const straight = lane(19,18,17,16);
+assert.deepEqual(draw(4,straight,[],{dir:south}),[3,4,true,1,race(1)]);
+assert.deepEqual(draw(4,straight,[],{dir:south,reduced:false}),[3,4,true,1,race(0.1)]);
+assert.deepEqual(draw(3,straight,[],{dir:south}),[3,4,false,null,'honey']); // simultaneous
+assert.deepEqual(draw(4,[...lane(19,20,21),c(8,21)],[]),[3,2,true,null,'honey']); // receding
+console.log('Confirmed. Northbound legal 3/4: honey at n=4 and 3, tint requested at n=2. Flat 3/4: tint. Controls passed.');

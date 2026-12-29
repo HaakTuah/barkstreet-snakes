@@ -1,0 +1,159 @@
+// From the pinned source tree with Node 24.22.3. Isolated selectors, tint and geometry only.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+assert.equal(process.versions.node,'24.22.3');
+const lines = (file,i,j) => readFileSync(file,'utf8').split('\n').slice(i-1,j).join('\n');
+const source = lines('render/jumps.js',136,162);
+const game = {tick:1420,time:139500,portals:[],snakes:[],holes:new Set()};
+const env = {game,reduced:true,frameDt:15,colorOf:s=>'rival'+s.id,mix:(a,b,k)=>[a,b,k]};
+const current = runInNewContext(source+'\n({takerOf,ringTint,inRingReach,ringDist})',env);
+const flier = {id:0,alive:true,flight:{}};
+const c=(x,y)=>({x,y});
+const row=(y,...xs)=>xs.map(x=>c(x,y)), col=(x,...ys)=>ys.map(y=>c(x,y));
+const snake=(body,id=1,extra={})=>({id,alive:true,body,flight:null,wrapUntil:-1,stunUntil:-1,...extra});
+const gate=(x,y,dx,dy,left=1100)=>({x,y,dx,dy,tx:(x+dx+24)%24,ty:(y+dy+24)%24,shutAt:left===0?0:game.time+left});
+const north=gate(9,0,0,-1), east=gate(23,13,1,0);
+const start=snake(col(9,1,2,3,4));
+const marker=(x,y,n)=>({...c(x,y),n});
+const inland=marker(9,22,4), exit=n=>marker(0,13,n);
+const choose = process.argv.includes("--current") ? current.takerOf : proposed;
+function check(name,ring,rivals,gates,want,old=null) {
+  game.snakes=[flier,...rivals];
+  game.portals=gates;
+  assert.equal(current.takerOf(flier,ring)?.id??null,old,'pinned selection, '+name);
+  assert.equal(choose(flier,ring)?.id??null,want,name);
+}
+check('three from four via top edge',inland,[start],[north],1);
+check('landing on exit',exit(5),[snake(row(13,20,19,18,17))],[east],1);
+check('two steps to entry',marker(9,22,5),[snake(col(9,2,3,4,5))],[north],1);
+check('already through',marker(9,22,2),[snake(col(9,23,0,1,2))],[north],1,1);
+check('fresh exit',exit(5),[snake(row(13,20,19,18,17))],[gate(23,13,1,0,2000)],1);
+check('three to exit',exit(4),[snake(row(13,21,20,19,18))],[east],1);
+check('two to exit',exit(3),[snake(row(13,22,21,20,19))],[east],1);
+check('one to exit',exit(2),[snake(row(13,23,22,21,20))],[gate(23,13,1,0,20)],1);
+check('one move left',exit(1),[snake(row(13,0,23,22,21))],[east],null);
+check('head tie',exit(4),[snake(row(13,20,19,18,17))],[east],null);
+check('edge absent',inland,[start],[],null);
+check('wrong direction',inland,[start],[gate(9,23,0,1)],null);
+check('wrong column',inland,[start],[gate(8,0,0,-1)],null);
+check('must pass through neck',inland,[snake([c(9,1),c(9,0),c(8,0),c(7,0)])],[north],null);
+check('leaving, could still turn',exit(5),[snake([c(22,14),c(22,13),c(21,13)])],[east],null);
+check('changing lane',exit(5),[snake(row(14,21,20,19,18))],[east],1);
+check('two edges',marker(0,23,4),[snake(col(23,1,2,3))],[gate(23,0,1,0),gate(0,0,0,-1)],1);
+check('second edge closed',marker(0,23,4),[snake(col(23,1,2,3))],[gate(23,0,1,0)],null);
+check('dead',inland,[{...start,alive:false}],[north],null);
+check('airborne',inland,[{...start,flight:{}}],[north],null);
+check('stunned beyond budget',inland,[{...start,stunUntil:game.tick+3}],[north],null);
+for(const [left,want] of [[20,null],[90,null],[110,1]]) {
+  check('second move to exit '+left,exit(3),[snake(row(13,22,21,20,19))],[gate(23,13,1,0,left)],want);
+  check('gate expires '+left,inland,[start],[gate(9,0,0,-1,left)],want);
+  check('personal wrap '+left,inland,[{...start,wrapUntil:game.time+left}],[],want);
+}
+check('different snake wraps',inland,[start,snake(row(12,4,3,2),2,{wrapUntil:game.time+200})],[],null);
+check('just turned away, short gate',exit(5),[snake([c(22,14),c(22,13),c(21,13)])],[gate(23,13,1,0,200)],null);
+check('entry still spanned',inland,[start,snake([c(10,23),c(9,23),c(9,0),c(8,0)],2)],[gate(9,0,0,-1,0)],null);
+game.holes.add(23*24+9);
+check('hole on exit',inland,[start],[north],null);
+game.holes.clear();
+const local=snake(col(9,19,18,17,16),2);
+check('same lane',inland,[local],[],2,2);
+check('flat tie, first listed',inland,[local,start],[north],2,2);
+check('crossing tie, first listed',inland,[start,local],[north],1,2);
+check('closer flat',inland,[start,snake(col(9,20,19,18),2)],[north],2,2);
+check('closer across',marker(9,22,5),[snake(col(9,18,17,16),2),start],[north],1,2);
+check('receding flat',inland,[snake(col(9,19,20,21))],[],null);
+check('boundary depth',marker(9,22,3),[local],[],null);
+check('no horizon',c(9,22),[start],[north],null);
+for (const length of [3,4]) {
+  const early=snake(row(13,22,21,20,19).slice(0,length));
+  check('early arrival '+length,exit(5),[early],[east],1);
+  const headPath=[23,0,1,2,3]; // five unit moves from 22
+  assert.equal(headPath.slice(-length).includes(0),length>5-2);
+}
+
+// Inert selector. Ordinary geometry remains the original predicate. Only add a
+// second route for a rival too far across the bark, at most four moves away.
+function proposed(flier,ring) {
+  const budget=ring.n-1;
+  if (!(budget>=1)) return null;
+  let best=null,score=Infinity;
+  for (const s of game.snakes) {
+    if (s===flier || !s.alive || s.flight || s.body.length<2) continue;
+    const [h,neck]=s.body;
+    const flat=p=>current.ringDist(p,ring);
+    let d=flat(h);
+    if (current.inRingReach(h,ring)) {
+      if (d>=flat(neck)) continue;
+    } else {
+      if (budget>4 || s.stunUntil>game.tick || !(s.wrapUntil>game.time || game.portals.length)) continue;
+      // A torus only bounds travel from below. Each actual edge must be available.
+      const distance=(x,y)=>{const a=Math.abs(x-ring.x),b=Math.abs(y-ring.y);return Math.min(a,24-a)+Math.min(b,24-b)};
+      if (distance(h.x,h.y)>budget) continue;
+      const at=[game.time];
+      for(let i=1;i<budget;i++) {
+        const t=at.at(-1),k=game.tick+i-1;
+        at.push(t+(k<3 ? 170-50*k/3 : Math.max(90,120-30*t/120000)));
+      }
+      function shortest(p,prev,depth,limit,reference) {
+        if (!distance(p.x,p.y)) return depth;
+        if (depth+distance(p.x,p.y)>limit) return Infinity;
+        let result=Infinity;
+        const time=at[Math.max(0,depth-Number(reference))];
+        for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const x=(p.x+dx+24)%24,y=(p.y+dy+24)%24;
+          if (prev && x===prev.x && y===prev.y) continue;
+          if (depth+1+distance(x,y)>limit) continue;
+          if ((x!==p.x+dx || y!==p.y+dy) && !(s.wrapUntil>time) &&
+              !game.portals.some(q=>q.x===p.x && q.y===p.y && q.dx===dx && q.dy===dy &&
+                q.tx===x && q.ty===y && (q.shutAt===0 || q.shutAt>time))) continue;
+          // Conservative for the candidate only. No private growth, queued turns or future plans.
+          if (!reference && (game.holes.has(y*24+x) ||
+            game.snakes.some(o=>o.alive && !o.flight && o.body.some(b=>b.x===x&&b.y===y)))) continue;
+          result=Math.min(result,shortest(c(x,y),p,depth+1,limit,reference));
+        }
+        return result;
+      }
+      d=shortest(h,neck,0,budget,false);
+      if (!Number.isFinite(d) || shortest(neck,null,0,d,true)<=d) continue;
+    }
+    if (d<score) {best=s; score=d}
+  }
+  return best;
+}
+
+// Retain original tint memory across calls. Six increments of 15 ms to one fixed 90 ms tick.
+const gold='#fde68a', rival=snake(row(13,20,19,18,17));
+env.reduced=false;
+const ramp=Array.from({length:10},()=>current.ringTint(flier,gold,rival)[2]);
+assert.deepEqual(ramp,[.1,.2,.3,.4,.5,.6,.7,.8,.9,1]);
+const fade=Array.from({length:6},()=>current.ringTint(flier,gold,null)[2]);
+assert.deepEqual(fade,[.9,.8,.7,.6,.5,.4]);
+env.reduced=true;
+assert.equal(current.ringTint(flier,gold,null),gold);
+assert.deepEqual(current.ringTint(flier,gold,rival),[gold,'rival1',1]);
+
+// At full opacity the elliptical field and 6-unit rim cover parts of an exit landing.
+// Fixed reduced-motion geometry only. No canvas, rasterisation, glow or player judgement.
+const outline=runInNewContext(lines('render/portals.js',37,47)+'\nportalOutline');
+const points=outline(32,16,0,.3,0);
+function covered(x,y) {
+  if ((x/32)**2+(y/16)**2<=1) return true;
+  return points.some(([ax,ay],i)=>{
+    const [bx,by]=points[(i+1)%points.length],dx=bx-ax,dy=by-ay;
+    const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)));
+    return Math.hypot(x-ax-t*dx,y-ay-t*dy)<=3;
+  });
+}
+function exposed(inward,radius) {
+  let free=0;
+  for(let k=0;k<360;k++) {
+    const a=k*Math.PI/180;
+    if (!covered(32*radius*Math.sin(a),32*(inward+.2+radius*Math.cos(a)))) free++;
+  }
+  return free;
+}
+const samples=[.32,.38,.44].map(r=>exposed(0,r));
+assert.deepEqual(samples,[0,0,59]);
+assert.equal(exposed(1,.38),360);
+console.log('Selection and tint checks passed. Outside exit field and rim, per 360 angles (inner, centre, outer):',samples);

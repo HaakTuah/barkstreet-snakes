@@ -1,0 +1,111 @@
+// Independent Node 24 arithmetic in cell units. No source imports or canvas.
+// From render/{core.js:76,jumps.js:125–129,portals.js:37–109}.
+// Axes x inward from oval centre, y tangent along its length.
+// Radius r about (0.2,0), angle a from inward normal.
+const pi = Math.PI, rad = pi/180
+const {min,max,hypot,sin,cos,acos,sqrt} = Math
+const minR = .945*cos(pi/56), half = 3/32
+
+// Upper bound on the missing sector of opaque coverage, across all phases.
+// For c=cos(a)>=0 solve 4(h+r*c)^2+r^2*(1-c^2)=s^2.
+// x>0 on the only cap outside the field. The nearest side of the main
+// stroke reaches at least half a line width past the inscribed ellipse.
+function sector(r,h,s) {
+  const b = 8*h*r
+  const c = (-b + sqrt(b*b - 12*r*r*(4*h*h+r*r-s*s)))/(6*r*r)
+  return 2*acos(min(1,c))/rad
+}
+for (const r of [.28,.32,.34,.38,.42,.44,.48])
+  console.log('radius, field gap, worst possible gap after rim (degrees)',r,sector(r,.2,1),sector(r,.2-half,minR))
+
+// Rounded closed strokes are the union of capsules on their chords.
+// A boundary along any radius stays within distance delta of its midpoint
+// for arcs of half-length delta. Certify the entire interval at once where
+// possible. Small unresolved boundary intervals are counted on both sides.
+function stroke(grow,phase,t,w) {
+  const points = Array.from({length:56},(_,i)=>{
+    const z=i*pi/28
+    const j=1+grow+.055*(.55*sin(7*z+11*t+phase)+.45*sin(13*z-17*t+2*phase))
+    return [.5*j*sin(z),j*cos(z)]
+  })
+  const edges=points.map(([x,y],i)=>{
+    const [X,Y]=points[(i+1)%56], dx=X-x,dy=Y-y
+    return [x,y,dx,dy,dx*dx+dy*dy]
+  })
+  return (x,y)=>{
+    let d2=Infinity
+    for (const [u,v,dx,dy,l] of edges) {
+      const du=x-u,dv=y-v
+      const t=max(0,min(1,(du*dx+dv*dy)/l))
+      d2=min(d2,(du-t*dx)**2+(dv-t*dy)**2)
+    }
+    return sqrt(d2)-w/64
+  }
+}
+function marginAt(t) {
+  const rim=stroke(0,0,t,6),trim=stroke(.1,0,t,1.8),core=stroke(-.015,2,t,2)
+  return (x,y)=>{
+    const field=(hypot(2*x,y)-1)/2
+    if(field < 0) return field
+    return min(field,rim(x,y),trim(x,y),core(x,y))
+  }
+}
+// field<0 shortcut is used only as a sufficient bound for inclusion.
+function gaps(r,margin) {
+  let free=0,uncertain=0
+  function divide(a,b) {
+    const m=(a+b)/2, d=margin(.2+r*cos(m),r*sin(m))
+    const reach=r*(b-a)/2+1e-12
+    if (d < -reach) return
+    if (d > reach) { free+=b-a; return }
+    if (b-a<1e-8) { uncertain+=b-a; return }
+    divide(a,m)
+    divide(m,b)
+  }
+  divide(0,pi*2)
+  return [free/rad,(free+uncertain)/rad]
+}
+const still=marginAt(.3)
+for (const r of [.32,.38,.44]) console.log('still radius, free degrees interval',r,gaps(r,still))
+// Explicit joint phases of the two periodic expressions, independent of
+// the game clock. These are counterexamples, not a distribution.
+for (const t of [pi/6,pi/2,5*pi/6,7*pi/6,3*pi/2,11*pi/6,0,pi/18]) {
+  const r=.38+.04*sin(9*t)
+  const margin=marginAt(t)
+  console.log('phase, radius, centreline and outer free degrees',t,r,gaps(r,margin),gaps(r+.06,margin))
+}
+for (const f of [1,.595,.55,.46,.415,.01]) {
+  console.log('alpha, outward half transmission bounds, two full-strength layers',f,(1-f)*(1-.3*f)**3,1-f,(1-f)**2)
+}
+console.log('outward half max q, proposed static ink max q, nearest rim min q',hypot(.4,.48),hypot(.4,.49),minR-2*half)
+
+// Bound the fraction of the entire coloured annulus outside the field,
+// rim, trim and core. Use exact sector area and a conservative displacement
+// bound (radial distance plus arc length). No raster or image sampling.
+function area(r,margin) {
+  let free=0,uncertain=0
+  function divide(a,b,lo,hi) {
+    const angle=(a+b)/2, radius=(lo+hi)/2
+    const radial=(hi-lo)/2, arc=radius*(b-a)/2
+    const d=margin(.2+radius*cos(angle),radius*sin(angle))
+    const reach=radial+arc+1e-12
+    if (d < -reach) return
+    const weight=(b-a)*(hi*hi-lo*lo)/2
+    if (d > reach) { free+=weight; return }
+    if (reach < .00005) { uncertain+=weight; return }
+    if (radial>=arc) {
+      divide(a,b,lo,radius)
+      divide(a,b,radius,hi)
+    } else {
+      divide(a,angle,lo,hi)
+      divide(angle,b,lo,hi)
+    }
+  }
+  divide(0,2*pi,r-.06,r+.06)
+  const total=pi*((r+.06)**2-(r-.06)**2)
+  return [100*free/total,100*(free+uncertain)/total]
+}
+console.log('still free area percent',area(.38,still))
+for(const t of [pi/2,5*pi/6]) {
+  console.log('phase, free area percent',t,area(.38+.04*sin(9*t),marginAt(t)))
+}
