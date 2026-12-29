@@ -1,0 +1,59 @@
+// #843. A local name survives saving and scoring. Truncated stats recover on the next write.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { createContext, runInContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('records.js', 'utf8');
+assert.equal(createHash('sha256').update(source).digest('hex'),
+  '101579b18f9463ab6991214732c2a414f2af9ff2042ed852f40642b98ba2b856');
+
+function open(store) {
+  const localStorage = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: key => store.delete(key),
+  };
+  const context = createContext({ window: {}, localStorage, Date: { now: () => 42 } },
+    { codeGeneration: { strings: false, wasm: false } });
+  runInContext(source, context, { filename: 'records.js', timeout: 1000 });
+  return context.window.SnakeRecords;
+}
+
+const score = { id: 's1', owner: 'test0001', date: 42, place: 1, won: true, eaten: 3, survived: 1000 };
+let failed = 0;
+function check(label, ok) {
+  console.log(ok ? 'PASS' : 'FAIL', label);
+  if (!ok) failed++;
+}
+
+function roundTrip(label, input, expected) {
+  const store = new Map();
+  const records = open(store);
+  check(label + ' clean', records.cleanName(input) === expected);
+  check(label + ' save', records.setName(input) === expected && JSON.parse(store.get('snake-name')) === expected);
+  const next = open(store);
+  const name = next.getName();
+  check(label + ' read', name === expected && name.isWellFormed());
+  const id = next.recordPlayer(score);
+  const row = open(store).scores().find(e => e.id === id);
+  check(label + ' local row', row?.name === expected && row.name.isWellFormed());
+  console.log('  code points / UTF-16 units / well formed (expected, read, row)',
+    ...[expected, name, row.name].map(s => [[...s].length, s.length, s.isWellFormed()].join('/')));
+}
+
+const token = 'x'.repeat(15);
+roundTrip('16 units', 'x'.repeat(14) + '🐍', 'x'.repeat(14) + '🐍');
+roundTrip('16 points', token + '🐍', token + '🐍');
+roundTrip('17 points', '🐍' + token + 'z', '🐍' + token);
+
+const store = new Map([['snake-stats', '{"played":9']]);
+const records = open(store);
+const expected = { played: 0, wins: 0, draws: 0, places: [0, 0, 0, 0], killers: {}, totalEaten: 0 };
+check('truncated JSON starts empty', isDeepStrictEqual(structuredClone(records.stats()), expected));
+records.recordPlayer(score);
+const after = { ...expected, played: 1, wins: 1, places: [1, 0, 0, 0], totalEaten: 3 };
+check('freshly opened records recover', isDeepStrictEqual(structuredClone(open(store).stats()), after));
+process.exitCode = failed ? 1 : 0;

@@ -1,0 +1,74 @@
+// Challenged 2026-12-29. Run from the pinned project's root.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.version, 'v24.22.3');
+const source = readFileSync('records.js', 'utf8');
+assert.equal(createHash('sha256').update(source).digest('hex'),
+  '101579b18f9463ab6991214732c2a414f2af9ff2042ed852f40642b98ba2b856');
+const current = "typeof n === 'string' && n.trim() && n !== OLD_DEFAULT ? n.slice(0, MAX_NAME) : DEFAULT_NAME";
+const getters = {
+  current,
+  slice: current.replace('n.slice(0, MAX_NAME)', "[...n].slice(0, MAX_NAME).join('')"),
+  guarded: "typeof n === 'string' ? rowName({ name: n }) : DEFAULT_NAME",
+  naive: 'cleanName(n) || DEFAULT_NAME',
+};
+const score = { place: 1, eaten: 1, survived: 42, won: true, id: 'score', date: 42, owner: 'test0001' };
+const x = 'x'.repeat(15), end = x + '🐍', front = '🐍' + x, limit = '🐍'.repeat(16);
+function test(variant, label, { input, saved, expected, blocked = false }) {
+  const code = source.replace(current, getters[variant]);
+  const store = new Map(saved === undefined ? [] : [['snake-name', JSON.stringify(saved)]]);
+  const unavailable = () => { throw Error('unavailable'); };
+  const localStorage = blocked ? { getItem: unavailable, setItem: unavailable, removeItem: unavailable } : {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: k => store.delete(k),
+  };
+  function open() {
+    const window = {};
+    runInNewContext(code, { window, localStorage, Date: { now: () => 42 } },
+      { filename: 'records.js', timeout: 1000, contextCodeGeneration: { strings: false, wasm: false } });
+    return window.SnakeRecords;
+  }
+  const first = open();
+  if (input !== undefined) {
+    assert.equal(first.setName(input), expected);
+    if (!blocked) assert.equal(store.get('snake-name'), JSON.stringify(expected));
+  }
+  const before = store.get('snake-name');
+  const records = blocked ? first : open();
+  const old = variant === 'current' || variant === 'slice';
+  let read = expected;
+  if (variant === 'current' && input !== undefined) read = expected.slice(0, 16);
+  if (saved !== undefined && old && saved.trim() && saved !== 'You') read = saved;
+  if (variant === 'naive' && saved?.trim() === 'You') read = 'You';
+  for (const api of [first, records]) {
+    assert.equal(api.getName(), read, label);
+    assert.equal(api.hasName(), read !== 'Green', label);
+  }
+  const id = records.recordPlayer(score);
+  const row = (blocked ? records : open()).scores().find(e => e.id === id);
+  assert.equal(row.name, saved === undefined ? read : expected, label);
+  assert.equal(store.get('snake-name'), before, label);
+  if (blocked) assert.equal(open().getName(), 'Green');
+  if (variant === 'guarded') assert.ok(read.isWellFormed() && row.name.isWellFormed());
+  return [read, row.name];
+}
+const cases = {
+  at16: { input: x.slice(1) + '🐍', expected: x.slice(1) + '🐍' },
+  final: { input: end, expected: end },
+  initial: { input: front + 'z', expected: front },
+  all: { input: limit, expected: limit },
+  empty: { input: '', expected: 'Green' },
+  absent: { expected: 'Green' },
+  spaces: { saved: '  ', expected: 'Green' },
+  legacy: { saved: 'You', expected: 'Green' },
+  padded: { saved: ' You ', expected: 'Green' },
+  ordinary: { saved: ' Moss  Leaf ', expected: 'Moss Leaf' },
+  blocked: { input: end, expected: end, blocked: true },
+};
+for (const [label, data] of Object.entries(cases)) {
+  const results = Object.keys(getters).map(v => test(v, label, data));
+  console.log(label, JSON.stringify(results));
+}

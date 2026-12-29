@@ -1,0 +1,17 @@
+PASS 16 units clean
+PASS 16 units save
+PASS 16 units read
+PASS 16 units local row
+  code points / UTF-16 units / well formed (expected, read, row) 15/16/true 15/16/true 15/16/true
+PASS 16 points clean
+PASS 16 points save
+FAIL 16 points read
+FAIL 16 points local row
+  code points / UTF-16 units / well formed (expected, read, row) 16/17/true 16/16/false 16/16/false
+PASS 17 points clean
+PASS 17 points save
+FAIL 17 points read
+FAIL 17 points local row
+  code points / UTF-16 units / well formed (expected, read, row) 16/17/true 15/16/true 15/16/true
+PASS truncated JSON starts empty
+PASS freshly opened records recover
