@@ -1,0 +1,123 @@
+// Emit only inspected solo controller excerpts and a synthetic event fixture.
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node, '24.22.3');
+function pinned(path, hash) {
+  const src = readFileSync(path, 'utf8');
+  assert.equal(createHash('sha256').update(src).digest('hex'), hash);
+  return src;
+}
+const src = pinned(0, '047a923a78c0e3a4011a79cb0c28d68af32e95d51bfef44e7e2eff557d35d12f');
+const round = pinned('game/round.js', '9d66b8daf3290655ea35a9636bbd82190c2879e67df100f497762a1ac35fd701');
+function part(code, start, stop) {
+  const i = code.indexOf(start), j = stop ? code.indexOf(stop, i) : code.length;
+  assert(i >= 0 && j > i);
+  return code.slice(i, j);
+}
+const output = [
+  "import assert from 'node:assert/strict';",
+  `const listeners = new Map(), noop = () => {}, canvasEl = {contains: () => true};
+const document = {addEventListener(k,f){ if (!listeners.has(k)) listeners.set(k,[]); listeners.get(k).push(f) }};
+const window = document, nameInput = {}, pickerEl = {hidden:true}, recordsEl = pickerEl;
+const performance = {now:()=>1}, clearTimeout = noop, setTimeout = ()=>1, cardShownAt = -Infinity;
+const TUNE = {LEAP_WINDOW:5, TAP_STILL_PX:6}, hurdleAhead = ()=>true;
+const guesting = ()=>false, hosting = guesting, online = null, pendingCard = null;
+const beat = noop, toastEl = pickerEl, FLAVOR = {}, say = noop, pick = noop, touchFirst = false;
+const Chatter = {clearBubbles:noop}, showCard = noop, hideCard = noop, updateControls = noop;
+const overlay = {classList:{contains:()=>true}}, toastKind = '', toastLevel = '', toastOpts = {}, waiting = [];
+let theGame, state, waking, napOver, lastFrame, beatsLeft, beatTimer, flashedEver;
+let attempts, accepted, releases, unlocks, reads, cases = 0;
+const Sound = {unlock(){unlocks++}};
+const player = () => { reads++; return theGame.snakes[0] }, playerAlive = () => !!player()?.alive;
+const Engine = {
+  leap(g,p){ attempts++; if (!p.flight) { accepted++; p.jumpHeld=1; p.leapArmed=7 } },
+  letGo(g,p){ releases++; p.jumpHeld=0 },
+  flash(){ assert.fail('unexpected flash') }
+};
+function newGame() {}`,
+  part(round,'newGame.rounds =','// humans:'),
+  `function attachRound(went) {
+  const dealt = null, chosen = false;`,
+  part(round,'  newGame.rounds.set(theGame,','  const keys ='),
+  `  const flags = newGame.rounds.get(theGame);
+  flags.went = went;
+  Object.freeze(flags);
+}`,
+  part(round,'function pause()', 'function youDied()'),
+  part(src,'function power(', '// A friend sees'),
+  part(src,'const cardComing =', '// Copying the title'),
+  part(src,'const swipes =', '    if (!pickerEl.hidden) {'),
+  '  });',
+  part(src,"  onInput('touchstart'", 'function swiped(by)'),
+  part(src,'const endSwipe =','boardEl.addEventListener'),
+  part(src,"document.addEventListener('visibilitychange'",'// Online the round goes on while'),
+  part(src,"window.addEventListener('blur'"),
+  `function fresh(went = true) {
+  attempts = accepted = releases = reads = unlocks = 0;
+  document.hidden = waking = false;
+  state = went ? 'running' : 'countdown';
+  const p = {alive:true, jumpHeld:0, leapArmed:-1, flight:null};
+  Object.defineProperty(p,'leaps',{value:2});
+  theGame = Object.freeze({snakes:[p],tick:1});
+  attachRound(went);
+}
+function fire(type, e={}) {
+  for (const f of listeners.get(type) || []) f({type,target:canvasEl,preventDefault:noop,...e});
+}
+const key = ()=>fire('keydown',{key:' '}), keyUp = ()=>fire('keyup',{key:' '});
+const mouse = (kind,buttons,target=canvasEl)=>fire('pointer'+kind,{pointerType:'mouse',button:0,buttons,target});
+const left = ()=>mouse('down',1), lift = ()=>mouse('up',0,{}), chordUp = ()=>mouse('move',2);
+const finger = (kind,identifier=1)=>fire('touch'+kind,{changedTouches:[{identifier,clientX:1,clientY:1}]});
+function hold(id=1){ finger('start',id); held(swipes.get(id)); }
+function wake(){
+  pause(); resume();
+  assert.deepEqual([state,waking,beatsLeft],['countdown',true,1]);
+}
+function probe(label,fn,n,armed=7) {
+  swipes.clear(); fresh(); fn();
+  const p = player();
+  assert.deepEqual([releases,p.jumpHeld,p.leapArmed,p.leaps],[n,n?0:1,armed,2],label);
+  assert.equal(power.held.has(theGame), !n,label);
+  cases++;
+}
+const controls = [
+  ['key',key,keyUp], ['mouse',left,lift],
+  ['finger1',()=>hold(1),()=>finger('end',1)], ['finger2',()=>hold(2),()=>finger('cancel',2)]
+];
+for (const [a,down,up] of controls) {
+  probe(a,()=>{down(); wake(); up(); up(); assert.equal(attempts,1)},1);
+  for (const [b,second,otherUp] of controls) if (a!==b) {
+    for (const refused of [true,false]) for (const first of [true,false]) {
+      probe([a,b,refused,first].join('/'),()=>{
+        down();
+        if (refused) { player().flight = Object.freeze({held:1}); player().leapArmed=-1 }
+        second();
+        assert.deepEqual([attempts,accepted],[2,refused?1:2]);
+        wake(); (first?up:otherUp)();
+      },Number(first===refused),refused?-1:7);
+    }
+  }
+}
+probe('first chord lift',()=>{left();player().flight=true;key();wake();chordUp()},1);
+probe('Space wakes only',()=>{left();pause();key();keyUp();assert(waking);assert.equal(attempts,1)},0);
+probe('blur',()=>{left();wake();fire('blur')},1);
+probe('hidden',()=>{hold();wake();document.hidden=true;fire('visibilitychange')},1);
+probe('off board',()=>{key();wake();mouse('down',1,{});lift()},0);
+probe('dead',()=>{key();wake();player().alive=false;keyUp()},0);
+probe('wake power blocked',()=>{left();wake();key();left();fire('keydown',{code:'KeyE'});assert.equal(attempts,1)},0);
+probe('non-wake with marker',()=>{key();state='countdown';keyUp()},0);
+for (const stage of [pause,wake]) {
+  probe('cancel then card',()=>{left();mouse('cancel',0);stage();mouse('down',1,{});lift()},1);
+  probe('stale touch',()=>{hold();fresh();left();stage();finger('end')},Number(stage===pause));
+}
+probe('late hold',()=>{finger('start');fresh();key();held(swipes.get(1));assert.equal(attempts,2);wake();finger('end')},1);
+fresh(false);napNow();resume();
+assert.equal(waking,false);key();keyUp();left();lift();assert.deepEqual([attempts,releases],[0,0]);
+swipes.clear();fresh(false);theGame=null;state='ready';
+key();keyUp();left();lift();chordUp();finger('start');finger('end');fire('blur');
+assert.deepEqual([attempts,releases,reads,unlocks,swipes.size],[0,0,0,0,0]);
+console.log(cases,'hold probes and two controls matched, including known objections');
+`
+];
+console.log(output.join('\n'));

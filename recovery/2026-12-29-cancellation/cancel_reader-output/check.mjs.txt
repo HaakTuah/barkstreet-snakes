@@ -1,0 +1,62 @@
+// From the base checkout, pipe stdout to node --input-type=module.
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+assert.equal(process.versions.node,'24.22.3');
+const s=readFileSync('game/input.js','utf8');
+assert.equal(createHash('sha256').update(s).digest('hex'),'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14');
+function take(a,b){
+  const i=s.indexOf(a), j=s.indexOf(b,i);
+  assert(i>=0 && j>i);
+  return s.slice(i,j);
+}
+console.log(`
+import assert from 'node:assert/strict';
+const listeners={}, log=[], noop=()=>{}, canvasEl={}, mute={closest:q=>q==='button'?mute:null};
+const document={addEventListener(k,f){(listeners[k]??=[]).push(f)}};
+function send(k,props){for(const f of listeners[k]) f({type:k,target:canvasEl,preventDefault:noop,...props})}
+let state='running', theGame={}, now=1;
+const online=null, guesting=()=>false, hosting=guesting, Sound={unlock:noop};
+const performance={now:()=>now}, pickerEl={hidden:true}, recordsEl=pickerEl, nameInput={};
+const playerAlive=()=>true, player=()=>({alive:true,queue:[],dir:0});
+const powerOf=(_,k)=>log.push(k), resume=()=>log.push('wake');
+const pendingCard=null, askingStartOver=false, DEV=false;
+const TUNE={CARD_MASH_MS:350,TAP_JUMP_MS:80,TAP_STILL_PX:6,LEAP_WINDOW:5,
+  SWIPE_MIN_PX:12,SWIPE_CELLS:0.5,SWIPE_AXIS:1.5,SWIPE_SURE:2};
+const setTimeout=()=>1, clearTimeout=noop, tickLen=100, GRID_SIZE=32, boardPx=320;
+const steerTo=()=>log.push('steer'), unleap=()=>log.push('unleap'), hurdleAhead=()=>true, DIRS={right:0};
+${take("const KEYS =", "// Queue a turn")}
+${take("function power(", "const powerOf =")}
+${take("let tabbing =", "// Copying")}
+${take("let shiftAlone =", "// Swipes and taps")}
+${take("const swipes =", "// A touch lifting")}
+${take("const MOUSE_POWER =", "boardEl.addEventListener('contextmenu'")}
+send('pointerdown',{pointerType:'mouse',button:0,buttons:1,pointerId:1});
+state='paused';
+send('keydown',{key:'Tab'});
+send('focusin',{target:mute});
+send('keyup',{key:'Tab',target:mute});
+assert.equal(tabbed,mute);
+send('keydown',{key:' ',target:mute});
+assert.deepEqual(log,['leap']);
+send('keyup',{key:' ',target:mute});
+assert.deepEqual(log,['leap','letgo']);
+console.log('Tab-focused Space up during pause',log);
+log.length=0;
+state='running';
+function finger(k,identifier,clientX=0){send(k,{changedTouches:[{identifier,clientX,clientY:0}]})}
+finger('touchstart',7);
+finger('touchmove',7,8); // Cancel its timer below the swipe threshold.
+assert.equal(swipes.get(7).timer,0);
+now=5000;
+theGame={};
+finger('touchstart',9);
+now+=80;
+held(swipes.get(9));
+assert.equal(swipes.get(7).held,0);
+assert.equal(swipes.get(9).held,now);
+assert.deepEqual(log,['leap']);
+finger('touchmove',7,40);
+assert.deepEqual(log,['leap','steer','unleap']);
+console.log('Old finger moves during new hold',log);
+`);

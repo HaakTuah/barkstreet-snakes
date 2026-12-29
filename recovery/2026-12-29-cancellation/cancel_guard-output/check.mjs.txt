@@ -1,0 +1,107 @@
+// Emit a stand-alone dispatch check from the trusted controller. Pipe to node --input-type=module.
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+const code = readFileSync('game/input.js', 'utf8');
+const digest = createHash('sha256').update(code).digest('hex');
+assert.ok([
+  'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14',
+  '07b28c38b6b55ee6cda44051fabcf4ec27126f99d9b2dd66b15969bffb1ad03f',
+  'c6a81d1f950aaa68820513949f50a913c9ced238034162e11f3a0652e22eb142',
+].includes(digest));
+function section(start, end) {
+  const a = code.indexOf(start), b = code.indexOf(end, a);
+  assert.ok(a >= 0 && b > a);
+  return code.slice(a, b);
+}
+console.log(`
+import assert from 'node:assert/strict';
+function check(events) {
+  let state = 'running', waking = false, theGame = {}, me = {alive:true}, callback;
+  function listeners() {
+    const all = new Map();
+    return {
+      addEventListener(type, fn) {
+        if (!all.has(type)) all.set(type, []);
+        all.get(type).push(fn);
+      },
+      send(type, props) {
+        for (const fn of all.get(type) || []) fn({type, target:canvasEl, preventDefault(){}, ...props});
+      }
+    };
+  }
+  const document = listeners(), window = listeners(), canvasEl = {}, log = [];
+  const powerOf = (_, kind) => log.push(kind), guesting = () => false, hosting = guesting;
+  const player = () => me, playerAlive = () => me.alive, online = null, pendingCard = null, askingStartOver = false;
+  const pause = () => state = 'paused', resume = () => { state = 'countdown'; waking = true; };
+  const performance = {now: () => 1}, TUNE = {TAP_STILL_PX:6, TAP_JUMP_MS:80, LEAP_WINDOW:5, CARD_MASH_MS:350, CARD_TAP_MS:1}, Sound = {unlock(){}};
+  const recordsEl = {hidden:true}, pickerEl = recordsEl, nameInput = {}, cardShownAt = -Infinity;
+  const setTimeout = fn => { callback = fn; return 1; }, clearTimeout = () => {};
+  const hurdleAhead = () => true;
+  ${section("function power(", "const powerOf =")}
+  ${section("const cardComing =", "// P and Esc")}
+  ${section("let tabbing =", "// Copying")}
+  ${section("let shiftAlone =", "  if (!pickerEl.hidden) {")}
+  });
+  ${section("const swipes =", "document.addEventListener('touchmove'")}
+  ${section("const endSwipe =", "boardEl.addEventListener('contextmenu'")}
+  ${section("window.addEventListener('blur'", "// Nap right away")}
+  ${code.slice(code.indexOf("function napNow()"))}
+  const send = document.send, tickLen = 1, unleap = () => log.push('unleap');
+  const mouse = (type, button=0, target=canvasEl, pointerType='mouse') =>
+    send(type, {button, pointerType, buttons:type==='pointermove' ? 2 : type==='pointerdown' ? 1 : 0, target});
+  const touch = (type, identifier=1) => send(type, {changedTouches:[{identifier,clientX:0,clientY:0}]});
+  const actions = {
+    down:()=>mouse('pointerdown'), card:()=>mouse('pointerdown',0,{}), up:()=>mouse('pointerup'), away:()=>mouse('pointerup',0,{}),
+    cancel:()=>mouse('pointercancel',-1), pen:()=>mouse('pointercancel',-1,canvasEl,'pen'),
+    chord:()=>mouse('pointermove'), key:()=>send('keydown',{key:' '}), lift:()=>send('keyup',{key:' '}),
+    touch:()=>touch('touchstart'), hold:()=>callback(), end:()=>touch('touchend'), lost:()=>touch('touchcancel'),
+    tap2:()=>touch('touchstart',2), end2:()=>touch('touchend',2),
+    blur:()=>window.send('blur'), pause, wake:resume,
+    replace:()=>{theGame={}; me={alive:true};}, refuse:()=>me.flight=true, dead:()=>me.alive=false,
+    swipe:()=>swiped(swipes.get(1)), mark:()=>log.push('|'),
+    original:()=>{state='countdown';waking=false;}, repeat:()=>send('keydown',{key:' ',repeat:true})
+  };
+  for (const event of events.split(' ')) actions[event]();
+  return log.join(' ');
+}
+const tests = [
+  ['down wake up','leap letgo'], ['key wake lift','leap letgo'], ['touch hold wake end','leap letgo'],
+  ['down refuse key wake lift mark up','leap leap | letgo'],
+  ['down key wake up mark lift','leap leap | letgo'],
+  ['down wake key lift mark up','leap | letgo'], ['down pause chord mark up','leap letgo |'],
+  ['down wake chord mark up','leap letgo |'], ['down chord mark wake up','leap letgo |'],
+  ['card wake cancel away',''], ['key wake cancel mark lift','leap | letgo'],
+  ['down pen mark wake up','leap | letgo'], ['down replace wake cancel up','leap'],
+  ['down dead cancel','leap'], ['down blur mark cancel up','leap letgo |'],
+  ['down cancel wake mark cancel up','leap letgo |'], ['down cancel pause mark card away','leap letgo |'],
+  ['down pause cancel mark card away','leap letgo |'], ['down wake cancel mark card away','leap letgo |'],
+  ['down cancel key wake mark card away mark lift','leap letgo leap | | letgo'],
+  ['touch replace hold mark wake end','|'], ['touch replace end',''],
+  ['touch hold replace down mark end','leap leap |'], ['touch hold replace down pause mark lost','leap leap |'],
+  ['touch hold replace down wake mark lost up','leap leap | letgo'],
+  ['touch replace tap2 hold wake mark end mark end2','leap | | letgo'],
+  ['touch hold wake lost','leap letgo'], ['touch lost',''],
+  ['touch hold swipe','leap unleap'], ['touch hold replace swipe','leap'],
+  ['touch replace hold swipe',''], ['touch replace down wake hold mark end mark up','leap | | letgo'],
+  ['key repeat wake lift','leap letgo'], ['down pause key lift mark up','leap | letgo'],
+  ['key wake card away mark lift','leap | letgo'], ['down replace key wake cancel mark lift','leap leap | letgo'],
+  ['original down cancel up',''], ['down cancel pause mark cancel','leap letgo |'],
+  ['down cancel down wake up','leap letgo leap letgo'], ['down replace cancel','leap'],
+  ['touch hold tap2 hold wake end mark end2','leap leap | letgo'],
+  ['touch hold refuse tap2 hold wake end2 mark end','leap leap | letgo'],
+  ['key refuse touch hold wake lost mark lift','leap leap | letgo'],
+  ['key refuse down wake cancel mark lift','leap leap | letgo'],
+  ['touch hold refuse down wake cancel mark lost','leap leap | letgo'],
+  ['key wake blur mark lift','leap letgo |'], ['down wake blur mark up','leap letgo |'],
+  ['down wake cancel mark blur','leap letgo |'],
+];
+let failures = 0;
+for (const [events, expected] of tests) {
+  const actual=check(events);
+  if(actual !== expected) { failures++; console.log({events, actual, expected}); }
+}
+console.log({failures, total:tests.length});
+for(const events of ['down cancel blur', 'down blur cancel', 'down cancel up', 'key blur lift', 'touch hold blur lost']) console.log(events,check(events));
+process.exitCode = failures ? 1 : 0;
+`);
