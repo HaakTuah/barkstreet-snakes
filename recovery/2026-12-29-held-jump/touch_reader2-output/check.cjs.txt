@@ -1,0 +1,269 @@
+'use strict';
+// Run from the clean review checkout. Local, manually advanced clock, no live events.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+assert.equal(process.version, 'v24.22.3');
+assert.ok(!fs.existsSync('../STOP'));
+const candidate = process.argv[2] === 'candidate';
+const read = path => fs.readFileSync(candidate && path === 'game/banners.js' ? 0 : path, 'utf8');
+function part(path, start, end) {
+  const code = read(path), i = code.indexOf(start), j = code.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return code.slice(i, j);
+}
+const cfg = { window: {} };
+vm.runInNewContext(read('tuning.js'), cfg);
+const T = cfg.window.TUNING, GRID = T.GRID, x = 13;
+const up = {x: 0, y: -1}, left = {x: -1, y: 0};
+const cell = y => ({x, y});
+const keyOf = y => y * GRID + x;
+const engine = [
+  part('engine/core.js','const key =','const WEATHER'),
+  part('engine/core.js','function tickLength','// The act'),
+  part('engine/powers.js','function leap(','// The jump let go'),
+  part('engine/powers.js','const spent =','// A flash asked for'),
+  part('engine/powers.js','const hurdle =','// A golden flight'),
+  part('engine/powers.js','function leapGo','// A flash asked for, as'),
+  part('engine/weather.js','const burning =','\n'),
+  part('engine/core.js','const hungerLeft =','\n'),
+  part('engine/pits.js','function bridgeOver','// A head on the ground over'),
+  read('engine/food.js').slice(read('engine/food.js').indexOf('function shrink(')),
+  'function planGround(game) {' +
+  part('engine/step.js','  const dying = [], starving','  // Powers, for each') +
+  ' moving0 = moving; }',
+  read('engine/portals.js')
+].join('\n');
+const controller = [
+  part('online.js','  const DIR_NAMES =','\n'),
+  part('online.js','  function applyPlan(','  /** @param {Engine.Snake} s @returns'),
+  part('game/banners.js','// Is there something to hop','// Could a routine'),
+  part('game/input.js','function power(kind)','// A friend sees'),
+  part('game/input.js','const swipes =',"document.addEventListener('touchmove'")
+].join('\n');
+function board(y = 0) {
+  const p = {x, y:0, dx:0, dy:-1, tx:x, ty:GRID-1, owner:1, shutAt:17500, followed:[], wrappers:[]};
+  const me = {id:0, body:[y,y+1,y+2].map(cell), alive:true, isPlayer:true, lastAte:8000, nextStarve:20000, dir:up, queue:[], wrapUntil:0, grow:0, bank:0, restedAt:0, stunUntil:-1, leapArmed:-1};
+  const g = {snakes:[me], tick:134, time:16000, spits:[], portals:[p], holes:new Set(), fires:new Map(), events:[]};
+  let now = 10, callback;
+  const messages = [];
+  const ctx = {T, TUNE:T, GRID, GRID_SIZE:GRID, theGame:g, stamp:1, bodyStamp:[], bodyOwner:[], moving0:[],
+    player:()=>me, playerAlive:()=>me.alive, performance:{now:()=>now}, state:'running',
+    guesting:()=>false, hosting:()=>false, online:{room:{send:msg=>messages.push(msg.k)}},
+    Sound:{unlock(){}}, document:{addEventListener(_,cb){ctx.start=cb;}},
+    setTimeout(cb,ms){assert.equal(ms,T.TAP_JUMP_MS); callback=cb; return 1;}, clearTimeout(){}};
+  vm.runInNewContext(engine + '\n' + controller + '\nthis.Engine={leap,leapIn,tickMs:tickLength};this.powerOf=powerOf;this.swipes=swipes;',ctx);
+  ctx.tickLen=ctx.tickLength(g);
+  function hold(change=()=>{}) {
+    ctx.start({changedTouches:[{identifier:5,clientX:2,clientY:4}],target:{},preventDefault(){}});
+    change();
+    now+=T.TAP_JUMP_MS;
+    callback();
+    return me.leapArmed>=g.tick || messages.includes('leap');
+  }
+  function plan() {
+    assert.ok(g.snakes.every(s=>s.isPlayer && !s.autopilot));
+    ctx.planGround(g);
+    const legal=!!ctx.hopPlan(g,me);
+    if (me.leapArmed>=g.tick) ctx.hop(g,me);
+    return legal;
+  }
+  return {ctx,g,me,p,hold,messages,plan};
+}
+const exit = GRID-1, right = {x:1,y:0};
+function other(b,offset=3,params={}) {
+  const body=[0,1,2,3,4].map(j=>({x:x+offset-j,y:exit}));
+  const s={...b.me, id:1, body, queue:[], dir:right,...params};
+  b.g.snakes.push(s);
+  return s;
+}
+function hole(b,y=exit) {b.g.holes.add(keyOf(y));}
+function probe(label,b,expected,change) {
+  const armed=b.hold(change);
+  console.log(label,armed?'armed':'idle');
+  if (armed!==expected) process.exitCode=1;
+  return armed;
+}
+// Use after a safe clear move only. No food, other powers or collisions.
+function complete(b) {
+  const {ctx,g}=b;
+  for(const s of g.snakes){
+    assert.ok(!s.flight && s.tailMoves && s.next);
+    s.body.unshift(s.next); s.body.pop();
+  }
+  g.time+=ctx.tickLength(g); g.tick++;
+  ctx.portals(g);
+}
+function firstTap(b,guest) {
+  const {ctx,g,me}=b;
+  if (guest) guest.ctx.tapped({tap:true});
+  else ctx.tapped({tap:true});
+  b.plan();
+  const forced=g.events.some(e=>e.type==='leap' && e.now);
+  console.log('  later tap', forced?'forced over clear ground':'waits');
+  if (forced || me.flight) process.exitCode=1;
+}
+for(const due of [0,1]) {
+  const b=board();
+  other(b,3,{nextStarve:b.g.time+due,lastAte:b.g.time+due-T.HUNGER_MS});
+  const armed=probe('Penultimate exit segment, hunger due in '+due+' ms',b,due>0);
+  assert.equal(b.plan(),due>0);
+  if(due===0) {
+    assert.equal(b.g.snakes[1].body.length,4);
+    assert.equal(b.g.snakes[1].body.at(-1).x,x);
+    assert.equal(b.me.leapArmed>=b.g.tick,armed);
+    complete(b);
+    assert.ok(b.g.snakes[1].body.every(c=>c.x>x));
+    firstTap(b);
+  }
+}
+{
+  const b=board();
+  other(b,2);
+  // A third player spits straight down, then follows the queued right turn.
+  other(b,0,{id:2,body:[1,2,3].map(i=>({x:x+2,y:exit-i})),dir:{x:0,y:1},queue:[right],
+    cheek:{power:1,spitAt:b.g.tick,left:5}});
+  const armed=probe('Exit segment cleared by incoming mushroom',b,false);
+  assert.equal(b.plan(),false);
+  assert.ok(b.g.events.some(e=>e.type==='spat' && e.hit===1));
+  assert.equal(b.g.snakes[1].body.length,3);
+  assert.equal(b.me.leapArmed>=b.g.tick,armed);
+  complete(b); firstTap(b);
+}
+for (const [label,offset,attrs,want] of [
+  ['Moving tip',4,{},false], ['Growing tip',4,{grow:1},true],
+  ['Stunned tip',4,{stunUntil:135},true], ['Grounded segment',2,{},true],
+  ['Stunned tip removed by hunger',4,{stunUntil:135,nextStarve:16000,lastAte:4000},false]
+]) {
+  const b=board(); other(b,offset,attrs);
+  probe(label,b,want);
+  assert.equal(b.plan(),want);
+}
+for(const [label,offset,landing] of [
+  ['Lifted segment over exit',0,false],
+  ['Grounded neck of flier at exit',1,false],
+  ['Body returning to ground this move',0,true]
+]) {
+  const b=board(), o=other(b,offset);
+  const [head]=o.body, at=i=>({x:head.x+i,y:exit});
+  o.flight={dir:right,over:landing?[]:[at(1),at(2)],land:at(landing?1:3),flown:landing?3:1,
+    path:landing?[keyOf(exit)-2,keyOf(exit)-1,keyOf(exit)]:[keyOf(exit)+offset]};
+  probe(label+' (flier-only excluded)',b,false);
+  const legal=b.plan();
+  assert.equal(legal,landing || offset===1);
+  console.log('  engine can hop',legal);
+}
+for(const reserved of [true,false]) {
+  const b=board(); hole(b);
+  if (reserved) other(b,-1,{body:[1,2,3].map(i=>({x:x-i,y:exit-1}))});
+  else for (const i of [1,2,3]) hole(b,exit-i);
+  const armed=probe(reserved?'Landing targeted by other ground head':'Four holes, no landing',b,true);
+  assert.equal(b.plan(),false);
+  assert.equal(b.me.leapArmed,-1);
+  assert.equal(b.g.events.some(e=>e.type==='fizzle' && e.why==='landing'),armed);
+}
+for(const [from,until,want] of [[0,5,true],[-4,1,true],[1,6,false],[-4,0,false]]) {
+  const b=board();
+  b.g.fires.set(keyOf(exit),{from:b.g.tick+from,until:b.g.tick+until});
+  probe('Exit fire relative ['+from+','+until+')',b,want);
+  assert.equal(b.plan(),want);
+}
+for(const [gap,leaps] of [[0,0],[1,0],[1,1]]) {
+  const b=board(); hole(b);
+  b.me.restedAt=b.g.time+T.STAMINA_MS-T.JUMP_STAMINA_MS+gap;
+  b.me.leaps=leaps;
+  const ready=gap===0 || leaps>0;
+  assert.equal(b.ctx.Engine.leapIn(b.g,b.me),ready?0:1);
+  probe('Cooldown gap '+gap+' ms, golden charges '+leaps,b,ready);
+  assert.equal(b.plan(),ready);
+}
+{
+  const b=board(); hole(b); b.me.stunUntil=b.g.tick+1;
+  probe('Player stunned',b,false);
+  const c=board(); hole(c); c.me.flight={dir:up,land:cell(exit),over:[]};
+  probe('Player already in flight',c,false);
+}
+{
+  const b=board(); hole(b); b.p.shutAt=b.g.time+1;
+  probe('Last open move',b,true);
+  assert.equal(b.ctx.hurdleAhead(b.me,8),false);
+  assert.ok(b.plan());
+  const c=board(); hole(c); c.p.x++;
+  probe('Wrong portal',c,false);
+  const d=board(); hole(d); d.g.portals=undefined; probe('Portal list absent',d,false);
+  const e=board(); hole(e); e.p.dy=1; probe('Wrong direction',e,false);
+}
+{
+  const b=board(); hole(b);
+  probe('Queue turns away during timer',b,false,()=>b.me.queue.push(left));
+  const c=board(); hole(c);
+  c.me.body=[cell(0),{x:x-1,y:0},{x:x-2,y:0}]; c.me.dir=right; c.me.queue=[up,left];
+  probe('Queued through now, turns later',c,true); assert.ok(c.plan());
+  const d=board(); d.me.body=[cell(0),cell(exit),cell(exit-1)];
+  probe('Exit is own neck',d,false);
+}
+for (const bySame of [true,false]){
+  const b=board(); hole(b); b.hold();
+  b.ctx.swiped(bySame?b.ctx.swipes.get(5):{});
+  assert.equal(b.me.leapArmed,-1);
+}
+{
+  const b=board(); b.ctx.leap(b.g,b.me); b.hold();
+  assert.equal(b.me.leapNow,1); assert.ok(b.plan());
+  assert.ok(b.g.events.some(e=>e.type==='leap' && e.now));
+}
+{
+  const b=board(); hole(b); b.ctx.guesting=()=>true;
+  probe('Guest, exit hole',b,true);
+  const c=board(); c.ctx.guesting=()=>true; other(c,4);
+  probe('Guest, unsent growth appears as zero',c,false);
+  const d=board(); hole(d); d.ctx.guesting=()=>true;
+  const host=board(); hole(host); host.me.queue=[left];
+  for (const b of [d,host]) {
+    b.me.id=1;
+    b.g.snakes.unshift({...b.me,id:0,body:[5,6,7].map(y=>({x:2,y})),queue:[],dir:up});
+  }
+  d.ctx.online.room.send=msg=>{d.messages.push(msg.k); host.ctx.powerOf(host.me,msg.k);};
+  assert.equal(d.ctx.applyPlan(d.g,{k:d.g.tick,s:[0,[2,0,0]]},{left},1),true);
+  assert.equal(d.me.queue.length,0);
+  const sent=probe('Guest whose turn is queued only on host',d,false);
+  assert.equal(host.me.leapArmed>=host.g.tick,sent);
+  assert.equal(host.plan(),false); complete(host); firstTap(host,d);
+}
+// Explicitly deferred cases are expected idle here, even when later jumpable.
+for(const [label,y,target] of [['Approach then hole beyond exit',1,exit-1],['Clear exit then hole',0,exit-1],['Sixth cell',1,exit-4]]) {
+  const b=board(y); hole(b,target);
+  probe('Deferred: '+label,b,false);
+}
+{
+  const b=board(1); b.g.fires.set(keyOf(exit-1),{from:b.g.tick+2,until:b.g.tick+10});
+  probe('Deferred: fire starts on third cell',b,false);
+  const c=board(1); hole(c); c.p.shutAt=c.g.time+1;
+  probe('Closes while approaching',c,false);
+  assert.equal(c.plan(),false); complete(c); assert.equal(c.g.portals.length,0);
+}
+// Previous broader-scan regressions must stay absent, including the following tap.
+for (const situation of ['departing body','expiring fire','second queued turn']) {
+  const b=board(1);
+  if (situation==='departing body') other(b);
+  if (situation==='expiring fire') b.g.fires.set(keyOf(exit-1),{from:b.g.tick,until:b.g.tick+2});
+  if (situation==='second queued turn') {
+    b.me.dir=right; b.me.body=[0,1,2].map(i=>({x:x-i,y:1})); b.me.queue=[up,left]; hole(b,exit-1);
+  }
+  probe('Earlier regression: '+situation,b,false);
+  assert.equal(b.plan(),false); complete(b);
+  assert.equal(b.plan(),false); complete(b);
+  b.g.fires.clear();
+  firstTap(b);
+}
+// Same hunger blind spot on a pre-existing in-bounds line. Observe it on both.
+{
+  const b=board(10);
+  const o=other(b,3,{nextStarve:b.g.time,lastAte:b.g.time-T.HUNGER_MS});
+  for(const c of o.body) c.y=9;
+  assert.equal(b.hold(),true);
+  assert.equal(b.plan(),false);
+  complete(b);
+  b.ctx.tapped({tap:true}); b.plan();
+  assert.ok(b.g.events.some(e=>e.type==='leap' && e.now));
+}

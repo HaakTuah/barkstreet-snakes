@@ -1,0 +1,32 @@
+diff --git a/game/banners.js b/game/banners.js
+index 9aebff01..8c906492 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -123,10 +123,26 @@ function tailToDrop(s) {
+ // (next: on the way it goes next, a turn queued included.)
+ function hurdleAhead(s, n, next = false) {
+   const d = next && s.queue.length ? s.queue[0] : s.dir, wrap = s.wrapUntil > theGame.time;
++  // A held touch can hop through an open entry now. Farther on, the
++  // entry can shut or the next turn can take the snake another way.
++  function exitHurdle(i, x, y) {
++    const h = s.body[0], tick = theGame.tick;
++    if (!next || i !== 1 || s.stunUntil > tick || s.flight || Engine.leapIn(theGame, s) > 0) return false;
++    if (!theGame.portals?.some(p => p.x === h.x && p.y === h.y && p.dx === d.x && p.dy === d.y)) return false;
++    x = (x + GRID_SIZE) % GRID_SIZE; y = (y + GRID_SIZE) % GRID_SIZE;
++    if (s.body[1]?.x === x && s.body[1].y === y) return false;
++    const k = y * GRID_SIZE + x, fire = theGame.fires?.get(k);
++    if (theGame.holes.has(k) || (fire && fire.from <= tick && tick < fire.until)) return true;
++    return theGame.snakes.some(o => {
++      if (!o.alive || o.flight) return false;
++      const keep = o.grow > 0 || o.stunUntil > tick ? o.body.length : o.body.length - 1;
++      return o.body.some((c, j) => j < keep && c.x === x && c.y === y);
++    });
++  }
+   for (let i = 1, x = s.body[0].x, y = s.body[0].y; i <= n; i++) {
+     x += d.x; y += d.y;
+     if (wrap) { x = (x + GRID_SIZE) % GRID_SIZE; y = (y + GRID_SIZE) % GRID_SIZE; } // (the edges wrapping: on round)
+-    else if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return false;
++    else if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return exitHurdle(i, x, y);
+     const k = y * GRID_SIZE + x;
+     if (theGame.holes.has(k) || theGame.fires?.has(k)) return true;
+     for (const o of theGame.snakes) if (o.alive && o.body.some(c => c.x === x && c.y === y)) return true;

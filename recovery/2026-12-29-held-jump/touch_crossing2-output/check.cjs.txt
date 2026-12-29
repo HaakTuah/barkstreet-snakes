@@ -1,0 +1,317 @@
+// Only a hurdle at the immediate directional exit can newly arm a stationary touch.
+// Run from the project root with Node 24.22.3. No DOM, rendering, AI or live clock.
+'use strict';
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+assert.equal(process.version, 'v24.22.3');
+const read = file => fs.readFileSync(file, 'utf8');
+const take = (file, first, last) => {
+  const text = read(file), a = text.indexOf(first), b = text.indexOf(last, a + first.length);
+  assert(a >= 0 && b > a, file);
+  return text.slice(a, b);
+};
+const ctx = vm.createContext({ window: { SnakeAI: { decide() { assert.fail('unexpected AI'); } } }, PERSONAS: {} });
+const run = src => vm.runInContext(src, ctx);
+run(read('tuning.js'));
+run(take('ai/core.js', 'const DIRS =', 'const DIR_LIST'));
+for (const name of 'core luck food roll beetles weather pits woodpecker outline fight landings portals view powers crashes step'.split(' ')) {
+  run(read('engine/' + name + '.js'));
+}
+const E = ctx.window.SnakeEngine, T = ctx.window.TUNING, D = E.DIRS, top = T.GRID - 1;
+const pos = c => c && [c.x, c.y];
+// Extract only the pending ring's cell arithmetic and occupancy. No frame or canvas.
+const pending = run('((SnakeEngine) => { let game, timeAt = 0, timeFrom = 0;\n' +
+  take('render/portals.js', 'const portalWay =', '\n') + '\n' +
+  take('render/lead.js', 'const stays =', '// ...and n cells') +
+  take('render/lead.js', 'const asksJump =', 'const asksFlash =') +
+  take('render/lead.js', 'const snakeAt =', '\n') + '\n' +
+  take('render/lead.js', 'function bridgeFor(', '// How many cells a flash') +
+  'return (g, s) => { game = g; syncStays(); return asksJump(s) && ringAhead(s, s.body[0], s.queue[0] || s.dir) ? {x: landX, y: landY} : null; }; })(window.SnakeEngine)');
+const setup = run('((theGame, Engine, document, performance, setTimeout, clearTimeout) => {\n' +
+  'const GRID_SIZE = GRID, TUNE = T, boardPx = 360, tickLen = Engine.tickMs(theGame), state = "running", online = null, cardShownAt = -Infinity, youHideAt = 0;\n' +
+  'const player = () => theGame.snakes[0], playerAlive = () => player().alive, guesting = () => false, hosting = () => false, hideSteerHint = () => {}, Render = {}, Sound = {unlock(){}}, nameInput = {}, recordsEl = {hidden:true}, pickerEl = {hidden:true};\n' +
+  (process.argv[2] === 'candidate' ? read(0) : read('game/banners.js')) + '\n' + take('game/input.js', 'const KEYS =', '// The mouse, over the board') +
+  'return hurdleAhead; })');
+function fixture({ entry = 'up', hurdle = 'hole', row = 0, queued = true } = {}) {
+  const g = E.createGame({ seed: 37, season: 'normal', personas: [], acts: [60000, 90000, 130000] });
+  const s = g.snakes[0];
+  g.tick = 10; g.time = 1250;
+  g.food = [4, 8].map(x => ({ x, y: 9, kind: 'food', expires: 500 }));
+  s.body = Array.from({length: 5}, (_, i) => ({x: top - (queued ? i : 0), y: row + (queued ? 0 : i)}));
+  s.dir = queued ? D.right : D.up;
+  if (queued) s.queue.push(D.up);
+  const port = {x:top, y:0, dx:0, dy:-1, tx:top, ty:top, owner:1, followed:[], wrappers:[], shutAt:g.time + T.PORTAL_MS};
+  if (entry === 'wrap') s.wrapUntil = g.time + 1000;
+  else if (entry !== 'none') {
+    if (entry === 'right') Object.assign(port, {dx:1, dy:0, tx:0, ty:0});
+    if (entry === 'offset') port.x = port.tx = top - 1;
+    if (entry === 'closed') port.shutAt = g.time;
+    g.portals.push(port);
+    if (entry === 'closed') ctx.portals(g);
+  }
+  const y = entry === 'none' && row ? row - 1 : top - Number(hurdle === 'beyond');
+  const k = y * T.GRID + top;
+  if (hurdle === 'hole' || hurdle === 'beyond') g.holes.add(k);
+  if (hurdle === 'warning') g.fires.set(k, {from:g.tick + T.FIRE_SMOLDER_TICKS, until:g.tick + T.FIRE_TICKS});
+  if (hurdle === 'fire') g.fires.set(k, {from:1, until:50});
+  if (hurdle === 'tail' || hurdle === 'growing' || hurdle === 'stunned') {
+    const o = ctx.makeSnake(1, {x:top - 3, y, dir:D.left}, {isPlayer:true, grow:Number(hurdle === 'growing')});
+    o.body = [3,2,1,0].map(i => ({x:top-i, y}));
+    if (hurdle === 'stunned') o.stunUntil = g.tick + 1;
+    g.snakes.push(o);
+  }
+  let clock = 1000, serial = 0;
+  const listeners = {}, timers = new Map(), powers = [];
+  const document = { addEventListener(name, f) { (listeners[name] ??= []).push(f); } };
+  const input = {...E};
+  for (const kind of ['leap','letGo','flash']) input[kind] = (...args) => { powers.push(kind); E[kind](...args); };
+  const scan = setup(g, input, document, { now: () => clock }, (fn, ms) => {
+    timers.set(++serial, {fn, at:clock + ms}); return serial;
+  }, id => timers.delete(id));
+  function advance(ms) {
+    clock += ms;
+    for (const [id, job] of timers) if (job.at <= clock) {timers.delete(id); job.fn();}
+  }
+  function fire(type, identifier = 1, x = 100) {
+    const e = {type, target:{}, key:' ', code:'Space', preventDefault(){}, changedTouches:[{identifier, clientX:x, clientY:100}]};
+    for (const fn of listeners[type]) fn(e);
+  }
+  function hold() {
+    fire('touchstart'); advance(T.TAP_JUMP_MS - 1); assert.deepEqual(powers, []);
+    advance(1);
+  }
+  return { g, s, fire, hold, powers, advance, scan, ring: () => pos(pending(g, s)) };
+}
+const target = [top, top - 1];
+const failures = [];
+function check(name, fn) {
+  try { fn(); console.log('pass', name); }
+  catch (e) { if (!(e instanceof assert.AssertionError)) throw e; failures.push(name); console.log('FAIL', name, e.message); }
+}
+function landing(f, label) {
+  const {g,s} = f;
+  const preview = f.ring();
+  E.step(g);
+  const ring = pos(s.flight?.ring);
+  console.log(label, JSON.stringify({preview, head:pos(s.body[0]), ring, alive:s.alive, events:Array.from(g.events, e => [e.type,e.cause,e.lost]), length:s.body.length}));
+  assert.deepEqual(f.powers, label === 'held' ? ['leap'] : ['leap', 'letGo']);
+  assert.deepEqual(preview, target);
+  assert.deepEqual(ring, target);
+  assert(g.events.some(e => e.type === 'leap'));
+  assert(g.events.some(e => e.type === 'through'));
+  E.step(g);
+  assert(s.alive && !s.flight);
+  assert.deepEqual(pos(s.body[0]), target);
+}
+check('stationary, queued corner and open entry', () => {
+  const f = fixture(); f.hold();
+  assert.equal(f.scan(f.s, 8), false, 'the lesson stays on its original line');
+  landing(f, 'held');
+  f.fire('touchend');
+  assert.deepEqual(f.powers, ['leap','letGo']);
+});
+check('quick lift', () => {
+  const f = fixture(); f.fire('touchstart'); f.advance(T.TAP_JUMP_MS - 1); f.fire('touchend');
+  assert.deepEqual(f.powers, ['leap','letGo']);
+  assert.deepEqual(f.ring(), target);
+});
+check('Space', () => {
+  const f = fixture(); f.fire('keydown'); f.fire('keyup');
+  assert.deepEqual(f.powers, ['leap','letGo']);
+  landing(f, 'Space');
+});
+check('same entry facing up with no turn, lesson unchanged', () => {
+  const f = fixture({queued:false}); f.hold();
+  assert.equal(f.scan(f.s, 8), false);
+  assert.deepEqual(f.ring(), target);
+});
+// The broader draft expected early requests in both of these cases.
+// They remain explicit misses in the immediate-only proposal. Lift still works.
+check('DEFERRED approach then hole beyond the exit, lift still works', () => {
+  const f = fixture({row:1, hurdle:'beyond'}); f.hold();
+  assert.deepEqual(f.powers, []); f.fire('touchend'); assert.deepEqual(f.ring(), [top,top - 2]);
+});
+check('DEFERRED portal on cell six, cell seven still out of range', () => {
+  const near = fixture({row:T.LEAP_WINDOW}), far = fixture({row:T.LEAP_WINDOW + 1});
+  near.hold(); far.hold(); assert.deepEqual(far.powers, []); assert.deepEqual(near.powers, []);
+});
+check('no early request for a clear exit and hole one cell later', () => {
+  const f = fixture({hurdle:'beyond'}); f.hold();
+  assert.deepEqual(f.powers, []); f.fire('touchend'); assert.deepEqual(f.ring(), [top, top-2]);
+});
+for (const wrap of [false,true]) check('sixth still counts and seventh does not on ' + (wrap ? 'personal wrap' : 'flat ground'), () => {
+  const row = wrap ? 0 : 10;
+  for (const n of [T.LEAP_WINDOW+1,T.LEAP_WINDOW+2]) {
+    const f = fixture({row,entry:wrap?'wrap':'none', hurdle:'none'});
+    f.g.holes.add((row + T.GRID - n) % T.GRID * T.GRID + top);
+    f.hold(); assert.deepEqual(f.powers, n === T.LEAP_WINDOW+1 ? ['leap'] : []);
+  }
+});
+const immediate = (g) => g.portals[0].shutAt = g.time + 1;
+check('last usable move of the portal still works', () => {
+  const f = fixture(); immediate(f.g); f.hold(); assert.deepEqual(f.ring(), target);
+  E.step(f.g); assert.deepEqual(pos(f.s.flight?.ring), target);
+});
+check('no speculative request when the entry closes on approach', () => {
+  const f = fixture({row:1}); immediate(f.g); f.hold(); E.step(f.g);
+  assert.equal(f.g.portals.length, 0); assert.deepEqual(f.powers, []);
+  E.step(f.g); assert(!f.g.events.some(e => e.type === 'fizzle'));
+});
+function tapAfterTwo(f) {
+  f.hold(); E.step(f.g); E.step(f.g);
+  assert(f.s.alive && !f.s.flight);
+  f.fire('touchstart', 2); f.fire('touchend', 2);
+  assert.equal(f.s.leapNow, 0, 'a single intentional tap should wait');
+  assert.deepEqual(f.powers, ['leap','letGo']);
+}
+check('fire on cell three expires on arrival', () => {
+  const f = fixture({row:1,hurdle:'none'});
+  f.g.fires.set((top-1)*T.GRID + top, {from:f.g.tick,until:f.g.tick+2,ember:true,group:1});
+  tapAfterTwo(f); assert.equal(f.g.fires.size,0);
+});
+check('DEFERRED fire maturing at the third cell, still eligible for manual jump', () => {
+  const f = fixture({row:1,hurdle:'none'});
+  f.g.fires.set((top-1)*T.GRID + top, {from:f.g.tick+2,until:f.g.tick+12,ember:true,group:1});
+  tapAfterTwo(f); assert.deepEqual(f.ring(), [top, top-2]);
+});
+check('penultimate segment leaves exit on second move', () => {
+  const f = fixture({row:1,hurdle:'tail'});
+  // Move the column away from the corner so the other tail has room.
+  for (const c of f.s.body) c.x -= 2;
+  f.g.portals[0].x = f.g.portals[0].tx = top - 2;
+  for (const c of f.g.snakes[1].body) c.x--;
+  tapAfterTwo(f); assert.deepEqual(pos(f.s.body[0]), [top-2,top]);
+});
+check('queued up then left diverts before crossing', () => {
+  const f = fixture({row:1}); f.s.queue.push(D.left);
+  tapAfterTwo(f); assert.deepEqual(pos(f.s.body[0]), [top-1,0]);
+});
+check('immediate entry wins over a second queued turn', () => {
+  const f = fixture(); f.s.queue.push(D.left); f.hold();
+  E.step(f.g); assert.deepEqual(pos(f.s.flight?.ring),target);
+});
+check('same entry with the portal list absent', () => {
+  const f = fixture(); delete f.g.portals;
+  f.hold(); assert.deepEqual(f.powers, []);
+});
+check('airborne body alone is insufficient evidence for an exit hurdle', () => {
+  const f = fixture({hurdle:'growing'}); f.g.snakes[1].flight = {over:[{x:top-4,y:top}]};
+  f.hold(); assert.deepEqual(f.powers, []);
+});
+check('turn away during the timer', () => {
+  const f = fixture({queued:false});
+  f.fire('touchstart'); f.s.queue.push(D.left); f.advance(T.TAP_JUMP_MS);
+  assert.deepEqual(f.powers, []);
+});
+check('second intentional press on clear portal still forces jump', () => {
+  const f = fixture({hurdle:'none'}); E.leap(f.g,f.s); E.letGo(f.g,f.s);
+  f.hold(); assert.equal(f.s.leapNow,1); assert.deepEqual(f.powers, ['leap']);
+});
+check('no new request while the player cannot move', () => {
+  const f = fixture(); f.s.stunUntil = f.g.tick+1; f.hold(); assert.deepEqual(f.powers, []);
+});
+check('no new request while too tired', () => {
+  const f = fixture(); f.s.restedAt = f.g.time+T.STAMINA_MS; f.hold(); assert.deepEqual(f.powers, []);
+});
+check('queued turn back into neck across edge is rejected', () => {
+  const f = fixture({hurdle:'none'}); f.s.body[1] = {x:top,y:top};
+  f.hold(); assert.deepEqual(f.powers, []);
+});
+check('fire matures at the exit on the current tick', () => {
+  const f = fixture({hurdle:'none'});
+  f.g.fires.set(top*T.GRID + top, {from:f.g.tick,until:f.g.tick+1,ember:true,group:1});
+  f.hold(); assert.deepEqual(f.ring(),target);
+});
+check('fire at exit ends before contact', () => {
+  const f = fixture({hurdle:'none'});
+  f.g.fires.set(top*T.GRID + top, {from:f.g.tick-2,until:f.g.tick});
+  f.hold(); assert.deepEqual(f.powers, []);
+});
+check('fire through entry', () => {
+  const f = fixture({hurdle:'fire'}); f.hold(); assert.deepEqual(f.ring(), target);
+});
+check('personal wrap', () => {
+  const f = fixture({entry:'wrap'}); f.hold(); assert.deepEqual(f.ring(), target);
+});
+check('flat', () => {
+  const f = fixture({entry:'none', row:10}); f.hold(); assert.deepEqual(f.ring(), [top,8]);
+});
+for (const entry of ['right','offset','closed','none']) check(entry, () => {
+  const f = fixture({entry}); f.hold(); assert.deepEqual(f.powers, []); f.fire('keydown'); assert.equal(f.ring(), null);
+});
+check('rest on clear portal', () => {
+  const f = fixture({hurdle:'none'}); f.hold(); f.advance(25); assert.deepEqual(f.powers, []);
+});
+check('lift after timeout on clear portal', () => {
+  const f = fixture({hurdle:'none'}); f.hold(); f.fire('touchend'); assert.deepEqual(f.powers, ['leap','letGo']);
+});
+check('moving tail on flat ground remains a candidate, no landing ring', () => {
+  const f = fixture({entry:'none', row:10, hurdle:'tail'}); f.hold();
+  assert.deepEqual(f.powers, ['leap']); assert.equal(f.ring(), null);
+});
+check('personal wrap retains its existing warning scan', () => {
+  const f = fixture({entry:'wrap', hurdle:'warning'}); f.hold();
+  assert.deepEqual(f.powers, ['leap']); assert.equal(f.ring(), null);
+});
+check('growing tail at exit stays', () => {
+  const f = fixture({hurdle:'growing'}); f.hold(); assert.deepEqual(f.ring(), target);
+});
+check('stunned tail at exit stays', () => {
+  const f = fixture({hurdle:'stunned'}); f.hold(); assert.deepEqual(f.ring(), target);
+});
+for (const hurdle of ['tail', 'warning']) check(hurdle + ' alone at exit leaves the first intentional press available', () => {
+  const f = fixture({hurdle}); f.hold();
+  const before = { powers:[...f.powers], ring:f.ring(), armed:f.s.leapArmed };
+  E.step(f.g);
+  assert.deepEqual(pos(f.s.body[0]), [top,top]); assert.equal(f.s.flight, null);
+  f.fire('keydown');
+  const forced = f.s.leapNow;
+  E.step(f.g);
+  console.log('exit ' + hurdle, JSON.stringify({before, forced, flight:!!f.s.flight}));
+  assert.deepEqual(before, {powers:[], ring:null, armed:-1});
+  assert.equal(forced, 0); assert.equal(f.s.flight, null);
+});
+for (const id of [1,2]) check('swipe by finger ' + id + ' retracts pending hold', () => {
+  const f = fixture({queued:false}); f.hold();
+  const armed = f.s.leapArmed >= f.g.tick;
+  if (id === 2) f.fire('touchstart', id);
+  f.fire('touchmove', id, 70); f.fire('touchend', id, 70);
+  if (id === 2) f.fire('touchend', 1);
+  assert.equal(f.s.leapArmed, -1); assert.equal(f.s.queue[0], D.left);
+  assert(armed, 'must have armed before swipe');
+});
+check('clear resting thumb while another turns', () => {
+  const f = fixture({queued:false, hurdle:'none'}); f.hold();
+  f.fire('touchstart', 2); f.fire('touchmove', 2, 70); f.fire('touchend', 2, 70); f.fire('touchend');
+  assert.deepEqual(f.powers, []); assert.equal(f.s.queue[0], D.left);
+});
+check('swipe before timeout', () => {
+  const f = fixture({queued:false}); f.fire('touchstart'); f.fire('touchmove', 1, 70); f.advance(T.TAP_JUMP_MS);
+  assert.deepEqual(f.powers, []); assert.equal(f.s.queue[0], D.left);
+});
+check('lifted tap survives another swipe', () => {
+  const f = fixture({queued:false}); f.hold(); f.fire('touchend');
+  f.fire('touchstart', 2); f.fire('touchmove', 2, 70);
+  assert(f.s.leapArmed >= f.g.tick); assert.equal(f.s.queue[0], D.left);
+});
+// Exercise the original bridgeFor, snakeAt and lastsFor fallback on an occupied pit.
+check('bridge fallback is loaded for a landing without clear ground', () => {
+  const f = fixture();
+  for (let i = 1; i <= T.LEAP_REACH; i++) f.g.holes.add((top-i)*T.GRID+top);
+  const other = ctx.makeSnake(1,{x:top-2,y:top-1,dir:D.left},{isPlayer:true,stunUntil:f.g.tick+4});
+  other.body = [{x:top-2,y:top-1},{x:top-1,y:top-1},{x:top,y:top-1},{x:top,y:top-2}];
+  f.g.snakes.push(other);
+  f.fire('keydown'); assert.deepEqual(f.ring(),target);
+});
+// Diagnostic only. A real exit hurdle without any landing still permits an attempt.
+{
+  const f = fixture();
+  for (let i = 1; i <= T.LEAP_REACH; i++) f.g.holes.add((top-i)*T.GRID+top);
+  f.hold();
+  const ring = f.ring();
+  E.step(f.g);
+  assert.equal(ring,null); assert(f.s.leapArmed < f.g.tick);
+  console.log('no landing', JSON.stringify({request:f.powers,ring,events:Array.from(f.g.events, e=>e.type)}));
+}
+if (failures.length) { console.log('Failures:', failures.join(' / ')); process.exitCode = 1; }

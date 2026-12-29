@@ -1,0 +1,34 @@
+diff --git a/game/banners.js b/game/banners.js
+index 9aebff01..3c195114 100644
+--- a/game/banners.js
++++ b/game/banners.js
+@@ -123,13 +123,25 @@ function tailToDrop(s) {
+ // (next: on the way it goes next, a turn queued included.)
+ function hurdleAhead(s, n, next = false) {
+   const d = next && s.queue.length ? s.queue[0] : s.dir, wrap = s.wrapUntil > theGame.time;
++  let through = false;
+   for (let i = 1, x = s.body[0].x, y = s.body[0].y; i <= n; i++) {
+     x += d.x; y += d.y;
+-    if (wrap) { x = (x + GRID_SIZE) % GRID_SIZE; y = (y + GRID_SIZE) % GRID_SIZE; } // (the edges wrapping: on round)
+-    else if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return false;
++    if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) {
++      if (!wrap) {
++        if (!next || !theGame.portals?.some(p => p.x === x - d.x && p.y === y - d.y && p.dx === d.x && p.dy === d.y)) return false;
++        through = true;
++      }
++      x = (x + GRID_SIZE) % GRID_SIZE; y = (y + GRID_SIZE) % GRID_SIZE;
++    }
+     const k = y * GRID_SIZE + x;
+-    if (theGame.holes.has(k) || theGame.fires?.has(k)) return true;
+-    for (const o of theGame.snakes) if (o.alive && o.body.some(c => c.x === x && c.y === y)) return true;
++    // Beyond the entry, a warning or a departing tip alone mustn't arm a resting thumb.
++    if (theGame.holes.has(k) || (!through && theGame.fires?.has(k))) return true;
++    const fire = through && theGame.fires?.get(k);
++    if (fire && fire.from <= theGame.tick && theGame.tick < fire.until) return true;
++    for (const o of theGame.snakes) if (o.alive) {
++      const leaves = through && o.grow === 0 && o.stunUntil <= theGame.tick;
++      if (o.body.some((c, j) => c.x === x && c.y === y && (!leaves || j < o.body.length - 1))) return true;
++    }
+   }
+   return false;
+ }

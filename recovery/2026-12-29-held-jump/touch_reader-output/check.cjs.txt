@@ -1,0 +1,189 @@
+'use strict';
+// Run from the clean review checkout. Local, manually advanced clock, no live events.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+assert.equal(process.version, 'v24.22.3');
+assert.ok(!fs.existsSync('../STOP'));
+const candidate = process.argv[2] === 'candidate';
+const read = path => fs.readFileSync(candidate && path === 'game/banners.js' ? 0 : path, 'utf8');
+function part(path, start, end) {
+  const code = read(path), i = code.indexOf(start), j = code.indexOf(end, i);
+  assert.ok(i >= 0 && j > i);
+  return code.slice(i, j);
+}
+const cfg = { window: {} };
+vm.runInNewContext(read('tuning.js'), cfg);
+const T = cfg.window.TUNING, GRID = T.GRID, x = 13;
+const up = {x: 0, y: -1}, left = {x: -1, y: 0};
+const cell = y => ({x, y});
+const keyOf = y => y * GRID + x;
+const engine = [
+  part('engine/core.js','const key =','const WEATHER'),
+  part('engine/core.js','function tickLength','// The act'),
+  part('engine/powers.js','function leap(','// The jump let go'),
+  part('engine/powers.js','const spent =','// A flash asked for'),
+  part('engine/powers.js','const hurdle =','// A golden flight'),
+  part('engine/powers.js','function leapGo','// A flash asked for, as'),
+  part('engine/weather.js','const burning =','\n'),
+  'function stampGround(alive) {' + part('engine/step.js','  stamp++;','  // Powers, for each') + '}',
+  read('engine/portals.js')
+].join('\n');
+const controller = [
+  part('game/banners.js','// Is there something to hop','// Could a routine'),
+  part('game/input.js','function power(kind)','// A friend sees'),
+  part('game/input.js','const swipes =',"document.addEventListener('touchmove'")
+].join('\n');
+function board(y = 1) {
+  const p = {x, y:0, dx:0, dy:-1, tx:x, ty:GRID-1, owner:1, shutAt:12500, followed:[], wrappers:[]};
+  const me = {id:0, body:[y,y+1,y+2].map(cell), alive:true, dir:up, queue:[], wrapUntil:0, grow:0, bank:0, restedAt:0, stunUntil:-1, leapArmed:-1};
+  const g = {snakes:[me], tick:94, time:11000, portals:[p], holes:new Set(), fires:new Map(), events:[]};
+  let now = 10, callback;
+  const messages = [];
+  const ctx = {T, TUNE:T, GRID, GRID_SIZE:GRID, theGame:g, stamp:1, bodyStamp:[], bodyOwner:[], moving0:[],
+    player:()=>me, playerAlive:()=>me.alive, performance:{now:()=>now}, state:'running',
+    guesting:()=>false, hosting:()=>false, online:{room:{send:msg=>messages.push(msg.k)}},
+    Sound:{unlock(){}}, document:{addEventListener(_,cb){ctx.start=cb;}},
+    setTimeout(cb,ms){assert.equal(ms,T.TAP_JUMP_MS); callback=cb; return 1;}, clearTimeout(){}};
+  vm.runInNewContext(engine + '\n' + controller + '\nthis.Engine={leap,tickMs:tickLength};this.swipes=swipes;',ctx);
+  ctx.tickLen=ctx.tickLength(g);
+  function hold(change=()=>{}) {
+    ctx.start({changedTouches:[{identifier:5,clientX:2,clientY:4}],target:{},preventDefault(){}});
+    change();
+    now+=T.TAP_JUMP_MS;
+    callback();
+    return me.leapArmed>=g.tick || messages.includes('leap');
+  }
+  return {ctx,g,me,p,hold,messages};
+}
+{
+  const {g,me,ctx,hold} = board();
+  g.holes.add(keyOf(GRID-2));
+  const armed = hold();
+  // Two scripted ground moves: onto the entry, then through to the exit.
+  for (const expected of [0,GRID-1]) {
+    const h=me.body[0], c=ctx.ahead(g,me,h.x,h.y,me.dir);
+    assert.equal(c.y,expected);
+    me.body.unshift(c); me.body.pop();
+    g.time+=ctx.tickLength(g); g.tick++;
+    ctx.portals(g);
+  }
+  const path = ctx.leapPath(g,me);
+  assert.equal(path[0].y,GRID-2);
+  assert.equal(path[1].y,GRID-3);
+  console.log('Directed entry, hole past exit, held request', armed, 'path', path[0].y, path[1].y);
+  if(!armed) process.exitCode=1;
+}
+// Only the named inert functions run. A ground advance assumes no food, no collision,
+// and ordinary non-growing ground snakes. Stamps for an empty line start blank.
+function advance({ctx,g,me}, extra) {
+  for(const s of g.snakes) s.tailMoves=true;
+  ctx.stampGround(g.snakes);
+  for (const s of g.snakes) {
+    const h=s.body[0];
+    s.dir=s.queue.shift() || s.dir;
+    const c=ctx.ahead(g,s,h.x,h.y,s.dir);
+    if (s===me && me.leapArmed>=g.tick) {ctx.hop(g,me); assert.ok(!me.flight); assert.ok(me.leapArmed>=g.tick);}
+    s.body.unshift(c); s.body.pop();
+  }
+  g.time+=ctx.tickLength(g); g.tick++;
+  ctx.portals(g);
+  if(extra) extra();
+}
+function thumb(label, b, required, edit) {
+  const armed = b.hold(edit);
+  console.log(label, armed?'armed':'idle');
+  if(armed!==required) process.exitCode=1;
+  return armed;
+}
+function firstTap(b) {
+  const {ctx,g,me} = b;
+  ctx.stampGround(g.snakes);
+  assert.equal(ctx.leapPath(g,me),null);
+  ctx.tapped({tap:true});
+  ctx.hop(g,me);
+  console.log('  deliberate press', g.events.some(e=>e.type==='leap' && e.now)?'forced jump':'waits');
+  if (me.flight) process.exitCode=1;
+}
+function hole(b,y=GRID-2) {b.g.holes.add(keyOf(y));}
+{
+  const b=board(0); b.p.shutAt=b.g.time+1; hole(b,GRID-1);
+  thumb('Immediate crossing on final open move',b,true);
+  assert.equal(b.ctx.leapPath(b.g,b.me)[0].y, GRID-1);
+  assert.equal(b.ctx.hurdleAhead(b.me,8),false);
+}
+{
+  const b=board(); b.p.shutAt=b.g.time+1; hole(b);
+  const armed=thumb('Portal closes before crossing',b,false);
+  advance(b);
+  assert.equal(b.g.portals.length,0);
+  if (armed) b.ctx.hop(b.g,b.me);
+  console.log('  at edge',b.g.events.at(-1).type);
+}
+{
+  const b=board(0); b.p.x--; hole(b); thumb('Wrong entry',b,false);
+  b.p.x++; b.p.dy=1; assert.equal(b.ctx.hurdleAhead(b.me,6,true),false);
+  b.g.portals=undefined; assert.equal(b.ctx.hurdleAhead(b.me,6,true),false);
+  b.me.wrapUntil=b.g.time+100; assert.equal(b.ctx.hurdleAhead(b.me,6,true),true);
+}
+{
+  const b=board(); hole(b); thumb('Turn away while timer runs', b, false, ()=>b.me.queue.push(left));
+}
+{
+  const b=board(); hole(b); b.me.queue=[up,left];
+  b.me.dir={x:1,y:0}; b.me.body=[cell(1),{x:x-1,y:1},{x:x-2,y:1}];
+  thumb('Two legal turns, second misses entry',b,false);
+  advance(b); advance(b);
+  assert.equal(b.me.body[0].x,x-1);
+  firstTap(b);
+}
+for (const [from,until] of [[94,96],[96,146],[94,97],[97,147]]) {
+  const b=board();
+  b.g.fires.set(keyOf(GRID-2),{from,until});
+  const expected=from<=96 && until>96;
+  thumb('Fire at third cell ['+from+','+until+')',b,expected);
+  advance(b); advance(b,()=>{if(until<=b.g.tick)b.g.fires.clear();});
+  assert.equal(!!b.ctx.leapPath(b.g,b.me),expected);
+  if(until===96) firstTap(b);
+}
+function other(b,offset,grow=0,stunUntil=-1){
+  const body=[0,1,2,3,4].map(j=>({x:x+offset-j,y:GRID-1}));
+  b.g.snakes.push({id:1,alive:true,body,grow,stunUntil,queue:[],dir:{x:1,y:0}});
+}
+{
+  const b=board(); other(b,3);
+  thumb('Penultimate segment clears on crossing',b,false);
+  advance(b);
+  assert.equal(b.g.snakes[1].body.at(-1).x,x);
+  advance(b);
+  assert.ok(b.g.snakes[1].body.every(c=>c.x>x));
+  firstTap(b);
+}
+{
+  const b=board(0); other(b,4); thumb('Moving tip',b,false);
+  const c=board(0); other(c,4,1); thumb('Growing tip',c,true);
+  const d=board(0); other(d,4,0,95); thumb('Stunned tip',d,true);
+  const e=board(0); other(e,4,0); e.ctx.guesting=()=>true;
+  thumb('Guest view of growing tip with unsent growth',e,true);
+  const f=board(); hole(f); f.ctx.guesting=()=>true;
+  thumb('Guest with portal and hole',f,true);
+}
+{
+  const b=board(); hole(b,GRID-5);
+  thumb('Sixth cell',b,true); assert.equal(b.ctx.hurdleAhead(b.me,5,true),false);
+  const c=board(); hole(c,GRID-6);
+  thumb('Seventh cell',c,false);
+}
+{
+  const b=board(); hole(b); b.hold(); b.ctx.swiped(b.ctx.swipes.get(5));
+  assert.equal(b.me.leapArmed,-1);
+}
+// Controls for inherited approximations on an ordinary in-bounds line.
+{
+  const b=board(10);
+  b.g.fires.set(keyOf(7),{from:94,until:96});
+  assert.equal(b.hold(),true);
+  const c=board(10); c.me.queue=[up,left]; c.me.dir={x:1,y:0}; c.me.body=[cell(10),{x:x-1,y:10},{x:x-2,y:10}]; hole(c,7);
+  assert.equal(c.hold(),true);
+  const d=board(); d.g.portals=[]; d.me.wrapUntil=d.g.time+1; hole(d); assert.equal(d.hold(),true);
+}
