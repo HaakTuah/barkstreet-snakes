@@ -1,0 +1,27 @@
+// Node 24. Geometry only. Units are cells, u inward and v along the edge.
+// render/core.js:76, bodies.js:245–252, faces.js:103–131, stamina.js:81,
+// marks.js:192–196 and portals.js:37–45,53–109.
+const cell = 32, scale = 1.1, lean = 0.38
+const f = .16 * scale, s = .2 * scale, gaze = .05 * scale, pupil = .07 * scale
+const white = .13 * scale * 1.12
+const eyeRadius = Math.max(white, gaze + pupil, gaze + pupil * (Math.SQRT2 * .35 + .68))
+const q = (u, v) => Math.hypot(2 * (u - .3), v)
+const low = f * Math.cos(lean) - s * Math.sin(lean)
+const high = f * Math.cos(lean) + s * Math.sin(lean)
+const lateral = Math.hypot(f, s)
+const fieldBound = Math.max(q(.2 + low, lateral), q(.32 + high, lateral)) + 2 * eyeRadius
+// In ellipse-normalized coordinates every rim segment stays outside this disk.
+const inner = (1 - .055) * Math.cos(Math.PI / 56)
+const half = 3 / cell
+const rimReach = v => .3 + .5 * Math.sqrt(inner ** 2 - v ** 2) + half
+const rimMax = .3 + Math.max(.5 * 1.055 + half, .5 * 1.155 + .9 / cell, .5 * 1.04 + 1 / cell)
+const results = {
+  low, high, lateral, eyeRadius, fieldBound,
+  straightCentre: q(.5 + f, s), straightPupilBound: q(.5 + f, s) + 2 * gaze,
+  straightInkMax: .5 + f + gaze + pupil, straightVMax: s + gaze + pupil,
+  straightCoveredThrough: rimReach(s + gaze + pupil),
+  leanPupilMax: .5 + high + gaze, leanCoveredThrough: rimReach(lateral + gaze),
+  rimMax, straightHeadFront: .5 + .54, clearCentre: .8 + f,
+  sidewaysCentres: [q(.5 - s, .2 + f), q(.5 + s, .2 + f)]
+}
+console.log(results)
