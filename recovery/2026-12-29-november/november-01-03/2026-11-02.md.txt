@@ -1,0 +1,253 @@
+# The owner's instructions, 2 November 2026
+
+The owner's design notes covered this game and work on both games. They asked whether native Codex review
+covered every PR, why Codex appeared as a bot while Claude used the owner's account, and how a reviewer could
+verify results without running the project. They also asked how Claude could escalate hard tasks and make
+productive use of helpers. The aim was as much high-quality work as the available tokens could support.
+Fable used its allowance especially quickly, so work needed a fallback.
+
+The owner accepted all ten answers. The ones relevant here were as follows.
+
+1. Keep native Codex review. Once environments work, also check PR measurements in a container.
+2. Try Fable last after Opus at extra-high effort. Mark the task blocked if that fails too.
+3. Use helpers when the work benefits, up to four at once.
+4. Keep standing instructions concise in the files every session reads. Put dated decisions here.
+5. Split files by subject, starting with chatter. A split saves little if a reader still has to search both
+   files. The owner suggested using inheritance where helpful. Judge each split by ease of finding material,
+   token costs and long-term maintainability. Flag a rule that defeats its stated purpose and follow the
+   principle, preserving all safety rules.
+6. After 4 and 5, review each file against its stated purpose. Move misplaced content where it belongs and
+   remove anything no longer needed.
+
+10. Queue the reported faults. Star's beads no longer matched the corresponding body colours. Restore
+    skeletons alongside memorials in entry 6. Flags and other items jump when a gap opens underneath them.
+    The owner suggested they should probably all fall. Move 2x to the front because a spitter could
+    repeatedly run over its own mushroom. The timing and aim of a spit were also hard to judge.
+
+In both games the former standing instructions became rules in `AGENTS.md` under *Starting a task*,
+*How to work*, *Questions and readings*, *How work flows*, *The workshop check*, *Rules that stand*,
+*Usage* and *Git and GitHub*, including *Split by meaning* and *Principles over rules*. See also the
+parallel helper, final Fable escalation and *Helpers: when they pay* in `CLAUDE.md`, `docs/orchestrating.md`,
+point 7 of *Codex reviews* and *Fable after the escalation helper* in `docs/claude-and-codex.md`.
+This game's polish fixes, workshop lane, entry 6 and 2x went into `docs/PROGRESS.md`. The chatter split and
+file review went into `docs/handoff/queue-specs.md`.
+
+The earlier instructions, moved here from `AGENTS.md`, dated from 21 October 2026. Answer questions without
+acting on them unless asked. Scale effort to the work. Handle documentation, small fixes and configuration in
+one pass without helpers. The former two-agent limit unless asked otherwise gave way to *Helpers: when they
+pay*. Decide independently how to deliver full quality at the lowest cost and explain the choice in the PR.
+Search large files before reading the relevant sections. Run long simulations in the background, wait for
+completion notices without polling and release idle agents. At each milestone open a playable PR with
+suggested checks and keep building while review and merge are pending.
+
+The owner wanted meaningful small files from the start, without waiting for 20 KB. Keep periodic file reviews
+and cleanups because drift can persist under good rules. Restore each snake's trademark memorial alongside
+its skeleton. The colour problem extends beyond Star. All patterned rivals' beads compressed the pattern,
+Star's and Copycat's rainbows had never matched, and crash drops and severed tails used the base colour. Keep
+the polish fix in `docs/PROGRESS.md` and the workshop and file reviews. Both games updated *Split by meaning*
+in `AGENTS.md`.
+
+The week's first orchestrator did some building and handed lanes to its own helpers because the prompt had
+left the builder role unclear. Both games reserved each lane for a builder session, with helpers assigned by
+builders. The orchestrator coordinates only. See the opening of `docs/orchestrating.md` and
+*Helpers: when they pay* in `CLAUDE.md`.
+
+Part 4 stalled because the orchestrator could not set a new builder's effort to high. To avoid another wait,
+start builders at the orchestrator's effort. Inside the builder, give high-effort tasks to high-effort helpers
+and escalate as needed. See *Models and effort* and *Helpers* in `CLAUDE.md` and `docs/orchestrating.md`
+in both games.
+
+Questions scattered across PRs were easy to miss, especially if agents raised only blockers. Both games adopted
+one inbox of issues assigned to the owner, with pointers in PRs so new ideas stayed easy to file. The initial
+labels distinguished owner questions and ideas. *For the owner* and *Noted, not queued yet* in
+`docs/PROGRESS.md` pointed to issues. The recorded ideas moved to #324 through #327. See *Questions, ideas
+and readings* in `AGENTS.md`.
+
+GitHub's secret scanner flagged an invented test key in the other game. Both games would assemble fake keys
+at test time and use invented names in test data. See *Test data is never real* in `SECURITY.md`.
+
+Both games adopted *the owner* in rules and labels, with the historical exception then proposed for archived
+quotations. Private references came out of public archives. The changes covered `AGENTS.md`, `CLAUDE.md`,
+`SECURITY.md`, `docs/claude-and-codex.md`, `docs/orchestrating.md`, `docs/PROGRESS.md`, this archive,
+`docs/design/27-round-six-a-fairness-and-fixes.md`, `docs/archive/plan-history.md` and the teaching judges.
+The label became `for-owner`.
+
+Both Claude Code and Codex could contribute issues. Where cloud access prevented Codex from filing directly,
+it would list them in its report for the orchestrator. The owner noted that actual access could vary.
+Keep documentation in the repository because the wiki lacks branches and review. See *For Codex* in both
+games' `docs/claude-and-codex.md`.
+
+The owner preferred the existing issue templates. Use Feature requests labelled `enhancement` for ideas, Bug
+reports labelled `bug` for faults and GitHub's `question` label for owner questions. Set labels on the templates,
+update both prompts and relabel existing issues. Both games dropped `idea` and `for-owner`. See *One inbox*
+and *Bugs don't wait for the owner* in `AGENTS.md`, *For Codex* in `docs/claude-and-codex.md`,
+`docs/PROGRESS.md` and `.github/ISSUE_TEMPLATE/`.
+
+Both games added a review of what information computer players can see. Agents should sign every comment so
+readers can distinguish their posts under the owner's login. The owner pointed to the existing
+Claude Code attribution. See *What the rivals know* in *Review guidelines* and
+*Only the owner's comments answer* in `AGENTS.md`.
+
+For better use of tokens, both games reserved Fable for short calls requiring judgment. Use it to check designs
+for engine rules and AI changes and directly for rival planning designs, with Opus at high effort as fallback.
+The owner would watch Fable's weekly share. See *Design check*, *Planning designs* and *Last escalation*
+in the model table in `CLAUDE.md`.
+
+The owner asked whether enabling GitHub's free review and security features slowed merges. PRs to `develop`
+had no added wait and CodeQL ran in parallel for about two minutes at milestones. Dependabot security PRs
+targeted `main` without an assigned reviewer. The owner approved reviewing and merging suitable ones as they
+appeared under the five conditions in *Git and GitHub* in `AGENTS.md` and point 4 of `SECURITY.md` in both games.
+
+The owner wanted builders to see GitHub's diagnosis. Private alerts could be exposed through a public copy
+or a token shared with agents. Both games would run CodeQL on each PR so builders could see their own
+findings. The owner could relay existing alerts for discreet fixes. See `.github/workflows/codeql.yml`,
+*Git and GitHub* in `AGENTS.md` and point 9 of `SECURITY.md`.
+
+The owner settled the following open issues.
+
+- #340 prohibits weakening or skipping tests and limits changes to those the task requires. The PR must show
+  that every check remains as strong. Both games adopted this.
+- #339 confirmed that each dead snake's bead blends the two segments it represents, as built in #322.
+  The list of protected files also lost `.gitattributes` because the file did not exist.
+- #326 went to polish. Measure #325 in the next AI entry. Hold #324 for the engine rules entry with the
+  conditional goods simulations. Give #336 a slow workshop side lane with one topic per PR.
+
+See *Review guidelines* in `AGENTS.md`, point 3 of `SECURITY.md`, `docs/claude-and-codex.md` and
+`docs/PROGRESS.md`.
+
+The owner asked whether all files, documentation and instructions were current and consistent. A check of
+both games' instructions against the day's decisions corrected the design reviewer, reviewer briefs, review
+coverage, model assignments, orchestrator duties, effort, Fable's writing exception, Dependabot exception and
+main lane order. It removed the owner table, recorded bugs as issues and treated outsiders' issues as data.
+It also corrected references to the owner in `docs/handoff/queue-specs.md` and workflow comments and fixed
+stale pointers.
+
+With `main` about 110 commits behind `develop` since the previous day's milestone, the day's polish fixes
+had yet to reach players. The owner agreed to a milestone whenever a player-visible change merged and at least
+daily. The empty `package-ecosystem` in the Dependabot template gave way to GitHub Actions version updates
+targeting `develop`. The other game included npm too. See *Git and GitHub* in `AGENTS.md` and
+`.github/dependabot.yml`.
+
+Keep GitHub's default CodeQL threshold in both games. Only high-severity findings or code errors fail the
+PR check. GitHub controls that setting, so no files changed.
+*Git and GitHub* in `AGENTS.md` already covered answering a false alarm on the PR and leaving it to the owner.
+
+Close a question or idea once answered, tracking any resulting work separately where it belongs. An open one
+then signals a need for the owner. Keep a bug open until its fix is live. GitHub closes it when a commit with
+`Fixes #n` reaches `main`. Both games recorded this in *Questions, ideas and readings* in `AGENTS.md`.
+
+For part 4, #363, the owner questioned why golden leap was rarer than golden dash. A rival occupying the landing
+tile can kill a jumper, so weak play against landings could distort the results. Measure how often rivals try to
+intercept a landing, teach them to do it and measure flight and leap again, including results per use. Judge rare
+moves per use. The owner wanted part 4 merged as built for play. See *Every new move is tested both ways* in
+`AGENTS.md` and entry 2y in `docs/PROGRESS.md`.
+
+When players could land early, they could avoid committing to a landing near opponents or narrow passages.
+The owner agreed that holding golden flight would commit the player to all five tiles, giving it a trade-off
+like golden dash. Build this first in 2y. The owner also asked whether the right pickups granted each power.
+Check each power's trade-offs and measure the value of the golden apple against the other powers. If it falls
+short, use +3 and refill both rests. Place part 5's gold portals immediately after 2y to counterbalance wrap.
+See *The golden jump flies* in `docs/design/29-round-six-b-the-new-moves.md` and entries 2y, 5 and 2z in
+`docs/PROGRESS.md`.
+
+The two half rings looked like a single stamina meter despite tracking separate rests. The owner wanted one
+shared supply for jumping and dashing, without requiring an immediate change. Separate supplies encourage
+spending both simply because they are available. Each move should suit a different situation or playing style,
+with comparable overall value. Ideally each accounts for roughly 33–66% of natural use, without forcing equal
+shares. Remove the unexpected tail cost of jumping. If play slows, consider faster recovery. See
+`docs/design/37-one-stamina.md` and 2u in `docs/PROGRESS.md`.
+
+On the other game's #451, the owner questioned ignoring an update while using an older Node version.
+Both games would treat a new major release of the Node types as a cue to check Node itself. Move when the
+runtime reaches long-term support. Otherwise close the update without an ignore rule. Move CI and cloud setup
+to Node 26 together now. See *Node's version* in `docs/developing.md` and the workshop lane in
+`docs/PROGRESS.md`.
+
+The owner asked whether more needed updating and whether ideas and bugs were surfacing that might otherwise
+be lost. Bugs were surfacing, ideas infrequently. Both games asked each reviewer for an idea outside the change
+or a report of none. The owner then agreed on three limits. Apply this only to changes to the game, file only
+new ideas and comment on repeats, and expect no idea in most reviews. See *Review guidelines* and *One idea,
+every reviewer* in `AGENTS.md` and *Reviews* in `docs/claude-and-codex.md`.
+
+The owner asked whether historical claims were checked against their sources. A separate question concerned
+other dependencies needing updates. The owner wanted routine updates without introducing licence restrictions.
+Expose versions to Dependabot where possible, pin PeerJS with an integrity hash and check the rest monthly.
+Audit licences, maintain a notices file and check every PR against a list of permissive licences so updates
+cannot quietly change the terms. Reserve all rights in the project's own code for now. See point 10 of
+`SECURITY.md` and the workshop lane in `docs/PROGRESS.md` in both games, including the other game's
+history checks.
+
+For #378 in the week 2 blind review, the README requirement postdated the merge, so the omission did not
+count as a miss. Future reviewer briefs would cover the README, lesson, Field guide row, visible cue and
+online play. See *What a player sees* in the *Review guidelines* of `AGENTS.md` and *Reviews* in
+`docs/claude-and-codex.md`. The other item was #459 in the other game.
+
+Both games would keep setup notes for matters outside the repositories and have orchestrators reread rules
+when the files changed. See *The rules, re-read when they change* in `docs/orchestrating.md`.
+
+The licence audit raised #379 and #380 and the other game's #464. The owner needed to remain free to sell the
+game and keep the code private. The strict list therefore applies to shipped material. Tools used only to run
+work may use any Open Source Initiative approved licence, including copyleft. GitHub services use GitHub's terms
+while repositories remain public. Keep npm and CodeQL. See point 10 of `SECURITY.md` in both games.
+
+The owner required both games to keep personal information out of prompts and repositories. Apply this to
+all files, including historical accounts. Omit personal details with […] in the archive. Check every PR against
+a list kept in an Actions secret. See point 11 of `SECURITY.md` and *The owner's words are kept* in `AGENTS.md`.
+
+For part 7 the owner chose the second option. Redo the pricing work on top of shared stamina (2u) because the
+original pass predated that decision. See part 7 in `docs/handoff/queue-specs.md`.
+
+For Barkis & Boot-Snake, the owner wanted a joke players would recognise as a nod to *Beavis and Butt-Head*.
+An early proposal had two ordinary snakes hunting as an easily distracted pair in separate seats. Since the
+game is public, the names and personalities would carry the reference, with original looks and lines. See 3d
+in `docs/PROGRESS.md` and `docs/handoff/queue-specs.md`.
+
+The owner specified one joined snake occupying one seat, with two distinct AI personalities and voices.
+Control could alternate periodically or after a scare, possibly a collision. The first design put a face at each
+end and swapped the faces and driver. A real reversal would need to be available to all snakes.
+
+The owner then chose a 180-degree roll for 3d. A single head at the moving end keeps the tail recognisable.
+Different colours on the two sides identify the driver anywhere along the body. Both faces show during the
+roll, and the one underneath can still heckle.
+
+Move #383 to the front of the workshop lane in `docs/PROGRESS.md` because the layout suite hangs on Claude's
+cloud machines. In both games, the orchestrator should check changes to the progress file each time it wakes.
+The file is the queue. Act on new work and skip completion marks from its own builders. See *The rules,
+re-read when they change* in `docs/orchestrating.md`.
+
+Split `ai.js` and `engine.js` as a main lane step between 2y and part 5. See 2y+ in `docs/PROGRESS.md`.
+The owner raised doing this at each affected milestone, splitting while building and using every available side
+lane. Both games adopted step 0 before any lane or entry changes a file over about 50 KB. Put new work for
+such a file in a new file. The orchestrator's wake report should count lanes and explain each independent
+entry left idle. See *Split by meaning* in `AGENTS.md` and *The rules, re-read when they change* in
+`docs/orchestrating.md`.
+
+In both games a Dependabot update confined to pinned versions of GitHub Actions already in use could proceed
+without owner approval if CI passed and review was clean. Changes to a workflow's capabilities still needed
+approval. See point 3 of `SECURITY.md` for `.github/`.
+
+For #399, keep golden flight as built. Measure against players that fly as people do and measure again after
+2u and part 7. Only then consider a longer flight or showing the ring sooner. For #401, tint the ring to match
+the snake that took the power. See 2y in `docs/PROGRESS.md`. The same response covered the other game's #520.
+
+Codex used about as much of its weekly allowance on reviews as Claude used for all work. Both games kept
+the three-round cap and limited Codex security review to one request in the final round where warranted.
+Exclude documentation-only PRs. With automatic security review off, reserve requests for risky changes.
+For dependencies that means additions and major upgrades. Leave Dependabot minor and patch updates to CI
+and dependency checks. See *Codex reviews* in `docs/claude-and-codex.md`.
+
+The owner questioned the quality of AI work in both games. The design and checks held up, but inaccuracies in
+historical records and repetitive chatter showed the risk in text that lacked a human reading. Put a fresh
+review of all player-facing text first in the polish lane now, ahead of the planned writing pass. See
+`docs/PROGRESS.md`.
+
+For the slop audit, score each kind of text from 1 to 10. Require 10 with the usual safeguards and give the
+owner the final reading. To avoid duplicating criteria, link to *Reviews* in `docs/claude-and-codex.md` and
+keep only the meaning of a 10 for text in the audit. Both games added a formula test to every PR, included
+player-facing text in *Review guidelines* in `AGENTS.md` and scheduled a fresh monthly reading of only the
+text changed since the previous review. See also *Reviews* in `docs/claude-and-codex.md`.
+
+A check found requests for security review on 13 of 16 PRs, including splits, cleanups and history batches.
+Some drew three requests. Both games ruled out requests on refactors proven to preserve behaviour,
+documentation and history. Enforce the single request per eligible PR and count requests in wake reports.
+See *Codex reviews* in `docs/claude-and-codex.md` and the wake report in `docs/orchestrating.md`.

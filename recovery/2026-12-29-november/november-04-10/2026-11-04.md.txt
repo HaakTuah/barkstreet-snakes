@@ -1,0 +1,49 @@
+# The owner's instructions, 4 November 2026
+
+The owner agreed to queue two checks for every pull request in both games. Verify that references in the rules
+resolve and measure the required reading for each kind of session. A tool elsewhere had demonstrated that both
+manual milestone checks could run in code. Both went into the workshop lane of `docs/PROGRESS.md`.
+
+After playing, the owner wanted the current direction's arrow or WASD key to trigger a dash again. The owner
+agreed to use the same safeguard as touch controls (2aa in `docs/handoff/queue-specs.md`). Extra length eventually
+becomes a liability. To keep eating worthwhile and speed recovery, the owner suggested that every food restore
+stamina in proportion to its food value, possibly after the move to one stamina bar. The owner agreed to measure
+that refill in 2u+ in `docs/PROGRESS.md`.
+
+The owner asked about eliminating or slowing automatic recovery, saving stamina above baseline and having a
+golden apple supply a baseline's worth of stamina and protect against the next bump. The owner agreed to a
+staged test in 2u+ in `docs/handoff/queue-specs.md`. Food would supply most stamina, with slow recovery up to a
+minimum and a visible limit on stored surplus. The owner suggested starting the limit at three times baseline
+and tuning it in tests. A golden apple would supply one baseline and a shield that expires after a few seconds
+and absorbs at most one bump. A trapped snake still needs room to escape.
+
+The owner ruled out the test with no automatic recovery and wanted the snake's appearance to show stamina in
+place of an overhead bar. Suggested cues were a slightly grey, drawn and tired snake when empty, an alert,
+focused one at baseline and a growing fiery glow suggesting energy above it. The owner agreed to split the
+looks file first, show each snake's changes at the thresholds for moves it can afford and add a subtle ring
+only for the player's snake so the player can judge exact costs. The cues must work without colour and remain
+distinct from golden effects and Star's flashing. The owner agreed to cover this in 2u and 2u+.
+See `docs/design/37-one-stamina.md` and 2u+ in `docs/handoff/queue-specs.md`.
+
+The owner asked how to keep feature descriptions current while giving each fact one home. Existing rules named
+only the README, lesson and Field guide row here and the rulebook, seat view and design notes in the other
+game. The owner agreed that each audience needs its own reference. Update all affected descriptions together
+and preserve dated records. Both games folded the README rule into “No description left untrue” in `AGENTS.md`
+and covered it under “What blocks” in `docs/review-guidelines.md`.
+
+The owner chose the latest package release by default in both games. Breakage, lower performance, licence
+changes, abandonment or a much larger file could justify staying back. The owner agreed to honour existing
+post-release waits, advance exact pins deliberately, give major updates separate PRs and let builders handle
+updates as routine upkeep, starting with PeerJS 1.5.5. See “The newest version, unless there is a reason” in
+`docs/developing.md` and the pointer under “Ideas are cheap” in `AGENTS.md`.
+
+The owner rejected requiring personal approval to merge updates shipped to players. Builders could judge risks
+as well as the owner, and even an installed version could have an unknown vulnerability. The design response
+kept automated checks with their limits explicit and put a Content Security Policy for each game first among
+side tasks to limit damage from a bad release.
+
+The owner asked whether known LLM providers needed an exception for formatted text and how to accommodate
+future providers. The design session explained that the policy restricts outgoing data and proposed generating
+the settings screen and policy from a shared list so one line could add a provider. Both games recorded the
+work in “The newest version, unless there is a reason” in `docs/developing.md`, points 3 and 4 of `SECURITY.md`,
+`tools/versions.json` and the workshop lane of `docs/PROGRESS.md`.

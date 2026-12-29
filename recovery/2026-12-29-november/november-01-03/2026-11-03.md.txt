@@ -1,0 +1,139 @@
+# The owner's instructions, 3 November 2026
+
+In the design chat the owner accepted the recommendations on #460, #447 and #431. This excluded
+the second recommendation, concerning the other game's #587. The owner liked the idea of a golden apple giving three segments
+and restoring stamina, and asked whether it could also boost stamina briefly. See 2u+, point 3 of 2y++ and
+the polish lane in `docs/PROGRESS.md`.
+
+The owner asked where the manual Codex security review command was documented and how to trigger a review.
+Repository settings offered automatic security review, its trigger, a threat model file and severity settings.
+The owner agreed to test the command with the feature enabled, point it to a short threat model in `SECURITY.md`
+and tell orchestrators what had slipped through. The owner also requested a test of task delegation.
+
+On #463, with automatic security review enabled, a manual request to the Codex bot ran a security review and found
+nothing. With the feature disabled on the other game's #547, the same request produced a code review alone.
+Delegating a task by comment prompted a request to create a repository environment. See *The threat model*
+in `SECURITY.md` and *Codex reviews* in `docs/claude-and-codex.md`.
+
+Reading all the review instructions again to find the threat model wasted tokens. The owner agreed to give
+the model its own file, `docs/threat-model.md`, point settings there, link it from `SECURITY.md` and protect it
+under rule 3.
+
+The owner wanted the model to assume anyone could attack a public repository. Treat every file and its entire
+history as public. Once committed, material remains public, so protection cannot depend on secrecy.
+See *Everything is public* in `docs/threat-model.md`.
+
+To prevent duplicated instructions from drifting apart and adding reading costs, `docs/threat-model.md`
+describes public exposure, possible attackers, assets, motives, entry points and lower stakes.
+`SECURITY.md` points there and holds the rules, alerts, licences and reporting instructions.
+
+The owner clarified that the proposed local poller had been refused on security grounds and never used.
+Remove references from `docs/claude-and-codex.md`, `SECURITY.md` and `docs/threat-model.md`. Only the cloud
+may start Codex. Once task delegation works, start it directly from the PR.
+
+The owner restored *Team PRs* with the *On PR open* trigger. In #468 the draft received no security review.
+Marking it ready triggered one automatically. With no findings, the only indication was a summary row.
+A request on the same commit produced only a code review. See *Codex reviews* in `docs/claude-and-codex.md`.
+
+The owner wanted consistent instructions free of contradictions, duplication and ambiguity. An independent audit of both games'
+rule files found five blockers and about thirty smaller problems. Fixes covered `AGENTS.md`, `CLAUDE.md`,
+`SECURITY.md`, `docs/threat-model.md`, `docs/claude-and-codex.md`, `docs/orchestrating.md` and
+`docs/developing.md`. Two findings awaited the design document.
+
+On 3 November 2026 automatic Codex security review of the other game's #665 found that `docs/developing.md`
+contained GitHub calls builders run with repository credentials. A Codex lane influenced by planted text could
+alter them unnoticed. The same gap here brought that file under rule 3 in `SECURITY.md`.
+
+Moving the reviewer brief into `CLAUDE.md` raised the question of whether future Codex builders would see it.
+The owner wanted all shared procedures available to every provider. Another independent audit found seven
+blockers and nineteen smaller problems. Shared files describe roles. Only *Who does what* in
+`docs/claude-and-codex.md` assigns them. `CLAUDE.md` points to `AGENTS.md` and keeps Claude Code's model,
+effort, helper and tool details. The security gate gained a fallback reading for the owner to confirm.
+The rule files and calibration log joined the protected files. The log moved to `docs/calibration.md`.
+
+Before 20 October 2026, the round six notes placed particular importance on teaching each new rule with a
+visible cue and a lesson. See `docs/design/27-round-six-a-fairness-and-fixes.md`. *Rules that stand* in
+`AGENTS.md` repeated that emphasis until 3 November 2026, when its historical context moved here.
+
+The owner wanted shared and Claude-specific concerns separated. Repeating informal messages in every startup
+file spent tokens and made rules harder to follow. State the rule plainly. Keep dated context here with at
+most a pointer from the rule file. Review edits to a rule against the archived material it cites so the original
+intent survives. Keep the security fallback because Codex could exhaust its allowance or become unavailable.
+
+The owner accepted a focused check of the quotation removals against the archive before another full rules
+audit. The check found six points in about 87 removals and all six were fixed. The workshop check gained a
+seventh item. Have a fresh reader audit rule files at the first milestone after 10 November 2026, then whenever
+more than about one fifth of their lines change. See `docs/orchestrating.md`.
+
+The owner asked how Codex could report a finding privately and what private vulnerability reporting involved.
+They wanted problems to reach them and get fixed. A finding on a PR should block it. For a fault already on
+`main`, the owner favoured an issue, trying private reporting first for the most serious risks and using issues
+if that route was unavailable. Risks discussed included accounts, keys, players and attacks between players.
+See rule 9 and *Reporting a weakness* in `SECURITY.md`.
+
+The owner left the precise boundary to the design session. Try private reporting first for threats to assets
+beyond the model's lower stakes and for kinds the owner has yet to classify. File a `bug` issue for the rest.
+Widening private handling further would delay low-risk fixes.
+
+Two questions about the other game lacked enough context. In both games, explain each matter put to the owner
+in plain language using the game's own names. See *Questions, ideas and readings* in `AGENTS.md`.
+
+The fallback reviewer brief listed four paragraphs and missed the opening rule blocking a Codex lane's edit
+to a protected file or a weakened test. The owner wanted every reviewer to see the full criteria without
+duplicating them or reading unrelated material. Put the whole section in protected
+`docs/review-guidelines.md`, with the opening addressed to every reviewer. *Review guidelines* in
+`AGENTS.md` points there so builders need no longer carry the full text.
+
+The owner asked whether the project's principles were explicit and enforced. They were stated with gaps in
+enforcement. The owner agreed that enforcement fell short and accepted all three proposals to cover the principles.
+Could the third stay in the test suite so it could be checked without shipping it in the game? The owner
+also asked why imports should be excluded.
+The four principles went at the start of *How to work* in `AGENTS.md`. *One fact, one place* covers code, data,
+tests, documentation, rules and briefs because copies drift and increase usage. Reviewers block new copies
+and additions to the copies baseline. On every PR, `.github/workflows/copies.yml` fails on a new copy detected by
+`tools/copies-test.js`. Like TypeScript and Playwright, it remains a development tool.
+
+The owner also wanted a fact moved when another location would serve readers better. Keep the fact where
+readers look for it. Link only from places whose readers need it. Update or remove links in the same PR
+as a move. Reviewers flag a clearly misplaced fact and any pointer readers do not need.
+See *One fact, one place, everywhere* in `AGENTS.md` and the review guidelines.
+
+The push rule had relied on written instructions alone. Both games added `.claude/hooks/work-saved.sh`
+through `.claude/settings.json`. On start it reports uncommitted, unpushed or stashed work. On stop it
+prevents the session from ending while any remains.
+
+The owner wanted Claude's file tools barred from editing anything inside `.git` because Git settings there
+can cause commands to run. The owner also requested a fix for a weakness reported privately under rule 9.
+Both games updated `.claude/settings.json` and rule 3 of `SECURITY.md`. Cloud setup joins the hooks and
+status line in running the copy merged into `develop`.
+
+The other game's copies check timed out downloading the full history. Both games changed
+`.github/workflows/copies.yml` to fetch just the latest commit of the PR's target branch.
+
+The owner approved running the rule file audit immediately. Fix the findings, using judgment to queue any
+large job separately. Both games ran the audit, each with one PR for its edits. Larger moves went to the
+workshop lane in `docs/PROGRESS.md`.
+
+The owner questioned excluding Codex helpers in `AGENTS.md` before trying Codex builds. Codex could start
+subagents when explicitly asked, although their availability in cloud tasks remained untested. The owner
+accepted the first proposal, about a document outside this repository. On the second, the owner saw no
+reason to expect helpers to be less useful to Codex and wanted them tested once builds ran. Both games moved
+*Helpers: when they pay* from `CLAUDE.md` to *Who does what* in `docs/claude-and-codex.md` for every builder.
+*For Codex* allows helpers and the first week's trial tests them.
+
+The owner asked how this workflow compared with published practice and whether that supported a cap.
+The comparison with Anthropic, Cognition and Google Research found two differences, parallel writing by
+helpers and the required contents of their briefs. The owner wanted both differences addressed thoroughly.
+See *Helpers: when they pay* under *Who does what* in both games. *Parallel helper* in `CLAUDE.md` links there.
+
+The guidance set no universal limit. Anthropic typically ran three to five helpers at once and Codex allowed
+six by default. The project's cap applied to simultaneous helpers. It left the total across a task open.
+No one had reviewed the helper lists on PRs, the thresholds lacked precision and the Codex default exceeded
+the project cap. The owner agreed to address these gaps and asked whether to allow five or six concurrent
+helpers with clearer thresholds. See *Helpers: when they pay* and *Trial* in both games'
+`docs/claude-and-codex.md`.
+
+GitHub scheduled Dependabot, CodeQL and the monthly versions check. Builders ran checks at milestones.
+The canary and monthly check had intervals without a trigger. The owner approved using the first milestone
+each week and the calibration log to start the checks due. See point 5 of *Reviews* in
+`docs/claude-and-codex.md` in both games.

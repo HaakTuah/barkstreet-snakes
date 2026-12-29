@@ -1,0 +1,6 @@
+# The owner's instructions: 10 November 2026
+
+On a phone, the blue and orange half-ovals at the log's edge looked like patches of light. Each was about
+the width of a snake. The owner wanted players to recognise the distinctive look of the portals in Portal.
+That became the first priority in the next polish item in `docs/PROGRESS.md`. See design 40, “Portals for
+the wrap”.

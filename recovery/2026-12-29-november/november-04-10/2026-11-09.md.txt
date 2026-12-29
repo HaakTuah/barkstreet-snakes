@@ -1,0 +1,74 @@
+# The owner's instructions, 9 November 2026
+
+Of nine design recommendations, the owner accepted keeping the rivals' near reaction as an average (#577),
+leaving Gobbler and Desperado as built (#594), keeping food seasons (#602) and waiting for part 6 of the
+woodpecker work to measure Sovereign again (#607).
+
+- **8 (#583).** The owner wanted spit to land more often while preserving skill on both sides. The usual shot
+  should go ahead of another snake, giving it time to see the shot and dodge. See entry 3b++ in
+  `docs/PROGRESS.md` and design 40, “The spit flies along the line”.
+- **9 (#592).** The owner asked what cutting the portal meant. The existing art was hard to recognise. Keep
+  the portals' behaviour and draw them in blue and orange as a familiar, playful reference to the game Portal.
+  That became the next polish item. See design 40, “Gold portals for the wrap”.
+
+Three items stayed open until the owner discussed the questions and agreed to the revised proposals.
+
+- **6 (#574).** The owner asked what made a dash marginal and whether it mattered. Stop 2ab and proceed with
+  part 7. The entry moved to `docs/archive/progress-done/queue-done.md` and the finding went into design 37.
+- **13 (#611).** The proposed woodpecker outline risked eliminating jumps between islands. The earlier problem
+  was that each snake routinely ended up isolated at its own edge. The owner asked whether gradual cuts that
+  eventually drop a large piece already worked. The owner agreed a cut could leave an island within jumping
+  distance and required every surviving island to touch an edge so players can predict what will fall. See
+  design 38, “The log stays one piece”, and entry 6, step 3+ in `docs/PROGRESS.md`.
+- **14 (#616).** The owner questioned shortening the hunger clock only in the frenzy and preferred consistency.
+  Use one clock throughout the round and tune it against the endgame test. See design 04, “A meal keeps you”,
+  and entry 6, part 3.
+
+The owner agreed that the games underused Sonnet. It coded about as well as Opus at lower cost, so it would
+run orchestration and build routine lanes. Opus would handle the main lane, engine rules, design and all reviews.
+The owner required checks where needed and a way to escalate work beyond Sonnet's ability to Opus. Asked whether
+Fable would still take the hardest work, the design session retained Fable for planning design and final
+escalation. See the model table and “Sonnet builds, Opus backs it” in `CLAUDE.md` and the builder model and
+effort for each session in `docs/orchestrating.md`.
+
+The owner agreed to the efficiency recommendations for both games. Limit later review rounds to changes,
+count Codex rounds toward the three, run the workshop check weekly in place of milestone checks, confine
+quotations to the archive with pointers elsewhere and shorten required reading. The Codex setup split was
+already queued here and a shared rules repository was planned. Claude capacity mattered most, and the owner
+wanted to use the separate Codex allowance fully and efficiently. See “Reviews”, points 3 and 7 in
+`docs/claude-and-codex.md`, the archive and weekly workshop rules in `AGENTS.md` and “The workshop check” in
+`docs/orchestrating.md`.
+
+The owner agreed to create `HaakTuah/agent-rules` while builders continued. To test whether models could work
+more creatively under rules they devised themselves, the owner wanted one project to experiment with dynamic
+governance. The agreed repository had two layers. Every project took the safety floor in full and chose
+practice modules in a manifest. The experimental project would take only the floor and let its council write
+its working rules. See “The shared core” in `docs/handoff/queue-specs.md`.
+
+The owner agreed with the assessment of the core's first pull request (`HaakTuah/agent-rules` PR 5), covering
+its three questions, the Dependabot fix, one last Codex review, the personal-terms fix in both games and the
+author name GitHub supplies on commits.
+
+Only Claude should stop at about 90% usage. Codex and future tools were reserved for project work. Where usage
+could be tracked, the owner wanted to pace work so the other allowances ran out before Claude reached that
+threshold. Repeatedly checking whether tracking worked in the cloud and reporting it on every PR wasted time
+and tokens. See “Usage” and point 4 of “Starting a task” in `AGENTS.md`, `scripts/usage.sh` and the core usage
+rules.
+
+The owner authorised the design session to relay approval of core PR 5 and both games' personal-terms fixes
+(including PR 624 here). The session signed the approvals and merged all three. The owner also asked whether
+all fixes were complete, whether the other repositories had been informed, whether Claude's usage rules could
+move to `CLAUDE.md` and how to reduce waits for owner answers. These questions were answered in discussion.
+See “The shared core” in `docs/PROGRESS.md`.
+
+The owner then agreed to move Claude's usage rules to its own file, recognise signed relays of the owner's
+approval in design chat and let sessions answer settled questions on the owner's behalf while leaving taste
+to the owner. Builders often found no answer in the documents and their own interpretations risked steering
+the games away from the owner's intent. The owner asked whether both games searched widely enough and whether
+Opus or Fable considered escalated questions to infer the owner's likely response. See `HaakTuah/agent-rules`
+PR 9, due here at step 3 of “The shared core”.
+
+The owner agreed to have a stand-in use earlier decisions to predict an answer before asking the owner.
+Even imperfect early advice could improve on a builder proceeding alone until corrected, provided uncertain
+answers remained open to correction. The owner asked whether the Opus session would always search the archive
+and whether it would take questions singly or in batches. See `HaakTuah/agent-rules` PR 10, also at step 3.

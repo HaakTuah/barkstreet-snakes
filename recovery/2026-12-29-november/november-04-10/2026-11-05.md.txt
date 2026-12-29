@@ -1,0 +1,49 @@
+# The owner's instructions, 5 November 2026
+
+Fable used up the available allowance much faster than Opus. The owner agreed to move the only routine Fable
+call, the design check, to Opus at high effort. The owner questioned whether inherited effort allowed that.
+The design session explained that a builder chooses its helper's model and effort. Sessions started by an
+orchestrator inherit that orchestrator's effort. Both games updated the design check and last escalation rows
+in `CLAUDE.md`.
+
+Dense rules with many cross-references made documentation changes expensive. The owner agreed that the fresh
+audit at the first milestone after 10 November should shorten and simplify the rules as well as find faults.
+See point 6 of the workshop check in `docs/orchestrating.md` and the builder rules in the other game's design
+document.
+
+Duplicating work on common rules in every project increased usage, mistakes and drift. The owner agreed to
+queue a public core for both games and future projects ahead of the rules audit and to propose a name.
+Each project would generate and verify its own copy because reviewers can only read local material. The owner
+still saw value in auditing project-specific rules. Claude and Codex then had access only to the two games.
+An orchestrator managing the change across projects would need access and authority in all three repositories.
+Both games recorded the proposal under “The shared core” in `docs/handoff/queue-specs.md` and in the workshop
+lane of `docs/PROGRESS.md`.
+
+The owner asked whether one session could handle the entire refactor. The agreed plan gave a fresh high-effort
+session started by the owner a brief and confined its edits to the core repository. The owner deferred creating
+the repository and had the plan prepared outside the project. “The shared core” already assigned the first step
+to the owner.
+
+The owner questioned the cost of having Fable polish every line. The owner agreed to use Fable for the rivals'
+individual voice guides, examples and spot checks, with Opus doing most of the writing. See “9. At the very end:
+the writing pass” in `docs/handoff/queue-specs.md` and entry 9 in `docs/PROGRESS.md`.
+
+On checking the division of work, the owner kept planning design with Fable, at most once per entry. The other
+uses were final escalation and assignments the owner expressly gave Fable, including creative direction on the
+writing pass. Opus handled implementation and other work and could stand in for Fable.
+
+The owner asked whether a builder already on high effort would unnecessarily delegate to another high-effort
+session when the orchestrator could start at medium or high. Both games required sessions to check their own
+settings first. See “Check your own model and effort first” and the builder row in `CLAUDE.md`.
+
+The owner then extended the rule to any starting model and effort. Judge the table against the session's own
+capabilities. A better-equipped session should keep the work, as when Fable at high effort can plan itself.
+Give a more capable helper only the part requiring its ability and effort, then take the work back immediately.
+Leaving preparation and routine work with Fable would erode the savings. The self-contained briefs used for
+planning design and final escalation already worked this way. The writing pass still assigned Fable an entire
+session and the rewrites Opus missed.
+
+Both games added “Read this table against yourself” and “A helper above you gets only what needs it” in
+`CLAUDE.md`. The revised “Who and when” for the writing pass in `docs/handoff/queue-specs.md` has Opus gather
+the lines, Fable use them to make guides and examples and spot-check the results, and Opus try one more rewrite
+for a rival before handing that rival to Fable.

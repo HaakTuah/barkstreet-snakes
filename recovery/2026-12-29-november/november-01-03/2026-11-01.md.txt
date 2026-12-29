@@ -1,0 +1,69 @@
+# The owner's instructions, 1 November 2026
+
+In the design chat, the owner wanted Claude and Codex to share the work so their allowances would last the week.
+They might catch different mistakes in each other's work. GitHub could hold the hand-offs and follow-up questions.
+The Claude Code orchestrator would have to cope with Codex being unavailable or falling silent when its allowance
+ran out. After a short wait it should give the task to a Claude builder. Should every task go to Codex, even work
+like the music? Claude could settle the important choices and acceptance criteria, leave implementation to Codex
+and have a Claude reviewer request revisions until the result matched the design.
+
+The owner proposed reciprocal scores from 1 to 10 and agreed that reviewers should explain each lost point.
+Blocking findings would send work back for up to three rounds. Of the automatic review options, smart detection
+and every push, the owner chose neither. Request Codex reviews explicitly. Both games recorded this in
+`AGENTS.md`, now imported by `CLAUDE.md`, and `docs/claude-and-codex.md`.
+
+The first test of the Codex bot got a reply in at most three seconds. A 15-minute wait seemed excessive. The owner agreed
+to allow about five minutes for a response and about two hours for a PR, taking the task back immediately on a bot
+error. See *When Codex is not there* in both games' `docs/claude-and-codex.md`.
+
+The GitHub bot needed an environment that the cloud orchestrator could not create there. The owner questioned
+the security of letting other people trigger work through comments. The agreed arrangement kept the orchestrator
+in the cloud. Only a runner could pass tasks to Codex's cloud, using the description of a labelled PR opened by
+the owner's account from the repository itself. Both games recorded this in *Handing work to Codex* and
+*The runner* in `docs/claude-and-codex.md` and in `scripts/codex-runner.sh`.
+
+Publishing the runner could help someone attack the repositories or systems. The owner had it removed.
+An external poller could only launch Codex cloud tasks and kept no repository copy. Both games recorded the
+change under *Handing work to Codex* and *The owner's poller* in `docs/claude-and-codex.md`.
+
+After #291 showed that Codex could review while building remained unavailable, the owner agreed to have it
+review Claude's PRs and leave building to Claude until further notice. Reviews too could exhaust the allowance.
+Check promptly on a delayed review and reassign it if the reviewer remains silent. Would Codex see the criteria
+and the 1–10 scale? Both games updated the status and *Codex reviews* in `docs/claude-and-codex.md` and added
+*Review guidelines* to `AGENTS.md`, which the reviewer reads.
+
+For part 4 and #198, golden flight covers five tiles and allows turns in flight. A regular leap covers three.
+The ground move, then called the flash, covers two tiles. Its golden form can cut through two tiles to reach
+an empty third tile. Keep the leap as part of the intended game and keep working until rivals can use the
+moves effectively. The owner expected good use to improve rival performance. See the build order in
+`docs/design/29-round-six-b-the-new-moves.md`.
+
+For the woodpecker on a landscape phone the owner chose B, cropping the rear if needed. Use *leap* for jumping
+and *dash* for the ground move throughout the player interface. See the part 4 row and the polish entry
+*The flash becomes the dash* in `docs/PROGRESS.md`.
+
+The first real Codex review (#289) reported findings without a score. Codex settings could select user or
+repository preferences. The owner asked for a thorough review of all security risks and the ways an attacker
+could exploit them. Both games added `SECURITY.md`, counted design faults as P1 findings in Codex and
+assigned Claude a short scored design check on large changes. See *Review guidelines* in `AGENTS.md`, the
+reviewer row in `CLAUDE.md` and *Codex reviews* in `docs/claude-and-codex.md`.
+
+Sparse feedback raised doubts about whether Codex applied the criteria. The owner agreed to restore full Claude
+review on large changes pending a trial with deliberate faults. Codex identified all three as P1 in #298, a test
+PR kept out of the game. The owner accepted Codex as the reviewer for faults and security, with a medium-effort
+Claude design check on large changes. Both games recorded the trial and result in point 5 of *Codex reviews*
+and the two reviewer references above.
+
+The owner accepted (1) starting both reviews together in both games and (2) a separate matter outside the
+project. For (3), the owner wanted a stricter pass mark with safeguards against endless revisions and
+relaxing the standard. Both games required a 10 for a scored review. See points 4 and 5 of *Codex reviews*
+and *Reviews: only a 10 passes* and the *Calibration* table
+in `docs/claude-and-codex.md`, the *Review guidelines*,
+standing instruction and pipeline line in `AGENTS.md`, and *Review in the background* in
+`docs/orchestrating.md`.
+
+To keep both games lean, each change must remove what it replaces. Leftovers rule out a 10. The first task at
+the next milestone's workshop check was to bring files read by every session back below 20 KB. See *Keep it
+lean* under *How to work* in `AGENTS.md`, replacing *Keep files small and organised*, the review guidelines,
+the definition of a 10 under *Reviews* in `docs/claude-and-codex.md` and the split lane in
+`docs/PROGRESS.md`. Only this game also queued a check for unused code.

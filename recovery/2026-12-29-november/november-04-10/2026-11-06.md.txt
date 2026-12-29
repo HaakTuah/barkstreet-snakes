@@ -1,0 +1,26 @@
+# The owner's instructions, 6 November 2026
+
+A builder discovered that an earlier session was still pushing to the 2u branch (#530). The owner archived
+the old sessions and authorised the other orchestrator to resume 2u when it could run again. That assignment
+went into “Who builds it” in the 2u entry in `docs/PROGRESS.md`, which the orchestrator reads each time it wakes.
+
+PR previews returned 404 (#531). The owner did no PR playtesting and builders could test without previews.
+For #534 the owner accepted an online round using a local copy of the files as sufficient for merging the
+Content Security Policy. See “Done when” for the policy in `docs/handoff/queue-specs.md`.
+
+The design discussion covered #528, #536 and the other game's #735. In #528 Codex missed two of five faults
+planted in a canary. The design proposal added the builder's line to the review guidelines, called for an
+immediate repeat of the canary and proposed a test for each missed fault. The owner agreed to the rule addition
+and new test and wanted to retain Codex given Claude's usage limits and the lower value of the alternative.
+See “What blocks” in `docs/review-guidelines.md` and point 5 of “Reviews” in `docs/claude-and-codex.md`.
+
+In #536 rivals used flash more often than it paid off. The proposal left 2u intact and made dash more valuable
+in 2u+. The owner wanted an estimate of how often dash beats leap under optimal play. Counting uses misses this
+distinction. The minimum was 30%, with a 50/50 split as the goal when revisiting the balance. Flash itself
+seemed right to the owner, who suggested adjusting its stamina price and possibly the size of a baseline.
+See “No hidden prices” in `docs/design/37-one-stamina.md` and 2u+ in `docs/handoff/queue-specs.md`.
+
+The owner authorised the `.github/` change to run the policy test in CI (#527, point 3 of `SECURITY.md`).
+The owner also agreed to keep Star's rates under one stamina, with dashes unchanged and a quarter fewer
+jumps (#552). That retained the builder's interpretation pending the bar adjustments in 2u+. The owner also
+agreed to the proposal about keys in the other game.

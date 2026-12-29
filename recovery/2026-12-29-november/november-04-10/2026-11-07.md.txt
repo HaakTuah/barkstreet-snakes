@@ -1,0 +1,6 @@
+# The owner's instructions, 7 November 2026
+
+The owner agreed with the assessment in #569 and approved shipping 2u+ as measured in PR #560. When either
+move was available, jump and dash each had the advantage about half the time. Rivals that favoured dash
+survived 3 seconds less. Choosing dashes with little benefit explained that gap, leaving the price intact.
+The owner wanted the rivals to learn to pass up those dashes. That AI work became 2ab in `docs/PROGRESS.md`.
