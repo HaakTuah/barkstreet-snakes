@@ -1,0 +1,65 @@
+// Design 41, recovery priority through a live crossing. Run from the game root.
+'use strict';
+const assert = require('node:assert/strict');
+const read = file => require('node:fs').readFileSync(file, 'utf8');
+const vm = require('node:vm');
+assert.equal(process.version, 'v24.22.3');
+const DIRS = { up: {x:0,y:-1}, down: {x:0,y:1}, left: {x:-1,y:0}, right: {x:1,y:0} };
+const env = vm.createContext({ DIRS, PERSONAS: {}, window: { SnakeAI: { decide() { assert.fail('unscripted move'); } } } });
+for (const [, filename] of read('index.html').matchAll(/<script src="(tuning\.js|engine\/\w+\.js)">/g)) {
+  vm.runInContext(read(filename), env, {filename});
+}
+const { SnakeEngine: E, TUNING: T } = env.window;
+const end = E.GRID - 1, x = 8;
+const at = (s, column, row) => s.body[0].x === column && s.body[0].y === row;
+const tick = g => { g.food = []; E.step(g); };
+function start(s, row, dir, length) {
+  s.dir = dir;
+  s.body = Array.from({length}, (_, i) => ({ x, y: row - i * dir.y }));
+}
+function trial(name, mode, expected) {
+  const g = E.createGame({seed: 31, season:'normal', humans:[{},{}], personas:[]});
+  const [cross, flat] = g.snakes;
+  start(cross, 0, DIRS.up, mode === 'short' ? 6 : mode === 'tie' ? 7 : 8);
+  start(flat, end - 1, DIRS.down, 7);
+  if (mode === 'portal' || mode === 'reverse') {
+    g.portals.push({ x, y:0, dx:0, dy:-1, tx:x, ty:end, owner:flat.id,
+      shutAt:mode === 'reverse' ? 1 : T.PORTAL_MS, followed:[], wrappers:[] });
+    if (mode === 'reverse') g.portals.push({ x, y:end, dx:0, dy:1, tx:x, ty:0, owner:flat.id,
+      shutAt:T.PORTAL_MS, followed:[], wrappers:[] });
+  } else cross.wrapUntil = T.WRAP_MS;
+  if (mode === 'boxed') for (const col of [x - 1, x + 1]) g.holes.add((end - 1) * E.GRID + col);
+  tick(g);
+  assert.equal(g.events.filter(e => e.type === 'crash' && e.x === x && e.y === end && e.cause.startsWith('crashed head-on')).length, 2);
+  for (let i = 0; i < T.STUN_TICKS; ++i) tick(g);
+  assert.equal(g.tick, flat.stunUntil);
+  assert.equal(g.tick, cross.stunUntil);
+  if (mode === 'expired') { cross.wrapUntil = g.time; flat.wrapUntil = g.time + 1; }
+  if (mode === 'reverse') assert.equal(g.portals.length, 1);
+  if (mode === 'steer') flat.queue.push(DIRS.left);
+  if (mode === 'divert') cross.queue.push(DIRS.left);
+  if (mode === 'stunned') cross.stunUntil++;
+  if (mode === 'gone') cross.alive = false;
+  if (mode === 'far') for (const cell of cross.body) cell.x += 2;
+  tick(g);
+  const hit = g.events.some(e => e.type === 'crash' || e.type === 'death');
+  const result = hit ? 'repeat' : at(cross, x, end) ? 'cross' : at(flat, x, end) ? 'flat' : 'neither';
+  if (mode === 'steer') assert.ok(at(flat, x - 1, end - 1));
+  if (mode === 'divert') assert.ok(at(cross, x - 1, 0));
+  if (mode !== 'stunned' && mode !== 'gone' && !hit) assert.ok(!cross.bounce);
+  if (!hit) assert.ok(!flat.bounce);
+  console.log(name, result);
+  if (expected && result !== expected) process.exitCode = 1;
+}
+trial('equal wrap', 'tie', 'cross');
+trial('one-way portal', 'portal', 'cross');
+trial('only reverse remains', 'reverse', 'flat');
+trial('expired wrap, flat wraps', 'expired', 'flat');
+trial('shorter crossing head', 'short', 'flat');
+trial('lower priority steers', 'steer', 'cross');
+trial('priority steers away', 'divert', 'neither');
+trial('still stunned', 'stunned', 'flat');
+trial('out', 'gone', 'flat');
+trial('old bounce, rival moved', 'far', 'flat');
+// Observation only. No open side exists for the lower priority head.
+trial('boxed lower priority', 'boxed');

@@ -1,0 +1,15 @@
+diff --git a/engine/crashes.js b/engine/crashes.js
+index 4f6f37f2..38c20b8f 100644
+--- a/engine/crashes.js
++++ b/engine/crashes.js
+@@ -27,4 +27,8 @@ function shutTo(game, s) {
+   const b = s.bounce, o = b && game.snakes[b.by];
+-  if (!b || !o || !o.alive || o.stunUntil > game.tick || Math.abs(o.body[0].x - b.x) + Math.abs(o.body[0].y - b.y) !== 1) return false;
+-  return o.body.length > s.body.length || (o.body.length === s.body.length && o.id < s.id);
++  if (!b || !o || !o.alive || o.stunUntil > game.tick) return false;
++  const first = o.body.length > s.body.length || (o.body.length === s.body.length && o.id < s.id);
++  return first && CRAWL.some(d => {
++    const c = ahead(game, o, o.body[0].x, o.body[0].y, d); // (its wrap or the portal may have closed during the stun)
++    return c.x === b.x && c.y === b.y;
++  });
+ }

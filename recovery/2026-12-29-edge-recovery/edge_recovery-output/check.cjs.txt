@@ -1,0 +1,122 @@
+// Run only the new head-on examples with pinned first-party rules and scripted seats.
+'use strict';
+const fs = require('node:fs'), vm = require('node:vm');
+const assert = require('node:assert/strict');
+const read = file => fs.readFileSync(file, 'utf8');
+const from = (file, re) => {
+  const m = read(file).match(re);
+  assert.ok(m, file);
+  return m[0];
+};
+assert.equal(process.version, 'v24.22.3');
+assert(!fs.existsSync('../STOP'));
+const gameFiles = require(process.cwd() + '/tools/game-files.js');
+const ctx = vm.createContext({ window: { SnakeAI: { decide() { throw Error('scripted seats only'); } } }, assert, console });
+const run = text => vm.runInContext(text, ctx);
+run(from('ai/core.js', /^const DIRS = \{[^]*?^\};/m));
+run(from('ai/rivals.js', /^const PERSONAS = \{\};/m));
+for (const file of gameFiles('.')) if (file === 'tuning.js' || gameFiles.engine(file)) run(read(file));
+run('const E = window.SnakeEngine, D = E.DIRS; Math.random = () => 0.5;');
+run(from('tools/rules/00-setup.js', /^let failed = 0[^]*?^function board\([^]*?^\}/m));
+run(from('tools/rules/01-crashes.js', /^const line = .*$/m));
+run(from('tools/rules/02-beetles-and-leaps.js', /^const quiet = .*$/m));
+run(from('tools/rules/23-portals.js', /^const N21 = T.GRID;\s*\{ \/\/ The winner of a head-on[^]*?^\}/m));
+run(`
+{
+  // A short third snake opens a portal, turns down, and clears the exit.
+  // The two scripted heads approach in the time it takes that tail to pass.
+  const g = board([[line(5, 10, 7, 1), 'left'], [line(T.GRID - 5, 10, 8), 'right'], [[[23,10],[23,11],[23,12]], 'up']]);
+  const [b, a, owner] = g.snakes;
+  owner.wrapUntil = g.time + T.WRAP_MS;
+  owner.queue.push(D.right);
+  quiet(g);
+  assert(g.events.some(e => e.type === 'portal' && e.snake === owner));
+  owner.queue.push(D.down);
+  quiet(g);
+  quiet(g);
+  quiet(g);
+  const [p] = g.portals;
+  assert(p && p.x === 23 && p.y === 10 && p.dx === 1 && p.dy === 0 && p.tx === 0 && p.ty === 10 && p.shutAt > g.time);
+  assert(!wraps(g, a) && !wraps(g, b) && !portalAt(g, 0, 10, D.left));
+  assert(!blocked(g, 0, 10));
+  quiet(g);
+  assert(g.events.filter(e => e.type === 'crash' && e.x === 0 && e.y === 10).length === 2);
+  assert(a.bounce.by === b.id && b.bounce.by === a.id && a.body.length === 5 && b.body.length === 4);
+  for (let t = 0; t < T.STUN_TICKS; t++) quiet(g);
+  assert(a.stunUntil === g.tick && b.stunUntil === g.tick && g.portals.includes(p) && p.shutAt > g.time);
+  assert(!a.queue.length && !b.queue.length);
+  quiet(g);
+  check('actual portal and longer second seat', g.events.some(e => e.type === 'through' && e.snake === a && e.owner === owner.id)
+    && a.body[0].x === 0 && b.body[0].y !== 10 && a.body.length === 5 && b.body.length === 4 && a.alive && b.alive,
+    JSON.stringify([g.events.filter(e => e.type === 'crash').map(e => [e.x,e.y,e.lost]), a.body.length, b.body.length]));
+}
+{
+  // A vertical crossing and the fatal consequence for a head left at minimum length.
+  const column = (y, dy, n) => Array.from({length:n}, (_,i) => [10,y+dy*i]);
+  const g = board([[column(0,1,7),'up'],[column(22,-1,6),'down']]);
+  const [a,b] = g.snakes;
+  a.wrapUntil = g.time + T.WRAP_MS;
+  quiet(g);
+  assert(a.bounce.by === b.id && b.bounce.by === a.id && a.body.length === 4 && b.body.length === T.MIN_LENGTH);
+  for (let t = 0; t <= T.STUN_TICKS; t++) quiet(g);
+  check('vertical wrap leaves a length-three survivor alive', a.alive && b.alive && a.body[0].y === 23 && b.body[0].x !== 10, b.fatal);
+}
+{
+  function opening(flat) {
+    const g = board([[line(flat ? 9 : T.GRID - 1, 10, 10), 'right'], [line(flat ? 11 : 1, 10, 8, 1), 'left']]);
+    if (!flat) g.snakes[0].wrapUntil = g.time + T.WRAP_MS;
+    quiet(g);
+    const [a, b] = g.snakes;
+    assert(a.bounce.by === b.id && b.bounce.by === a.id);
+    for (let t = 0; t < T.STUN_TICKS; t++) quiet(g);
+    return g;
+  }
+  const flat = opening(true);
+  quiet(flat);
+  const [x, y] = flat.snakes;
+  check('flat priority', x.body[0].x === 10 && y.body[0].y !== 10 && x.body.length === 7 && y.body.length === 5);
+  const forced = opening(false);
+  forced.snakes[1].queue.push(D.left);
+  quiet(forced);
+  check('explicit queue re-entry still collides', forced.events.filter(e => e.type === 'crash' && e.x === 0 && e.y === 10).length === 2);
+  const flash = opening(false);
+  const [caller, other] = flash.snakes;
+  E.flash(flash, other);
+  quiet(flash);
+  check('dash aimed back at a contested exit fizzles', flash.events.some(e => e.type === 'fizzle' && e.snake === other && e.why === 'landing')
+    && caller.body[0].x === 0 && other.body[0].y !== 10);
+  const faded = opening(false);
+  const [a, b] = faded.snakes;
+  a.wrapUntil = faded.time;
+  faded.portals.push({x:0,y:10,dx:-1,dy:0,tx:23,ty:10,owner:b.id,shutAt:faded.time+T.PORTAL_MS,followed:[]});
+  b.wrapUntil = faded.time + T.WRAP_MS;
+  quiet(faded);
+  check('reverse portal and other seat wrap confer no reach', b.body[0].x === 0 && a.body[0].y !== 10);
+  const held = opening(false);
+  held.snakes[0].stunUntil++;
+  quiet(held);
+  check('other still stunned', held.snakes[1].body[0].x === 0);
+  const gone = opening(false);
+  gone.snakes[0].alive = false;
+  quiet(gone);
+  check('other out', gone.snakes[1].body[0].x === 0);
+  const guard = opening(false);
+  const [first, second] = guard.snakes;
+  Object.defineProperty(guard,'portals',{get(){throw Error('unneeded portal lookup');}});
+  first.wrapUntil = -1;
+  second.wrapUntil = -1;
+  assert(!shutTo(guard,first));
+  first.stunUntil++;
+  assert(!shutTo(guard,second));
+  first.stunUntil--;
+  first.alive = false;
+  assert(!shutTo(guard,second));
+  first.alive = true;
+  second.bounce.by = 9;
+  assert(!shutTo(guard,second));
+  second.bounce = null;
+  assert(!shutTo(guard,second));
+  console.log('ok   no traversal for absent, missing, out or stunned opponent');
+}
+`);
+if (run('failed')) process.exitCode = 1;

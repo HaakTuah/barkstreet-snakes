@@ -1,0 +1,27 @@
+diff --git a/tools/rules/23-portals.js b/tools/rules/23-portals.js
+index 52d11d72..fb3fb1a7 100644
+--- a/tools/rules/23-portals.js
++++ b/tools/rules/23-portals.js
+@@ -5,2 +5,22 @@
+ const N21 = T.GRID;
++
++{ // The winner of a head-on can take the meeting cell again through a live crossing.
++  // If that way closes during the stun, the other head is free to take it.
++  function recover(via, expires, length) {
++    const g = board([[line(N21 - 1, 10, length), 'right'], [line(1, 10, 8, 1), 'left']]);
++    const [a, b] = g.snakes;
++    if (via === 'portal') g.portals.push({ x: N21 - 1, y: 10, dx: 1, dy: 0, tx: 0, ty: 10, owner: b.id, shutAt: g.time + (expires ? 1 : T.PORTAL_MS), followed: [] });
++    else a.wrapUntil = g.time + (expires ? 1 : T.WRAP_MS);
++    quiet(g);
++    const hit = g.events.filter(e => e.type === 'crash' && e.x === 0 && e.y === 10 && e.cause.startsWith('crashed head-on'));
++    for (let t = 0; t <= T.STUN_TICKS; t++) quiet(g);
++    const [winner, other] = expires ? [b, a] : [a, b];
++    check(`after a head-on at the edge (${via}, ${expires ? 'expired' : 'open'}, ${length} vs 8), only the head with priority returns`,
++      hit.length === 2 && a.alive && b.alive && a.body.length === length - T.CRASH_LOSS && b.body.length === 8 - T.CRASH_LOSS &&
++      winner.body[0].x === 0 && winner.body[0].y === 10 && other.body[0].y !== 10, JSON.stringify(g.snakes.map(s => [s.body[0], s.body.length])));
++  }
++  recover('wrap', false, 8);
++  recover('portal', false, 10);
++  recover('portal', true, 10);
++}
+ // A wraps (a golden mushroom) heading right along row 10 toward the right edge; B, not wrapping, follows along the row,

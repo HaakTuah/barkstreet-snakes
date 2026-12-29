@@ -1,0 +1,36 @@
+diff --git a/tools/rules/23-portals.js b/tools/rules/23-portals.js
+index 52d11d72..9ff12892 100644
+--- a/tools/rules/23-portals.js
++++ b/tools/rules/23-portals.js
+@@ -5,2 +5,31 @@
+ const N21 = T.GRID;
++
++{ // The winner of a head-on can return through a live crossing. With room to turn, the other head yields.
++  // If the crossing closes during the stun, the head on the exit side can take the cell instead.
++  const recovered = (a, b, length, expires) => {
++    const [back, aside] = expires ? [b, a] : [a, b];
++    return a.alive && b.alive && a.body.length === length - T.CRASH_LOSS && b.body.length === 8 - T.CRASH_LOSS &&
++      back.body[0].x === 0 && back.body[0].y === 10 && aside.body[0].y !== 10;
++  };
++  const recover = (via, length, seat, expires = false) => {
++    const entry = [line(N21 - 1, 10, length), 'right'], exit = [line(1, 10, 8, 1), 'left'];
++    const g = board(seat === 0 ? [entry, exit] : [exit, entry]);
++    const a = g.snakes[seat], b = g.snakes[1 - seat];
++    if (via === 'portal') g.portals.push({
++      x: N21 - 1, y: 10, dx: 1, dy: 0, tx: 0, ty: 10, owner: b.id, shutAt: g.time + (expires ? 1 : T.PORTAL_MS), followed: [],
++    });
++    else a.wrapUntil = g.time + (expires ? 1 : T.WRAP_MS);
++    quiet(g);
++    const hit = g.events.filter(e => e.type === 'crash' && e.x === 0 && e.y === 10 && e.cause.startsWith('crashed head-on'));
++    for (let t = 0; t <= T.STUN_TICKS; t++) quiet(g);
++    check(`head-on at a ${via} (${expires ? 'expired' : 'open'}, seat ${seat}, ${length} vs 8): one head returns and the other turns aside`,
++      hit.length === 2 && recovered(a, b, length, expires), JSON.stringify(g.snakes.map(s => [s.body[0], s.body.length])));
++  };
++  recover('wrap', 8, 0); // (tied: earlier seat)
++  recover('wrap', 8, 0, true);
++  recover('portal', 10, 0);
++  recover('portal', 10, 1); // (longer even in the later seat)
++  recover('portal', 10, 0, true);
++}
++
+ // A wraps (a golden mushroom) heading right along row 10 toward the right edge; B, not wrapping, follows along the row,
