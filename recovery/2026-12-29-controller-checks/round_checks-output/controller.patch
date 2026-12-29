@@ -1,0 +1,90 @@
+diff --git a/tools/chatter/07-round-sound.js b/tools/chatter/07-round-sound.js
+new file mode 100644
+index 00000000..5538d17b
+--- /dev/null
++++ b/tools/chatter/07-round-sound.js
+@@ -0,0 +1,84 @@
++// Designs 21 and 38. The bird sounds once per move on the drawing's clock. Danger follows your seat.
++{
++  const { isDeepStrictEqual } = require('node:util');
++  const plays = [];
++  const page = vm.createContext({
++    window: { addEventListener() {} }, Chatter: { onBubble() {} }, state: 'running', GRID_SIZE: 10,
++    Engine: { tickMs: () => 100 }, tickLen: 50, Render: { birdHome: () => 300 },
++    Sound: { drumBlows: n => [0, n === 4 ? 320 : 520], play: (cue, opts) => plays.push([cue, { ...opts }]) },
++  });
++  const file = 'game/round.js';
++  vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), page, { filename: file });
++
++  // At twice the speed, 40 ms of warning spans 80 board ms. A redraw adds no second cue.
++  const frame = (t, ...want) => {
++    page.theGame.tick = Math.floor(t) + 1;
++    page.drawAlpha = t % 1;
++    page.birdSounds();
++    page.birdSounds();
++    check(isDeepStrictEqual(plays, want), `bird at ${t}, expected ${JSON.stringify(want)}, got ${JSON.stringify(plays)}`);
++    plays.length = 0;
++  };
++  const watch = { target: [], gaze: 0, struckAt: -1, came: 1, lookAt: 1, x: 2 };
++  const call = ['call', { settle: true, pan: -0.4 }];
++  page.theGame = { woodpecker: watch };
++  frame(1); // arrival has its own call
++  watch.lookAt = 10;
++  frame(27.5, call);
++  watch.lookAt = 30;
++  frame(48); // a full 900 ms late
++  page.tickLen = 25;
++  frame(49); // speeding up to 4x cannot revive the missed call
++  page.tickLen = 50;
++  page.theGame = { woodpecker: { ...watch } };
++  frame(30, call); // a new board can use the same look tick
++
++  const aim = { x: 7, target: [7], strikeAt: 80, pecks: 4 };
++  page.theGame.woodpecker = aim;
++  frame(75.5);
++  page.state = 'paused';
++  frame(76);
++  page.state = 'running';
++  frame(76, ['drum', { strike: 4, rate: 2, delay: 0.04, from: 0, pan: 0.4 }]);
++  const home = { ...aim, target: [], struckAt: 80, gaze: -1 };
++  page.theGame.woodpecker = home;
++  frame(82.5);
++  frame(83, ['call', { settle: true, pan: 0.4 }]);
++
++  // Same strike tick on fresh boards. Join partway through, then miss the whole drum.
++  page.theGame = { woodpecker: { ...aim } };
++  frame(77.5, ['drum', { strike: 4, rate: 2, delay: 0, from: 70, pan: 0.4 }]);
++  page.theGame.woodpecker = { ...home };
++  frame(87.5, ['call', { settle: true, pan: 0.4 }]);
++  page.theGame = { woodpecker: { ...aim } };
++  frame(80);
++  page.theGame.woodpecker = { ...home };
++  frame(88); // a full 250 ms after landing
++  page.tickLen = 25;
++  frame(89); // still missed at 4x
++
++  const human = (x, y) => ({ isPlayer: true, alive: true, body: [{ x, y }] });
++  const friend = human(6, 2), guest = human(4, 4), dead = human(5, 4);
++  dead.alive = false;
++  guest.dir = { x: 1, y: 0 };
++  page.theGame = { snakes: [human(0, 0), guest, friend, dead], holes: new Set() };
++  page.player = () => guest;
++  check(page.dangerOf() === 0.25, 'the nearest living head is a friend four steps from the guest');
++  page.theGame.holes.add(46);
++  check(page.dangerOf() === 0.5, 'one free step before a hole outweighs the distant head');
++  friend.body[0].x = 4;
++  check(page.dangerOf() === 0.75, 'a head two steps away outweighs one free step');
++  guest.body.push({ x: 4, y: 5 }, { x: 5, y: 5 }, { x: 5, y: 4 });
++  check(page.dangerOf() === 0.85, 'your own body straight ahead leaves no room');
++  friend.body[0].y = 3;
++  check(page.dangerOf() === 1, 'an adjacent rival is worse still');
++  guest.body = [{ x: 9, y: 8 }];
++  check(page.dangerOf() === 0.85, 'the edge cuts off the guest even with every rival far away');
++  guest.dir = { x: 0, y: -1 };
++  check(page.dangerOf() === 0, 'turning along the edge leaves room');
++  guest.dir = { x: 1, y: 0 };
++  guest.alive = false;
++  check(page.dangerOf() === 0, 'danger ends when the guest dies');
++  page.player = () => null;
++  check(page.dangerOf() === 0, 'watching without a snake is calm');
++}

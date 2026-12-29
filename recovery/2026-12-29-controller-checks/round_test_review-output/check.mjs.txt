@@ -1,0 +1,114 @@
+// Only the reviewed addition and the pinned controller. Run in a clean checkout.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import vm from 'node:vm';
+function read(file, digest) {
+  const data = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(data).digest('hex'), digest);
+  return data;
+}
+const patch = read('../round_checks-output/controller.patch', '80e2ca0c6b89e5412db596cfb0165fcaca8de373c5b140deb93925940ea117e7');
+const controller = read('game/round.js', '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+const lines = patch.trimEnd().split('\n').slice(6);
+assert.equal(lines.length, 84);
+assert(lines.every(l => l.startsWith('+')));
+const part = new vm.Script(lines.map(l => l.slice(1)).join('\n'));
+const guard = { codeGeneration: { strings: false, wasm: false } };
+function test(source) {
+  let ran = 0, checks = 0, fails = 0;
+  const scope = vm.createContext({
+    require(id) { assert.equal(id, 'node:util'); return { isDeepStrictEqual }; },
+    fs: { readFileSync(file, enc) {
+      assert.equal(file, 'game/round.js');
+      assert.equal(enc, 'utf8');
+      return source;
+    } },
+    ROOT: '.', path: { join },
+    vm: {
+      createContext: page => vm.createContext(page, guard),
+      runInContext(code, page) {
+        assert.equal(code, source);
+        ran++;
+        vm.runInContext(code, page, { timeout: 500 });
+      },
+    },
+    check(ok) { checks++; if (!ok) fails++; }
+  }, guard);
+  part.runInContext(scope, { timeout: 1000 });
+  assert.equal(ran, 1);
+  assert.equal(checks, 24);
+  return fails;
+}
+assert.equal(test(controller), 0);
+console.log('clean 24/24');
+const faults = [
+  ['drop interpolation', ' - 1 + drawAlpha', ' - 1'],
+  ['ignore pause', "if (!w || state !== 'running') return", 'if (!w) return'],
+  ['trigger late', 'to > 40 * rate', 'to >= 40 * rate'],
+  ['late drum from zero', 'from: Math.max(0, -to)', 'from: 0'],
+  ['reuse previous board', 'drumDue === w.strikeAt && drumGame === theGame', 'drumDue === w.strikeAt'],
+  ['inclusive look', 'ms < 900 * rate', 'ms <= 900 * rate'],
+  ['inclusive home', 'home < 250 * rate', 'home <= 250 * rate'],
+  ['ignore holes', ' || theGame.holes.has(y * GRID_SIZE + x)', ''],
+  ['ignore own body', 'o.alive && o.body.some', 'o !== me && o.alive && o.body.some'],
+  ['ignore dead flag', 'o !== me && o.alive) near', 'o !== me) near'],
+  ['drum once per board', 'drumDue === w.strikeAt && drumGame === theGame', 'drumGame === theGame'],
+  ['look once per board', 'kikAt === -2 - w.lookAt && kikGame === theGame', 'kikGame === theGame'],
+  ['forget last gaze guard', ' && w.struckAt < 0 &&', ' &&'],
+  ['forget first peck fallback', 'strike: w.pecks || 0, rate', 'strike: w.pecks, rate'],
+  ['constant rate', 'rate = ms / tickLen', 'rate = 2'],
+  ['ignore other bodies', 'o.alive && o.body.some', 'o === me && o.alive && o.body.some'],
+  ['ignore AI heads', 'o !== me && o.alive) near', 'o !== me && o.alive && o.isPlayer) near'],
+];
+for (const [name, before, after] of faults) {
+  assert.equal(controller.split(before).length, 2);
+  const failures = test(controller.replace(before, after));
+  console.log(name, failures);
+}
+
+// Additional independent observations for the seven undetected faults.
+function observe(source) {
+  const cues = [];
+  const board = { woodpecker: { x: 2, target: [], gaze: 2, came: 1, struckAt: -1, lookAt: 100 } };
+  const page = vm.createContext({
+    state: 'running', window: { addEventListener() {} }, Chatter: { onBubble() {} },
+    GRID_SIZE: 10, tickLen: 100, theGame: board,
+    Engine: { tickMs: () => 100 }, Render: { birdHome: () => 350 },
+    Sound: { drumBlows: () => [0, 520], play: (cue, opts) => cues.push([cue, opts.strike, opts.rate]) },
+  }, guard);
+  vm.runInContext(source, page, { timeout: 500 });
+  const draw = t => {
+    board.tick = Math.floor(t) + 1;
+    page.drawAlpha = t % 1;
+    page.birdSounds();
+  };
+  const w = board.woodpecker;
+  draw(100);
+  w.lookAt = 200;
+  draw(200);
+  for (const tick of [400, 470]) {
+    w.target = [7]; w.x = 7; w.strikeAt = tick;
+    draw(tick - 5.5);
+    w.target = []; w.struckAt = tick; w.pecks = (w.pecks ?? 0) + 1;
+    draw(tick + 3.5);
+    draw(tick + 4);
+    draw(tick + 4.5);
+  }
+  const me = { alive: true, isPlayer: true, body: [{x: 4, y: 4}], dir: {x: 1, y: 0} };
+  const ai = { alive: true, isPlayer: false, body: [{x: 4, y: 2}] };
+  page.player = () => me;
+  page.theGame = { snakes: [me, ai], holes: new Set() };
+  const near = page.dangerOf();
+  ai.body = [0, 1, 2, 3, 4].map(y => ({x: 6, y}));
+  return { cues, near, room: page.dangerOf() };
+}
+const call = ['call', undefined, undefined];
+const expected = { cues: [call, call, ['drum', 0, 1], call, ['drum', 1, 1], call], near: 0.75, room: 0.5 };
+assert.deepEqual(observe(controller), expected);
+for (const [name, before, after] of faults.slice(10)) {
+  assert.notDeepEqual(observe(controller.replace(before, after)), expected, name);
+}
+console.log('independent observations distinguish all seven additional faults');

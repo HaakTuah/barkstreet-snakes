@@ -1,0 +1,94 @@
+// Only the reviewed addition and the pinned controller. Run in a clean checkout.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import vm from 'node:vm';
+function read(file, digest) {
+  const data = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(data).digest('hex'), digest);
+  return data;
+}
+const patch = read('../round_checks3-output/controller.patch', 'de2e45dd197b2c625de26179a4161e7f3ace139c6671363c6e4221de8811f02f');
+const controller = read('game/round.js', '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+const lines = patch.trimEnd().split('\n').slice(6);
+assert.equal(lines.length, 109);
+assert(lines.every(l => l.startsWith('+')));
+const part = new vm.Script(lines.map(l => l.slice(1)).join('\n'));
+const guard = { codeGeneration: { strings: false, wasm: false } };
+function test(source, errors = []) {
+  let ran = 0, checks = 0, fails = 0;
+  const scope = vm.createContext({
+    require(id) { assert.equal(id, 'node:util'); return { isDeepStrictEqual }; },
+    fs: { readFileSync(file, enc) {
+      assert.equal(file, 'game/round.js');
+      assert.equal(enc, 'utf8');
+      return source;
+    } },
+    ROOT: '.', path: { join },
+    vm: {
+      createContext: page => vm.createContext(page, guard),
+      runInContext(code, page) {
+        assert.equal(code, source);
+        ran++;
+        vm.runInContext(code, page, { timeout: 500 });
+      },
+    },
+    check(ok, label) {
+      if (checks < 44) {
+        const stage = checks % 2 ? "redraw expected []" : "first draw expected ";
+        assert(label.startsWith("bird at ") && label.includes(stage));
+      } else assert(!label.startsWith("bird at "));
+      if (!ok) { errors.push(checks); fails++; }
+      checks++;
+    }
+  }, guard);
+  part.runInContext(scope, { timeout: 1000 });
+  assert.equal(ran, 1);
+  assert.equal(checks, 55);
+  return fails;
+}
+assert.equal(test(controller), 0);
+console.log('clean 55/55');
+const faults = [
+  ['drop interpolation', ' - 1 + drawAlpha', ' - 1'],
+  ['ignore pause', "if (!w || state !== 'running') return", 'if (!w) return'],
+  ['trigger late', 'to > 40 * rate', 'to >= 40 * rate'],
+  ['late drum from zero', 'from: Math.max(0, -to)', 'from: 0'],
+  ['reuse previous board', 'drumDue === w.strikeAt && drumGame === theGame', 'drumDue === w.strikeAt'],
+  ['inclusive look', 'ms < 900 * rate', 'ms <= 900 * rate'],
+  ['inclusive home', 'home < 250 * rate', 'home <= 250 * rate'],
+  ['ignore holes', ' || theGame.holes.has(y * GRID_SIZE + x)', ''],
+  ['ignore own body', 'o.alive && o.body.some', 'o !== me && o.alive && o.body.some'],
+  ['ignore dead flag', 'o !== me && o.alive) near', 'o !== me) near'],
+  ['drum once per board', 'drumDue === w.strikeAt && drumGame === theGame', 'drumGame === theGame'],
+  ['look once per board', 'kikAt === -2 - w.lookAt && kikGame === theGame', 'kikGame === theGame'],
+  ['forget last gaze guard', ' && w.struckAt < 0 &&', ' &&'],
+  ['forget first peck fallback', 'strike: w.pecks || 0, rate', 'strike: w.pecks, rate'],
+  ['constant rate', 'rate = ms / tickLen', 'rate = 2'],
+  ['ignore other bodies', 'o.alive && o.body.some', 'o === me && o.alive && o.body.some'],
+  ['ignore AI heads', 'o !== me && o.alive) near', 'o !== me && o.alive && o.isPlayer) near'],
+];
+for (const [name, before, after] of faults) {
+  assert.equal(controller.split(before).length, 2);
+  const failures = test(controller.replace(before, after));
+  console.log(name, failures);
+  assert(failures > 0, name);
+}
+
+// Deliberately ignore each first sampling of a tick. The total on two draws is unchanged.
+const start = 'function birdSounds() {';
+assert.equal(controller.split(start).length, 2);
+const delayed = controller.replace(start, start + `
+  if (birdSounds.lastTick !== theGame.tick) {
+    birdSounds.lastTick = theGame.tick;
+    return;
+  }`);
+const errors = [];
+const missed = test(delayed, errors);
+const first = errors.filter(i => i % 2 === 0);
+const redraw = errors.filter(i => i % 2 === 1);
+console.log('only sample a repeated tick', missed, 'first', first.length, 'redraw', redraw.length);
+assert(missed > 0 && errors.every(i => i < 44));
+assert.deepEqual(redraw, first.map(i => i + 1));
