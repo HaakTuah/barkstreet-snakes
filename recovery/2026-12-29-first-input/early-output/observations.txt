@@ -1,0 +1,28 @@
+Pinned 626653a, Node 24.22.3
+Before input.js: enabled Play click and Enter have no listener or replay
+No board: mouse click -> TypeError (withPlayer), no deferred start
+No board: touch tap -> TypeError (withPlayer), no deferred start
+No board: Enter -> TypeError (withPlayer), no deferred start
+No board: R -> TypeError (withPlayer), no deferred start
+No board: focused Enter + click -> TypeError (withPlayer), no deferred start
+No board: Tab Space + click -> TypeError (withPlayer), no deferred start
+No board: ArrowUp -> TypeError (snakes), no deferred start
+No board: W -> TypeError (snakes), no deferred start
+No board: canvas swipe -> TypeError (snakes), no deferred start
+No board: blur -> TypeError (snakes), no deferred start
+No board: G before book.js -> ReferenceError (openRecords), no deferred start
+No board: repeated Enter/arrow, untabbed Space, Ctrl+Enter and input field Enter stay idle
+Board stub: mouse click -> countdown once, repeat does not skip
+Board stub: touch tap -> countdown once, repeat does not skip
+Board stub: Enter -> countdown once, repeat does not skip
+Board stub: R -> countdown once, repeat does not skip
+Board stub: focused Enter + click -> countdown once, repeat does not skip
+Board stub: Tab Space + click -> countdown once, repeat does not skip
+Board stub: ArrowUp -> up, go
+Board stub: W -> up, go
+Board stub: canvas swipe -> right, go
+Board stub: ready blur stays idle, lobby Enter stays idle, primary click belongs to room
+After book.js before screen.js: G unhides records then throws ReferenceError (keepAwake)
+Play touch spans board creation, hit remains Play: countdown
+Canvas touch spans board creation, moves after: right, go
+Conditional same hit: pending Play touch ends on repurposed primary -> room action stub once

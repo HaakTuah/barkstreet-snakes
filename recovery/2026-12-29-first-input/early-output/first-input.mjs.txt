@@ -1,0 +1,219 @@
+// #763, first input before a board exists. From the pinned checkout, run node <path>/first-input.mjs.
+// Only controller excerpts run. No page, game startup, engine, records, live timers or network.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import vm from 'node:vm';
+
+const files = {};
+for (const [name, hash] of Object.entries({
+  'index.html': 'eae52b07a20591d62c9aca19321c727853a48d4ad01428ded9689957914d4d2b',
+  'game/core.js': 'babfd3df5d030fc08be1a18ff75569736135ed44e67dd2ea8493b474ff0d8f7f',
+  'game/input.js': 'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14',
+  'game/round.js': '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074',
+  'game/cards.js': '71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a',
+  'game/book.js': '75f7da8ee4a65cd7b0503eec3515603d2496f59942c7038cad1b66a0002567d8',
+  'game/screen.js': 'bd9db2a8cf5eba6f9e31f3e940775dcfc341721c444d03ba58e9cce826dd6e37'
+})) {
+  const text = readFileSync(name, 'utf8');
+  assert.equal(createHash('sha256').update(text).digest('hex'), hash, name + ' differs from pinned base');
+  files[name] = text.split('\n');
+}
+assert.equal(files['index.html'][141].trim(), '<button id="start">Play</button>');
+assert.match(files['index.html'][380], /game\/input\.js/);
+assert.match(files['index.html'][383], /game\/screen\.js/);
+
+function target() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    send(type, props = {}) {
+      const event = { type, target: this, preventDefault() { this.prevented = true; }, ...props };
+      for (const fn of listeners.get(type) ?? []) fn(event);
+      return !!event.prevented;
+    },
+    contains(node) { return node === this; },
+    closest() { return null; },
+  };
+}
+function fixture() {
+  const document = target(), window = target(), startBtn = target(), canvasEl = target();
+  document.elementFromPoint = () => startBtn;
+  startBtn.closest = query => /^button|^#overlay(,|$)/.test(query) ? startBtn : null;
+  startBtn.click = () => startBtn.send('click', { detail: 0 });
+  const events = [];
+  const context = vm.createContext({
+    document, window, startBtn, canvasEl, boardEl: target(), nameInput: target(),
+    recordsEl: { hidden: true }, pickerEl: { hidden: true }, Render: {}, DIRS: {},
+    Sound: { unlock() {}, play() {} }, performance: { now: () => 1000 }, clearTimeout() {},
+    GRID_SIZE: 24, TUNE: { CARD_TAP_MS: 500, CARD_MASH_MS: 350, SWIPE_MIN_PX: 12, SWIPE_CELLS: 0.5,
+      SWIPE_AXIS: 1.5, SWIPE_SURE: 2, YOU_AFTER_STEER_MS: 1 },
+    pick() {}, FLAVOR: {}, updateControls() {}, buildOpponents() {},
+    beat: () => events.push('beat'), go: () => events.push('go'), turn: dir => events.push(dir),
+    pause: () => events.push('pause')
+  });
+  function excerpt(name, first, last = first) {
+    const filename = 'game/' + name + '.js';
+    vm.runInContext(files[filename].slice(first - 1, last).join('\n'), context, { filename, lineOffset: first - 1 });
+  }
+  excerpt('core', 214, 224);
+  excerpt('core', 233, 235);
+  excerpt('core', 239, 247);
+  excerpt('core', 372);
+  excerpt('cards', 7);
+  excerpt('round', 77, 103);
+  excerpt('round', 179);
+  const attach = () => {
+    for (const pair of [[6,8],[84,102],[108,114],[137,145],[158,163],[176,241],[273,295],
+      [320,384],[394,434],[532,542]]) excerpt('input', ...pair);
+  };
+  const key = (key, props = {}) => document.send('keydown', { key, ...props });
+  const click = () => {
+    for (const type of ['pointerdown','pointerup']) document.send(type, { target: startBtn, pointerType: 'mouse', button: 0 });
+    startBtn.send('click', { detail: 1 });
+  };
+  const touch = (type, node, x) => document.send(type, { target: node, changedTouches: [{ identifier: 1, clientX: x, clientY: 10 }] });
+  const read = text => vm.runInContext(text, context);
+  const board = () => read('theGame = { withPlayer: true, snakes: [{isPlayer:true, alive:true, queue:[]}] }');
+  return { attach, loadBook: () => excerpt("book", 8, 32), board, events, key, click, touch, read, startBtn, document, canvasEl, window };
+}
+
+const focusedEnter = f => {
+  assert.equal(f.key('Enter', {target: f.startBtn}), false);
+  f.startBtn.click(); // model the button's native activation
+};
+const tabSpace = f => {
+  f.key('Tab');
+  f.document.send('focusin', {target: f.startBtn});
+  assert.equal(f.key(' ', {target: f.startBtn}), false);
+  f.document.send('keyup', {key: ' ', target: f.startBtn});
+  f.startBtn.click();
+};
+const tap = f => {
+  f.touch('touchstart', f.startBtn, 10);
+  f.touch('touchend', f.startBtn, 10);
+};
+const repeat = f => {
+  assert.equal(f.key('Enter', {target:f.startBtn, repeat:true}), true);
+  assert.equal(f.key('ArrowUp', {repeat:true}), true);
+};
+const idle = f => {
+  assert.equal(f.read('state'), 'ready');
+  assert.deepEqual(f.events, []);
+};
+console.log('Pinned 626653a, Node ' + process.versions.node);
+{
+  const f = fixture();
+  f.click();
+  f.key('Enter');
+  f.attach();
+  f.board();
+  idle(f);
+  console.log('Before input.js: enabled Play click and Enter have no listener or replay');
+}
+const starts = [
+  ['mouse click', f => f.click()], ['touch tap', tap], ['Enter', f => f.key('Enter')],
+  ['R', f => f.key('R')], ['focused Enter + click', focusedEnter], ['Tab Space + click', tabSpace]
+];
+const steer = [['ArrowUp', f => f.key('ArrowUp')], ['W', f => f.key('w', {code:'KeyW'})],
+  ['canvas swipe', f => { f.touch('touchstart', f.canvasEl, 10); f.touch('touchmove', f.canvasEl, 120); }]];
+for (const [title, action, field] of [
+  ...starts.map(pair => [...pair,'withPlayer']),
+  ...steer.map(pair => [...pair,'snakes']),
+  ['blur', f => f.window.send('blur'), 'snakes'],
+  ['G before book.js', f => f.key('g'), 'openRecords']
+]) {
+  const f = fixture();
+  f.attach();
+  const errorName = field === 'openRecords' ? 'ReferenceError' : 'TypeError';
+  assert.throws(() => action(f), err => err.name === errorName && err.message.includes(field));
+  idle(f);
+  f.board();
+  repeat(f);
+  idle(f);
+  console.log('No board: ' + title + ' -> ' + errorName + ' (' + field + '), no deferred start');
+}
+{
+  const f = fixture();
+  f.attach();
+  repeat(f);
+  f.key(' ', {target:f.startBtn});
+  f.key('Enter', {ctrlKey:true});
+  f.key('Enter', {target:{closest: q => q.includes('input')}});
+  idle(f);
+  console.log('No board: repeated Enter/arrow, untabbed Space, Ctrl+Enter and input field Enter stay idle');
+}
+for (const [title, action] of starts) {
+  const f = fixture();
+  f.attach();
+  f.board();
+  action(f);
+  repeat(f);
+  assert.equal(f.read('state'), 'countdown');
+  assert.deepEqual(f.events, ['beat']);
+  console.log('Board stub: ' + title + ' -> countdown once, repeat does not skip');
+}
+for (const [title, action] of steer) {
+  const f = fixture();
+  f.attach();
+  f.board();
+  action(f);
+  assert.deepEqual(f.events, [title === 'canvas swipe' ? 'right' : 'up', 'go']);
+  console.log('Board stub: ' + title + ' -> ' + f.events.join(', '));
+}
+{
+  const f = fixture();
+  f.attach();
+  f.board();
+  f.window.send('blur');
+  idle(f);
+  f.read("state = 'lobby'; cardActions = { primary: () => { roomClicks++ } }; let roomClicks = 0");
+  f.key('Enter');
+  f.click();
+  assert.equal(f.read('roomClicks'), 1);
+  assert.deepEqual(f.events, []);
+  console.log('Board stub: ready blur stays idle, lobby Enter stays idle, primary click belongs to room');
+}
+{
+  const f = fixture();
+  f.attach();
+  f.loadBook();
+  assert.throws(() => f.key('g'), err => err.name === 'ReferenceError' && err.message.includes('keepAwake'));
+  assert.equal(f.read('recordsEl.hidden'), false);
+  idle(f);
+  console.log('After book.js before screen.js: G unhides records then throws ReferenceError (keepAwake)');
+}
+{
+  const f = fixture();
+  f.attach();
+  f.touch('touchstart', f.startBtn, 10);
+  idle(f);
+  f.board();
+  f.touch('touchend', f.startBtn, 10);
+  assert.deepEqual(f.events, ['beat']);
+  console.log('Play touch spans board creation, hit remains Play: countdown');
+}
+{
+  const f = fixture();
+  f.attach();
+  f.touch('touchstart', f.canvasEl, 10);
+  idle(f);
+  f.board();
+  f.touch('touchmove', f.canvasEl, 120);
+  assert.deepEqual(f.events, ['right', 'go']);
+  console.log('Canvas touch spans board creation, moves after: right, go');
+}
+{
+  const f = fixture();
+  f.attach();
+  f.touch('touchstart', f.startBtn, 10);
+  f.board();
+  f.read("state = 'lobby'; let calls = 0; cardActions = { primary: () => { calls++ } }");
+  f.touch('touchend', f.startBtn, 10);
+  assert.equal(f.read('calls'), 1);
+  assert.deepEqual(f.events, []);
+  console.log('Conditional same hit: pending Play touch ends on repurposed primary -> room action stub once');
+}

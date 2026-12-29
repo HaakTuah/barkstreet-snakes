@@ -1,0 +1,124 @@
+// Node 24.22.3. Pass the trusted 626653a and 22e7136 source directories, in order.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import vm from 'node:vm';
+const seen = (root, name, hash) => {
+  const body = readFileSync(root + '/game/' + name + '.js', 'utf8');
+  assert.equal(createHash('sha256').update(body).digest('hex'), hash);
+  return (a,b) => body.split('\n').slice(a-1,b).join('\n');
+};
+const [main,tip] = process.argv.slice(2);
+for (const next of [false,true]) {
+  const dir = next ? tip : main;
+  const input = seen(dir, 'input', next ? 'deaa6c5061437db2c988df339838136639f77dac3659b51c9c551429a4d8fcb1' : 'e4eae353c262d49042b0d526a417175e29b3f439088e43e4bbfe2d57bd422d14');
+  const round = seen(dir,'round', next ? 'd8873df2e6f189ca6e278e64119f79c3d90a112cf325331e9c62f04c9bf81a0d' : '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+  const book = seen(dir,'book', next ? '62ae1636820a70aff697dc68702ac7da99565172d1a5ced775a8a7cca3350222' : '75f7da8ee4a65cd7b0503eec3515603d2496f59942c7038cad1b66a0002567d8');
+  const core = seen(dir,'core','babfd3df5d030fc08be1a18ff75569736135ed44e67dd2ea8493b474ff0d8f7f');
+  const parts = next ? [[177,251],[283,301],[326,390],[400,441],[518,523],[539,550]] :
+    [[176,241],[273,295],[320,384],[394,434],[511,516],[532,542]];
+  function run(check) {
+    const log = [], hooks = new Map();
+    function node(id) {
+      return {addEventListener(type, fn) {
+        const key = id + type;
+        hooks.set(key, [...(hooks.get(key) || []), fn]);
+      }, contains(n) {return n===this;}};
+    }
+    const startBtn=node('button'), canvasEl=node('canvas'), document=node('doc'), window=node('win');
+    startBtn.closest = q => q.startsWith('button') || q.startsWith('#overlay,') || q==='#overlay' ? startBtn : null;
+    document.elementFromPoint = () => startBtn;
+    const emit = (id,type,target=document,props={}) => {
+      let prevented = false;
+      const e = {type, target, preventDefault(){prevented=true;}, ...props};
+      for (const fn of hooks.get(id+type) || []) fn(e);
+      return prevented;
+    };
+    const click = (detail=0) => emit('button','click',startBtn,{detail});
+    startBtn.click = () => click();
+    const recordsEl={hidden:true};
+    const c=vm.createContext({document,window,startBtn,canvasEl,recordsEl,boardEl:node('board'),pickerEl:{hidden:true},nameInput:{},
+      cardActions:null, Render:{}, DIRS:{}, performance:{now:()=>1000}, clearTimeout(){}, Sound:{unlock(){},play(){}},
+      GRID_SIZE:24,TUNE:{CARD_MASH_MS:350,CARD_TAP_MS:500,SWIPE_MIN_PX:12,SWIPE_CELLS:0.5,SWIPE_AXIS:1.5,SWIPE_SURE:2,YOU_AFTER_STEER_MS:1},
+      pick(){},FLAVOR:{},buildOpponents(){},updateControls(){},beat:()=>log.push('beat'),turn:d=>log.push(d),go:()=>log.push('go'),pause:()=>log.push('pause')});
+    const code = text => vm.runInContext(text,c);
+    code([core(214,224),core(233,235),core(239,247),core(372,372),next ? round(72,91) : round(77,103),
+      next ? round(167,167) : round(179,179),input(6,8),input(84,102),input(108,114),input(137,163),
+      ...parts.map(p=>input(...p))].join('\n'));
+    check({emit,click,code,log,recordsEl,startBtn,canvasEl,document,
+      board:()=>code('theGame={withPlayer:true,snakes:[{alive:true,isPlayer:true,queue:[]}]}'),
+      room:()=>{code("state='lobby'"); c.cardActions={primary:()=>log.push('room')};},
+      key:(key,target=document,repeat=false)=>emit('doc','keydown',target,{key,repeat}),
+      touch:(type,target,x=10)=>emit('doc','touch'+type,target,{changedTouches:[{clientX:x,clientY:10,identifier:3}]})});
+  }
+  const focused = f=>{ assert.equal(f.key('Enter',f.startBtn),false); f.click(); };
+  const tabSpace = f=>{
+    f.key('Tab'); f.emit('doc','focusin',f.startBtn);
+    assert.equal(f.key(' ',f.startBtn),false);
+    f.emit('doc','keyup',f.startBtn,{key:' '}); f.click();
+  };
+  const starts = [f=>f.key('Enter'),f=>f.key('R'),f=>f.click(1),focused,tabSpace,
+    f=>{f.touch('start',f.startBtn);f.touch('end',f.startBtn);}];
+  const dirs = [f=>f.key('ArrowUp'),f=>f.emit('doc','keydown',f.document,{key:'z',code:'KeyW'}),
+    f=>{f.touch('start',f.canvasEl); f.touch('move',f.canvasEl,100);}];
+  const blur = f=>f.emit('win','blur');
+  const early = (fn,field)=>run(f=>{
+    if(next) fn(f);
+    else assert.throws(()=>fn(f),err=>err.name==='TypeError' && err.message.includes(field));
+    assert.deepEqual(f.log,[]);
+  });
+  for(const fn of starts) {
+    // The button below deliberately accepts events even when real Play would be hidden.
+    early(fn,'withPlayer');
+    run(f=>{
+      f.board(); fn(f); f.key('Enter',f.startBtn,true); f.key('ArrowUp',f.document,true); f.key('R',f.document,true);
+      assert.deepEqual(f.log,['beat']); blur(f); assert.deepEqual(f.log,['beat','pause']);
+    });
+  }
+  for(const [i,fn] of dirs.entries()) {
+    early(fn,'snakes');
+    run(f=>{f.board(); fn(f); assert.deepEqual(f.log,[i===2?'right':'up','go']);});
+  }
+  early(blur,'snakes');
+  run(f=>{
+    assert.equal(f.key('Enter',f.startBtn,true),!next);
+    assert.equal(f.key('ArrowUp',f.document,true),!next);
+    f.board(); assert.equal(f.key('Enter',f.startBtn,true),true);
+    assert.equal(f.key('ArrowUp',f.document,true),true); assert.deepEqual(f.log,[]);
+  });
+  run(f=>{
+    f.document.hidden=true; f.emit('doc','visibilitychange'); f.emit('doc','keyup',f.document,{key:' '});
+    f.board(); blur(f); assert.equal(f.key(' ',f.startBtn),true); assert.deepEqual(f.log,[]);
+    f.room(); f.key('Enter'); assert.deepEqual(f.log,[]); focused(f); assert.deepEqual(f.log,['room']);
+  });
+  for (const loaded of [false,true]) run(f=>{
+    if(loaded) f.code(book(8,32));
+    if(next) f.key('g');
+    else assert.throws(()=>f.key('g'),err=>err.name==='ReferenceError' && err.message.includes(loaded?'keepAwake':'openRecords'));
+    assert.equal(f.recordsEl.hidden,next || !loaded);
+  });
+  for(const room of [false,true]) run(f=>{
+    f.touch('start',f.startBtn); assert.equal(f.code('swipes.size'),next?0:1);
+    f.board(); if(room) f.room();
+    assert.equal(f.touch('end',f.startBtn),!next);
+    const effect = room ? 'room' : 'beat';
+    assert.deepEqual(f.log,next?[]:[effect]);
+    if(next) { f.click(1); assert.deepEqual(f.log,[effect]); }
+  });
+  run(f=>{
+    f.touch('start',f.canvasEl); f.board(); f.touch('move',f.canvasEl,100);
+    assert.deepEqual(f.log,next?[]:['right','go']);
+  });
+  run(f=>{
+    f.board(); f.touch('start',f.startBtn); f.room();
+    f.touch('end',f.startBtn); assert.deepEqual(f.log,['room']);
+  });
+  run(f=>{
+    const mouse={pointerType:'mouse',button:0};
+    f.emit('doc','pointerdown',f.startBtn,mouse);
+    assert.equal(f.code('mouseAt'),next?-Infinity:1000);
+    f.board(); f.emit('doc','pointerup',f.startBtn,mouse);
+    assert.deepEqual(f.log,[]); f.click(1); assert.deepEqual(f.log,['beat']);
+  });
+  console.log(next?'22e7136 guarded':'626653a base','controller assertions passed');
+}
