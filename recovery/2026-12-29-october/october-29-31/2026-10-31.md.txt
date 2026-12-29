@@ -1,0 +1,78 @@
+# The owner's instructions, 31 October 2026
+
+The design chat of 31 October 2026 recorded these decisions. Queue entries and The polish lane are in
+`docs/PROGRESS.md`. The corresponding specifications are in `docs/handoff/queue-specs.md`.
+
+- **The polish lane.** The owner suggested setting aside polishing work for the last of each week's allowance
+  and asked for as much refinement as possible.
+- **Second builder's first reports.** The owner accepted the third attempt at Wildcard's hair for 2n in
+  PR #208. The owner agreed to turn on GitHub's Automatically delete head branches setting and leave the
+  144 previously merged branches in place. The open entries' specifications moved out of `docs/PROGRESS.md`
+  into `docs/handoff/queue-specs.md`.
+- **Improvement audit, entries 5, 2s and 2q.** Measure trademarks that fail to show up before strengthening
+  them in part 7. A rival's character should never cost it wins. Bring Joker into the 15–35% win band and
+  close the gap to Drab in part 7 while preserving every trademark and leaving Drab unchanged. Take 2s
+  before 2q and measure with part 4's flight in place.
+- **Standing instructions in `CLAUDE.md`.** As a builder approached a usage limit, the owner wanted work
+  backed up without stopping early. Both games should push after each commit. This replaces the previous
+  schedule of pushing at each passed step and at least hourly.
+- **README.** The owner agreed to a one-time refresh for both games in The polish lane, moving developer
+  material here to `docs/developing.md`. Under Standing instructions in `CLAUDE.md`, each player-visible
+  change updates the README in the same PR. Check it at every milestone.
+- **2k+, PR #240.** Close the audit's second finding and keep the current behaviour. On an upright phone
+  the woodpecker sometimes covers a little of the help line. The text is secondary, remains legible and
+  can be tapped through the bird, which moves frequently. See The polish lane and
+  `docs/design/32-the-owners-playtest.md`, Clear of the row's words (2k+).
+- **Part 5, PR #202.** Gold portals were on hold after no rival followed through one in six test rounds.
+  Extend the opening time until following through affects play occasionally. See Gold portals for the wrap
+  in `docs/design/29-round-six-b-the-new-moves.md` and the part 5 specification.
+- **Part 4.** The owner suspected that the even A/B result reflected how rivals used the powers. The super
+  jump offers about 5 tiles of steerable flight. The super flash moves 3 tiles to the regular 2
+  and cuts 2 tiles deep. Measure flight and Leap now separately, teach rivals to exploit flight until
+  fliers come out ahead and test the golden flash separately in the same pass. If only flight pays off,
+  merge flight alone and return Leap now to the owner for a decision. See
+  `docs/design/29-round-six-b-the-new-moves.md`, the part 4 specification and the queue.
+- **Entry 9.** The owner found much of the rivals' dialogue corny and wanted Fable to review every line at
+  the end of the queue for wit and cultural interest. Protect strong lines, wordplay, references and
+  recurring jokes such as Mason's faulty Latin. Allow new material and substantial rewrites elsewhere.
+  The design proposed a side-by-side selection page. Cover Chinese last if possible, since fewer players
+  can read it. See the queue, its specification and `docs/design/09-voice-and-copy.md`, New lines, until the
+  writing pass.
+- **Woodpecker on phones.** The bird looked threatening beside the board in a desktop picture and needed
+  more size on phones to make the same impression. The owner would choose from pictures. See The polish
+  lane and `docs/design/32-the-owners-playtest.md`.
+- **Pause.** The owner initially suggested toggling pause with Space. Space has handled jumping since round
+  four, with P or Esc for pause. The owner agreed that any play key or a tap on the board should resume
+  play. The first press only wakes the game. Keys for opening or setting things retain their functions.
+  See the Pause row in `docs/design/09-voice-and-copy.md` and The polish lane.
+- **2w.** The last measurement put chased beetles' escape rate near 33%, within the existing 20–35% band.
+  The owner wanted at least one escape in three. See the queue, its specification and The escape band in
+  `docs/design/27-round-six-a-fairness-and-fixes.md`.
+- **2h.** After seeing Creeper drop its tail in a pocket, the owner wanted rivals to anticipate confinement
+  early enough to shed their tails while escape was possible. On a small board they also ate too many
+  dropped beads. One might avert hunger. Extra length would help if the clock ran out, an outcome the
+  owner had yet to see. Even then, take only enough to lead and crush the rest to deny them to the rival.
+  Put planning, a length target and denial into the queue and specification now. Tune the numbers after
+  the woodpecker's acts change the timing.
+- **Entry 6.** The log was shrinking too quickly and a late peck could decide the winner by chance. Have
+  the bird take less at once, ease off in tight quarters and aim where the most log remains per snake.
+  Hunger should still matter at the end. Like mushrooms, food and beads should sometimes be worth taking
+  despite the cost of extra length.
+- **Rules that stand.** The owner asked for that design principle to be explicit for builders.
+  `CLAUDE.md` recorded it under *Conditional goods: no solutions, only trade-offs*.
+- **Entries 2s and 6.** The owner cited Super Mario 64's last encounter with Bowser as a reference for
+  preserving room to play. The owner preferred gradual pecking to a few large breaks. Peck around an
+  outline until the detached piece falls. Every detached piece falls, leaving gaps a snake can jump
+  across and eliminating isolated islands, which made results feel arbitrary and play less exciting.
+  Keep a minimum playable area, then aim attacks snakes can dodge, with at most an occasional tile lost
+  very late. This replaces the island plan in 2s. See both queue entries and the 2s specification.
+- **Entry 6 and the 2s specification.** Allow any outline to fall. Ideally a single cut should never take
+  half the trunk. The owner left that as a preference.
+- **Part 4 and the 2s specification.** Repeat the flight test once 2s removes the islands.
+- **The polish lane, #270.** The owner chose woodpecker option B in both orientations, 212 px upright and
+  172 px sideways. The narrow gap beside the board had limited the sideways perch. Let the back extend off
+  screen while the head stays visible. This avoids a tiny perched bird swelling with every attack.
+- **Keep the cache warm.** The question was when to reuse a session for a task touching the same files while
+  its context was still small and fresh. The owner wanted the choice that accomplishes the most with the
+  fewest tokens while preserving quality. See `docs/orchestrating.md` and the same rule in the other game's
+  `CLAUDE.md`.

@@ -1,0 +1,13 @@
+# The owner's instructions, 27 October 2026
+
+- **Merges.** At the milestone pull request from `develop` to `main`, the owner assigned merges to
+  the builder from then on. This changed the [26 October arrangement](2026-10-11-to-26.md).
+- **Saving work.** Neither game's builder had pushed for more than an hour. To avoid losing work, the
+  owner agreed that both projects should require a push at every checkpoint and at least once an hour.
+- **Testing features.** The other game tested the value of each new feature by playing scripts that
+  used it against scripts that ignored it, with identical seeds. The owner agreed to add that rule here
+  if Claude judged it appropriate.
+- **Open questions.** Questions in pull requests and progress files had failed to reach the owner.
+  In both projects, bring every question directly to the owner so there is no need to search for it.
+- **Checking for revisions.** Work on two items in the other game had begun before the owner's answers
+  arrived. The owner agreed that builders should check again for changes before opening a pull request.

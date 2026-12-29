@@ -1,0 +1,159 @@
+# Instructions from the owner's message log
+
+These dated decisions and questions fill gaps in the project docs and `docs/from-local/`. The message log
+stays outside the repository. See the [archive index](../instructions.md). The rest was already in
+`DESIGN.md`, `docs/from-local/claude-memory/` or `docs/HANDOFF.md`. All three became part of the local
+repository on 26 October 2026. The original record also referred to the local `README.md`.
+
+## 2026-10-11
+
+- Give the player three computer opponents. They should play intelligently within human reaction limits.
+- Give the board more visual interest. Use the supplied image from *Flåklypa Grand Prix: Gullutgave*
+  (2002) to guide the design of the setting. It showed that game’s version of Snake.
+- For one rival, keeping the hairstyle and leaving out the name was an acceptable compromise.
+
+## 2026-10-13
+
+- Make every new addition work in online play too.
+- Check how the parts fit together. Each should serve a purpose and the whole game should feel balanced.
+- Give optimization high priority.
+
+## 2026-10-14
+
+Improve the AI if it can plan more moves ahead without reacting faster, sacrificing the rivals'
+distinct strategies or losing the performance needed for good play.
+
+## 2026-10-18 (an open question)
+
+Can the Woodpecker extinguish fires with a peck, or does instant death rule out fires altogether?
+
+## The polish brief: given 2026-10-12, and again 2026-10-14
+
+The owner wanted polish to follow the work already in progress. This account omits the original Git and
+handover steps because the repository's own rules replaced them.
+
+The game already worked. The aim was a browser game that felt made by hand, with care evident in the art,
+input timing and wording on every screen. The brief allowed time to get those details right.
+
+Weigh each suggestion against the actual game. Adapt or omit ideas that conflict with the art direction
+or existing design, or add clutter. Record each exception and its reason in one line in `DESIGN.md`.
+Difficulty alone was no reason to omit something. **Phase 7 was required.**
+
+### Phase 1. Establish the baseline
+
+1. Study all files from beginning to end. Map the game loop, state, renderer, controls, scoring, saved
+   data, styles and text.
+2. Launch the game and play a round. If Playwright, a preview server or a similar browser tool is available,
+   use it for the playthrough and capture every state before making changes. Record baseline frame
+   times as described in phase 5.
+3. Write `AUDIT.md` before changing any game code. List defects, tricky cases, awkward controls, visual
+   inconsistencies, wording that feels generic or temporary, and performance bottlenecks. Identify
+   what already works well enough to keep.
+
+### Phase 2. Set the design direction
+
+Write `DESIGN.md` before implementation. Explain which visual style suits Snake and why. Examples included
+a papercraft diorama, a cozy pixel-art terrarium and a warm garden drawn by hand. A generic neon design on
+black would need a case for why it fit best.
+
+- Name five to eight palette colors. Specify shapes, stroke weight, texture, corners and typography
+  so that everything looks like the work of one artist.
+- Give the snake character. Possibilities included eyes following food, blinks, tongue flicks, a tapered
+  tail, rounded turns and a visible lump traveling toward the tail with each gulp. A slight bob or shimmer could
+  bring uneaten food to life.
+- Make the board feel like a place while keeping the grid easy to read. Use the same deliberate framing
+  for panels and overlays as for buttons and the board.
+- Keep the writing short, charming and consistent. Each line should sound like a person wrote it,
+  with no forced humor or stock phrasing. Cover the title and subtitle, start prompt, pause screen,
+  several alternative endings, rotation prompt, new high score and control hints.
+- Define what satisfying play should feel like in terms that can be checked later. Include the reasons
+  for exceptions to the brief.
+
+### Phase 3. Movement and controls
+
+- Advance the simulation in fixed steps independently of drawing. Interpolate positions between steps
+  so movement stays smooth at 60, 120 and 144 Hz.
+- Queue two or three turns so fast sequences such as up then left register. Prevent reversals into the
+  neck even with multiple key presses in one tick.
+- Steer with WASD or arrow keys, pause with Space or P and restart with Enter or R. Make swipes accurate
+  on touchscreens and prevent page scrolling during play.
+- Place food away from the snake. Treat a full board as a win. Allow entry into a tail cell vacated
+  on that tick.
+- Give players some leeway on their first moves. Raise speed gradually and tune it by playing so the
+  difficulty stays fair.
+- Pause automatically on loss of focus or visibility. Save high scores in `localStorage`.
+  Wrap each read and write in `try/catch` so a storage failure never interrupts play.
+- Make restarting immediate and easy. If an input cannot take effect, show feedback immediately.
+
+### Phase 4. Feedback
+
+Reward eating with a small burst of particles in the chosen colors and an animated score increase.
+Briefly freeze the action on death, then ease into the end screen to soften the transition.
+
+Use Web Audio to synthesize gentle sounds for food, a new personal best and death. Use no audio files.
+Keep turn sounds faint or omit them. Wait for a user gesture before enabling sound. Keep mute visible and
+remember the choice between sessions.
+
+Honor `prefers-reduced-motion` by removing shake and particles while retaining informative movement.
+Reduce or remove effects that make the board harder to read.
+
+### Phase 5. Performance
+
+Use a development overlay available only by key or URL flag to show average and worst frame times.
+Use browser profiling where available. Before and after the changes, measure a sustained run
+featuring a long snake and moments of heavy particle activity. On a typical laptop, aim to spend
+only a few milliseconds per frame. Logic and rendering together should fit comfortably within the
+time for a 144 Hz frame. Eating and dying must both be free of stutters.
+
+- Run one `requestAnimationFrame` loop. Keep game logic off `setInterval`. Stop or slow drawing while
+  hidden or paused and redraw only animated elements.
+- Use a typed occupancy grid for constant-time collision checks. Pick food from free cells so there is
+  no need to keep trying random positions. For the snake’s body, use a deque or ring buffer to avoid shifting
+  array elements with `unshift` or `splice`.
+- Aim for zero allocation in frequently repeated code. Reuse objects and maintain a pool of particles.
+  Avoid creating
+  closures, spreading arrays, making object literals or building strings each frame.
+- Draw static board, frame and texture layers in advance on offscreen or stacked canvases. Cache recurring
+  sprites such as food, eyes and body segments. Avoid changing fonts, applying filters or using
+  `shadowBlur` each frame.
+  Minimize changes to drawing state and use whole pixels where sharpness matters.
+- Check for changed values before updating the DOM. Keep layout reads out of the loop. Limit interface animations
+  to transforms and opacity.
+- Share one `AudioContext` and limit simultaneous sounds. Keep startup fast, with no extras blocking
+  rendering. Handle font loading carefully and support offline play.
+
+### Phase 6. Display and accessibility
+
+Use `devicePixelRatio` to keep the canvas sharp. Handle resizing cleanly and adapt the layout to
+large desktop monitors and small phones held in portrait mode. Choose colors that work for colorblind
+players and distinguish the snake, food and board
+by more than color. Make keyboard focus visible and ensure text has enough contrast. Announce
+changes in game state and score through an ARIA live region.
+
+Introduce no new frameworks or external assets. Reorganize files only for a clear improvement
+and explain the benefit.
+
+### Phase 7. Verification and critique
+
+1. Play in a real browser. Try rapid turns, pausing mid-turn, automatic pause on switching tabs and
+   resizing during a run. Check touch input on an emulated mobile display, sustained play at high speed,
+   a board close to full and play without storage.
+2. Take screenshots of every state, including mobile. Cover the title, play in progress, eating food,
+   pausing, dying, the end screen and setting a record.
+3. Compare fresh frame timing measurements against the original readings.
+4. Examine the pictures for both art quality and playability. Write down at least ten specific
+   imperfections, fix them and capture fresh pictures. Repeat until there is nothing worth fixing.
+5. Check for stray debugging output, dead code and unexplained numbers. Group the constants that affect
+   how play feels in one clearly commented section.
+
+Use design judgment and record the reasoning in `DESIGN.md`. Focus on the quality of classic Snake.
+Only introduce menus, power-ups or new modes if they clearly improve the main loop.
+
+## 2026-10-26 (the design chat with Claude, while the repositories were set up for building in the cloud)
+
+- Keep the builders for both games working without a break until usage reaches about 90%. Beyond that
+  point, avoid starting large tasks so most of the remaining allowance stays available. This replaced
+  the 95% threshold in the usage plan and went into the Usage section of `CLAUDE.md`.
+- Both builders could merge their own pull requests into `develop` so work could continue between the
+  owner's merges. The owner still handled `main` that day. See the [27 October change](2026-10-27.md).
+- Preserve important information during setup and avoid unnecessary copies that could drift apart.

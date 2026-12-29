@@ -1,0 +1,44 @@
+# The owner's instructions, 28 October 2026
+
+## How the builders worked
+
+- **Assumptions.** With principles in place to answer most questions, the owner suggested that Claude Code
+  record assumptions for later inspection, as it already did for questions.
+- **Relevant checks.** A documentation edit triggered the 16-minute layout suite. Limit testing to what
+  a change could affect so development moves faster and sessions avoid losing their caches and spending
+  tokens again. The CI change was [#89](https://github.com/HaakTuah/barkstreet-snakes/pull/89). The owner
+  also agreed to look for growing sources of delay in both games.
+- **Review time.** The owner proposed starting new work once a change went for review, with another
+  session handling comments when they arrived. Schedule work efficiently to avoid waiting idle.
+  Put two considerations first when arranging the work. Reuse cached tokens as much as possible
+  and keep time spent a top priority too.
+- **Parallel work.** The proposal to work on Wildcard's hair while an AI task ran would exceed the
+  two-agent limit. The owner allowed as many lanes as could proceed independently.
+- **Test size.** In the other game, larger test games had stretched pull request checks from about 6.5
+  to 10 minutes. The owner agreed to a standing rule for both games. Each test should use the smallest
+  game that still exercises its rule. This went into `CLAUDE.md`. The owner also requested further ways
+  to speed development on both games.
+- **Working arrangements.** Of five proposals for the two games, the owner agreed to four. Start a
+  fresh design chat each day from a handover note, let builders resolve settled questions themselves,
+  trim the instructions file below its 20 KB mark and speed up checks in the other game. Codex reviews
+  were excluded because Codex was then out of use. Here, `CLAUDE.md` was shortened and the full guidance
+  on overlapping work with review and running multiple lanes moved to `docs/orchestrating.md`.
+
+## Game decisions
+
+- **Wildcard, [#107](https://github.com/HaakTuah/barkstreet-snakes/pull/107).** The hair in the
+  pictures looked like two separate yellow masses. The owner asked for a description of the intended
+  style. The reference was a large, full golden pompadour. The work went back for another look with
+  three options to choose from, queued as `1b+++` in [the progress file](../../PROGRESS.md).
+- **Wildcard, [#110](https://github.com/HaakTuah/barkstreet-snakes/pull/110).** None of the three
+  options fully satisfied the owner. C was the tentative choice for its overall shape, while B looked
+  better at the smaller lower edge. Item `1b+++` called for one more pass combining C's outline with
+  B's smaller back.
+- **Gobbler and the woodpecker.** The owner agreed to the woodpecker size proposal and raised a
+  question about the other rivals. Should hunger make them compete more for apples? An apple normally
+  adds one, but during starvation it also prevents a loss of one, for a net advantage of two. Gobbler
+  should compete even when well fed. Desperado's taste for danger should make him more willing to
+  take risks in general. These decisions went into items `2b` and `2c` in the progress file.
+- **Charmer.** Follow the proposed design exactly when adding this rival, including his distinctive
+  habit of sticking close to others.
+  Item `3c` in the progress file left his appearance and death mark for the owner to specify.

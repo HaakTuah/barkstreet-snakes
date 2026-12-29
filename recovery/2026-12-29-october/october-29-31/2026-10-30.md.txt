@@ -1,0 +1,42 @@
+# The owner's instructions, 30 October 2026
+
+In the design chat of 30 October 2026, the owner agreed to a change after PR #195 found that rivals almost
+never hit each other with spat mushrooms. In **The spit flies along the line**, the mushroom travels up to
+five cells along its path and stops at the first head or body. Item 5, part 3b+, follows part 4 immediately.
+
+The owner agreed to the following responses to playtesting.
+
+- **2n.** Wildcard's first or second hairstyle looked better than the current one. Put the five versions side
+  by side for the owner to choose.
+- **2o.** Crushing a bead looked like eating it. Leave a visible splat where it was squashed.
+- **2p.** Eating a mushroom prevented feeding for several seconds, enough to miss several apples. The spitter
+  was swallowing its own mushroom again 3 moves later. Let it slide over the mushroom it spat.
+- **2q.** Draw the flags with depth so snakes passing behind stay behind. Handle direct, head-on contact and
+  let Sovereign and Colonist bend their own flags too.
+- **2r, item 5, part 4.** Rivals were jumping to small islands with little chance of surviving there.
+  Have them assess the landing island before committing to a hop.
+- **2s.** The owner asked whether rivals reacted too quickly. The agreed approach was to make distant events
+  take longer to notice than nearby ones.
+- **Item 5, part 3b+.** When snakes were stranded on opposite islands, the larger island decided the winner.
+  The owner raised extending an ordinary leap across any gap and agreed to limit the woodpecker's cuts so
+  every part of the log stays within hopping range.
+
+The design chat continued with these decisions.
+
+- **2t.** With Capricious permanently pink, the border around its head seemed redundant. The question of clearer
+  transformations went into the For the owner table. The owner agreed to remove the ring and show each mood
+  change with a brief costume change. Use the same treatment when Copycat changes model.
+- **2r.** A snake choosing an island must also check that it can jump back off.
+- **2n.** The design session assembled the requested hairstyle comparison from PR pictures. The choice stayed
+  with the owner. After seeing seven versions, the owner suggested turning the original downward curl upward
+  and agreed to see a version lifting the front up and back from the brow with the tip to one side before merge.
+- **2u.** Repeated starts produced the same cast after a selection unexpectedly persisted. The owner agreed
+  that a chosen seat should last for the visit, with a pin to clear it. Return rivals the player never met
+  to random positions in the deck to avoid repeatedly putting them first.
+- **2n, PR #208, and item 5, part 4.** After the second attempt, the owner specified the original hair with
+  only the direction of the curl reversed. The owner accepted the other proposals. Part 4 still waited for
+  rivals to gain an advantage from using Leap now.
+- **2v.** The owner asked about announcing an update and initially agreed to a notice between rounds with
+  one tap to reload, the host updating first online and one line describing the change after updating.
+- **2v, revised.** The notice often appeared before play even began. The owner wanted the latest version
+  automatically when starting a game. The revised plan updates between rounds without a prompt.

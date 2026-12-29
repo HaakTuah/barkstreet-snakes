@@ -1,0 +1,95 @@
+# The owner's instructions, 29 October 2026
+
+The design chat of 29 October 2026 recorded the following decisions and questions. Queue references are to
+`docs/PROGRESS.md`.
+
+- **2d.** Add an eating sound for rivals. Their silence stood out beside the loud chomp of the player's snake.
+- **3b.** Investigate Copycat's reluctance to approach rotten apples. It passed up two within reach, both beside
+  the edge of the map.
+- **2e.** When a woodpecker removes a tile under a tail, show the beak missing the snake. A direct hit made the
+  snake's escape without injury hard to believe. Keep the rules of play unchanged.
+- **2f.** Restore Wildcard's large, fluffy gold pompadour. In play the hair had come to resemble a mop.
+- **2g.** Animate a starving snake regaining its girth and colour after eating. The recovery looked instantaneous.
+- **Chatter.** The owner considered Colonist for the English line about snow always melting, from a Roman drama.
+  The owner agreed it suits Mason's Roman marble theme and belongs alongside *Hiems venit!*
+- **2h, 2i and 2j.** With starvation reportedly causing 1–3% of deaths, the owner wanted it to pose a more
+  noticeable threat and suggested varying food supplies to make rounds less predictable. The owner also
+  questioned whether rivals should eat less as the woodpecker closes in. They ate fallen snakes even with
+  very few tiles left. Sometimes a snake can survive hunger longer than it can survive the extra length in
+  that space. The third question was whether to give the chatter a voice. The proposals were seasonal food
+  supplies, eating only to stay alive late in a round and babble for the voices. The voices should leave
+  players free to concentrate.
+- **Items 5 and 4.** Move the new moves in Round six B up to follow Copycat. They were the most anticipated
+  part of play and had already waited a long time. The teaching system needs to cover them, so item 4 follows 5.
+- **2f+.** After seeing the restored hair in play, the owner agreed to keep its shape and reduce it to about
+  85% of the size in 2f.
+- **2k and 2l.** Enlarge the woodpecker again and have Sovereign's and Colonist's flags bend away from a
+  snake occupying their tile, according to the direction of contact. Both are art changes. The owner questioned
+  the need for a simulation and agreed to check by eye what the larger bird obscures.
+- **2k.** The bird should be as large as the screen allows. Check that it stays on screen and clear of play
+  whenever it is between pecks. This replaced the proposed fixed scale of 1.6 times.
+- **Item 8.** The owner asked whether beetles should fight when they meet. The woodpecker had isolated two
+  beetles from the snakes on an island. Their uneventful walk made a rare encounter feel ordinary. The discussion
+  proposed measuring how often they meet, then having them notice and shove each other, flipping the loser
+  and offering a gamble to a snake that reaches them. The owner gave this little priority. It went last.
+- **2d, PR #150.** On the For the owner question, the owner agreed to keep rival chomps as implemented
+  when watching at increased speed.
+- **2j.** Ship babble enabled and judge distraction in play after the merge. Keep the Voices switch below the
+  board and let V toggle it at any time.
+- **Item 5.** The owner confirmed that the powers update includes all the new moves. The existing list covered
+  island hopping, bridges, pricing and dropped charges. The owner also asked about flashes with a cut on every
+  use, super jumps and briefly allowing other snakes through portals. The expanded Round six B list adds
+  cutting flashes with tail drops and Mason's double walls, then golden flight with collisions in the air,
+  then gold portals. Pricing comes last.
+
+The following item 5 references to Round six B are in `docs/design/29-round-six-b-the-new-moves.md`.
+
+- **Bumps in the air.** A collision in flight costs as much as an ordinary crash and brings the snake down.
+  Falling onto fire sets it alight. A fall through a hole was already covered. The consequence of falling
+  onto another snake needed clarification.
+- **Bumps in the air, clarification.** A body blocking the landing eliminates the falling snake. The earlier
+  design slid it to a free neighbouring cell. The owner saw no reason for extra leniency in flight when a snake
+  trapped by others on the ground is out. Over bark, apply the usual ground test for entrapment.
+- **Leap now, part 4.** The owner expected few mid-air collisions and wanted a skilled player to be able to
+  time an interception away from a gap. The owner agreed that pressing again while a jump is pending should
+  launch it immediately. Rivals must use it too. Test that it never offers a safe refuge.
+- **The neck cut, part 3.** The owner wanted moving under a landing snake to put the interceptor at risk too.
+  The bump rule already eliminates the interceptor in that case. A flash aimed directly at a head fails.
+  The owner agreed that a cut behind the head eliminates a snake left with fewer than three segments.
+- **Item 5, every part.** Rivals must understand and exploit every rule change. Each part waits for rivals
+  to play its moves well before it merges.
+- **Choking on your own tail, part 3.** Cutting down to fit a small space late in a round could trap a snake
+  in a cycle of swallowing and expelling its own pellets. The owner questioned whether that was optimal.
+  Following the proposal to choke only once per drop, the first revision had a second pass crush the pellets.
+  Let drops go over the edge too. Pushing every drop back within reach looked unnatural.
+  See `docs/design/27-round-six-a-fairness-and-fixes.md`.
+- **Choking on your own tail, revised, and Mushrooms come back up, part 3.** The owner agreed to replace
+  the previous rule with crushing a snake's own beads on the first pass. Being closest to the drop once made
+  recovering lost health too easy. Pursuing it now denies food to a rival at the cost of time, energy and
+  a chance to find food and recover. That can be a poor choice against a rival unlikely to win. Any snake
+  could also bring mushrooms back up to poison another. Aiming the spit remained a question at this point.
+- **Mushrooms come back up, part 3.** The owner proposed swallowing without a stun, with time to aim and
+  spit over a distance of 2–3 tiles, possibly making the mushroom stronger. The design allowed one second in the
+  cheek, steering to aim and a range of three tiles ahead. A head hit poisons. Potency increases slightly
+  with each use up to five, and the poison alone cannot kill. The owner valued giving snakes a tactical
+  reason to eat something otherwise harmful.
+- **Item 4.** Start the lesson overhaul as soon as the final part of item 5 merges. Teach every new power,
+  including the mushroom spit.
+- **Bridges.** On the For the owner question, keep bridge use rare at about one ride in twenty rounds. Measure
+  again after golden flight and the woodpecker's three acts.
+- **The edge is a shelter, measured, part 3.** The owner asked whether a flash could cut a bridge and whether
+  flashes and super flashes might encourage snakes to play near an edge they currently shun. Try the owner's
+  approach first and measure it. If the edge becomes a refuge, make the cut go through every time and have
+  the flasher pay when there is no free space beyond.
+
+The design chat also settled the following points.
+
+- **2k+.** Use a scale of 1.7 for the woodpecker everywhere, including on an upright phone. When perching, avoid
+  covering the speed button labels where possible. Keep the scale even when the labels are in the way.
+- **Usage.** A weekly warning had interrupted item 5. Only the measured share counts toward the 90% stop
+  threshold. Continue item 5. See Usage in `CLAUDE.md` and the brake in `docs/orchestrating.md`.
+- **Mason.** Keep the double walls. The figures under discussion showed Mason's straight runs moving from
+  3.5 to 3.1 cells per turn, with the others at 1.9.
+- **2m.** As soon as the bird takes aim at an island, beetles should hurry into their burrows. Few new burrows
+  seemed to appear as old ones disappeared, and beetles appeared to teleport when the bird removed their
+  tiles. This went between parts 3b and 4 of item 5.
