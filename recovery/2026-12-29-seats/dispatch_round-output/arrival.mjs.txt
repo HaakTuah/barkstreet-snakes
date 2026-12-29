@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('game/friends.js', 'utf8');
+const start = text.indexOf("    if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));");
+const end = text.indexOf('\n  }', start);
+assert(start >= 0 && end > start);
+const tail = text.slice(start, end);
+for (const state of ['lobby', 'countdown', 'running', 'over'])
+for (const chosen of [false, true]) {
+  const calls = [], id = 'guest', name = 'Fern';
+  const theGame = {}, humans = [], rivalsLine = ['first', 'second'], roundId = 7;
+  const snapshot = { humans, rivalsLine, roundId, chosen };
+  const newGame = { rounds: { get(game) {
+    assert.equal(game, theGame);
+    calls.push(['lookup']);
+    return snapshot;
+  }}};
+  const FLAVOR = { friendJoined: n => 'joined ' + n, friendJoinedPhone: n => 'phone ' + n };
+  const Online = { round(...args) {
+    assert.equal(args.length, 5);
+    [theGame, humans, rivalsLine, roundId, chosen].forEach((v, i) => assert.equal(args[i], v));
+    calls.push(['snapshot', chosen]);
+    return { t: 'round', chosen };
+  }};
+  runInNewContext(`(function () {${tail}})()`, { FLAVOR, Online, state, theGame, newGame, id, name,
+    online: { room: { send: (...args) => calls.push(['send', ...args]) } },
+    setStatus: (...args) => calls.push(['status', ...args]), toast: (...args) => calls.push(['toast', ...args]) });
+  const want = state === 'lobby' ? [['status', 'joined Fern']] : [
+    ['toast', 'joined Fern', 1800, '', 'round', { phone: 'phone Fern' }]
+  ];
+  if (state === 'countdown' || state === 'running')
+    want.push(['lookup'], ['snapshot', chosen], ['send', id, { t: 'round', chosen }]);
+  if (state === 'running') want.push(['send', id, { t: 'phase', s: 'go' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), want);
+}
+console.log('8 isolated arrival tails passed');

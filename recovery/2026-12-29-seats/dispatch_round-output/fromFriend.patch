@@ -1,0 +1,53 @@
+diff --git a/game/friends.js b/game/friends.js
+index 24442d0..58bcd47 100644
+--- a/game/friends.js
++++ b/game/friends.js
+@@ -200,25 +200,34 @@ function fromFriend(id, msg) {
+     Records.importShared(entries, color);
+     online.room.send(id, { t: 'scores', from: [...online.shared.values()] });
+     for (const p of online.players) if (p.id !== 'host' && p.id !== id) online.room.send(p.id, { t: 'scores', from: [{ color, entries }] });
++    announceArrival(name);
++  } else handleControls();
++
++  function announceArrival(name) {
+     if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));
+     else toast(FLAVOR.friendJoined(name), 1800, '', 'round', { phone: FLAVOR.friendJoinedPhone(name) });
+-    if (state === 'countdown' || state === 'running') { // (late arrivals watch this round and play from the next)
+-      const round = newGame.rounds.get(theGame);
+-      online.room.send(id, Online.round(theGame, round.humans, round.rivalsLine, round.roundId, round.chosen));
+-      if (state === 'running') online.room.send(id, { t: 'phase', s: 'go' });
++    if (state !== 'countdown' && state !== 'running') return; // (late arrivals watch this round and play from the next)
++    const round = newGame.rounds.get(theGame);
++    online.room.send(id, Online.round(theGame, round.humans, round.rivalsLine, round.roundId, round.chosen));
++    if (state === 'running') online.room.send(id, { t: 'phase', s: 'go' });
++  }
++
++  function handleControls() {
++    if (msg.t === 'away' || msg.t === 'back') {
++      const p = online.players.find(o => o.id === id);
++      if (p) p.away = msg.t === 'away';
++    } else if (msg.t === 'turn' || msg.t === 'swipe' || msg.t === 'pow') {
++      const s = theGame.snakes.find(o => o.peer === id);
++      if (!s?.alive || s.left || (state !== 'countdown' && state !== 'running')) return;
++      if (msg.t === 'pow' ? !Online.POWERS.includes(msg.k) || state !== 'running' : !Online.DIR_NAMES.includes(msg.d)) return;
++      applyPress(s);
+     }
+-  } else if (msg.t === 'away' || msg.t === 'back') {
+-    const p = online.players.find(o => o.id === id);
+-    if (p) p.away = msg.t === 'away';
+-  } else if (msg.t === 'turn' || msg.t === 'swipe' || msg.t === 'pow') {
+-    // A friend's press: a turn, a fresh swipe (the way they're going, a
+-    // flash), or a power (only once the round's going), by the same rules as yours.
+-    const s = theGame.snakes.find(o => o.peer === id);
+-    if (!s?.alive || s.left || (state !== 'countdown' && state !== 'running')) return;
+-    if (msg.t === 'pow' ? !Online.POWERS.includes(msg.k) || state !== 'running' : !Online.DIR_NAMES.includes(msg.d)) return;
++  }
++
++  function applyPress(s) {
+     if (s.autopilot && !(msg.t === 'pow' && msg.k === 'letgo')) handBack(s); // (a jump let go isn't taking the wheel: a blur or a hidden tab sends one)
+     if (msg.t === 'pow') powerOf(s, msg.k);
+-    else if (msg.t === 'swipe' && state === 'running') swipeTo(msg.d, s);
++    else if (msg.t === 'swipe' && state === 'running') swipeTo(msg.d, s); // (a swipe can flash only once the round starts)
+     else turn(msg.d, s);
+     if (planSent && state === 'running') sendPlan(); // (the others see it coming)
+   }

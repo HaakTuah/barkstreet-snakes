@@ -1,0 +1,59 @@
+// Run with the assembled game/friends.js on stdin and the adapted patch as argument 1.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+function lines(file, hash) {
+  const text = readFileSync(file,'utf8');
+  assert.equal(createHash('sha256').update(text).digest('hex'),hash);
+  return text.split('\n');
+}
+const source = lines(0,'26b53e0abf94eb7177f2d734afff740ce6101022ee51941d21dd77ae79953164');
+const hunk = lines(process.argv[2],'7b88e2f159eeba17ac907faec57c9668fadf43249fdc098594ad2c1aa0aea813').slice(5,-1);
+const side = sign => hunk.filter(l => l.startsWith(sign) || l.startsWith(' ')).map(l=>l.slice(1));
+const adapted = source.slice();
+assert.deepEqual(adapted.splice(199,25,...side('+')),side('-'));
+for (const [file,end] of [[source,225],[adapted,234]]) {
+  assert.equal(file[174],'function fromFriend(id, msg) {');
+  assert.equal(file.indexOf('}',174)+1,end);
+  const history = [], earlier = {}, current = {};
+  let board = earlier;
+  const players = [{id:'host',name:'Oak',color:'#4ade80',owner:'a'},{id:'p1',name:'Pine',color:'#fde047',owner:'b'}];
+  const humans = players.map(({id:peer,name,color,owner})=>({peer,name,color,owner}));
+  const rounds = new WeakMap([
+    [earlier,{humans:humans.slice(0,1),rivalsLine:'old',roundId:'R1',chosen:false}],
+    [current,{humans,rivalsLine:'new',roundId:'R2',chosen:true}]
+  ]);
+  const game = {rounds:{get(key) {
+    assert.equal(this,game.rounds);
+    history.push('lookup');
+    return rounds.get(key);
+  }}};
+  const Online = { VERSION:32, MAX_PEOPLE:4, HUMAN_COLORS:['#4ade80','#fde047','#c4b5fd','#7dd3fc'], cleanName:n=>n,
+    round(...args) {
+      assert.equal(this,Online);
+      assert.equal(args.length,5);
+      [current,humans,'new','R2',true].forEach((x,i)=>assert.equal(args[i],x));
+      assert.equal(humans.findIndex(h=>h.peer==='p1'),1);
+      assert.equal(humans.findIndex(h=>h.peer==='p2'),-1);
+      assert.equal(players.at(-1).id,'p2');
+      history.push('snapshot');
+      return {t:'round'};
+    }
+  };
+  const context = {
+    state:'running', hosting:()=>true, get theGame(){ history.push('board'); return board; },
+    newGame:game, Online, online:{players,shared:new Map(), room:{
+      admit:id=>history.push('admit '+id), send:(id,m)=>history.push(m.t+' '+id)
+    }},
+    sendLobby:()=>history.push('lobby'), Records:{cleanShared:s=>s,importShared(){}},
+    FLAVOR:{friendJoined:n=>n, friendJoinedPhone:n=>n},
+    toast(n){ history.push('toast '+n); board=current; } // discriminate a pre-notice board capture
+  };
+  const handler = runInNewContext(file.slice(174,end).join('\n')+'\nfromFriend',context);
+  assert.equal(handler('p2',{t:'hello',v:32,name:'Pine',owner:'c',scores:[]}),undefined);
+  assert.deepEqual(history,['admit p2','welcome p2','lobby','scores p2','scores p1','toast Pine 2',
+    'board','lookup','board','snapshot','round p2','phase p2']);
+  console.log('175–'+end+' late arrival passed');
+}
