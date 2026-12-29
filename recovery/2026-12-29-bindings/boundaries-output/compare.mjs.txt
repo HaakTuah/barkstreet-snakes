@@ -1,0 +1,155 @@
+// #898. Compare the installed audit to an independent parse. Run at the original project root.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { reader } from './lexical.mjs';
+
+assert.equal(process.version, 'v24.22.3');
+const [packages] = process.argv.slice(2);
+assert(!process.argv.slice(2).some(a => a.startsWith('--')));
+const read = f => readFileSync(f, 'utf8');
+// git show emits the raw blobs back to back. Verify the stream before slicing by byte size.
+const input = readFileSync(0);
+assert.equal(createHash('sha256').update(input).digest('hex'), '845618f6009540780b6f208021e24be0f4532ac17b703593b941c35f5dd392fc');
+const cases = input.subarray(0, 5247).toString();
+const history = new Map([
+  ['update.js', 6798], ['game/book.js', 7531], ['game/cards.js', 13737],
+  ['game/friends.js', 21808], ['game/round.js', 27407], ['version.js', 4191]
+]);
+const files = [...read('index.html').matchAll(/<script src="([^"]+)"/g)].map(m => m[1]).filter(f => !/^https?:/.test(f));
+assert.equal(new Set(files).size, 132);
+const hash = createHash('sha256');
+for (const f of ['index.html', ...files, 'tools/dev/audit/uses.js', 'tools/dev/audit/free-names.js', 'scripts/js-text.js']) {
+  assert(/^(?:[\w-]+\/)*[\w-]+\.(?:js|html)$/.test(f));
+  hash.update(f + '\0').update(read(f)).update('\0');
+}
+assert.equal(hash.digest('hex'), '6b815197d0857e045d5823453fa88a9911a423074435138f760f626f76cf93d5');
+
+const parse = await reader(packages);
+const require = createRequire(resolve('index.html'));
+const original = require('./tools/dev/audit/free-names.js');
+const peer = ({ name, member }) => name === 'Peer' || (['window', 'self', 'globalThis'].includes(name) && member === 'Peer');
+let extras = 0, misses = 0, positives = 0;
+for (const row of cases.trimEnd().split('\n').slice(1)) {
+  const [, , label, src, ref, , , , expected, recorded] = row.split('\t');
+  const old = [...original(src).free].some(([name, uses]) => uses.some(({member}) => peer({name, member})));
+  assert.equal(+old, +recorded, label);
+  if (+old !== +expected) old ? extras++ : misses++;
+  const hits = parse(src).free.filter(peer);
+  assert.deepEqual(hits.map(x => x.col), +expected ? [+ref] : [], label);
+  positives += hits.length;
+}
+assert.deepEqual([extras, misses, positives], [5, 11, 24]);
+console.log('43 samples, installed extras', extras, 'misses', misses, 'parsed positives', positives);
+assert.throws(() => parse('function f('), /parse failed/);
+const source = parse('let a, b = 1, {x: [c = d]} = source; const e = 2;', 'owner');
+assert.deepEqual([...source.names.keys()], ['a', 'b', 'c', 'e']);
+assert.deepEqual(source.free.map(u => u.name), ['d', 'source']);
+const consumer = parse('function f(b) { return b + c; } void b; void e;', 'consumer');
+assert.deepEqual(consumer.free.map(u => u.name).filter(n => source.names.has(n)), ['c', 'b', 'e']);
+const loop = 'function f(){for (let Peer of Peer) void Peer; return Peer}';
+assert.deepEqual(parse(loop).free.map(u => u.col), [loop.lastIndexOf('Peer') + 1]);
+for (const name of ['key', 'SnakeDemo']) {
+  const call = name + (name === 'key' ? '' : '.mark') + '(value);';
+  const src = [call, 'for (const ' + name + ' of items) {', 'if (flag) /\\{/.test(text);', call, '}', call, 'if (flag) /\\}/.test(text);'];
+  const hits = parse(src.join('\n')).free.filter(u => u.name === name);
+  assert.deepEqual(hits.map(u => [u.line, u.member]), [1, 6].map(i => [i, name === 'key' ? null : 'mark']));
+}
+
+const { result, part } = require('./tools/dev/audit/uses.js');
+const page = new Map(files.map(file => [file, parse(read(file), file)]));
+const spot = u => u.line + ':' + u.col;
+let offset = Buffer.byteLength(cases);
+for (const [file, size] of history) {
+  const previous = parse(input.subarray(offset, offset + size).toString(), file);
+  offset += size;
+  const shape = ({ names }) => [...names].map(([name, d]) => [name, d.later, d.inline, d.grouped]);
+  assert.deepEqual(shape(previous), shape(page.get(file)), file);
+  if (file === 'update.js') {
+    const sites = previous.free.filter(u => u.name === 'state');
+    assert.deepEqual(sites.map(u => u.line), [46, 46, 80, 112, 113, 114, 121]);
+    console.log('Earlier update.js state', sites.map(spot).join(' '));
+  }
+}
+assert.equal(offset, input.length);
+const owners = new Map();
+for (const [file, script] of page) for (const [name, declaration] of script.names) {
+  assert(!owners.has(name), 'ambiguous ' + name + ' in ' + file);
+  owners.set(name, declaration);
+}
+const oldEdges = new Set();
+for (const [from, targets] of Object.entries(result.matrixNames))
+  for (const [to, names] of Object.entries(targets))
+    for (const name of names) oldEdges.add([from, to, name].join(' '));
+const edges = new Map(), later = new Set(), users = new Set();
+for (const [file, script] of page) for (const u of script.free) {
+  const owner = owners.get(u.name);
+  if (!owner) continue;
+  if (owner.later) {
+    later.add(u.name);
+    users.add(file + ' ' + u.name);
+  }
+  if (part(file) === part(owner.file)) continue;
+  const edge = [part(file), part(owner.file), u.name].join(' ');
+  if (!edges.has(edge)) edges.set(edge, []);
+  edges.get(edge).push(file + ':' + spot(u));
+}
+console.log('Declarations', owners.size, 'installed shared', result.sharedNames);
+console.log('Later declarators', [...owners.values()].filter(v => v.later).length, 'used by other files', later.size, 'name/file pairs', users.size);
+console.log('Cross-part triples', oldEdges.size, 'installed,', edges.size, 'parsed');
+for (const [edge, sites] of edges) if (!oldEdges.has(edge)) {
+  const owner = owners.get(edge.split(' ')[2]);
+  console.log('+', edge, owner.file + ':' + spot(owner), 'from', ...sites);
+}
+for (const edge of oldEdges) if (!edges.has(edge)) console.log('-', edge);
+assert.deepEqual([...new Set(edges.keys()).difference(oldEdges)], ['root game state']);
+assert.deepEqual([...oldEdges.difference(new Set(edges.keys()))], ['chatter engine key']);
+for (const [file, name] of [['chatter/impressions.js', 'key'], ['game/screen.js', 'watchDensity'], ['update.js', 'state']]) {
+  const refs = page.get(file).refs.filter(u => u.name === name);
+  if (name === 'key') assert.deepEqual(refs.map(u => spot(u.binding)), Array(5).fill('6:12'));
+  if (name === 'watchDensity') assert.deepEqual(refs.map(u => spot(u.binding)), ['270:11']);
+  if (name === 'state') assert.deepEqual(refs.map(spot), ['43:20', '43:41', '72:33', '115:16', '121:85']);
+  console.log(file, name, 'installed free lines', original(read(file)).free.get(name)?.map(u => u.line).join(','),
+    'parsed', refs.map(u => spot(u) + '->' + (u.binding ? spot(u.binding) : 'external')).join(' '));
+}
+
+// Reconstruct the old owner selection for these fixed sources, then vary one input at a time.
+// The namespace aliases and two picks in game/core.js are outside the bare-name matrix.
+const declared = [...owners];
+const skipped = declared.filter(([, d]) => d.inline && !d.later).map(([n]) => n);
+const grouped = declared.filter(([, d]) => d.grouped && (d.inline || d.later));
+assert.deepEqual(grouped.filter(([, d]) => !d.later).map(([n]) => n), ['PERCH_MIN_PX']);
+assert.equal(grouped.length, 632);
+console.log('Missed names in grouped statements', grouped.length, 'including PERCH_MIN_PX');
+const aliases = declared.filter(([, d]) => d.file === 'game/core.js' && d.line >= 23 && d.line <= 30).map(([n]) => n);
+console.log('Later statement heads', skipped.join(', '), 'aliases and picks', aliases.join(', '));
+const visible = (name, d) => !d.later && !d.inline && !aliases.includes(name);
+for (const p of result.parts) {
+  const kept = declared.filter(([n, d]) => visible(n, d) && part(d.file) === p);
+  assert.equal(kept.length, result.perPart[p].sharedNames, p);
+}
+const pairs = [new Set(), new Set()];
+const controls = [new Set(), new Set()];
+for (const [file, script] of page) {
+  const variants = [original(read(file)).free.keys(), new Set(script.free.map(u => u.name))];
+  for (const [i, names] of variants.entries()) for (const name of names) {
+    const owner = owners.get(name);
+    if (!owner || file === owner.file || aliases.includes(name)) continue;
+    if (visible(name, owner)) pairs[i].add(file + ' ' + name);
+    if (part(file) === part(owner.file)) continue;
+    // Original refs with complete owners, then parsed refs with the earlier owners.
+    if (!i || visible(name, owner)) controls[i].add([part(file), part(owner.file), name].join(' '));
+  }
+  const hits = script.free.filter(peer);
+  if (hits.length) console.log('Peer', file, hits.map(spot).join(','));
+}
+const { within, across } = result.mentionsWithinAPartAndAcross;
+assert.equal(pairs[0].size, within + across);
+assert.deepEqual([...pairs[0].difference(pairs[1])], ['chatter/impressions.js key']);
+assert.equal(pairs[1].difference(pairs[0]).size, 0);
+assert.deepEqual(controls[0], oldEdges.union(new Set(['root game state'])));
+assert.deepEqual(controls[1], oldEdges.difference(new Set(['chatter engine key'])));
+console.log('Fixed owners, installed/parsed name-file pairs', pairs[0].size, pairs[1].size);
+console.log('Owner change alone', controls[0].size, 'scope alone', controls[1].size);

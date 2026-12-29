@@ -1,0 +1,95 @@
+// #898. Lexical evidence for classic scripts, with inert inputs and no application imports.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export async function reader(packages = 'core/.packages/parser/node_modules') {
+  const path = file => resolve(packages, file);
+  const lock = JSON.parse(readFileSync('core/.packages/parser/package-lock.json')).packages;
+  for (const pkg of ['web-tree-sitter', 'tree-sitter-javascript']) {
+    const { name, version, license } = JSON.parse(readFileSync(path(pkg + '/package.json')));
+    assert.equal(name, pkg);
+    assert.equal(version, lock['node_modules/' + pkg].version);
+    assert.equal(license, 'MIT');
+  }
+  const { Parser, Language } = await import(pathToFileURL(path('web-tree-sitter/web-tree-sitter.js')));
+  await Parser.init();
+  const parser = new Parser();
+  parser.setLanguage(await Language.load(path('tree-sitter-javascript/tree-sitter-javascript.wasm')));
+  return (src, file = 'sample') => {
+    const tree = parser.parse(src);
+    try {
+      assert(!tree.rootNode.hasError, 'parse failed in ' + file);
+      return analyze(tree.rootNode, file);
+    } finally { tree.delete(); }
+  };
+}
+
+const children = n => n.namedChildren.filter(c => !c.isExtra);
+const at = n => ({ line: n.startPosition.row + 1, col: n.startPosition.column + 1 });
+const scope = parent => ({ parent, names: new Map() });
+const functions = new Set(['function_declaration', 'generator_function_declaration',
+  'function_expression', 'generator_function', 'arrow_function', 'method_definition']);
+const blocks = new Set(['statement_block', 'switch_body', 'for_statement', 'for_in_statement', 'catch_clause']);
+const ids = new Set(['identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern']);
+
+function analyze(root, file) {
+  const top = scope(null), bound = new Set(), uses = [];
+  function bind(n, env, meta = {}) {
+    if (ids.has(n.type)) {
+      bound.add(n.startIndex);
+      env.names.set(n.text, { file, ...at(n), ...meta });
+    } else if (n.type === 'pair_pattern') bind(n.childForFieldName('value'), env, meta);
+    else if (['assignment_pattern', 'object_assignment_pattern'].includes(n.type)) bind(n.childForFieldName('left'), env, meta);
+    else if (['object_pattern', 'array_pattern', 'rest_pattern', 'formal_parameters'].includes(n.type))
+      children(n).forEach(c => bind(c, env, meta));
+    else throw Error('unknown binding ' + n.type + ' in ' + file);
+  }
+  function walk(n, env, vars, member = null) {
+    const type = n.type, field = f => n.childForFieldName(f);
+    if (ids.has(type)) {
+      if (!bound.has(n.startIndex)) uses.push({ env, name: n.text, member, ...at(n) });
+      return;
+    }
+    if (functions.has(type)) {
+      const params = scope(env), body = scope(params), name = field('name');
+      if (name && type !== 'method_definition') bind(name, type.endsWith('_declaration') ? env : params);
+      if (name && type === 'method_definition') walk(name, env, vars);
+      const args = field('parameters') ?? field('parameter');
+      bind(args, params);
+      walk(args, params, vars);
+      walk(field('body'), body, body);
+      return;
+    }
+    if (type === 'class') env = scope(env);
+    if ((type === 'class_declaration' || type === 'class') && field('name')) bind(field('name'), env);
+    if (blocks.has(type)) env = scope(env);
+    if (type === 'catch_clause' && field('parameter')) bind(field('parameter'), env);
+    if (type === 'for_in_statement' && field('kind'))
+      bind(field('left'), field('kind').type === 'var' ? vars : env);
+    if (type === 'lexical_declaration' || type === 'variable_declaration') {
+      const declarations = children(n), target = type === 'variable_declaration' ? vars : env;
+      declarations.forEach((d, i) => bind(d.childForFieldName('name'), target, {
+        later: i > 0, grouped: declarations.length > 1, inline: n.startPosition.column > 0
+      }));
+    }
+    if (type === 'member_expression' || type === 'subscript_expression') {
+      const key = field('property') ?? field('index');
+      const literal = key.type === 'string' && !key.text.includes('\\');
+      walk(field('object'), env, vars, literal ? key.text.slice(1, -1) : field('property')?.text ?? null);
+      if (field('index')) walk(key, env, vars);
+      return;
+    }
+    if (['with_statement', 'import_statement', 'export_statement', 'class_static_block'].includes(type))
+      throw Error('unsupported ' + type + ' in ' + file);
+    for (const c of children(n)) walk(c, env, vars, type === 'parenthesized_expression' ? member : null);
+  }
+  walk(root, top, top);
+  // Resolve after traversal. A declaration binds earlier uses too, even in the temporal dead zone.
+  const refs = uses.map(({ env, ...use }) => {
+    while (env && !env.names.has(use.name)) env = env.parent;
+    return { ...use, binding: env?.names.get(use.name) };
+  });
+  return { names: top.names, refs, free: refs.filter(u => !u.binding) };
+}

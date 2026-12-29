@@ -1,0 +1,109 @@
+// Run at the pinned LF checkout with Node 24.22.3. Pass the directory containing
+// lexical.mjs, then the preinstalled parser node_modules. All edits are in memory.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+assert.equal(process.version, 'v24.22.3');
+const [proof, packages] = process.argv.slice(2);
+const load = (dir, file) => import(pathToFileURL(resolve(dir, file)));
+const { reader } = await load(proof, 'lexical.mjs');
+const parse = await reader(packages);
+const { Parser, Language } = await load(packages, 'web-tree-sitter/web-tree-sitter.js');
+const syntax = new Parser();
+syntax.setLanguage(await Language.load(resolve(packages, 'tree-sitter-javascript/tree-sitter-javascript.wasm')));
+const read = file => readFileSync(file, 'utf8');
+const page = Array.from(read('index.html').matchAll(/<script\b[^>]*\bsrc=['"]([^'"]+)['"]/gi), m => m[1]);
+assert.equal(page.length, 132);
+assert.equal(new Set(page).size, page.length);
+
+// Number referenced bindings by position, so comparisons survive line and column changes.
+function signature(script) {
+  const positions = script.refs.map(u => u.binding).filter(Boolean);
+  positions.sort((a, b) => a.line - b.line || a.col - b.col);
+  const index = new Map([...new Set(positions)].map((d, i) => [d, i]));
+  return script.refs.map(u => [u.name, u.member, index.get(u.binding)]);
+}
+
+let functions = 0, simple = 0, picks = 0, groups = 0, changed = 0, references = 0;
+const owners = new Map(), uses = new Map();
+const named = n => n.namedChildren.filter(child => !child.isExtra);
+for (const file of page) {
+  assert(/^(?:[\w-]+\/)*[\w-]+\.js$/.test(file));
+  const src = read(file), tree = syntax.parse(src);
+  assert(!tree.rootNode.hasError);
+  const names = [], edits = [];
+  for (const s of named(tree.rootNode)) {
+    if (s.type === 'function_declaration') {
+      names.push(s.childForFieldName('name').text);
+      functions++;
+      continue;
+    }
+    if (s.type !== 'lexical_declaration') continue;
+    const ds = named(s);
+    for (const d of ds) {
+      const id = d.childForFieldName('name');
+      if (id.type === 'identifier') {
+        names.push(id.text);
+        simple++;
+      } else {
+        // The only pattern on this page is a pair of renamed object properties.
+        assert.equal(id.type, 'object_pattern');
+        for (const item of named(id)) {
+          const value = item.childForFieldName('value');
+          assert.equal(value.type, 'identifier');
+          names.push(value.text);
+          picks++;
+        }
+      }
+    }
+    if (ds.length === 1 && s.startPosition.column === 0) continue;
+    if (ds.length > 1) groups++;
+    const kind = s.childForFieldName('kind').text;
+    edits.push([s.startIndex, s.endIndex, '\n' + ds.map(d => kind + ' ' + d.text + ';').join('\n')]);
+  }
+  tree.delete();
+  let split = src;
+  for (const [start, end, replacement] of edits.reverse())
+    split = split.slice(0, start) + replacement + split.slice(end);
+  const original = parse(src, file);
+  assert.deepEqual([...original.names.keys()], names, file);
+  if (split !== src) {
+    changed++;
+    const after = parse(split, file);
+    assert.deepEqual([...after.names.keys()], names, file);
+    assert.deepEqual(signature(after), signature(original), file);
+  }
+  for (const name of names) {
+    assert(!owners.has(name), name);
+    owners.set(name, file);
+  }
+  references += original.refs.length;
+  uses.set(file, new Set(original.free.map(u => u.name)));
+}
+syntax.delete();
+console.log({ functions, simple, picks, groups, changed, references });
+assert.deepEqual([functions, simple, picks, groups, changed, references], [804, 1561, 2, 247, 57, 61437]);
+
+const part = f => f.includes('/') ? f.split('/')[0] : 'root';
+const edges = new Set(), baseline = new Set();
+for (const [file, names] of uses) for (const name of names) {
+  const owner = owners.get(name);
+  if (owner && part(file) !== part(owner)) edges.add([part(file), part(owner), name].join(' '));
+}
+for (const [a, row] of Object.entries(JSON.parse(read('tools/crossings.json')).baseline))
+  for (const [b, names] of Object.entries(row))
+    for (const name of names) baseline.add([a, b, name].join(' '));
+assert.deepEqual([...edges.difference(baseline)], ['root game state']);
+assert.deepEqual([...baseline.difference(edges)], ['chatter engine key']);
+console.log('Baseline', baseline.size, 'parsed', edges.size, '+ root game state, - chatter engine key');
+
+// Report deviations without requiring a future parser to preserve them.
+for (const [src, expected] of [
+  ['void window[("Peer")];', true],
+  ['const first=1, P\\u0065er=2; void Peer;', false]
+]) {
+  const observed = parse(src).free.some(u => u.name === 'Peer' || (u.name === 'window' && u.member === 'Peer'));
+  console.log('Outside frozen cases', { src, expected, observed });
+}
