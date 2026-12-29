@@ -1,0 +1,54 @@
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -22,14 +22,14 @@
+ // is measured once a banner, so this reads no layout. Its time runs while
+ // you can read it: faded, it stays that much longer (once, up to its hold
+ // again).
+-let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (where it is on the board: '' the top, 'low' the foot; whether it's faded there; whether it's a new banner, still to place)
++let toastTimer = 0, leaveTimer = 0, toastW = 0, toastH = 0, toastSlot = '', toastUnder = false, toastFresh = true; // (its board slot: '' the top, 'low' the foot, null off the board; whether it's faded there; whether it's a new banner, still to place)
+ let toastFaded = 0, toastFadedAt = 0, toastLonger = false; // (how long this banner has been faded, since when, and whether it's had its time back)
+-let bannerText = '', toastAbove = false, aboveBand = null; // (the banner's words, whether it's off the board, and the space over the title measured in placeBoard)
++let bannerText = '', aboveBand = null; // (the banner's words and the space over the title measured in placeBoard)
+ const SLOTS = ['', 'low'], SHIFT = [{ opacity: 0 }, { opacity: 1 }];
+ const headerEl = document.querySelector('header');
+ function toastFade() {
+   if (toastLevel === 'lesson' && toastOpts.still && !toastEl.hidden && !toastEl.classList.contains('leaving') && !toastOpts.still()) return hideToast(true); // (a lesson showing that no longer holds, as yours once you're out, fades early)
+-  if (toastAbove || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
++  if (toastSlot === null || toastEl.hidden || toastEl.classList.contains('leaving')) return; // (above the board, nothing comes under it; going, it goes from where it is)
+   const busy = { '': false, low: false }, soon = { '': false, low: false };
+   if (boardPx && theGame) {
+     const cell = boardPx / GRID_SIZE;
+@@ -105,14 +105,19 @@
+   };
+   const home = note ? noteHome() : above ? headerEl : boardEl;
+   if (home !== toastEl.parentElement) {
+-    toastAbove = home !== boardEl;
++    const offBoard = home !== boardEl;
+     home.appendChild(toastEl);
+-    toastEl.classList.toggle('above', toastAbove);
++    toastEl.classList.toggle('above', offBoard);
+     toastEl.classList.remove('low', 'under');
+-    toastSlot = ''; toastUnder = false; toastFresh = true;
++    toastSlot = offBoard ? null : '';
++    toastUnder = false; toastFresh = true;
+   }
+-  if (!above) return;
+-  const band = aboveBand, room = band.bottom - band.top;
++  if (above) toastAbove(aboveBand);
++}
++
++// Only the title row needs a one-line fit. A note off the board may wrap.
++const toastAbove = band => {
++  const room = band.bottom - band.top;
+   toastEl.style.setProperty('--toast-max', `${band.width}px`);
+   const cs = getComputedStyle(toastEl), size = parseFloat(cs.fontSize), floor = size * TUNE.BANNER_MIN_FONT;
+   const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+@@ -145,7 +150,7 @@
+   }
+   const h = toastEl.offsetHeight;
+   toastEl.style.setProperty('--toast-y', `${Math.round(Math.max(band.top, Math.min(band.bottom - h, band.mid - h / 2)))}px`);
+-}
++};
+ // kind styles the banner for its moment: kill, gold, beetle, bird (the
+ // woodpecker), warn, fire, you (a lesson about your own powers, or your
+ // own tail), go, note (a rival's, asked for), and the weather's own (sun,

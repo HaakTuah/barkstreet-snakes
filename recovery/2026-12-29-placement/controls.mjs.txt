@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import assert from 'node:assert/strict';
+const [before,after,step] = process.argv.slice(2);
+function run(file) {
+  const trace=[], put=(...v)=>trace.push(v), style={setProperty:put, removeProperty:k=>put('clear',k)};
+  const parent=name=>({name,style,appendChild(e){put(name);e.parentElement=this;}});
+  const boardEl=parent('board'), header=parent('header'), frameEl=parent('side'), footEl=parent('foot');
+  const box=(node,name,measure)=>node.getBoundingClientRect=()=>{put('box',name);return measure()};
+  let now=0, room=74, side=104, fits=true, support=true, text='', tall=40, rangeWidth=90;
+  box(frameEl,'frame',()=>({right:480-side,height:64})); box(footEl,'foot',()=>({bottom:30,width:270}));
+  const mainEl={}; box(mainEl,'main',()=>({bottom:30+room}));
+  const toastEl={style, hidden:true, dataset:{}, classList:{toggle:put,remove:put,add:put,contains:()=>false},
+    parentElement:boardEl,addEventListener:(event,handler)=>put(event,String(handler)),get textContent(){return text},set textContent(s){text=s;put('text',s)},
+    get offsetHeight(){put('height');return tall}, get offsetWidth(){put('width');return 100},
+    get scrollWidth(){put('scroll');return fits?104:105}, get clientWidth(){put('client');return 104}};
+  box(toastEl,'banner',()=>({width:100}));
+  const document={querySelector:()=>header, createRange:()=>({selectNodeContents(){put('select',text)},
+    getBoundingClientRect(){put('range',text);return {width:text==='short'?20:rangeWidth}}})};
+  const css={lineHeight:'8',fontSize:'10',paddingLeft:'4',paddingRight:'4',paddingTop:'1',paddingBottom:'1',borderLeftWidth:'1',borderRightWidth:'1'};
+  const c=createContext({boardEl,frameEl,footEl,mainEl,toastEl,document,chatlogEl:{}, CSS:{supports:()=>support},inset:()=>0,
+    innerWidth:500,params:new Set(),theGame:null,boardPx:0,FLAVOR:{phone:{},weather:{}},overlay:{classList:{contains:()=>true}},
+    TUNE:{BANNER_BASE_MS:1000,BANNER_WORD_MS:400,BANNER_MAX_MS:4500,BANNER_FADE_MS:240,BANNER_BREATHE_MS:500,BANNER_MIN_FONT:.8},
+    setTimeout(f,d){put('timer',f.name,d);return 7},clearTimeout:put,performance:{now(){put('clock',now);return now}},
+    getComputedStyle(){put('css');return css},announcer:{}},{codeGeneration:{strings:false,wasm:false}});
+  const js=s=>runInContext(s,c);
+  js(readFileSync(file,'utf8')); assert.equal(c.placeToast.length,0);
+  const rehome=name=>{js('placeToast()');assert.equal(toastEl.parentElement.name,name)};
+  js("aboveBand={width:100,top:2,bottom:24,mid:13}; toast('full',0,'kill','round',Object.freeze({phone:'phone',short:'short'}))");
+  assert.equal(text,'phone');rangeWidth=90.01;rehome('header');assert.equal(text,'short');
+  const opts=Object.freeze({quiet:true});c.opts=opts;
+  js("toast('note',3500,'note','asked',opts)");assert.equal(toastEl.parentElement.name,'foot');
+  room=73.99;rehome('side');side=103.99;rehome('board');side=450;rehome('side');assert.ok(trace.some(([k,v])=>k==='--note-width'&&v==='420px'));
+  fits=false;rehome('board');fits=true;side=104;tall=41;rehome('board');tall=40;room=74;support=false;rehome('side');
+  support=true;rehome('foot');js("toast('second',3700,'note','asked',opts)");assert.equal(js('waiting.length'),1);
+  now=3700;js('endToast()');now+=740;js('nextToast()');assert.equal(text,'short');assert.equal(toastEl.parentElement.name,'header');
+  js('aboveBand=null');rehome('board');assert.equal(text,'full');assert.equal(js('toastOpts.phone'),'phone');
+  js("toastUnder=true; toastFadedAt=4090; aboveBand={width:100,top:2,bottom:24,mid:13}");rehome('header');
+  assert.equal(js('toastFaded'),step==='16'?350:0);now+=1400;js('endToast()');
+  assert.equal(js('toastLonger'),step==='16');return trace;
+}
+const events=run(before);assert.deepEqual(run(after),events); console.log(step,events.length,'events matched');

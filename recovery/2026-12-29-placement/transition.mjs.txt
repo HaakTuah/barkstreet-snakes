@@ -1,0 +1,42 @@
+// Run on the two complete toast scripts for one step. No browser or wall clock.
+import {readFileSync} from 'node:fs';
+import {createContext,runInContext} from 'node:vm';
+import assert from 'node:assert/strict';
+const [before,after,step] = process.argv.slice(2);
+function run(file) {
+  const events=[], classes=new Set(), timers=new Map(), record=(...a)=>events.push(a);
+  const parent=name=>({appendChild(el){record(name);el.parentElement=this}});
+  const boardEl=parent('board'), header=parent('header'), band={top:0,bottom:22,mid:11,width:100};
+  const toastEl={dataset:{},hidden:true,parentElement:boardEl,offsetWidth:100,offsetHeight:22,
+    style:{setProperty:record, removeProperty:record},addEventListener:k=>record(k),animate:()=>record('move'),
+    getBoundingClientRect:()=>({width:100}),classList:{contains:k=>classes.has(k),add:k=>classes.add(k),
+      remove:(...ks)=>ks.forEach(k=>classes.delete(k)),toggle:(k,on)=>on?classes.add(k):classes.delete(k)}};
+  let now=0,valid=true,id=0;
+  const lesson=Object.freeze({quiet:true,still:()=>valid}), next=Object.freeze({quiet:true});
+  const game={time:0},heads=(...ys)=>game.snakes=ys.map(y=>({alive:true,body:[{x:12,y}]}));
+  const c=createContext({boardEl,toastEl,band,lesson,next,boardPx:480,GRID_SIZE:24,theGame:game,steerHintOn:false,
+    reducedMQ:{matches:false},Render:{lossIn:()=>false},params:new Set(),FLAVOR:{phone:{}},overlay:{classList:{contains:()=>true}},
+    document:{querySelector:()=>header,createRange:()=>({selectNodeContents(){},getBoundingClientRect:()=>({width:25})})},
+    getComputedStyle:()=>({fontSize:'10',paddingLeft:'1',paddingRight:'1',paddingTop:'1',paddingBottom:'1',borderLeftWidth:'0',borderRightWidth:'0'}),
+    performance:{now:()=>now},clearTimeout:k=>timers.delete(k),setTimeout:(f,t)=>{record(f.name,t);timers.set(++id,f);return id},
+    TUNE:{BANNER_MIN_FONT:.8,BANNER_BASE_MS:1200,BANNER_WORD_MS:100,BANNER_MAX_MS:4500,BANNER_FADE_MS:240,BANNER_BREATHE_MS:500,LESSON_WAIT_MS:500}
+  },{codeGeneration:{strings:false,wasm:false}});
+  const js=s=>runInContext(s,c), check=s=>assert.equal(js(s),true,s);
+  const fire=key=>{const k=js(key),f=timers.get(k);timers.delete(k);f()};
+  js(readFileSync(file,'utf8')); assert.deepEqual(events,[['animationend']]);
+  check("placeToast.length===0 && !Object.hasOwn(globalThis,'toastAbove') && Object.keys(placeToast).length===0");
+  heads(0); js("toast('watch',0,'warn','lesson',lesson)"); check("toastSlot==='low' && !toastUnder");
+  heads(23); js("toastFade()"); check("toastSlot==='' && !toastUnder"); assert.equal(events.filter(a=>a[0]==='move').length,1);
+  heads(0,23); js("toastFade()"); check("toastUnder && !toastFresh");
+  now=350; js("aboveBand=band"); assert.equal(js("placeToast()"),undefined); check("!toastUnder && toastFresh");
+  assert.equal(js("toastFaded"),step==='16'?350:0); assert.equal(toastEl.parentElement,header);
+  now=400; js("placeToast(); toastFade()"); assert.equal(js("toastFaded"),step==='16'?350:0);
+  js("toast('stale',0,'warn','lesson',lesson);toast('later',0,'kill','round',next)"); check("waiting.length===2");
+  valid=false; js("toastFade()"); assert.ok(classes.has('leaving'));
+  now+=240;fire("leaveTimer");assert.ok(toastEl.hidden);
+  now+=500;game.time=501;valid=true;fire("toastTimer");check("toastOpts===next && !waiting.length && bannerText==='later'");
+  heads(0);js("aboveBand=null");assert.equal(js("placeToast()"),undefined);js("toastFade()");check("toastSlot==='low' && !toastUnder");
+  assert.equal(toastEl.parentElement,boardEl);assert.equal(events.filter(a=>a[0]==='move').length,1);
+  return events;
+}
+assert.deepEqual(run(before),run(after));console.log(step,'busy, resize, expired lesson, stale queue, return matched');

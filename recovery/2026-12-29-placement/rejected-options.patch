@@ -1,0 +1,61 @@
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -111,26 +111,7 @@
+   const words = above && (toastOpts.phone || FLAVOR.phone[bannerText]) || bannerText;
+   if (toastEl.textContent !== words) toastEl.textContent = words;
+   toastEl.style.removeProperty('--toast-fs');
+-  const noteHome = () => {
+-    // Leave a line of chatter with its rim and padding, even if switched
+-    // off for now. Count from the buttons so the note never measures itself.
+-    const row = footEl.getBoundingClientRect(), room = mainEl.getBoundingClientRect().bottom - row.bottom;
+-    const keep = parseFloat(getComputedStyle(chatlogEl).lineHeight) + 18;
+-    toastEl.style.setProperty('--note-width', `${row.width}px`);
+-    const height = toastEl.offsetHeight + 8;
+-    if (height + keep <= room && CSS.supports('selector(:has(*))')) {
+-      footEl.style.setProperty('--note-room', `${height}px`);
+-      return footEl;
+-    }
+-    const frame = frameEl.getBoundingClientRect(), side = Math.min(420, innerWidth - inset('--safe-r') - frame.right - 20);
+-    if (side >= 104) {
+-      toastEl.style.setProperty('--note-width', `${side}px`);
+-      if (toastEl.scrollWidth <= toastEl.clientWidth && toastEl.offsetHeight <= frame.height - 24) return frameEl;
+-    }
+-    toastEl.style.removeProperty('--note-width');
+-    return boardEl;
+-  };
+-  const home = note ? noteHome() : above ? headerEl : boardEl;
++  const home = note ? toastOpts.noteHome() : above ? headerEl : boardEl;
+   if (home !== toastEl.parentElement) {
+     toastAbove = home !== boardEl;
+     home.appendChild(toastEl);
+@@ -229,6 +210,30 @@
+   const now = performance.now(), hold = kind === 'go' || level === 'asked' ? ms : readMs(text);
+   clearTimeout(toastTimer); clearTimeout(leaveTimer); leaveTimer = 0;
+   toastLevel = level; toastKind = kind; toastOpts = opts; bannerText = text;
++  // A note keeps the same layout rule through resizes. Measure after
++  // setting its words each time, since the available room can change.
++  if (kind === 'note') {
++    const noteHome = () => {
++      // Leave a line of chatter with its rim and padding, even if switched
++      // off for now. Count from the buttons so the note never measures itself.
++      const row = footEl.getBoundingClientRect(), room = mainEl.getBoundingClientRect().bottom - row.bottom;
++      const keep = parseFloat(getComputedStyle(chatlogEl).lineHeight) + 18;
++      toastEl.style.setProperty('--note-width', `${row.width}px`);
++      const height = toastEl.offsetHeight + 8;
++      if (height + keep <= room && CSS.supports('selector(:has(*))')) {
++        footEl.style.setProperty('--note-room', `${height}px`);
++        return footEl;
++      }
++      const frame = frameEl.getBoundingClientRect(), side = Math.min(420, innerWidth - inset('--safe-r') - frame.right - 20);
++      if (side >= 104) {
++        toastEl.style.setProperty('--note-width', `${side}px`);
++        if (toastEl.scrollWidth <= toastEl.clientWidth && toastEl.offsetHeight <= frame.height - 24) return frameEl;
++      }
++      toastEl.style.removeProperty('--note-width');
++      return boardEl;
++    };
++    toastOpts = { ...opts, noteHome };
++  }
+   toastHold = now + hold;
+   freeAt = toastHold + TUNE.BANNER_FADE_MS + TUNE.BANNER_BREATHE_MS;
+   toastEl.classList.remove('settled', 'leaving'); // (a new banner settles in)

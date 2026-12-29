@@ -1,0 +1,12 @@
+diff --git a/game/toasts.js b/game/toasts.js
+index 3dce89afaf89f0e6b192aa715fd04161afb9589e..9217ae82779fd8deee49d42abddb22b4ceca6c3b 100644
+--- a/game/toasts.js
++++ b/game/toasts.js
+@@ -136,6 +136,7 @@ function placeToast() {
+     home.appendChild(toastEl);
+     toastEl.classList.toggle('above', offBoard);
+     toastEl.classList.remove('low', 'under');
++    if (toastUnder) toastFaded += performance.now() - toastFadedAt; // Credit the last faded interval before moving off the board.
+     toastSlot = offBoard ? null : '';
+     toastUnder = false; toastFresh = true;
+   }

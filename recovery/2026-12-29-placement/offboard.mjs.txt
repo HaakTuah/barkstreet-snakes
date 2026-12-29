@@ -1,0 +1,36 @@
+import fs from 'node:fs';
+import {createContext,runInContext} from 'node:vm';
+import assert from 'node:assert/strict';
+const [before,after]=process.argv.slice(2);
+function run(path) {
+ const actions=[], classes=new Set(), record=(...args)=>actions.push(args);
+ const style={setProperty:record,removeProperty:record};
+ const parent=(name,box={})=>({style,getBoundingClientRect(){record(name);return box},appendChild(el){record('move',name);el.parentElement=this}});
+ const boardEl=parent('board'), header=parent('header'), mainEl=parent('main',{bottom:300});
+ const footEl=parent('foot',{width:300,bottom:150}), frameEl=parent('side',{right:800,height:320});
+ const toastEl={style,hidden:true,parentElement:boardEl,offsetWidth:140,offsetHeight:42,clientWidth:140,scrollWidth:140,
+  dataset:{},addEventListener(){},classList:{contains:k=>classes.has(k),toggle(k,v){if(v) classes.add(k);else classes.delete(k)},remove(...keys){for (const k of keys) classes.delete(k)}}};
+ let reads=0;
+ const opts=Object.freeze({quiet:true,get unrelated(){reads++;return 0}});
+ const c=createContext({opts,toastEl,boardEl,frameEl,footEl,mainEl,document:{querySelector:()=>header},chatlogEl:{},performance:{now:()=>110},
+  innerWidth:900,inset:()=>0,CSS:{supports:()=>true},getComputedStyle:()=>({lineHeight:'12'}),TUNE:{BANNER_FADE_MS:240,BANNER_BREATHE_MS:500},
+  params:new Set(),boardPx:480,GRID_SIZE:24,reducedMQ:{matches:true},steerHintOn:false,Render:{lossIn:()=>false},clearTimeout(){},endToast(){},setTimeout(f,n){record(f.name,n);return 9},
+  theGame:{get snakes(){record('snakes');return [{alive:true,body:[{x:12,y:0}]}]}}},{codeGeneration:{strings:false,wasm:false}});
+ const js=s=>runInContext(s,c);
+ js(fs.readFileSync(path,'utf8'));
+ js("showToast('test',4500,'note','asked',opts)");
+ assert.equal(js('toastOpts===opts'),true);
+ assert.equal(reads,0);
+ assert.equal(toastEl.parentElement,footEl);
+ function frame(){const start=actions.length;js('toastFade()');return actions.slice(start)}
+ assert.deepEqual(frame(),[]);
+ c.CSS.supports=()=>false; c.innerWidth=924; js('placeToast()');assert.equal(toastEl.parentElement,frameEl);
+ assert.deepEqual(frame(),[]);
+ c.innerWidth=923.99; js('placeToast()');assert.equal(toastEl.parentElement,boardEl);
+ assert.deepEqual(frame(),[['snakes']]);assert.equal(classes.has('low'),true);
+ js('placeToast()');assert.equal(classes.has('low'),true);
+ c.CSS.supports=()=>true; js('placeToast()');assert.equal(toastEl.parentElement,footEl);assert.equal(classes.has('low'),false);
+ assert.deepEqual(frame(),[]);
+ return actions;
+}
+assert.deepEqual(run(before),run(after));console.log('Matched off-board frame behavior, getter reads and option identity');
