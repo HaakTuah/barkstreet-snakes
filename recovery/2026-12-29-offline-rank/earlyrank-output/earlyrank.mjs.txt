@@ -1,0 +1,216 @@
+// Design 43. The death card must predict the Hall after all offline rivals are recorded.
+import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.version, 'v24.22.3');
+function pinned(file, expected) {
+  const source = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(source).digest('hex'), expected, 'Unexpected input revision');
+  const lines = source.split('\n');
+  return (from, to = from) => lines.slice(from - 1, to).join('\n');
+}
+const cards = pinned('game/cards.js', '71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a');
+const core = pinned('game/core.js', 'babfd3df5d030fc08be1a18ff75569736135ed44e67dd2ea8493b474ff0d8f7f');
+const round = pinned('game/round.js', '2730aec4708f0fc12f4ec148a64a396cb9c091edef5580a0afa6a683ae260074');
+const records = pinned('records.js', '101579b18f9463ab6991214732c2a414f2af9ff2042ed852f40642b98ba2b856');
+let rankSource = cards(83, 90);
+if (process.argv[2] === '--patch') {
+  const hunk = pinned(new URL('earlyrank.patch', import.meta.url), 'c183789ff483bfa2557ebf4fa418b42ebcaf065bdca33399a66a72681c6bc445');
+  const lines = hunk(5, 23).split('\n');
+  const side = omit => lines.filter(line => line[0] !== omit).map(line => line.slice(1)).join('\n');
+  assert.equal(side('+'), rankSource);
+  rankSource = side('-');
+} else assert.equal(process.argv[2], undefined);
+
+// Only valid, invented rows. Use the actual cleaner, sort, retention, lookup and delayed flush.
+// No records module startup, storage backend or stats. Dates and score IDs are supplied here.
+const fixture = runInNewContext(`
+'use strict';
+${records(13,16)}
+${records(38,56)}
+${records(67,85)}
+${records(99)}
+${records(126,157)}
+let rows = [], now = 200, serial = 0;
+const Date = { now: () => now };
+const SCORES_KEY = 1, save = (_, list) => { rows = list; }, scores = () => rows.slice().sort(compare);
+const playerId = () => 'sampleid';
+const put = score => addScore({ id: 'row' + ++serial, ...score });
+const Records = { MAX_SCORES, addScore: put, recordPlayer: put, rankOf, hasName: () => false, setBest() {} };
+let state, theGame, online, best, reward, namingEntry;
+const newGame = { rounds: new WeakMap() }, bestEl = {};
+${core(242,246)}
+${round(291,313)}
+${rankSource}
+function eliminate(...dying) {
+  for (const s of dying) s.alive = false;
+  ${core(463,464)}
+  if (alive.length <= 1) {
+    ${core(469)}
+    ${round(258)}
+    ${round(260)}
+  }
+}
+const nameInput = {}, nameRank = {}, nameRow = {classList: {toggle() {}}}, document = {}, badgeEl = {};
+const FLAVOR = {newBest() {}}, CARVE = 'offer';
+function offer(card) {
+  ${cards(35,59)}
+  return nameRow.hidden ? '-' : nameRank.textContent.match(/#(\\d+)/)?.[1] || 'personal';
+}
+({
+  setup(prior, food, personalBest) {
+    rows = []; serial = 0; now = 200;
+    state = 'running'; online = null; best = personalBest;
+    reward = {celebrated: true};
+    document.activeElement = null;
+    for (const row of prior) put(row);
+    const snakes = [5,food,2,3].map((eaten,i) => ({ alive:true, isPlayer:i===0, eaten }));
+    theGame = { snakes, time:62000, withPlayer:true };
+    newGame.rounds.set(theGame, reward);
+    return snakes;
+  },
+  eliminate, offer: title => offer({title,reward}), flushAiResults,
+  friend(r) {r.isPlayer = true; r.owner = 'sample03'; put({...r.result, friend:true, owner:r.owner});},
+  rank: () => yourRank(reward.entryId), saved: () => rankOf(reward.entryId),
+  focus() {document.activeElement=nameInput; nameInput.value='draft';},
+  draft: () => nameInput.value,
+  later(date) {now = date; theGame.time = 80000;},
+  phase(value,room = null) {state = value; online = room;},
+  abandon() {theGame = {snakes:[]}; state = 'ready';},
+  snapshot: () => JSON.stringify([rows, theGame, reward, serial])
+});
+`, Object.create(null), {contextCodeGeneration: {strings:false, wasm:false}, timeout:1000});
+
+const f = fixture;
+const win = {place:1,won:true,ai:true,date:100,eaten:2,survived:90000};
+const failures = [];
+let checks = 0;
+function check(name, got, want) {
+  checks++;
+  if (!isDeepStrictEqual(got, want)) failures.push([name, got, want]);
+}
+function rank(name, overall, personal = 1) {
+  const snapshot = f.snapshot();
+  for (let n = 0; n < 2; n++) {
+    const r = f.rank();
+    check(name, [r.overall, r.personal], [overall, personal]);
+    assert.equal(f.snapshot(), snapshot, 'Estimate changed a result or row');
+  }
+}
+
+function shared(food, prior, best, date, expected, personal = 1) {
+  const [p, r, loser] = f.setup(prior, food, best);
+  f.eliminate(r, p);
+  assert.equal(p.result.place, 3);
+  assert.equal(r.result.place, 3);
+  const label = 'shared ' + [food, prior.length, best, date].join('/');
+  rank(label, expected, personal);
+  const prompt = expected && (expected <= 3 || best) ? String(expected) : best && personal === 1 ? 'personal' : '-';
+  const first = f.offer('early');
+  check(label + ' offer', first, prompt);
+  if (first !== '-') f.focus();
+  f.later(date);
+  f.eliminate(loser);
+  rank(label + ' final', expected, personal);
+  const last = f.offer('end');
+  check(label + ' transition', last, prompt);
+  check(label + ' active field retained', first === '-' || last !== '-', true);
+  check(label + ' draft', first === '-' || f.draft() === 'draft', true);
+  const snapshot = f.snapshot();
+  f.flushAiResults();
+  assert.equal(f.snapshot(), snapshot, 'Repeated flush');
+}
+for (const food of [4,5,6]) for (const wins of [0,6,7,10]) for (const best of [0,4]) {
+  const position = wins + (food > 5 ? 4 : 3);
+  shared(food, Array(wins).fill(win), best, 201, position > 10 ? 0 : position);
+}
+shared(5, [], 4, 200, 3); // same date, stable insertion
+const tie = {place:3,won:false,eaten:5,survived:62000,date:100};
+shared(6, [tie, {...tie,ai:true,date:201}, {...tie,survived:62001,eaten:1}, {...tie,survived:61999,eaten:9}], 0, 202, 6, 3);
+
+{
+  const [p,r,a,b] = f.setup([], 6, 0);
+  f.eliminate(p,r);
+  assert.equal(f.saved().overall, 1);
+  f.phase('countdown');
+  rank('countdown',3);
+  f.phase('running');
+  const mine = p.result, theirs = r.result;
+  delete p.result;
+  rank('no player result',3);
+  p.result = mine;
+  delete r.result;
+  rank('no rival result',3);
+  r.result = theirs;
+  r.eaten = 0;
+  rank('frozen food',4);
+  f.phase('running', {seat:0});
+  rank('online AI seats',1);
+  a.isPlayer = b.isPlayer = true;
+  a.owner = 'sample01';
+  rank('online one owned seat',2);
+  b.owner = 'sample02';
+  rank('online two owned seats',3);
+  f.phase('running');
+  a.isPlayer = b.isPlayer = false;
+  f.flushAiResults(); // synthetic partial save before the state changes
+  assert.equal(f.saved().overall, 2);
+  rank('already saved',4);
+}
+{
+  const [p,r,a] = f.setup([], 6, 0);
+  f.eliminate(p,r);
+  f.phase('running', {seat:0});
+  f.friend(r);
+  a.isPlayer = true;
+  a.owner = 'sample01';
+  rank('online dead friend already recorded',3);
+}
+{
+  const [p,r,a] = f.setup([], 9, 4);
+  f.eliminate(p);
+  rank('ordinary death',4);
+  check('initial offer', f.offer('early'), '4');
+  f.later(201);
+  f.eliminate(r);
+  rank('later rival out before reopening',4);
+  check('restored card', f.offer('early'), '4');
+  f.eliminate(a);
+  rank('ordinary finish',4);
+}
+{
+  const [p,r,a] = f.setup([], 9, 0);
+  f.eliminate(r);
+  f.later(201);
+  f.eliminate(p);
+  rank('earlier rival out',3);
+  check('eligible', f.offer('early'), '3');
+  f.eliminate(a);
+  check('inactive field offered once', f.offer('end'), '-');
+  rank('finish with earlier loss',3);
+}
+{
+  const [p,r,a,b] = f.setup([], 9, 0);
+  f.eliminate(p,r,a,b);
+  rank('terminal draw',2);
+  const [me,x,y,z] = f.setup([], 9, 0);
+  f.eliminate(x,y,z);
+  assert.equal(me.result.won, true);
+  rank('terminal win',1);
+}
+{
+  const [p,r] = f.setup([], 6, 0);
+  f.eliminate(p,r);
+  rank('abandoned estimate',4);
+  f.abandon();
+  assert.equal(f.saved().overall, 1);
+  assert.equal(r.result.saved, undefined);
+}
+console.log({checks, failed:failures.length});
+if (failures.length) {
+  console.log(failures.slice(0,3));
+  process.exitCode = 1;
+}

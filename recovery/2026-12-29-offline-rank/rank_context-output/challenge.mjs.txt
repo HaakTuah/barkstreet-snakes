@@ -1,0 +1,107 @@
+// Run from a pinned clone. No module startup or external fixture execution.
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+
+function pinned(path, hash) {
+  const source = readFileSync(path, 'utf8');
+  assert.equal(createHash('sha256').update(source).digest('hex'), hash);
+  return (lo, hi) => source.split('\n').slice(lo-1,hi).join('\n');
+}
+function probe() {
+  assert.equal(process.version, 'v24.22.3');
+  const cards = pinned('game/cards.js','71590ade3e7ad4928887fcb086c61322f52fb32380926d984a4bd3a13c56188a');
+  const core = pinned('game/core.js','babfd3df5d030fc08be1a18ff75569736135ed44e67dd2ea8493b474ff0d8f7f');
+  const rec = pinned('records.js','101579b18f9463ab6991214732c2a414f2af9ff2042ed852f40642b98ba2b856');
+  const diff = pinned('../earlyrank-output/earlyrank.patch','c183789ff483bfa2557ebf4fa418b42ebcaf065bdca33399a66a72681c6bc445');
+  const hunk = diff(5,23).split('\n');
+  const omit = sign => hunk.filter(line => line[0]!==sign).map(line=>line.slice(1)).join('\n');
+  const base = cards(83,90), fix = omit('-');
+  assert.equal(omit('+'),base);
+  function inspect(code) {
+    return runInNewContext(`
+    'use strict';
+    ${rec(13,13)}
+    ${rec(53,53)}
+    ${rec(126,127)}
+    ${rec(151,157)}
+    ${core(242,245)}
+    ${code}
+    ${cards(94,100)}
+    let rows, state='running', online=null, theGame, named, namingEntry;
+    const scores = () => rows.slice().sort(compare);
+    const Records = {rankOf, MAX_SCORES, hasName:()=>named, getName:()=>'Fern'};
+    const nameRow = {classList:{toggle(){}}}, badgeEl={}, nameInput={}, nameRank={}, document={};
+    const best=5, FLAVOR={newBest:()=>'Best'}, CARVE='Offer';
+    function display(card){
+      ${cards(35,59)}
+      return [nameRow.hidden ? '' : nameRank.textContent, announcement(card),nameInput.value,namingEntry];
+    }
+    const loss = (place,eaten,survived,date) => ({place,eaten,survived,date,won:false});
+    const equal = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+    const count = {cases:0,rankMiss:0,offerMiss:0,online:0};
+    function one(kind,food,prior,own,newBest,hasName,active,date=210) {
+      named=hasName;
+      const p={...loss(kind==='later'?4:3,5,62000,200),id:'mine'};
+      const r={...loss(kind==='earlier'?4:3,food,kind==='earlier'?61000:kind==='later'?63000:62000,date),id:'r',ai:true};
+      const a={...loss(2,2,80000,date),ai:true,id:'a'};
+      const b={...a,place:1,won:true,id:'b'};
+      const snakes=[p,r,a,b].map(({date,id,ai,...result},i)=>Object.freeze({
+        alive:i>1,isPlayer:i===0,result:i>1?undefined:Object.freeze(result)
+      }));
+      theGame={snakes:Object.freeze(snakes)};
+      state='running';
+      rows=Array.from({length:prior},(_,i)=>({...b,ai:i>=own,id:'past'+i,date:100})).concat(p);
+      const reward={entryId:p.id,newBest,celebrated:true};
+      document.activeElement=null;
+      nameInput.value=''; namingEntry=null;
+      const start=yourRank(p.id);
+      const first=display({title:'Early',reward});
+      if (active && first[0]) {document.activeElement=nameInput; nameInput.value='draft';}
+      rows=rows.concat(r,a,b);
+      const final=rankOf(p.id);
+      state='over';
+      if (!equal(yourRank(p.id),final)) throw Error();
+      const second=display({title:'End',reward});
+      // Independent offer oracle using the finished Hall, regardless of the estimate.
+      const pos=final.overall;
+      const label=pos && (pos<=3 || newBest) ? 'Hall of Fame #'+pos :
+        newBest && final.personal===1 ? 'Top of your own list' : '';
+      const text=label && label+(named?', as Fern.':'. Offer');
+      count.cases++;
+      if (!equal(start,final)) count.rankMiss++;
+      if (first[0]!==text || second[0]!== (active?text:'') ||
+          first[1].includes('Hall of Fame')!==text.startsWith('Hall of Fame') ||
+          (active && text && (second[2]!=='draft'||second[3]!==p.id))) count.offerMiss++;
+      return [start.overall,final.overall];
+    }
+    for (const [kind,food] of [['shared',4],['shared',5],['shared',6],['earlier',6],['later',4]])
+      for (const [prior,own] of [[0,0],[6,0],[7,0],[7,1],[10,10]])
+        for (const [newBest,named,active] of [[false,false,false],[true,false,false],[true,false,true],[true,true,false]])
+          one(kind,food,prior,own,newBest,named,active,200);
+    const ordinary={...count};
+    const rollback=one('shared',5,0,0,false,false,false,199);
+    // Throw on reading any result or consulting the online player seat.
+    state='running'; online={get seat(){throw Error()}};
+    rows=[{...loss(3,5,62000,200),id:'mine'}];
+    for (let mask=0;mask<8;mask++){
+      let n=1;
+      theGame={snakes:[{alive:false,isPlayer:true,get result(){throw Error()}},...Array.from({length:3},(_,i)=>{
+        const owned=!!(mask & (1<<i));
+        if(owned)n++;
+        return {alive:owned||i!==2,isPlayer:owned||i!==1,owner:owned||i===2?'sample':'',get result(){throw Error()}};
+      })]};
+      if(yourRank('mine').overall!==n)throw Error();
+      ordinary.online++;
+    }
+    ({ordinary,rollback})
+    `,Object.create(null),{timeout:1000,contextCodeGeneration:{strings:false,wasm:false}});
+  }
+  const results = [base,fix,fix.replace('r.eaten >','r.eaten >='),fix.replace('r.place < mine.place || ','')].map(inspect);
+  console.log(JSON.stringify(results));
+  assert.ok(results[0].ordinary.rankMiss > 0);
+  assert.equal(results[1].ordinary.rankMiss + results[1].ordinary.offerMiss,0);
+  assert.ok(results.slice(2).every(x=>x.ordinary.rankMiss>0));
+}
+try {probe();} catch {console.error('Control failed. Check pinned inputs and expectations.'); process.exitCode=1;}

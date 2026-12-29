@@ -1,0 +1,23 @@
+diff --git a/game/cards.js b/game/cards.js
+--- a/game/cards.js
++++ b/game/cards.js
+@@ -83,8 +83,16 @@
+ function yourRank(entryId) {
+   const rank = Records.rankOf(entryId);
+   if (state === 'over' || !rank.overall) return rank;
+-  let ahead = 0;
+-  for (const s of theGame.snakes) if (s.alive && (!online || (s.isPlayer && s.owner))) ahead++;
+-  const overall = rank.overall + ahead;
++  const mine = !online && state === 'running' && player()?.result;
++  const ahead = theGame.snakes.filter(s => {
++    if (s.alive) return !online || (s.isPlayer && s.owner);
++    if (!mine || s.isPlayer) return false;
++    const r = s.result;
++    if (!r || r.saved) return false;
++    // Offline rivals wait for the round to finish. A shared place means the
++    // same tick, so only more food beats your earlier row (records.js).
++    return r.place < mine.place || (r.place === mine.place && r.eaten > mine.eaten);
++  });
++  const overall = rank.overall + ahead.length;
+   return { overall: overall <= Records.MAX_SCORES ? overall : 0, personal: rank.personal };
+ }
