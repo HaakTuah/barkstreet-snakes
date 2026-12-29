@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('game/friends.js', 'utf8');
+const start = text.indexOf("    if (state === 'lobby') setStatus(FLAVOR.friendJoined(name));");
+const end = text.indexOf('\n  }', start);
+assert(start >= 0 && end > start);
+const tail = text.slice(start, end);
+for (const state of ['lobby', 'countdown', 'running', 'over']) {
+  const calls = [], id = 'guest', name = 'Fern';
+  const theGame = { humans: [], rivalsLine: [], roundId: 7 };
+  const FLAVOR = { friendJoined: n => 'joined ' + n, friendJoinedPhone: n => 'phone ' + n };
+  const Online = { round(...args) {
+    assert.deepEqual(args, [theGame, theGame.humans, theGame.rivalsLine, 7]);
+    return { t: 'round' };
+  }};
+  runInNewContext(`(function () {${tail}})()`, { FLAVOR, Online, state, theGame, id, name,
+    online: { room: { send: (...args) => calls.push(['send', ...args]) } },
+    setStatus: (...args) => calls.push(['status', ...args]), toast: (...args) => calls.push(['toast', ...args]) });
+  const want = state === 'lobby' ? [['status', 'joined Fern']] : [
+    ['toast', 'joined Fern', 1800, '', 'round', { phone: 'phone Fern' }],
+    ...(state === 'over' ? [] : [['send', id, { t: 'round' }]])
+  ];
+  if (state === 'running') want.push(['send', id, { t: 'phase', s: 'go' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), want);
+}
+console.log('4 isolated arrival tails passed');

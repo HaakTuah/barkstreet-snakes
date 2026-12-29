@@ -1,0 +1,45 @@
+// Run from the base checkout with the reviewed patch as argument 1. No files changed.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+assert.equal(process.versions.node, '24.22.3');
+function lines(file, hash) {
+  const text = readFileSync(file, 'utf8');
+  assert.equal(createHash('sha256').update(text).digest('hex'), hash);
+  return text.split('\n');
+}
+const base = lines('game/friends.js', '8e5c5a9da75a0fb566737bce9d51200e4474da9d5a3c8ccadf3c1c74b841d1f3');
+const hunk = lines(process.argv[2], '722eadcbfacfd2ccb82da49b9a47f990710db87f8b052faab153bafcc79da69a').slice(5,-1);
+const half = sign => hunk.filter(l => l.startsWith(sign) || l.startsWith(' ')).map(l => l.slice(1));
+const candidate = base.slice();
+assert.deepEqual(candidate.splice(198,25,...half('+')), half('-'));
+for (const [file,last] of [[base,224],[candidate,233]]) {
+  const end = file.indexOf('}',173);
+  assert.equal(file[173], 'function fromFriend(id, msg) {');
+  assert.equal(end + 1,last);
+  const trace = [];
+  const players = [{id:'host', name:'Leaf', color:'#4ade80'}, {id:'p1', name:'Leaf 2', color:'#fde047'}];
+  const room = {
+    admit: id => trace.push('admit '+id),
+    send(id,m) { trace.push([id,m.t,m.name ?? m.from?.length ?? m.s ?? m.id].join(' ')); }
+  };
+  const online = { room, players, shared:new Map([['a',{}],['b',{}]]) };
+  const theGame = {humans:[], rivalsLine:'', roundId:'R1'};
+  const context = {
+    hosting:()=>true, get state(){trace.push('state'); return 'running';}, online, theGame,
+    Online:{ VERSION:32, MAX_PEOPLE:4, HUMAN_COLORS:['#4ade80','#fde047','#c4b5fd','#7dd3fc'], cleanName:n=>n,
+      round(g,h,r,id) { assert.equal(g,theGame); assert.equal(h,g.humans); assert.equal(r,g.rivalsLine); return {t:'round',id}; }},
+    Records:{ cleanShared:(scores,owner)=>{trace.push('clean '+owner); return scores;},
+      importShared:(entries,c)=>trace.push('import '+c) },
+    sendLobby:()=>trace.push('lobby '+players.at(-1).name),
+    FLAVOR:{friendJoined:n=>n, friendJoinedPhone:n=>n},
+    toast(n,ms,icon,kind,o){trace.push('toast '+n+' '+o.phone);}
+  };
+  const handler = runInNewContext(file.slice(173,end+1).join('\n')+'\nfromFriend',context);
+  assert.equal(handler('p2',{t:'hello',v:32,name:'Leaf',owner:'c',scores:[]}),undefined);
+  assert.deepEqual(trace,['admit p2','p2 welcome Leaf 3','lobby Leaf 3','clean c','import #c4b5fd',
+    'p2 scores 3','p1 scores 1','state','toast Leaf 3 Leaf 3','state','state','p2 round R1','state','p2 phase go']);
+  for (const key of ['announceArrival','handleControls','applyPress']) assert.ok(!(key in context));
+  console.log('174–'+last+' full hello trace passed');
+}

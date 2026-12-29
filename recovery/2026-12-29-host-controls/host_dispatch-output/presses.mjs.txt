@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+assert.equal(process.versions.node, '24.22.3');
+const text = readFileSync('game/friends.js', 'utf8');
+const start = text.search(/^function fromFriend\(/m);
+const end = text.indexOf('\n}\n', start);
+assert(start >= 0 && end > start);
+const source = text.slice(start, end + 3);
+const Online = { DIR_NAMES: ['up', 'down', 'left', 'right'], POWERS: ['leap', 'flash', 'unleap', 'letgo'] };
+const messages = [
+  { t: 'away' }, { t: 'back' },
+  ...Online.DIR_NAMES.flatMap(d => [{ t: 'turn', d }, { t: 'swipe', d }]),
+  ...Online.POWERS.map(k => ({ t: 'pow', k }))
+];
+let cases = 0, dispatched = 0, handed = 0, plans = 0, updates = 0;
+const context = { Online };
+const fromFriend = runInNewContext(source + '\nfromFriend', context);
+for (const state of ['lobby', 'countdown', 'running', 'over'])
+for (const seat of ['playing', 'pilot', 'dead', 'left', 'watching'])
+for (const host of [true, false])
+for (const planSent of [true, false])
+for (const msg of messages) {
+  const player = { id: 'guest', away: msg.t === 'back' };
+  const snake = { peer: player.id, alive: seat !== 'dead', autopilot: seat === 'pilot', left: seat === 'left' };
+  const calls = [], want = [];
+  const theGame = { snakes: [{ peer: 'host', alive: true }, ...(seat === 'watching' ? [] : [snake])] };
+  const online = { players: [{ id: 'host' }, player] };
+  const call = (name, s, key) => { assert.equal(s, snake); calls.push([name, key]); };
+  Object.assign(context, { theGame, online, state, planSent, hosting: () => host,
+    turn: (d, s) => call('turn', s, d), swipeTo: (d, s) => call('swipe', s, d),
+    powerOf: (s, k) => call('power', s, k), handBack: s => call('back', s), sendPlan: () => calls.push(['plan']) });
+  const presence = msg.t === 'away' || msg.t === 'back';
+  if (presence && host) updates++;
+  const playing = seat === 'playing' || seat === 'pilot';
+  const active = state === 'running' || (state === 'countdown' && msg.d);
+  if (host && playing && active && !presence) {
+    if (seat === 'pilot' && msg.k !== 'letgo') { want.push(['back', undefined]); handed++; }
+    want.push([msg.k ? 'power' : state === 'running' ? msg.t : 'turn', msg.d ?? msg.k]);
+    if (planSent && state === 'running') { want.push(['plan']); plans++; }
+    dispatched++;
+  }
+  assert.equal(fromFriend(player.id, Object.freeze(msg)), undefined);
+  assert.deepEqual(online.players, [{ id: 'host' }, { id: 'guest', away: presence && host ? msg.t === 'away' : msg.t === 'back' }]);
+  assert.deepEqual(calls, want, JSON.stringify({ state, seat, host, planSent, msg }));
+  cases++;
+}
+console.log({ cases, dispatched, handed, plans, updates });
