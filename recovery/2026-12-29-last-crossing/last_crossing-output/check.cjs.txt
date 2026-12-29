@@ -1,0 +1,83 @@
+// A directed portal whose timer expires during this move still exposes its exit to a head-on.
+'use strict';
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+
+function check(assert) {
+  const at = 40000, game = { time: at, tick: 350, portals: [], snakes: [], events: [] };
+  const tick = tickLength(game);
+  assert.equal(tick, 110);
+  const x = 6, y = GRID - 1, exit = { x, y: 0 }, entrant = {
+    id: 1, dir: DIRS.down, body: [0, 1, 2, 3].map(i => ({ x, y: y - i })),
+    alive: true, wrap: 0, wrapUntil: -1, stun: 2, step: 0, air: 0
+  };
+  const watcher = { id: 0, dir: DIRS.left, grow: 0, wrap: 0,
+    body: [1, 2, 3, 4].map(i => ({ x: x + i, y: 0 })) };
+  const p = { x, y, dx: 0, dy: 1, tx: x, ty: 0, owner: 0, followed: [], wrappers: [], shutAt: at + 1 };
+  game.portals.push(p);
+  game.snakes.push(entrant);
+  // A two-tick-old glimpse of a stunned entrant, free to move now. Portals use the current clock.
+  const view = { grid: GRID, timeMs: at, tickMs: tick, portals: game.portals,
+    me: watcher, others: [entrant], age: 2, food: [] };
+  const persona = {}, w = { headRisk: 1, zoneRisk: 1 };
+  seeBoard();
+  readRisk();
+  readReach();
+  const landing = ahead(game, entrant, x, y, DIRS.down);
+  assert.deepEqual(landing, exit);
+  assert.equal(portalWay(x, y, DIRS.down), true);
+  assert.equal(portalWay(x, 0, DIRS.up), false);
+  assert.equal(portalOut(x, 0, DIRS.up, 1), false);
+  assert.equal(ahead(game, entrant, x, 0, DIRS.up).y, -1);
+  assert.equal(canEnter(watcher.body, watcher.body.length, 0, x, 0, 1), true);
+  const actual = { entry: portalOut(x, y, DIRS.down, 1), powerCell: portalCell(x, GRID),
+    strike: strikes[x], reach: reach[framed[x]], nextMove: portalOut(x, y, DIRS.down, 2) };
+  console.log('1 ms left, 110 ms tick, open to player, rival reads', actual);
+
+  // Timers on either side of the first tick boundary.
+  p.shutAt = at + tick;
+  readPortals();
+  assert.equal(portalOut(x, y, DIRS.down, 1), true);
+  assert.equal(portalOut(x, y, DIRS.down, 2), false);
+  p.shutAt = at + tick + 1;
+  readPortals();
+  const second = portalOut(x, y, DIRS.down, 2);
+  // A flight may extend shutAt to exactly the next tick. Keep the engine's addition order.
+  view.timeMs = at + 1;
+  view.tickMs = tickLength({ tick: game.tick, time: view.timeMs });
+  p.shutAt = view.timeMs + view.tickMs;
+  readPortals();
+  const flight = [portalOut(x, y, DIRS.down, 1), portalOut(x, y, DIRS.down, 2)];
+  view.timeMs = at;
+  view.tickMs = tick;
+  p.shutAt = at + 1;
+  console.log('111 ms admits move two', second, 'one fractional tick admits moves one and two', flight);
+  // Commit just the crossing, then call the engine's end-of-tick portal update.
+  entrant.body = [landing, ...entrant.body.slice(0, -1)];
+  game.time += tick;
+  game.tick++;
+  portals(game, at);
+  assert.deepEqual(game.events.map(e => e.type), ['through', 'portalShut']);
+  assert.equal(game.portals.length, 0);
+  view.timeMs = game.time;
+  readPortals();
+  assert.equal(portalOut(x, y, DIRS.down, 1), false);
+  assert.equal(portalWay(x, y, DIRS.down), false);
+  assert.equal(ahead(game, entrant, x, y, DIRS.down).y, GRID);
+  assert.deepEqual(actual, { entry: true, powerCell: x, strike: 1, reach: 1, nextMove: false });
+  assert.equal(second, true);
+  assert.deepEqual(flight, [true, false]);
+}
+
+try {
+  assert.equal(process.version, 'v24.22.3');
+  const files = ['tuning', 'ai/core', 'ai/beetles', 'ai/buffers', 'ai/sight', 'ai/portals',
+    'ai/risk', 'ai/room', 'ai/evaluate', 'engine/core', 'engine/portals', 'render/portals'];
+  const source = files.map(name => readFileSync(name + '.js', 'utf8')).join('\n');
+  const fixture = check.toString().split('\n').slice(1, -1).join('\n');
+  new Function('assert', 'window', '"use strict";\n' + source + '\n' + fixture)(assert, { SnakeAI: {} });
+  console.log('PASS');
+} catch (e) {
+  console.error(e.message);
+  process.exitCode = 1;
+}

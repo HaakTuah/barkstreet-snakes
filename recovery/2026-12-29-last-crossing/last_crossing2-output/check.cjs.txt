@@ -1,0 +1,61 @@
+// A known portal deadline includes every move starting before it, including during acceleration.
+'use strict';
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+const read = f => readFileSync(f, 'utf8');
+assert.equal(process.version, 'v24.22.3');
+const ctx = vm.createContext({ window: {} });
+const run = text => vm.runInContext(text, ctx);
+const aiFiles = [...read('index.html').matchAll(/<script src="(ai\/[^"]+\.js)"/g)].map(m => m[1]);
+for (const file of ['tuning.js', ...aiFiles]) run(read(file));
+const { SnakeAI: AI, TUNING: T } = ctx.window;
+const D = AI.DIRS;
+// Run only the added block with the actual rule helpers, never the suite.
+const test = read('tools/rules/23-portals.js');
+const added = test.match(/^\{ \/\/ One way out of a corner[\s\S]*?^\}/m)?.[0];
+assert(added, 'Apply test.patch in the private clone first');
+const helpers = read('tools/rules/06-round-four-rivals.js').match(/^const cellsOf =[\s\S]*?(?=^const picks =)/m)[0];
+const size = test.match(/^const N21 = .*;/m)[0];
+const observations = {};
+function check(name, ok, detail) {
+  console.log(name, detail);
+  observations.escape = ok;
+}
+new Function('AI', 'T', 'D', 'check', [helpers, size, added].join('\n'))(AI, T, D, check);
+
+// Separate engine clock for synthetic timestamps only. No game, movement or decision loop.
+const clock = vm.createContext({window: {TUNING: T, SnakeAI: {}}, DIRS: D});
+vm.runInContext(read('engine/core.js'), clock);
+const duration = (tick, time) => clock.tickLength({tick, time});
+function count(now, tick, shutAt, tickMs = duration(tick, now)) {
+  ctx.args = {timeMs: now, tick, tickMs, portals: [{x:0,y:0,tx:T.GRID-1,ty:0,dx:-1,dy:0,owner:1,shutAt}]};
+  return run('view = args; readPortals(); portalLeft[0]');
+}
+// Closed form for the isolated ramp example, no stepping.
+const at = tick => 480000 - 479540 * 0.99975 ** (tick - 3);
+const end = at(299) + T.PORTAL_MS;
+assert(at(312) + 5 * duration(312, at(312)) > end && at(317) < end && end < at(318));
+observations.ramp = count(at(312), 312, end);
+const now = 40001, next = now + duration(350, now);
+observations.elapsed = count(now, 350, now);
+observations.before = count(now, 350, next - 0.001);
+observations.flight = count(now, 350, next);
+observations.after = count(now, 350, next + 0.001);
+const opening1 = duration(0, 0), opening2 = opening1 + duration(1, opening1);
+observations.opening = count(0, 0, opening2 + 0.001);
+observations.noDuration = count(0, 0, opening1 + 1, null);
+observations.noTick = count(100, undefined, 211, 110);
+observations.noTime = count(undefined, 312, end, 110);
+observations.held = count(now, 350, 0, 110);
+observations.maxSpeed = count(T.RAMP_MS, 1400, T.RAMP_MS + T.PORTAL_MS);
+observations.oversize = count(now, 350, Number.MAX_VALUE);
+console.log(observations);
+try {
+  assert.deepEqual(observations, {
+    escape: true, ramp: 6, elapsed: 0, before: 1, flight: 1, after: 2,
+    opening: 3, noDuration: 2, noTick: 2, noTime: 0, held: Math.floor(T.PORTAL_MS / 110),
+    maxSpeed: Math.ceil(T.PORTAL_MS / T.MIN_TICK), oversize: Math.ceil(T.PORTAL_MS / T.MIN_TICK)
+  });
+  console.log('PASS');
+} catch (e) { console.error(e.message); process.exitCode = 1; }

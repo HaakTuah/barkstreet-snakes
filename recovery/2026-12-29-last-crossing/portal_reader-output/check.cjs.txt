@@ -1,0 +1,64 @@
+// Last crossing from a corner and a known deadline during the speed ramp.
+'use strict';
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const vm = require('node:vm');
+const read = path => readFileSync(path, 'utf8');
+assert.equal(process.versions.node, '24.22.3');
+const proposed = process.argv[2] === 'proposal';
+const scope = vm.createContext({window: {}});
+const scripts = [...read('index.html').matchAll(/<script src="(ai\/[\w/.-]+\.js)"/g)]
+  .map(m => m[1]);
+for (const f of ['tuning.js', ...scripts, 'engine/core.js', 'engine/portals.js']) {
+  let source = read(f);
+  if (proposed && f === 'ai/portals.js') {
+    const hunk = read('../last_crossing-output/fix.patch').trimEnd().split('\n').slice(5);
+    const block = sign => hunk.filter(line => line.startsWith(' ') || line.startsWith(sign)).map(line => line.slice(1)).join('\n');
+    assert(source.includes(block('-')));
+    source = source.replace(block('-'), () => block('+'));
+  }
+  vm.runInContext(source, scope, {filename: f});
+}
+const {DIRS, PERSONAS, decide} = scope.window.SnakeAI;
+const {tickLength, ahead, portals} = scope;
+const p = {x:0, y:0, tx:23, ty:0, dx:-1, dy:0, owner:2};
+const me = {id:1, body:[{x:0,y:0},{x:1,y:0},{x:2,y:0}], dir:DIRS.left, grow:0,
+  wrap:0, leaps:0, dashes:0, stamina:0, leapIn:5800, flashIn:9500, starveIn:10000, hungerLeft:10000};
+function viewAt(tick,timeMs,shutAt) {
+  return {tick, timeMs, tickMs:tickLength({tick,time:timeMs}), portals:[{...p,shutAt}],
+    grid:24, age:2, me, others:[], food:[], holes:new Set([24]), weather:'clear'};
+}
+// At tick 3, 460 ms have elapsed. Each subsequent tick is 0.99975 times its predecessor on the ramp.
+// Synthetic timestamps by closed form. Decision margins in this example exceed rounding errors.
+const at = tick => 480000 - 479540 * 0.99975 ** (tick - 3);
+const deadline = at(299) + 2000;
+const v = viewAt(317,at(317),deadline);
+const choice = decide(v, PERSONAS.drab, {}, () => 0.5);
+const game = {time:v.timeMs, tick:v.tick, portals:v.portals, snakes:[], events:[]};
+const cell = d => { const {x,y} = ahead(game, me, 0, 0, d); return [x,y]; };
+assert.deepEqual(cell(DIRS.up), [0,-1]);
+assert.deepEqual(cell(DIRS.down), [0,1]);
+assert(v.holes.has(24));
+assert.deepEqual(cell(DIRS.left), [23,0]);
+console.log('Corner choice', cell(choice), 'ms left', deadline - v.timeMs);
+game.time += v.tickMs;
+game.tick++;
+portals(game);
+assert.deepEqual(cell(DIRS.left), [-1,0]);
+// Isolated portal reads. No decision, board movement or game step.
+function count(input) {
+  scope.input = input;
+  return vm.runInContext('view = input; readPortals(); portalLeft[0]', scope);
+}
+const exact = v.timeMs + v.tickMs;
+const boundary = ms => count(viewAt(v.tick,v.timeMs,ms));
+const immediate = [boundary(v.timeMs), boundary(exact - 0.001), boundary(exact), boundary(exact + 0.001)];
+console.log('Elapsed, below one, exactly one, just above one', immediate);
+const early = viewAt(312,at(312),deadline);
+assert(early.timeMs + 5 * early.tickMs > deadline);
+assert(at(317) < deadline && at(318) > deadline);
+const forecast = count(early);
+console.log('Tick 312, forecast', forecast, 'available moves, engine clock permits 6');
+assert.equal(choice, DIRS.left, 'only left reaches a safe cell');
+assert.deepEqual(immediate, [0,1,1,2]);
+assert.equal(forecast, 6, 'tick 317 permits move six');

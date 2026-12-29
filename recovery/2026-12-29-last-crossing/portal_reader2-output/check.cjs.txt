@@ -1,0 +1,9 @@
+// Replay the original corner and ramp counterexample against the revised hunk in memory.
+'use strict';
+const {readFileSync} = require('node:fs');
+const assert = require('node:assert/strict');
+const before = readFileSync('../portal_reader-output/check.cjs', 'utf8');
+const updated = before.replace('../last_crossing-output/fix.patch', '../last_crossing2-output/fix.patch');
+assert.notEqual(before, updated);
+assert.equal(process.argv[2], 'proposal');
+new Function('require',updated)(require);

@@ -1,0 +1,19 @@
+diff --git a/tools/rules/23-portals.js b/tools/rules/23-portals.js
+index 52d11d72..379cca09 100644
+--- a/tools/rules/23-portals.js
++++ b/tools/rules/23-portals.js
+@@ -118,6 +118,14 @@ const portalRun = (gap, ticks = 40, stun = 0) => {
+   check('it stays open while the owner\'s body is through it, then shuts PORTAL_MS after', spanning === 5 && g.portals.length === 0 && open.some(([, s]) => s > 0 && s <= T.PORTAL_MS), JSON.stringify(open));
+ }
+
++{ // One way out of a corner. The portal shuts during this move, after the head crosses.
++  const me = aiMe([[0, 0], [1, 0], [2, 0]], 'left', { stamina: 0 });
++  const v = aiView({ me, others: [], holes: new Set([N21]) });
++  v.portals = [{ x: 0, y: 0, dx: -1, dy: 0, tx: N21 - 1, ty: 0, owner: 1, shutAt: v.timeMs + 1 }];
++  const d = AI.decide(v, AI.PERSONAS.drab, {}, () => 0.5);
++  check('a rival takes its only escape through a portal on its last open move', d === D.left, JSON.stringify(d));
++}
++
+ { // The rivals use them: heading up the right edge beside an open portal there, a golden apple just beyond its exit on
+   // the far side, an AI turns into it and goes through (two moves to the apple, where without it there's the edge).
+   // With the portal shut, it doesn't turn into the edge. (Hungry: full, with nobody near the apple, it may as well

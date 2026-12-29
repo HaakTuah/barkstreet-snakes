@@ -1,0 +1,17 @@
+diff --git a/ai/portals.js b/ai/portals.js
+index 948d22e2..d95d5374 100644
+--- a/ai/portals.js
++++ b/ai/portals.js
+@@ -15,7 +15,11 @@ function readPortals() {
+   portalEx = seenPortals.map(p => framed[p.ty * N + p.tx]);
+   const tick = view.tickMs || 110;
+   portalLeft = seenPortals.map(p => {
+-    if (p.shutAt) return Math.floor((p.shutAt - view.timeMs) / tick);
++    if (p.shutAt) {
++      // Moves start before the clock advances. A flight can hold it to exactly the next tick.
++      if (p.shutAt <= view.timeMs) return 0;
++      return 1 + Math.ceil((p.shutAt - (view.timeMs + tick)) / tick);
++    }
+     const o = p.owner === me.id ? me : others.find(q => q.id === p.owner);
+     const j = o ? o.body.findIndex((c, i) => i + 1 < o.body.length && c.x === p.tx && c.y === p.ty && o.body[i + 1].x === p.x && o.body[i + 1].y === p.y) : -1;
+     return (j >= 0 ? o.body.length - j - 1 : 0) + Math.floor(TUNE.PORTAL_MS / tick);

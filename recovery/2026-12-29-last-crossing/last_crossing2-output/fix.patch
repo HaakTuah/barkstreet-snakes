@@ -1,0 +1,25 @@
+diff --git a/ai/portals.js b/ai/portals.js
+index 948d22e2..8f7e0017 100644
+--- a/ai/portals.js
++++ b/ai/portals.js
+@@ -15,7 +15,19 @@ function readPortals() {
+   portalEx = seenPortals.map(p => framed[p.ty * N + p.tx]);
+   const tick = view.tickMs || 110;
+   portalLeft = seenPortals.map(p => {
+-    if (p.shutAt) return Math.floor((p.shutAt - view.timeMs) / tick);
++    if (p.shutAt) {
++      // Count move starts. After the supplied tick, follow the public clock (engine/core.js, tickLength).
++      const limit = Math.ceil(TUNE.PORTAL_MS / TUNE.MIN_TICK);
++      let at = view.timeMs, n = 0;
++      while (at < p.shutAt && n < limit) {
++        const t = view.tick + n;
++        if (view.tick == null || (!n && view.tickMs)) at += tick;
++        else if (t < TUNE.OPENING_TICKS) at += TUNE.OPENING_TICK + (TUNE.START_TICK - TUNE.OPENING_TICK) * (t / TUNE.OPENING_TICKS);
++        else at += Math.max(TUNE.MIN_TICK, TUNE.START_TICK - (TUNE.START_TICK - TUNE.MIN_TICK) * at / TUNE.RAMP_MS);
++        n++;
++      }
++      return n;
++    }
+     const o = p.owner === me.id ? me : others.find(q => q.id === p.owner);
+     const j = o ? o.body.findIndex((c, i) => i + 1 < o.body.length && c.x === p.tx && c.y === p.ty && o.body[i + 1].x === p.x && o.body[i + 1].y === p.y) : -1;
+     return (j >= 0 ? o.body.length - j - 1 : 0) + Math.floor(TUNE.PORTAL_MS / tick);
