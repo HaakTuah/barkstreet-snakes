@@ -153,7 +153,11 @@ const foldChatter = () => {
   fitColumn();
 };
 chatterEl.addEventListener('click', e => { if (e.target !== chatterEl) foldChatter(); }); // (on the panel, never its box's empty rest)
-chatterEl.addEventListener('keydown', e => { if (e.target === chatterEl && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); foldChatter(); } });
+chatterEl.addEventListener('keydown', e => {
+  if (e.target !== chatterEl || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault(); // (the game's document handler leaves this key to the panel)
+  if (!e.repeat) foldChatter();
+});
 // Beside the board on a desktop the log scrolls (style/: newest at the
 // bottom), and its older lines fade at its top: a line's opacity runs from
 // nothing at the log's top edge to whole a fade's height under it (two

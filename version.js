@@ -10,6 +10,7 @@
 window.SnakeVersion = {
   build: 'dev',
   news: [
+    { on: '2026-12-31', line: 'Bark chatter keys now leave the game alone.' },
     { on: '2026-12-26', line: 'One notice can replace another on the same day.' },
     { on: '2026-12-26', line: 'On phones, names stay put when you pin rivals.' },
     { on: '2026-12-12', line: 'Room to tap each rival, even on small phones.' },
