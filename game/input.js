@@ -156,14 +156,10 @@ function napKey() {
 // button handed focus by the game (a card's Play again) or clicked lets
 // Space be a jump, so mashing jump just after you die can't start a round.
 let tabbing = false, tabbed = null;
-let chatterSpace = false; // (a Space that belongs to the panel must not release a jump)
 document.addEventListener('focusin', e => { tabbed = tabbing ? e.target : null; tabbing = false; });
 document.addEventListener('keyup', e => {
   if (e.key === 'Tab') tabbing = false;
-  if (e.key === ' ') {
-    if (!chatterSpace) power('letgo'); // (the jump let go: over the plain hop's cells, a golden jump is the plain hop; past them, it flies on)
-    chatterSpace = false;
-  }
+  if (e.key === ' ') power('letgo'); // (the jump let go: over the plain hop's cells, a golden jump is the plain hop; past them, it flies on)
 }); // (a Tab that took focus out of the page: the game's next focus isn't yours)
 
 // Copying the title: its S is a drawing over a see-through letter, so a
@@ -178,16 +174,15 @@ document.addEventListener('copy', e => {
   e.preventDefault();
 });
 let shiftAlone = false;
-document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
+// Keyboard bookkeeping sees a control's own keys too, before it can take
+// the event; a Shift chord isn't Shift alone, even when it uses a panel.
+document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; }, true);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Shift') shiftAlone = false;
   Sound.unlock();
   tabbing = e.key === 'Tab';
-  // The upright chatter panel handles Enter and Space itself. Remember who
-  // took Space at keydown, even if Tab moves focus before it is released.
-  const chatterKey = e.defaultPrevented && e.target.matches?.('.chatter[aria-expanded]') && (e.key === 'Enter' || e.key === ' ');
-  if (e.key === ' ' && !e.repeat) chatterSpace = !!chatterKey;
-  if (chatterKey) return;
+}, true);
+document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target === nameInput) {
     if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }

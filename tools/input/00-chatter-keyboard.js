@@ -94,5 +94,49 @@
   const jumped = await readPanel();
   check(jumpControl.state === 'running' && jumped.powers.slice(jumpControl.powers.length).join() === 'leap,letGo',
     'Away from Bark chatter, the same power observer sees Space jump and let go', JSON.stringify(jumped.powers));
+  // Space ownership follows the press, not the focus at its release.
+  await loadReady();
+  await ev("document.activeElement.blur(); 1");
+  await key('Enter');
+  await ev(`(() => { for (let i = 0; i < 600 && SnakeDebug.state() !== 'running'; i++) SnakeDebug.frames(1, ${P}); return SnakeDebug.state(); })()`);
+  const heldPanel = await findPanel(), panelPress = await readPanel();
+  await down(' ');
+  // The panel is the last tab stop. Shift+Tab stays within the page rather
+  // than triggering the game's separate window-blur nap.
+  await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+  const awayHeld = await readPanel();
+  await down(' ', true);
+  await up(' ');
+  const panelRelease = await readPanel();
+  check(heldPanel && !awayHeld.focus && panelRelease.writes === panelPress.writes + 1 && panelRelease.powers.length === panelPress.powers.length,
+    'Bark chatter, Space held across Tab: release and repeats still belong to the panel', JSON.stringify({ panelPress, panelRelease }));
+  await ev("document.activeElement.blur(); 1");
+  const afterOwned = await readPanel();
+  await key(' ');
+  const newPress = await readPanel();
+  check(newPress.powers.slice(afterOwned.powers.length).join() === 'leap,letGo',
+    'A fresh Space away from the panel after the owned release still jumps and lets go', JSON.stringify(newPress.powers));
+  await loadReady();
+  await ev("document.activeElement.blur(); 1");
+  await key('Enter');
+  await ev(`(() => { for (let i = 0; i < 600 && SnakeDebug.state() !== 'running'; i++) SnakeDebug.frames(1, ${P}); return SnakeDebug.state(); })()`);
+  const gamePress = await readPanel();
+  await down(' ');
+  const reachedHeld = await findPanel();
+  await down(' ', true);
+  await up(' ');
+  const gameRelease = await readPanel();
+  check(reachedHeld && gameRelease.writes === gamePress.writes && gameRelease.powers.slice(gamePress.powers.length).join() === 'leap,letGo',
+    'Game-owned Space released over Bark chatter still lets go without folding', JSON.stringify({ gamePress, gameRelease }));
+  // A Shift chord is not Shift alone, even if the panel owns Space.
+  await key('p');
+  const reachedPaused = await findPanel(), paused = await readPanel();
+  await down('ShiftLeft');
+  await key(' ');
+  await up('ShiftLeft');
+  const afterChord = await readPanel();
+  check(reachedPaused && paused.focus && paused.state === 'paused' && afterChord.state === 'paused' && afterChord.writes === paused.writes + 1,
+    'Bark chatter, Shift and Space fold once without waking a napping game', JSON.stringify({ paused, afterChord }));
   await ev("localStorage.clear(); 1");
 }
