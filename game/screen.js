@@ -153,7 +153,25 @@ const foldChatter = () => {
   fitColumn();
 };
 chatterEl.addEventListener('click', e => { if (e.target !== chatterEl) foldChatter(); }); // (on the panel, never its box's empty rest)
-chatterEl.addEventListener('keydown', e => { if (e.target === chatterEl && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); foldChatter(); } });
+{
+  // Space belongs to the control that took its press, even after focus moves.
+  // Panel activation stops before the document's bubbling game shortcuts.
+  let panelSpace = false;
+  document.addEventListener('keydown', e => {
+    const onPanel = e.target === chatterEl && chatterEl.hasAttribute('aria-expanded');
+    if (e.key === ' ' && !e.repeat) panelSpace = onPanel;
+    if (!(e.key === ' ' && panelSpace) && !(onPanel && (e.key === 'Enter' || e.key === ' '))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) foldChatter();
+  }, true);
+  document.addEventListener('keyup', e => {
+    if (e.key !== ' ' || !panelSpace) return;
+    panelSpace = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}
 // Beside the board on a desktop the log scrolls (style/: newest at the
 // bottom), and its older lines fade at its top: a line's opacity runs from
 // nothing at the log's top edge to whole a fade's height under it (two

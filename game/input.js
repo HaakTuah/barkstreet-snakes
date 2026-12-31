@@ -174,11 +174,15 @@ document.addEventListener('copy', e => {
   e.preventDefault();
 });
 let shiftAlone = false;
-document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; });
+// Keyboard bookkeeping sees a control's own keys too, before it can take
+// the event; a Shift chord isn't Shift alone, even when it uses a panel.
+document.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftAlone && recordsEl.hidden && pickerEl.hidden) wakes(); shiftAlone = false; }, true);
 document.addEventListener('keydown', e => {
   if (e.key !== 'Shift') shiftAlone = false;
   Sound.unlock();
   tabbing = e.key === 'Tab';
+}, true);
+document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target === nameInput) {
     if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); startBtn.focus({ preventScroll: true }); }
