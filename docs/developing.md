@@ -31,11 +31,21 @@ The launcher requires at least one such link and checks each present link. It fa
 unsafe ownership or permissions, or missing required files. There is no download or Google Chrome fallback.
 
 The [Ubuntu NSS package](https://packages.ubuntu.com/resolute/amd64/libnss3/filelist) supplies the browser's
-security modules and integrity files. The test fonts are Liberation 2 Sans, Serif and Mono, plus Noto Color
-Emoji where present. The launcher checks for copyright and OFL 1.1 markers through the disclaimer and
-stops if a required notice or marker is missing. It preserves the whole supplied file byte for byte beside
-the font copies in the disposable image. The markers cannot establish authenticity or completeness.
-These and the named Chromium components are test tools in `tools/licences.json`.
+security modules and integrity files. Browser tests require the 12 Liberation 2 Sans, Serif and Mono faces,
+Noto Color Emoji and both packages' copyright files. The launcher checks SHA-256 before reading the
+copyright and OFL 1.1 markers through the disclaimer. It preserves each full notice beside the fonts
+in the disposable image. Only the verified bytes are staged, with no execute permission.
+
+The 15 hashes in `scripts/isolated.mjs` come from the
+[GitHub image release](https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261220.41)
+`ubuntu26/20261220.41`, image build `20261220.41.1`. Its SBOM archive has SHA-256
+`70d280e1011ccebac6f08f633a1170029235c44d0ba0df58058d8dd1b44c7721`.
+This identifies the published image inventory. It provides no Ubuntu package signature verification.
+On a change, independently check the new release's archive digest, each exact path and hash, the two
+package versions and their terms. Update the pins, the fixture's sorted inventory digest and the licence
+audit together. A missing input or mismatch stops setup. There is no online fallback.
+
+These fonts and the named Chromium components are test tools in `tools/licences.json`.
 Only the game's own fonts ship. Check the actual runner image, runtime packages and their terms before relying
 on a new image. The browser's licence does not cover every library its executable loads.
 

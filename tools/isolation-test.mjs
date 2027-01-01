@@ -1,11 +1,13 @@
 // Guard every test entry point and prove missing isolation or cleanup fails.
 // Synthetic data only. This check never starts a container or executes game code.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
 import {
-  browserSum, chromium, remaining, clean, command, files, fingerprint, fontNotice, inventory, options, outcome, teardown, verify
+  browserSum, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
+  inventory, options, outcome, prepareFonts, readFont, teardown, verify
 } from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
@@ -175,12 +177,38 @@ for (const bad of ['../secret', '.git/config', 'x/.git/hooks', 'x//foo', '/absol
 for (const bad of ['', row('link', '120000'), row('nested', '160000'), row('big', '100644', 500000000)])
   assert.throws(() => files(bad));
 
+// Check the exact batch request and preserve NUL, invalid UTF-8 and a final
+// newline in the first blob, distinct from Git's newline between records.
+{
+  const binary = 'dd729764d359d78852d453b4508d1f127eb9c61a', empty = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+  const list = files('100644 blob ' + binary + ' 4\timage.bin\0' + '100644 blob ' + empty + ' 0\tempty\0');
+  const data = Buffer.from([0, 255, 128, 10]), header = Buffer.from(binary + ' blob 4\n');
+  const reply = Buffer.concat([header, data, Buffer.from('\n' + empty + ' blob 0\n\n')]);
+  const saved = [];
+  copyBlobs(list, (args, opts) => {
+    assert.deepEqual(args, ['cat-file', '--batch']);
+    assert.deepEqual(opts.input, Buffer.from(binary + '\n' + empty + '\n'));
+    assert.equal(opts.encoding, null);
+    assert.equal(opts.maxBuffer, 50 * 1024 ** 2);
+    return reply;
+  }, (name, bytes) => saved.push([name, bytes]));
+  assert.deepEqual(saved, [['image.bin', data], ['empty', Buffer.alloc(0)]]);
+  const corrupt = Buffer.from(reply);
+  corrupt[header.length] ^= 1;
+  for (const bad of [reply.toString(), corrupt, reply.subarray(1)])
+    assert.throws(() => copyBlobs(list, () => bad, assert.fail), /isolation check failed/);
+  for (const bad of [reply.subarray(0, -1), Buffer.concat([reply, Buffer.from('x')])])
+    assert.throws(() => copyBlobs(list, () => bad, () => {}), /isolation check failed/);
+}
+
 // Invented marker samples, including unrelated package text and mixed
 // whitespace. The bytes copied must retain those details too.
+const notices = {};
 for (const family of ['noto', 'liberation']) {
   const holder = family === 'liberation' ? 'Google and Red Hat' : 'Google';
   const sampleText = 'Fixture • copyright marker for ' + holder + '\r\nSIL OPEN FONT LICENSE, Version 1.1\n' +
     'PERMISSION & CONDITIONS\nTERMINATION\nDISCLAIMER\nOTHER DEALINGS IN THE\r\n FONT SOFTWARE.\nOther terms\t\n';
+  notices[family] = Buffer.from(sampleText);
   assert.deepEqual(fontNotice(family, Buffer.from(sampleText)), Buffer.from(sampleText));
   assert.throws(() => fontNotice(family, undefined));
   for (const invalid of ['', sampleText.split('OTHER DEALINGS')[0], sampleText.replace('TERMINATION', ''),
@@ -188,6 +216,107 @@ for (const family of ['noto', 'liberation']) {
     sampleText.replace('SIL OPEN FONT LICENSE', 'Other licence'), sampleText + '\0', sampleText + 'x'.repeat(128 * 1024)])
     assert.throws(() => fontNotice(family, Buffer.from(invalid)));
   if (family === 'liberation') assert.throws(() => fontNotice(family, Buffer.from(sampleText.replace('Red Hat', ''))));
+}
+
+// Fixed public inventory from the image SBOM. Only invented bytes below.
+{
+  const files = Object.keys(fontPins).sort();
+  const rows = files.map(file => file + ' ' + fontPins[file] + '\n').join('');
+  assert.equal(files.length, 15);
+  assert.equal(createHash('sha256').update(rows).digest('hex'), 'd5bd3a684c86e453d980d3480475e8571a4c256a28ce3476bbac77527deddd49');
+  const data = Buffer.from([0, 255, 1]);
+  const sum = '47ffa3ea45a70b8a41c2c0825df323c00a8b7a01c1ea06083cc41dddcc001123';
+  function capture(file, change = {}) {
+    const open = new Map();
+    const parts = file.slice(1).split('/');
+    let next = 10, offset = 0, reading = false;
+    const io = {
+      lstatSync: p => ({ isDirectory: () => true, uid: 0, mode: change.unsafe === p ? 0o777 : 0o755 }),
+      openSync(at, flags) {
+        const fd = next++, proc = '/proc/self/fd/';
+        const depth = open.size;
+        assert.ok(depth <= parts.length);
+        reading = depth === parts.length;
+        const path = '/' + parts.slice(0, depth + 1).join('/');
+        const suffix = reading ? '' : '/' + parts[depth];
+        assert.equal(at, depth ? proc + (fd - 1) + suffix : '/usr');
+        if (path === change.missing) throw Error('missing');
+        if (reading) {
+          assert.equal(flags, 0o4000); // O_NONBLOCK
+          assert.ok(!change.noRead);
+        } else assert.equal(flags, 0o10000000 | 0o400000 | (path === file ? 0 : 0o200000));
+        open.set(proc + fd, path);
+        return fd;
+      },
+      readlinkSync: alias => change.redirect && offset ? '/different' : open.get(alias),
+      fstatSync(fd, options) {
+        assert.ok(options.bigint);
+        const path = open.get('/proc/self/fd/' + fd), leaf = path === file;
+        const linked = change.link === path;
+        return { isDirectory: () => !leaf && !linked, isFile: () => leaf && !linked,
+          uid: 0n, gid: 0n, mode: path === '/usr' && !change.writableUsr ? 0o755n : 0o777n,
+          size: 3n, nlink: 1n, ino: 7n, dev: 5n, ctimeNs: 1n,
+          ...leaf && change.info, ...reading && leaf && change.reopened, ...offset && leaf && change.after };
+      },
+      readSync(fd, buf, start, len) {
+        assert.equal(open.get('/proc/self/fd/' + fd), file);
+        assert.ok(reading && len > 0);
+        const source = change.data ?? data;
+        if (offset === source.length) return 0;
+        buf[start] = source[offset++];
+        return 1;
+      },
+      closeSync: fd => assert.ok(open.delete('/proc/self/fd/' + fd)),
+    };
+    try { return readFont(file, change.sum ?? sum, io, change.check ?? (() => {})); }
+    finally { assert.equal(open.size, 0); }
+  }
+  for (const file of files) {
+    assert.deepEqual(capture(file), data);
+    assert.throws(() => capture(file, { missing: file }), /missing/);
+    assert.deepEqual(capture(file, { info: { mode: 0o644n } }), data);
+    const limit = file.endsWith('/copyright') ? 131072n : file.includes('/noto/') ? 16777216n : 1048576n;
+    assert.throws(() => capture(file, { info: { size: limit + 1n }, noRead: true }), /isolation check failed/);
+  }
+  const file = files.at(-1);
+  for (const link of ['/usr', '/usr/share', '/usr/share/fonts', '/usr/share/fonts/truetype', '/usr/share/fonts/truetype/noto', file])
+    assert.throws(() => capture(file, { link, noRead: true }), /isolation check failed/);
+  for (const info of [{ nlink: 2n }, { uid: 1n }, { gid: 1n }, { mode: 0o4755n }, { dev: 4n }, { size: 0n }])
+    assert.throws(() => capture(file, { info, noRead: true }), /isolation check failed/);
+  for (const change of [{ unsafe: '/usr' }, { unsafe: '/' }, { reopened: { ino: 9n } }, { after: { ctimeNs: 2n } },
+    { writableUsr: true }, { redirect: true }, { data: data.subarray(1) }, { data: Buffer.alloc(4) }, { sum: fontPins[file] }])
+    assert.throws(() => capture(file, change), /isolation check failed/);
+  assert.throws(() => capture('/usr/share/another'), /isolation check failed/);
+  assert.throws(() => capture(file, { check: () => { throw Error('deadline'); } }), /deadline/);
+
+  // Use the same two package queries as the launcher. No partial copies.
+  const liberation = 'fonts-liberation', noto = 'fonts-noto-color-emoji';
+  const search = files.map(p => (p.includes('noto') ? noto : liberation) + ': ' + p + '\n').join('');
+  const show = liberation + '\tall\t1:2.1.5-3build1\tinstalled\n' + noto + '\tall\t2.051-1build1\tinstalled\n';
+  const copies = [], logs = [];
+  function runFonts(owners, versions, samples = notices) {
+    const answers = [owners, versions];
+    inventory(add => {
+      add('node', sum);
+      const finish = prepareFonts(add, (p, pin) => {
+        assert.equal(pin, fontPins[p]);
+        return p.endsWith('/copyright') ? samples[p.includes('noto') ? 'noto' : 'liberation'] : data;
+      });
+      return packages => finish(packages, (dest, bytes) => copies.push([dest, bytes]));
+    }, () => answers.shift(), line => logs.push(JSON.parse(line)));
+  }
+  for (const bad of [[search.replace(noto, liberation), show], [search, show.replace('all', 'amd64')],
+    [search, show.replace('2.051', '2.050')], [search, show.replace('1:', '')], [search, show, { ...notices, noto: data }]]) {
+    assert.throws(() => runFonts(...bad), /isolation check failed/);
+    assert.equal(logs.at(-1).complete, false);
+    assert.equal(copies.length, 0);
+  }
+  runFonts(search, show);
+  assert.ok(logs.at(-1).complete);
+  assert.deepEqual(copies, files.map(p => {
+    const family = p.includes('noto') ? 'noto' : 'liberation';
+    return ['/fonts/' + family + '/' + p.split('/').pop(), p.endsWith('/copyright') ? notices[family] : data];
+  }));
 }
 
 // Mirror the runner installer using invented directory entries. A present

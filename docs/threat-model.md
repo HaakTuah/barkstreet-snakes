@@ -30,6 +30,12 @@ The launcher checks the selected files and parent directories before using the l
 helpers and writable or redirected browser files. These checks depend on the image publisher for the actual
 contents and licences. They cannot establish the provenance of a replacement installed by root.
 
+Treat the test fonts and notices under `/usr/share` as mutable data. On Linux x64 the launcher pins each
+named path component without following links, then reads a bounded candidate from the same regular file
+through its kernel descriptor. Metadata alone cannot identify a replacement already present at open.
+Only bytes matching the reviewed [image inventory](developing.md#ci-isolation) and installed package
+checks enter the image, as read-only data. This exception never applies to programs or libraries.
+
 Before allowing external code to run, independently review the whole diff on the exact base, head and merge
 tree, including all workflows, the launcher, host tools and locked inputs. Repeat after any change. A changed
 workflow cannot vouch for itself. The tests workflow additionally rejects external changes to host commands,

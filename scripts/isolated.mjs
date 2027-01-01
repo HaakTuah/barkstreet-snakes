@@ -57,7 +57,7 @@ function trustedFile(file, io, executable = false) {
 function system(src) {
   const file = fs.realpathSync(src);
   if (src === '/usr/bin/dpkg-query') need(file === src);
-  need(/^\/usr\/(?:bin|lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?|share\/fonts\/truetype\/(?:liberation|noto))\/[\w.+-]+$/.test(file));
+  need(/^\/usr\/(?:bin|lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?)\/[\w.+-]+$/.test(file));
   return trustedFile(file, fs);
 }
 
@@ -128,13 +128,11 @@ function write(file, data, mode = 0o444) {
   fs.writeFileSync(file, data, { flag: 'wx', mode });
 }
 
-function snapshot(work, sha) {
-  const git = (args, options) => execute('/usr/bin/git', ['--no-replace-objects', ...args], { cwd: process.cwd(), ...options });
-  need(/^[0-9a-f]{40}$/.test(sha) && git(['rev-parse', 'HEAD']).trim() === sha);
-  const tree = git(['rev-parse', 'HEAD^{tree}']).trim();
-  need(/^[0-9a-f]{40}$/.test(tree));
-  const list = files(git(['ls-tree', '-lrz', tree], { maxBuffer: 4 * MiB }));
-  const bytes = git(['cat-file', '--batch'], { input: list.map(f => f.oid + '\n').join(''), encoding: 'buffer', maxBuffer: 50 * MiB });
+export function copyBlobs(list, git, save) {
+  // spawnSync also uses its output encoding to convert string input.
+  const input = Buffer.from(list.map(f => f.oid + '\n').join(''), 'ascii');
+  const bytes = git(['cat-file', '--batch'], { input, encoding: null, maxBuffer: 50 * MiB });
+  need(Buffer.isBuffer(bytes));
   let pos = 0;
   for (const { oid, size, name } of list) {
     const header = oid + ' blob ' + size + '\n';
@@ -142,11 +140,24 @@ function snapshot(work, sha) {
     pos += header.length;
     const blob = bytes.subarray(pos, pos + size);
     need(createHash('sha1').update('blob ' + size + '\0').update(blob).digest('hex') === oid);
-    write(work + '/' + name, blob);
+    save(name, blob);
     pos += size;
     need(bytes[pos++] === 10);
   }
-  need(pos === bytes.length && fs.readFileSync(work + '/scripts/isolated.mjs').equals(fs.readFileSync(import.meta.filename)));
+  need(pos === bytes.length);
+}
+
+function snapshot(work, sha, owned) {
+  const git = (args, options) => execute('/usr/bin/git', ['--no-replace-objects', ...args], { cwd: process.cwd(), ...options });
+  need(/^[0-9a-f]{40}$/.test(sha) && git(['rev-parse', 'HEAD']).trim() === sha);
+  const tree = git(['rev-parse', 'HEAD^{tree}']).trim();
+  need(/^[0-9a-f]{40}$/.test(tree));
+  const list = files(git(['ls-tree', '-lrz', tree], { maxBuffer: 4 * MiB }));
+  owned.stage = 'tracked blobs';
+  copyBlobs(list, git, (name, blob) => write(work + '/' + name, blob));
+  owned.stage = 'launcher identity';
+  need(fs.readFileSync(work + '/scripts/isolated.mjs').equals(fs.readFileSync(import.meta.filename)));
+  owned.stage = 'Node pin';
   const version = fs.readFileSync(work + '/core/.node-version', 'utf8').trim();
   need(version === process.versions.node);
   const sums = fs.readFileSync(work + '/core/scripts/node.sh', 'utf8').split('\n');
@@ -161,8 +172,24 @@ function snapshot(work, sha) {
 // Record only the fixed browser files and resolved public system sources.
 // Never record a loader line, staging path, checkout file or process environment.
 const library = /^\/usr\/(?:lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?)\/(?:lib|ld-)[\w.+-]+\.(?:so(?:\.[\w.+-]+)?|chk)$/;
-const font = /^\/usr\/share\/fonts\/truetype\/(?:liberation\/Liberation(?:Mono|Sans|Serif)-(?:Regular|Bold|Italic|BoldItalic)|noto\/NotoColorEmoji)\.ttf$/;
-const notices = ['/usr/share/doc/fonts-liberation/copyright', '/usr/share/doc/fonts-noto-color-emoji/copyright'];
+// GitHub runner image ubuntu26/20261220.41. See docs/developing.md, CI isolation.
+export const fontPins = Object.freeze({
+  '/usr/share/doc/fonts-liberation/copyright': 'f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9',
+  '/usr/share/doc/fonts-noto-color-emoji/copyright': '3720722d2046accb40e1696f096b57c658b0b47d74031b3d114cf7545b840b3c',
+  '/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf': '50464e64aaadea741fb9516748aee296d570439406be11d63df22294e77ba867',
+  '/usr/share/fonts/truetype/liberation/LiberationMono-BoldItalic.ttf': '291872531f0e8013df602c412fc570241860e41b1fa1b7972537c27a19024d4d',
+  '/usr/share/fonts/truetype/liberation/LiberationMono-Italic.ttf': '35c3116d4366eb0e58494d8e432d4ee0c60c5735c7f775ffc096008bd2907c74',
+  '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf': 'd18235f1e874771f4eaec3ddd6ddb4db849d334bdc6930c5c2185d9344834e62',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf': 'b72c65e551d653b54217ffad0d1454ce0657e4e8d4a28bcc79e0acd2598f4bf3',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf': '64263238517af60213cdb469165fc7e9acd0c09c35f4155f924a379f97125a57',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf': '4ccb79043bd3a6d131b5a53901abb21261b1417f6052b38a9fa9716a4e5a3d81',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf': '075e71be4c58beda172ecb574a799308f04c3d054c6a5b7434954d3b0f1b28d8',
+  '/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf': 'bb033fae52dcbf67a55494a08829aaa788324624d72a195af7f93da3061c928f',
+  '/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf': '10ec0fa22bc6f12a239d600c051752884d155997aafd19ebc24c4f4a8d2b98d0',
+  '/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf': 'c1882fbb05e78537b9c39dad3c07c4f231c987a3747b20c8745737aed50cd488',
+  '/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf': '350f4ffd773cae53560c63dca3d89a5070595614fde12f772bf43feb63d81064',
+  '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf': '9fd0a3d0ce84d77e3185dfbae77bd1abf3926aa49a032e354d076c4f17151f10',
+});
 function rows(text, count) {
   const lines = text.split('\n');
   need(lines.pop() === '' && lines.length === count);
@@ -197,16 +224,18 @@ export function inventory(stage, query, emit) {
   const inputs = new Map();
   function add(file, sum) {
     need(typeof file === 'string' && file.length <= 160 && !file.includes('..'));
-    need(file === 'node' || chromiumFiles.has(file) || library.test(file) || font.test(file) || notices.includes(file));
+    need(file === 'node' || chromiumFiles.has(file) || library.test(file) || Object.hasOwn(fontPins, file));
     need(typeof sum === 'string' && /^[0-9a-f]{64}$/.test(sum));
     need(inputs.has(file) ? inputs.get(file) === sum : inputs.size < 384);
     inputs.set(file, sum);
   }
   let attribution;
   try {
-    stage(add);
+    const finish = stage(add);
     need(inputs.has('node'));
-    attribution = packages([...inputs.keys()].sort(), query);
+    const owners = packages([...inputs.keys()].sort(), query);
+    finish?.(owners);
+    attribution = owners;
   } finally {
     const keys = [...inputs.keys()].sort(), complete = !!attribution;
     for (let offset = 0; offset < Math.max(1, keys.length); offset += 8) {
@@ -236,15 +265,12 @@ export function browserSum(file, io, check) {
 
 // Import only the installed runtime. ldd sees trusted binaries only, never a file
 // supplied by the checkout. No shell, package manager, Chrome setuid helper or home.
-function runtime(dir, spec, pin, record) {
+function runtime(dir, spec, pin, record, owned) {
   const root = dir + '/root', lib = '/usr/lib/x86_64-linux-gnu/';
   const binaries = new Set();
   function copy(src, dest = src, binary = false) {
     const file = src === import.meta.filename ? null : system(src);
-    if (file) {
-      if (src.startsWith('/usr/share/fonts/')) need(file === src);
-      else need(file.startsWith(lib) || file.startsWith('/usr/lib64/'));
-    }
+    if (file) need(file.startsWith(lib) || file.startsWith('/usr/lib64/'));
     const source = file ?? src;
     const stat = fs.statSync(source);
     need(stat.isFile() && !(stat.mode & 0o6000));
@@ -264,19 +290,27 @@ function runtime(dir, spec, pin, record) {
   write(root + '/etc/passwd', 'test:x:65532:65532:test:/tmp:/bin/false\n');
   write(root + '/etc/group', 'test:x:65532:\n');
   write(root + '/etc/nsswitch.conf', 'hosts: files\n');
+  let fonts;
   if (spec.browser) {
     const installed = chromium(fs);
     spec.programs = installed.programs;
     for (const file of Object.keys(spec.programs)) record(file, browserSum(file, fs, budget));
     for (const binary of installed.binaries) binaries.add(binary);
-    browserSupport(root, lib, copy, record);
+    browserSupport(root, lib, copy);
+    owned.stage = 'font data';
+    fonts = prepareFonts(record, (file, sum) => readFont(file, sum, fs, budget));
+    owned.stage = 'runtime';
   }
   dependencies(spec, binaries, root, copy);
-  execute('/usr/bin/tar', ['-cf', dir + '/runtime.tar', '--owner=0', '--group=0', '--numeric-owner', '-C', root, '.']);
+  owned.stage = 'installed packages';
+  return owners => {
+    fonts?.(owners, (dest, bytes) => write(root + dest, bytes));
+    owned.stage = 'runtime archive';
+    execute('/usr/bin/tar', ['-cf', dir + '/runtime.tar', '--owner=0', '--group=0', '--numeric-owner', '-C', root, '.']);
+  };
 }
 
-// The markers catch missing or cut-off notices. Authenticity depends on
-// the trusted runner package. Preserve all its bytes, including other terms.
+// Check notice markers after the digest. Preserve even unrelated terms.
 export function fontNotice(family, bytes) {
   need(family === 'liberation' || family === 'noto');
   need(Buffer.isBuffer(bytes) && bytes.length <= 128 * 1024);
@@ -289,36 +323,97 @@ export function fontNotice(family, bytes) {
   return bytes;
 }
 
-function copyFontNotice(root, family, record) {
-  const file = family === 'liberation' ? notices[0] : notices[1];
-  trustedFile(file, fs);
-  need(fs.statSync(file).size <= 128 * 1024);
-  const bytes = fontNotice(family, fs.readFileSync(file));
-  write(root + '/fonts/' + family + '/copyright', bytes);
-  record(file, createHash('sha256').update(bytes).digest('hex'));
+// Linux x86-64 O_PATH (asm-generic/fcntl.h) pins an entry without opening
+// a device or FIFO for I/O. Node's fs.constants does not always expose it.
+const pathOnly = 0o10000000;
+const { O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+const descriptor = fd => '/proc/self/fd/' + fd;
+
+function sameFont(io, fd, file, before) {
+  const after = io.fstatSync(fd, { bigint: true });
+  need(io.readlinkSync(descriptor(fd)) === file);
+  for (const field of ['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtimeNs', 'ctimeNs'])
+    need(before[field] === after[field]);
+}
+
+// Follow only our own kernel descriptor alias, never reopen a mutable path.
+function fontBytes(io, handle, file, info, limit, check) {
+  need(info.isFile() && info.nlink === 1n && info.size > 0n && info.size <= BigInt(limit));
+  need([0o644n, 0o755n, 0o777n].includes(info.mode & 0o7777n));
+  const fd = io.openSync(descriptor(handle), O_NONBLOCK);
+  try {
+    sameFont(io, fd, file, info);
+    const bytes = Buffer.alloc(Number(info.size));
+    for (let n = 0; n < bytes.length;) {
+      check();
+      const count = io.readSync(fd, bytes, n, bytes.length - n, null);
+      need(count > 0);
+      n += count;
+    }
+    need(io.readSync(fd, Buffer.alloc(1), 0, 1, null) === 0);
+    sameFont(io, fd, file, info);
+    return bytes;
+  } finally { io.closeSync(fd); }
+}
+
+// The image can have writable /usr/share entries. Pin each component, reject
+// links and device changes, then authenticate the captured data before use.
+function fontPath(io, at, file, parts, device, limit, check) {
+  const leaf = !parts.length;
+  const fd = io.openSync(at, pathOnly | O_NOFOLLOW | (leaf ? 0 : O_DIRECTORY));
+  try {
+    const info = io.fstatSync(fd, { bigint: true });
+    need(info.uid === 0n && info.gid === 0n && (device === undefined || device === info.dev));
+    need(io.readlinkSync(descriptor(fd)) === file);
+    if (leaf) return fontBytes(io, fd, file, info, limit, check);
+    const mode = info.mode & 0o7777n;
+    need(info.isDirectory() && (mode === 0o755n || (file !== '/usr' && mode === 0o777n)));
+    const [name, ...rest] = parts, suffix = '/' + name;
+    const bytes = fontPath(io, descriptor(fd) + suffix, file + suffix, rest, info.dev, limit, check);
+    sameFont(io, fd, file, info);
+    return bytes;
+  } finally { io.closeSync(fd); }
+}
+
+export function readFont(file, sum, io, check) {
+  need(typeof file === 'string' && Object.hasOwn(fontPins, file) && O_DIRECTORY && O_NOFOLLOW && O_NONBLOCK);
+  trustedParents('/usr/share', io);
+  const notice = file.endsWith('/copyright');
+  const limit = notice ? 128 * 1024 : file.endsWith('/NotoColorEmoji.ttf') ? 16 * MiB : MiB;
+  const bytes = fontPath(io, '/usr', '/usr', file.split('/').slice(2), undefined, limit, check);
+  need(createHash('sha256').update(bytes).digest('hex') === sum);
+  return bytes;
+}
+
+export function prepareFonts(record, read) {
+  const inputs = Object.entries(fontPins).map(([file, sum]) => {
+    const liberation = file.includes('liberation');
+    const family = liberation ? 'liberation' : 'noto';
+    const name = liberation ? 'fonts-liberation' : 'fonts-noto-color-emoji';
+    const version = liberation ? '1:2.1.5-3build1' : '2.051-1build1';
+    const bytes = read(file, sum);
+    if (file.endsWith('/copyright')) fontNotice(family, bytes);
+    record(file, sum);
+    return { file, name, version, bytes, dest: '/fonts/' + family + '/' + path.basename(file) };
+  });
+  return (owners, save) => {
+    for (const { file, name, version } of inputs) {
+      const owner = owners.get(file);
+      need(owner?.package === name && owner.arch === 'all' && owner.version === version);
+    }
+    for (const { dest, bytes } of inputs) save(dest, bytes);
+  };
 }
 
 // NSS loads these modules at runtime. Keep their adjacent integrity files.
 // Use only the named Ubuntu fonts. The game's own fonts remain in /work.
-function browserSupport(root, lib, copy, record) {
+function browserSupport(root, lib, copy) {
   for (const name of ['libsoftokn3', 'libfreebl3', 'libfreeblpriv3']) {
     copy(lib + name + '.so', lib + name + '.so', true);
     copy(lib + name + '.chk');
   }
   copy(lib + 'libnssckbi.so', lib + 'libnssckbi.so', true);
   write(root + '/etc/fonts/fonts.conf', '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>');
-  const fonts = '/usr/share/fonts/truetype/';
-  copyFontNotice(root, 'liberation', record);
-  for (const face of ['Sans', 'Serif', 'Mono']) for (const style of ['Regular', 'Bold', 'Italic', 'BoldItalic']) {
-    const name = 'liberation/Liberation' + face + '-' + style + '.ttf';
-    copy(fonts + name, '/fonts/' + name);
-  }
-  const emoji = 'noto/NotoColorEmoji.ttf';
-  if (fs.existsSync(fonts + emoji)) {
-    copyFontNotice(root, 'noto', record);
-    copy(fonts + emoji, '/fonts/' + emoji);
-  }
-  need(fs.existsSync(root + '/fonts'));
 }
 
 function dependencies(spec, binaries, root, copy) {
@@ -497,12 +592,12 @@ async function run(spec, sha, owned) {
   try {
     process.umask(0o022);
     dir = fs.mkdtempSync('/tmp/snakes-');
-    const pin = snapshot(dir + '/work', sha);
+    const pin = snapshot(dir + '/work', sha, owned);
     owned.stage = 'runtime';
     fs.mkdirSync(dir + '/config');
     write(dir + '/resolver', '');
     write(dir + '/hosts', '127.0.0.1 localhost tests\n');
-    inventory(add => runtime(dir, spec, pin, add), args => execute('/usr/bin/dpkg-query', args), line => console.error(line));
+    inventory(add => runtime(dir, spec, pin, add, owned), args => execute('/usr/bin/dpkg-query', args), line => console.error(line));
     result = await isolatedRun(spec, dir, label, owned, docker, controller.signal);
   } catch (err) {
     const reason = controller.signal.aborted ? 'cancelled or timed out' :
