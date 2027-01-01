@@ -14,4 +14,4 @@ permissions:
 
 jobs:
   pr-description:
-    uses: HaakTuah/agent-core/.github/workflows/pr-description.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    uses: HaakTuah/agent-core/.github/workflows/pr-description.yml@16731a9c5eb47dc8cc8d43d41584340c26ac2bde

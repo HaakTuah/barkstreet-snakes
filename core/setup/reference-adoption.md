@@ -9,8 +9,20 @@ clone separate from your project. Check the Git minimum in the kit and the Node 
 [.node-least](../.node-least). The scripts also use npm and tar.
 
 Inspect the staged diff. The kit names the files it left alone and the lines you need to fill in.
-Read the settings [only the owner gives](reference-settings.md). A verdict of `attached: yes`
-means the copy passed the attachment checks. For an existing project, the first task is still
+Read the settings [only the owner gives](reference-settings.md).
+
+`attached: yes` means the completed checks found no blocker. In the kit's full report, `Not read`
+lists missing comparisons. `Read nothing here` shows what each check couldn't cover, even if it
+read other inputs. Neither gap counts toward the verdict.
+For projects already using Rust, see [compiler checks, Clippy and formatting](reference-rust.md)
+in the project's own test job. You can also [compare a frozen Cargo run with a committed lock](reference-cargo-metadata.md).
+
+For a fresh report after a sync, run `node core/scripts/attached.mjs` from the root of the repository
+you synced (the library if it carries the copy). In place of the default `core/`, use the path on
+the `Core:` line in that repository's `core-manifest.md`. Each run checks current inputs, so you can
+retry a missing comparison when the information becomes available.
+
+For an existing project, the first task is still
 [reading the project against the core](../tasks/core-reading.md). The kit records that reading
 itself where there is nothing to read. The release trial measures time to attachment in an empty
 repository and the bytes a builder reads at startup (`scripts/adoption.mjs`).
@@ -22,6 +34,29 @@ For a routine update, run `node core/scripts/sync.mjs` from the project root on 
 Read the [sync notes](sync-notes.md) the script names, inspect what changed and follow its instructions
 for the separate steps. See [the release policy](#what-a-project-follows) before updating a copy
 older than release-1. If a library carries the copy, update it there (point 8).
+
+### Requiring installation during a full upgrade
+
+Where first use needs positive installation evidence, verify the complete update and its
+effects independently before invoking any of it. Check authority, the project's update policy,
+the exact green commit on the core's `main` and the project's current base separately.
+Use two fresh, complete, disposable clones without installed packages, one of the project
+on its own branch and one trusted checkout of that new core commit. From the project root run
+`node <target checkout>/scripts/sync.mjs --require-install <full SHA>` with that checkout's
+SHA. Keep the flag first. Release 11's installed script cannot enforce it. The command
+includes the target's setup, so omit the separate install for this option.
+
+Check the exit status and four `Install` lines for that SHA. The target and then the copy
+each need `.packages/package-lock.json` and `.packages/parser/package-lock.json`.
+`installed` means npm succeeded and the reader found its locked entries. `fetch installed`
+records success after the one retry for a registry failure. A second fetch failure is
+a fault to file. Missing or conflicting evidence stops use. Discard the clones on failure,
+even if the copy and pin already moved. Keep diagnostics private.
+
+This prepares the full kit and workflow call changes. Inspect the resulting tree, pins,
+reports and integrations separately. As with the entries option below, the steps' writers
+do not run. Any separate baseline changes remain outstanding. Installation alone proves
+neither delivery nor adoption and confers no authority.
 
 ### Preparing an upgrade separately from integrations
 
@@ -89,7 +124,7 @@ discard the disposable clone. The original checkout stays at its previous tree.
    owner's part)"), which provider parts changed and what to reassess, what the project holds twice or against the core
    (`scripts/twice.mjs`), once, where the check of a commit's address is new to the project, how many commits its main
    already holds under another address (`scripts/history-addresses.mjs`; a number alone), the line `Read for it:`
-   (`scripts/reading.mjs`) and, last, one line that says whether the project then holds the core whole and wired,
+   (`scripts/reading.mjs`) and, last, the one-line [attachment verdict](#starting-or-migrating),
    `attached: yes` or `attached: no` with how many things stand in the way (`scripts/attached.mjs`, which lists each with
    its mend when a session runs it), for the sync PR's description, and each is done in a PR of its own once the sync is merged, nothing waiting on it (`core-changes/projects.md`'s "A
    release says what it asks, step by step"). The core's

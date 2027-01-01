@@ -66,6 +66,10 @@
 # commits writes only the trees it makes, into that clone); git is given the token for this repository's own address
 # alone, in the fetch's and pure-sync.mjs's environment, and nothing writes it to disk. A posted review that is later
 # edited away or deleted is seen at the next push, not at once.
+#
+# Last line: yes for the statuses. Independent readings and host requirements still govern the merge.
+# Done: prevent the proposal from supplying its own review result. Post no status on first installation.
+# Never treat a required check or a damaged installation as an absent advisory check.
 name: security-review
 
 on:
@@ -133,10 +137,30 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }} # the default branch's script, never the pull request's
           persist-credentials: false # nothing after the checkout needs git's token
+      # Source for queue-only.yml's inline copy. Neither job can load a script from the proposal.
+      - name: Is this the kit's first installation?
+        id: adoption
+        env:
+          ROOT: ${{ inputs.root }}
+          ALLOW_ABSENCE: ${{ inputs.advisory }}
+          NOTICE: No review status was posted. Verify both independent readings and all required checks before merging.
+        run: |
+          if [[ "$ALLOW_ABSENCE" == true && "$ROOT" == core && -x . && ! -e core && ! -L core &&
+                ! -e core-manifest.md && ! -L core-manifest.md &&
+                ! -L .github && ( ! -e .github || ( -d .github && -x .github ) ) &&
+                ! -L .github/workflows && ( ! -e .github/workflows || ( -d .github/workflows && -x .github/workflows ) ) &&
+                ! -e .github/workflows/security-review.yml && ! -L .github/workflows/security-review.yml ]]; then
+            echo "::notice::The default branch has no installed core. $NOTICE"
+            echo "absent=true" >> "$GITHUB_OUTPUT"
+          elif [[ ! -f "$ROOT/.node-version" ]]; then
+            echo "::warning::Missing Node pin on the default branch. Mend: check the caller's root and restore the trusted copy before relying on this check."
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.adoption.outputs.absent != 'true'
         with:
           node-version-file: ${{ inputs.root }}/.node-version # the one exact Node ("Node" in tasks/updates.md)
       - name: Has the security review run, and has a running code review finished?
+        if: steps.adoption.outputs.absent != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -527,9 +551,19 @@ jobs:
           grep -qF -e --read-status "$ROOT/scripts/printer.mjs" 2> /dev/null || unset 'printed[2]'
           : > "$d/heads"; page=1 missed=
           while :; do
-            timeout 30 gh api "repos/$REPO/pulls?state=open&per_page=100&page=$page" > "$d/pulls.json"
+            # Validate one complete page before using any heads. An empty array is a valid last page.
+            if ! timeout 30 gh api "repos/$REPO/pulls?state=open&per_page=100&page=$page" > "$d/pulls.json" 2>/dev/null \
+              || ! count=$(jq -se '
+                def valid:
+                  ((has("draft") | not) or (.draft | type == "boolean"))
+                  and (.draft or (.head.sha | type == "string" and length == 40 and test("^[0-9a-f]{40}$")));
+                select(length == 1) | .[0] | select(type == "array" and length <= 100 and all(.[]; valid)) | length
+              ' "$d/pulls.json" 2>/dev/null); then
+              echo "::error::FAIL Cannot read open pull requests (page $page). All pure revert passes remain unchecked. Mend: Hold merges and claim the failure. After GitHub can list the requests, rerun this failed job once on this commit. If it fails again, file a bug and fix it without another rerun."
+              exit 1
+            fi
             jq -r '.[] | select(.draft | not) | .head.sha' "$d/pulls.json" >> "$d/heads"
-            [ "$(jq length "$d/pulls.json")" -eq 100 ] || break
+            [ "$count" -eq 100 ] || break
             page=$((page + 1))
           done
           while read -r sha; do

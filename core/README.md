@@ -177,9 +177,10 @@ for a private repository or a game.
 node ../agent-core/scripts/init.mjs --owner YOUR_LOGIN
 ```
 
-Inspect what it stages. It commits and pushes nothing. Look for `attached: yes` or follow the named
-remedies. Fill in what belongs to your project and review the first pull request. Then give an agent
-one small bug you can reproduce. Can a second session tell what remains to be done?
+Inspect what it stages. It commits and pushes nothing. Even with `attached: yes`,
+[some comparisons may be missing](setup/reference-adoption.md#starting-or-migrating).
+Follow any named remedies. Fill in what belongs to your project and review the first pull request.
+Then give an agent one small bug you can reproduce. Can a second session tell what remains to be done?
 
 ## Further reading
 
@@ -223,8 +224,8 @@ For point 5, choose the part you need.
 - [Review statuses, a private repository, the default branch and the copy's own files](setup/reference-reviews.md)
 
 - **Its calls to the core's workflows:** its own `core.yml`, `personal-terms.yml`, `copies.yml`, `licences.yml`,
-  `codeql.yml`, `delete-merged-branches.yml`, `pr-description.yml` and, if it has versions Dependabot cannot see,
-  `versions.yml` keep their triggers and call the core's of the same name
+  `codeql.yml`, `delete-merged-branches.yml`, `pr-description.yml` and the optional `versions.yml`
+  (for pins Dependabot misses and Rust update reports) keep their triggers and call the core's of the same name
   (`uses: HaakTuah/agent-core/.github/workflows/<name>.yml@<full commit SHA>`), each with the triggers, the
   permissions and the inputs its template has (`setup/template/workflows/`, which `tests/init-test.mjs` holds to
   the core's workflows; the starter kit writes `versions.yml` with `--versions`, and its config, #1095).
@@ -296,7 +297,7 @@ for. The starter kit still writes its rows. Scripts take the names, marks and de
 | *shape check* | the check of how the code is put together, and its config for `scripts/shape.mjs`, in backticks: the project's names for its systems, its marks and its suites' time marks (`tasks/code-shape.md`), and what the tests cost: the suites moved off a pull request for their time ("slow"), the tests never selected out ("select.proof"), those that reach every file and the files no test reads, what a test imports that opens a screen, the time mark on a push's checks ("wait"), the hours mark on the median wait from ready to merge excluding time labeled `needs-owner` ("merge-wait", 8 where none is given), the days mark past which an open bug is counted ("bug-age", 7 where none is given) and the seconds from which a measurement runs outside the session ("long", an hour where none is given) (`tasks/tests.md`, `tasks/test-runs.md`, `tasks/test-writing.md`) ; or `none` with the owner's reason, which turns the check off, then the config's path where it is not the starter kit's (`tasks/code-shape.md`, "Only the owner turns the shape check off") | choice: left out, `checks/shape.json`, which the starter kit writes |
 | *dose* | `in debt`, `paying down` or `in standard`, in backticks, where the project's owner names the state its codebase is cleaned and audited by (`tasks/cleaning.md`) | read: the state the shape check's baseline shows (`scripts/dose.mjs`) |
 | *mutation tool* | the command, in backticks, that runs the project's mutation tool, a tool of development only, the project's own or one of the core's list, on the lines given in `{lines}` (`./<file>:<first>-<last>`, each file told from `./`, which a tool that matches names as text takes off, joined by commas, so a file of the code whose name holds a comma is refused) and writes its report to `{report}` in the form `scripts/strength-report.mjs` sets out for any tool (`tasks/test-strength.md`; `scripts/strength.mjs` runs it, with no shell); or `none`, in backticks, with its reason, where the core's list (`scripts/mutation-tools.json`) gives no tool for the project's code and tests or the owner turns the measure off | read: by `scripts/mutation-tools.mjs`, which the starter kit runs and its `--write` after it: the core's list's tool for the languages of the project's code by their endings, whether it has tests and what the project's package list runs them with; a command of the project's own tool, or a `none` with a reason of the owner's own, overrides it |
-| *private records* | the private repository of the *owner's account*, as `<owner>/<repository>` in backticks, for confidential hand-offs ("Recovering work" in `tasks/hosts.md`) and, separately, weakness reports the host refused (floor rule 9, "A private record any session can write") | choice: left out, none: a weakness is fixed at once with no record but the messages that pass it on |
+| *private records* | the private repository of the *owner's account*, as `<owner>/<repository>` in backticks, for confidential notes and eligible handover copies under rule 13 ("Recovering work" in `tasks/hosts.md`) and, separately, weakness reports the host refused (floor rule 9, "A private record any session can write") | choice: left out, none: no private handover copies. Fix a weakness at once with no record but the messages that pass it on |
 | *audits* | the folder for audits of how the code is put together (`tasks/cleaning.md`) and readings against the core (`tasks/core-reading.md`). Each report is named by its day. A reading against the core uses `YYYY-MM-DD.md` (UTC) with one answer per due key. On a new `dose.mjs --audited` record the shape check reads the changed files and the report's scores (for example `Q1: 2` or a Question and Score table). Other layouts may need review. | choice: left out, `docs/audits/` |
 | *large file* | how large a file is before it is never read whole | choice: left out, past about 50 KB |
 | *one at a time* | what is built side by side but merges only in the *progress file*'s order (`tasks/planning.md`) | choice: left out, the main lane's tasks |
@@ -308,7 +309,7 @@ for. The starter kit still writes its rows. Scripts take the names, marks and de
 | *major version checks* | the extra checks a new major version gets | choice: left out, the project's own tests |
 | *choice records* | the file that holds its records of the choices that are hard to undo, in backticks (`tasks/choices.md`; `scripts/choices.mjs` reads it) | choice: left out, `docs/choices.md`, which the starter kit writes |
 | *owner's choices* | the kinds of choice the owner keeps, each asked of the owner (`tasks/choices.md`) | choice: left out, none |
-| *other builders' checks* | what a session of another tool than Claude Code runs before it finishes (`tools/other-builders.md`); a row still named *Codex's checks* is this one, renamed at the project's next sync | choice: left out, the project's own tests |
+| *other builders' checks* | what a builder of another tool than Claude Code runs before it finishes (`tools/other-builders.md`); a row still named *Codex's checks* is this one, renamed at the project's next sync | choice: left out, the project's own tests |
 | *quick check* | the command, in backticks, that a session runs before its first change, to tell a `main` that is broken from a fault of its own, in about a minute (`roles/shared/work-flow.md`, "Sessions"); the start hook names it from main's manifest, and never runs it (`scripts/work-saved.sh`) | choice: left out, the *other builders' checks* |
 | *tools* | the manifest's table under "Tools": the order to break ties on expected cost for eligible builders unless the owner explicitly chooses a tool or pace, the preferred tool and fallback for each other role it orders, with how each tool the core has no part for is handed a task or asked for a review, and each way the core has no part for (`tasks/ways.md`), and which of a reviewer's findings block where it marks none so (`tasks/roles.md`, "Tools are preferences") | read: from the last merged pull requests, as `tasks/roles.md` says ("Tools are preferences") (`scripts/tools-read.mjs`) |
 | *pace* | the manifest's lines under "Pace", each a pace the owner sets, of the kinds `roles/orchestrator.md`, "The pace is the owner's", names | choice: left out, no pace but the default |
@@ -806,6 +807,13 @@ How it takes its own core, and how changes are made here: `AGENTS.md`, in this r
 choices that are hard to undo: `CHOICES.md`, each a file of `choices/` (`node scripts/choices.mjs` reads them); its parts, and what else does each: `INVENTORY.md`, each part a file of `inventory/` (`node scripts/inventory.mjs` reads it
 whole); what its own scripts read of its effect, written again each month: `EVIDENCE.md` (`node scripts/evidence.mjs`);
 its security: `SECURITY.md`.
+
+For an explicitly assigned offline bug fix with tests, the Codex reading trial (`core-changes/offline-fix.md`)
+selects passages from a trusted base for a builder or an independent reviewer. The assignment
+determines whether the work is offline. A file list alone cannot tell. To end the trial,
+stop assigning it. Ordinary reading and project defaults stay the same. Copies carry the
+updated README, archive, inventory, holder and input list. They exclude the trial guide,
+script, tests and root AGENTS.md.
 
 ### Direct review here
 

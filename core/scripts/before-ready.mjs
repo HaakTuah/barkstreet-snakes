@@ -8,8 +8,10 @@
 // there what the host runs on it:
 //   - in the core's own repository (coreItself: a manifest at its root does not make it a project, #1821), the steps of own-description.yml's job and size.yml's
 //     as they stand, each with the values the host would give it (EXPRESSIONS) and the description read from the file;
-//     a step that reads the pull request's comments (a raise of a cap, its "Leanness check:") is the host's alone, and
-//     said so. A change to tracked paths or the inventory also runs the core's inventory test on this merge;
+//     the host alone checks cap raises against PR comments and reads the bugs job's result.
+//     Run the Tests job's copies check after the description job's package setup. A change to tracked
+//     paths or the inventory also runs the core's inventory test on this merge. Changes under scripts/
+//     or to .claude/settings.json run the one-reader check before the inventory test and workflow steps.
 //   - in a project, its copy's checks.mjs, the parts copies (the reading-size check among them) and description, each
 //     with the inputs the project's own calls to the core's workflows give it (--from-calls), and never the package
 //     checks, which install or restore the change's packages.
@@ -29,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { bothSignals } from "./core-both.mjs";
 import { MANIFEST, coreItself, corePath } from "./core-path.mjs";
 import { CORE_ROOT, ownText, readOwn } from "./own-read.mjs";
-import { CONDITIONS, hostStep, runSteps, stepInputs } from "./before-ready-steps.mjs";
+import { CONDITIONS, draftAdvice, guardAdvice, hostStep, runSteps, stepInputs } from "./before-ready-steps.mjs";
 import { parseYaml } from "./parse-yaml.mjs";
 import { hostTime } from "./pr-waits.mjs";
 import { started } from "./started.mjs";
@@ -66,7 +68,7 @@ function supplied(text, name, values) {
   }).join("");
 }
 
-// The steps of the core's two jobs as this runs them: { name, run, env } with each value given, or { name, host: true }
+// The steps of the core's two jobs as this runs them: { name, run, env } with each value given, or { name, note, host: true }
 // for a step the host alone runs; one whose expression stands nowhere in EXPRESSIONS throws, its mend with it.
 export function stepsOf(top, values) {
   const out = [];
@@ -75,7 +77,11 @@ export function stepsOf(top, values) {
     try { workflow = parseYaml(readOwn(path.join(top, file), { root: top })); } catch (e) { throw new Error(own`${file}'s job ${job} could not be read (${e.message}). Mend: run this from the core's own repository, its workflows as the default branch holds them.`); }
     for (const s of runSteps(workflow, file, job, values)) {
       const name = `${file.slice(file.lastIndexOf("/") + 1)}: ${s.name ?? s.run.split("\n")[0]}`;
-      if (hostStep(job, s, name)) { out.push({ name, host: true }); continue; }
+      if (hostStep(job, s, name)) {
+        const note = job === "size" ? `the pull request's comments. A cap raise needs a "Leanness check:" comment.` : "the result of the bugs job.";
+        out.push({ name, note, host: true });
+        continue;
+      }
       const given = text => supplied(text, name, values);
       out.push({ name, run: given(s.run), env: stepInputs(name, s.env, given) });
     }
@@ -225,21 +231,51 @@ async function checks(session, { top, tree, scratch, made, project, body, create
     return;
   }
   // A copy never runs the enclosing repository's tests, even if its manifest is missing.
-  if (ownCheckout && coreItself(tree)) {
+  const ownCore = ownCheckout && coreItself(tree);
+  if (ownCore) {
+    guardAdvice(tree, base);
+    const available = (file, what) => {
+      if (ownText(path.join(tree, file), { root: tree, linked: false, head: 1 })) return true;
+      console.error(own`FAIL ${file} is missing or unsafe. Mend: restore the ${what} check as a regular file in the core.`);
+      failed.push(file);
+      return false;
+    };
+    // The first step installs the packages. Pins can occur outside the configured prose and code.
+    // Use the actual base even if Git made no merge commit.
+    const copies = "scripts/copies.mjs";
+    if (available(copies, "copies")) steps.splice(1, 0, {
+      name: copies, run: `node scripts/printer.mjs node ${copies} .github/copies.json`, env: { COPIES_BASE: base },
+    });
     const check = "core-changes/ready-inventory.mjs";
-    if (ownText(path.join(tree, check), { root: tree, linked: false, head: 1 }) === null) {
-      console.error(own`FAIL ${check} is missing or unsafe. Mend: restore the inventory check as a regular file in the core.`);
-      failed.push(check);
-    } else await run(check, process.execPath, [check], { BASE_SHA: base });
+    if (available(check, "inventory")) await run(check, process.execPath, [check], { BASE_SHA: base });
   }
   const answers = repo && await bounded(session, "gh", "gh", ["api", `repos/${repo}`], { env: localEnv(hostEnv(repo, { GH_TOKEN: process.env.GH_TOKEN })), stdio: "ignore" });
-  if (!answers) console.log(own`note gh could not read the repository, so every line check of the description that reads the base through GitHub was not run: each says so below as \"is not asked here\", and the host runs it. Mend: give gh a token that reads the repository (GH_TOKEN, or gh auth login) and run this again`);
+  draftAdvice(body, { ownCore, hostAnswered: answers });
+  if (!answers) console.log(own`note gh could not read the repository. Description checks that need the base may be skipped. Mend: look for skips even on "ok" lines and verify results on GitHub.`);
   for (const s of steps) {
-    if (s.host) { console.log(`== ${s.name}\nnote read on the host alone, from the pull request's comments: a raise of a cap there asks its "Leanness check:" comment`); continue; }
+    if (s.host) { console.log(`== ${s.name}\nnote read on the host alone: ${s.note}`); continue; }
     const script = path.join(scratch, `step-${made.size}.sh`);
     fs.writeFileSync(script, s.run, { flag: "wx" });
     recordScratch(made, script);
     await run(s.name, "bash", ["--noprofile", "--norc", "-eo", "pipefail", script], s.env);
+  }
+}
+
+// A large untracked listing must not block a checkout whose tracked status we can read.
+function omittedWork(top) {
+  const scan = mode => {
+    const result = gitSync(["--no-optional-locks", "status", "--porcelain", `--untracked-files=${mode}`],
+      { cwd: top, timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 1 << 20, stdio: ["ignore", "pipe", "pipe"], caught: true });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error("git status failed");
+    if (result.stdout.length) return "what is not committed is not read";
+    // Git can skip an unreadable directory with only a warning, even on success.
+    return result.stderr.length ? "git status may be incomplete" : null;
+  };
+  try { return scan("normal"); }
+  catch (e) {
+    if (e.refused || !["ENOBUFS", "ETIMEDOUT"].includes(e.code)) throw e;
+    return scan("no") ?? "could not check for untracked files";
   }
 }
 
@@ -249,7 +285,13 @@ export async function main(args) {
   const { top, name, base, head } = commits(baseName);
   const both = bothSignals(top);
   if (both) { console.error(`FAIL ${both}`); return ["the repository"]; }
-  if (git(top, "status", "--porcelain", "--untracked-files=no").trim()) console.log("note what is not committed is not read: the checks read the branch's commit, as the host does");
+  let note;
+  try { note = omittedWork(top); }
+  catch {
+    console.error(own`FAIL could not read git status. Mend: check the checkout and Git settings, resolve any refusal and rerun preflight.`);
+    return ["git status"];
+  }
+  if (note) console.log(`note ${note}: the checks read the branch's commit. Review local changes, commit intended work and rerun preflight.`);
   const session = { stop: new AbortController(), uncertain: false, failed: [] };
   const { stop } = session;
   const interrupt = signal => stop.abort(signal);
@@ -284,7 +326,7 @@ async function preflight(session, { top, name, base, head, body, created }) {
 
 if (started(import.meta.url)) {
   const failed = await main(process.argv.slice(2));
-  if (failed.length) fail(`${failed.length} of the checks the host runs before ready failed: ${failed.join("; ")}.`, "mend each FAIL above in the branch or the description's file, commit, and run this again.");
-  console.log("ok   the description and size checks pass on the merge, as the host will run them");
+  if (failed.length) fail(`${failed.length} of the local preflight steps failed: ${failed.join("; ")}.`, "follow each remedy above. Commit any required branch changes and rerun preflight.");
+  console.log("ok   completed local checks pass on the merge. Review any skips above and verify required checks on GitHub.");
   console.log("Before marking ready, check authority, local results, draft evidence and holds (tasks/reviews.md, point 10). The optional ready-evidence.mjs reads one gate. Readiness starts verification.");
 }

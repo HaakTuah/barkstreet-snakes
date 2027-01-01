@@ -8,74 +8,91 @@ Each issue in a row gets its own PR.
 
 ## In order
 
+### Releases 11.1 and 12
+
+|Issue|Who|Waits on|
+|---|---|---|
+|#3324|rule builder, pair||
+|#3193|rule builder, pair for publication safeguards||
+|#2965|rule builder, pair, reversible trial now, independent assessment||
+|#3315|rule builder, pair||
+
+### Rust and Cargo
+
+|Issue|Who|Waits on|
+|---|---|---|
+|#764|rule builder, pair||
+|#278, points 1 to 4|rule builder, pair||
+|#3392|rule builder, pair||
+
 ### Release 10's remaining work (#2474)
 
-| Issue | Who | Waits on |
-| --- | --- | --- |
-| #692, points 2 to 5 | rule builder; rebuilt on `main` from the reading branch | |
-| #1968 | rule builder, #2642 | |
-| #1968 | rule builder, #2643 | #2642 |
-| #1528 | strongest builder | rows above |
+|Issue|Who|Waits on|
+|---|---|---|
+|#692, points 2 to 5|rule builder; rebuilt on `main` from the reading branch||
+|#1968|rule builder, #2642||
+|#1968|rule builder, #2643|#2642|
 
 ### Release 11's chain: #2537
 
-| Issue | Who | Waits on |
-| --- | --- | --- |
-| #1968 | rule builder | worker proof |
-| #1113, #1116, #1119, #1121, #2256's 7, #2458's 1 | rule builder | |
-| #692, points 8 to 12 | rule builder; a PR a point, in order; point 8's moves past 8 December's wait for 13's trial | |
-| #692, point 13, then 7 | rule builder; 7 as 13's trial finds | #2537's 1, built |
-| #1778, part: start files | builder; a split, meaning kept | |
-| #2265, point 1 | strongest builder at high | the splits and a trial verdict to include point 7 |
+|Issue|Who|Waits on|
+|---|---|---|
+|#1968|rule builder|worker proof|
+|#1113, #1116, #1119, #1121, #2256's 7, #2458's 1|rule builder||
+|#692, points 8 to 12|rule builder; a PR a point, in order; point 8's moves past 8 December's wait for 13's trial||
+|#692, point 13, then 7|rule builder; 7 as 13's trial finds|#2537's 1, built|
+|#2265, point 1|strongest builder at high|the splits and a trial verdict to include point 7|
 
 ### What sessions read, models and tools
 
-| Issue | Who | Waits on |
-| --- | --- | --- |
+|Issue|Who|Waits on|
+|---|---|---|
 | #2649, #2697 | rule builder | |
-| #3063 | rule builder | |
 | #534 | rule builder; examples and reuse | |
 | #534 | builder; ccusage and costs | |
 | #534 | builder; CI costs | |
 | #534 | builder; ruleset JSON | |
 | #2676 | builder; investigate | |
-| #2681 | rule builder | |
-| #2265, points 2 to 10 | each by its kind | |
-| #2463 | rule builder; then its arms in turn | |
-| #1796 | rule builder; on a branch till #692's 13 trial finds the reading's change ahead; pair | after #692 |
-| #692, points 1 and 6 | rule builder; a PR a point | |
-| #767 | rule builder; point 5 | |
-| #587 | rule builder; it may change the floor's topics and what every role reads at its start | |
-| #502, case 2 | rule builder; it changes what every role reads at its start | |
-| #593, points 4 and 12 | rule builder; it changes what a builder reads at its start | |
-| #650, #679 to #682, #707, #739, #907, #2553, #2612 | rule builder | |
-| #1046 | rule builder | #2463 |
-| #1052 | rule builder | after #1046 |
-| #1185 | rule builder | #1052 |
+|#2681|rule builder||
+|#2265, points 2 to 10|each by its kind||
+|#2463|rule builder; then its arms in turn||
+|#1796|rule builder; on a branch till #692's 13 trial finds the reading's change ahead; pair|after #692|
+|#692, points 1 and 6|rule builder; a PR a point||
+|#767|rule builder; point 5||
+|#587|rule builder; it may change the floor's topics and what every role reads at its start||
+|#502, case 2|rule builder; it changes what every role reads at its start||
+|#593, points 4 and 12|rule builder; it changes what a builder reads at its start||
+|#650, #679 to #682, #707, #739, #907, #2553, #2612|rule builder||
+|#1046|rule builder|#2463|
+|#1052|rule builder|after #1046|
+|#1185|rule builder|#1052|
+|#2131|rule builder||
 
 ### Hooks, guards and the floor
 
-| Issue | Who | Waits on |
-| --- | --- | --- |
-| #2259, #2533, #786, #831 | rule builder | |
-| #2262 | rule builder | #2259 |
-| #2251 | rule builder; pair | |
-| #2350 | rule builder; pair | #2251 |
+|Issue|Who|Waits on|
+|---|---|---|
+|#2259, #2533, #786, #831|rule builder||
+|#2262|rule builder|#2259|
+|#2251|rule builder; pair||
+|#2350|rule builder; pair|#2251|
 | #1758 | strongest builder at high; a step a PR, in order; pair | |
 | #204 | builder; it changes what a builder and the orchestrator read at their start | |
 | #1822, #2224 | rule builder; pair | |
+|#1208|rule builder, comparison only||
 
 ### Reviews, lanes and the adviser
 
-| Issue | Who | Waits on |
-| --- | --- | --- |
-| #2043, its note's row "Stop paying for finished reviews" | rule builder | |
+|Issue|Who|Waits on|
+|---|---|---|
+|#3393|rule builder||
+|#2130, point 2|rule builder, point 1 with #1185||
 | #2336, #2338, #2337 | rule builder | |
-| #2278, #2371, #2387, #2411, #2043's four rows | rule builder | |
-| #1011, #1548's 4, 7, 9 and 16, #2428's last point | rule builder | #1548: #2391, #2411 |
-| #1957 | rule builder; floor rule 3's yes: comment 7591926525 | #1968 |
-| #974 | rule builder | |
-| #1060 | rule builder | #1052; after #974 |
+|#2278, #2371, #2387, #2411, #2043's four rows|rule builder||
+|#1011, #1548's 4, 7, 9 and 16, #2428's last point|rule builder|#1548: #2391, #2411|
+|#1957|rule builder; floor rule 3's yes: comment 7591926525|#1968|
+|#974|rule builder||
+|#1060|rule builder|#1052; after #974|
 | #1123, #1566 | rule builder | after #974 |
 | #1867 | rule builder; pair; a PR a point; point 3 only the design check's brief and review (the stand-in's bounds); not the `--page` note | |
 | #2385, #2391, #2384's rule part, #2227, #2241, #2252, #2253, #2293, #2587 to #2589, #2595 to #2597 | rule builder | |
@@ -84,9 +101,7 @@ Each issue in a row gets its own PR.
 
 | Issue | Who | Waits on |
 | --- | --- | --- |
-| #2535, #2352, #1992 | builder | |
 | #812 | middle builder for a test rework | |
-| #593, points 6, 7 widened, 10 and 11 | rule builder | #593's points 1 to 3 |
 | #308, #457 | rule builder | |
 | #355 | builder | |
 | #542, point 5 | rule builder | #457 |
@@ -130,6 +145,5 @@ They read and change no rule.
 | Issue | Who | Waits on |
 | --- | --- | --- |
 | #1490 | the owner | |
-| #278 | builder | a project's choice record first naming a Cargo dependency that ships |
 | #163, #187 | the owner | on hold |
 | #188, #189 | the owner | on hold, after #187 |

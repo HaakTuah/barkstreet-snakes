@@ -8,6 +8,9 @@
 // Node's own modules, and gh where no workflow's event says whose account holds the repository (hostAccount).
 // Last line: yes
 // Done: greenMain must hold commits without a passing push or with a scheduled or Windows check still held on them.
+// A shallow or unverified core fetch, failed pin comparison or failed manifest history read
+// must not decide an update, notice, reading or review exemption.
+import { isUtf8 } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,9 +20,10 @@ import { aCommit, aRepository, logged } from "./guards.mjs";
 import { slotRows } from "./manifest-rows.mjs";
 import { repoOf } from "./inbox.mjs";
 import { MIB, ownText } from "./own-read.mjs";
+import { own } from "./own-mend.mjs";
 import { MODULES, THERE, leftOut } from "./reading.mjs";
-import { elsewhere, guardProcess } from "./revision.mjs";
-import { gitExec } from "./git-entry.mjs";
+import { NULL_DEVICE, elsewhere, guardProcess, guardedEnv } from "./revision.mjs";
+import { gitExec, gitSync } from "./git-entry.mjs";
 import { entries, notesAt, quietAt } from "./sync-notes.mjs";
 import { LOOK, OWN, passed, checksAt } from "./main-checks.mjs";
 export { OWN, CUT_JOB } from "./main-checks.mjs";
@@ -34,11 +38,24 @@ export { NOTES } from "./sync-notes.mjs";
 // run in (revision.mjs's `elsewhere`): every call here and in release.mjs takes it, so each lands in the folder it names
 // and nowhere else, whoever imports it.
 export const plainEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !elsewhere.test(name)));
+
+// Read the original objects and their parents throughout a core history decision.
+// Keep the repository's shallow boundary but ignore local grafts. Git for Windows
+// warns on an empty path. Use the null device and turn off only the deprecation
+// hint Git gives when it opens a graft file, even an empty one (#3362).
+function historyOptions(options) {
+  const env = { ...(options.env ?? plainEnv()) };
+  for (const key of Object.keys(env)) if (/^GIT_((SHALLOW|GRAFT)_FILE|NO_REPLACE_OBJECTS)$/iu.test(key)) delete env[key];
+  return { ...options, env: guardedEnv({ ...env, GIT_GRAFT_FILE: NULL_DEVICE, GIT_NO_REPLACE_OBJECTS: "1" },
+    ["-c", "advice.graftFileDeprecated=false"]) };
+}
+export const coreGit = (args, options) => gitExec(args, historyOptions(options));
+
 // Git in the bare repository at `dir`, which every call names outright (--git-dir), never finding it from the folder it
 // runs in: git refuses that where its safe.bareRepository is `explicit`, as Git 3.0 makes it by default. Each script
 // that makes such a repository (fetchCore, sync.mjs, pure-sync.mjs, release.mjs) reaches it through this alone.
 export const inBare = (dir, args, options = {}) =>
-  gitExec([`--git-dir=${dir}`, ...args], { cwd: dir, env: plainEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options });
+  coreGit([`--git-dir=${dir}`, ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options });
 // An archive git wrote (`input`), unpacked into the folder `dir`, which the caller has just made and which holds nothing yet, never a project's checkout. Tar is run in that folder and
 // never given its path: GNU tar, as Git for Windows carries it, unquotes a backslash's escape in the path -C names
 // (`kits\now`, a line's end), and Windows' own tar, which the PATH may find first, knows no --force-local (#1212).
@@ -116,38 +133,205 @@ export function followsOf(manifest, host = null) {
 }
 
 // The core's main and its release tags, with their history, fetched into the empty folder `dir`, so that which commit
-// is past which can be told there. (`url` is the tests' own: every other caller takes the core's address.)
+// is past which can be told there. Tests substitute a local source for the core's address.
 export function fetchCore(dir, url = `https://github.com/${CORE}`) {
-  git(["init", "-q", "--bare", dir], dir); // (the folder named outright: never a repository git was pointed at)
-  git(["fetch", "-q", "--no-tags", url, "+refs/heads/main:refs/heads/main", "+refs/tags/release-*:refs/tags/release-*"], dir);
+  try {
+    git(["init", "-q", "--bare", dir], dir);
+    // Otherwise Git can skip refs from a shallow source and still succeed.
+    // Record its boundary in this disposable repository so we can reject it.
+    git(["fetch", "-q", "--no-tags", "--update-shallow", url, "+refs/heads/main:refs/heads/main", "+refs/tags/release-*:refs/tags/release-*"], dir);
+  } catch (error) {
+    if (error.refused) throw error;
+    throw new ReleaseHistoryError(own`The core's history could not be fetched. Mend: check access to the core and try again.`);
+  }
+  requireFullHistory(dir);
 }
 
+function shallowCore(dir) {
+  const depth = gitSync([`--git-dir=${dir}`, "rev-parse", "--is-shallow-repository"], historyOptions({ cwd: dir, encoding: "utf8" }));
+  if (!answered(depth) || !["true\n", "false\n"].includes(depth.stdout)) throw unreadable("the fetched core");
+  return depth.stdout === "true\n";
+}
+
+// A release reader can also be given an existing repository, without a fresh fetch.
+function requireFullHistory(dir) {
+  if (shallowCore(dir)) throw unreadable("the fetched core");
+}
+
+const ancestry = (older, newer) => ["merge-base", "--is-ancestor", older, newer];
+
 // Whether the commit `older` is `newer` or one it came from; false too where either is no commit there.
-export const past = (older, newer, dir) => SHA.test(older) && holds(["merge-base", "--is-ancestor", older, newer], dir);
+export const past = (older, newer, dir) => SHA.test(older) && holds(ancestry(older, newer), dir);
+
+// A listing can omit an unresolved ref. Only a confirmed absence permits fallback.
+// Before Git 2.43 (--exists), check both the exact ref and the symbolic name.
+export function absentRef(read, ref) {
+  const result = read("show-ref", "--exists", ref);
+  if (result.error || result.stdout) return false;
+  if (result.status !== 129) return result.status === 2;
+  return [["show-ref", "--verify", "--quiet"], ["symbolic-ref", "--quiet"]].every(args => {
+    const probe = read(...args, ref);
+    return probe.status === 1 && !probe.error && !probe.stdout && !probe.stderr;
+  });
+}
+
+const projectGit = (args, encoding) => gitSync(args, {
+  encoding, env: { ...plainEnv(), GIT_NO_LAZY_FETCH: "1" }, maxBuffer: 1 << 26,
+  stdio: ["ignore", "pipe", "pipe"],
+});
+const projectRead = (...args) => projectGit(args, "utf8");
+const answered = r => r.status === 0 && !r.error && !r.signal && !r.stderr.length;
+const manifestError = () => new ReleaseHistoryError(own`Git could not read the history of core-manifest.md. Mend: restore the project's Git history in a complete clone and try again to check whether the project needs a whole reading.`);
+
+// A project can have its first copy before its first commit. Check the exact
+// branch: trimming whitespace or replacing invalid bytes can name another one.
+function unbornBranch() {
+  const head = projectGit(["symbolic-ref", "--quiet", "HEAD"], "buffer");
+  if (!answered(head) || !isUtf8(head.stdout)) return false;
+  const line = head.stdout.toString();
+  if (!line.startsWith("refs/heads/") || !line.endsWith("\n") || line.includes("\0")) return false;
+  const ref = line.slice(0, -1);
+  const valid = projectRead("check-ref-format", ref);
+  return answered(valid) && !valid.stdout && absentRef(projectRead, ref);
+}
+
+function manifestCommits(manifest, rev) {
+  const log = projectRead("log", "--format=%H", "-n", "200", rev, "--", manifest);
+  if (!answered(log)) {
+    if (rev === "HEAD" && log.status === 128 && !log.error && !log.signal && unbornBranch()) return [];
+    throw manifestError();
+  }
+  // Accept only complete records, including in a SHA-256 project.
+  if (!/^(?:(?:[0-9a-f]{40}|[0-9a-f]{64})\n){0,200}$/u.test(log.stdout)) throw manifestError();
+  return [rev, ...log.stdout.split("\n").slice(0, -1)];
+}
+
+function manifestPin(manifest, commit) {
+  const found = projectRead("show", `${commit}:${manifest}`);
+  if (answered(found)) return readCore(found.stdout).pin;
+  // The path may be absent at HEAD or at a commit that deleted it.
+  const entry = projectRead("ls-tree", "-z", "--name-only", commit, "--", manifest);
+  if (answered(entry) && entry.stdout === "") return null;
+  throw manifestError();
+}
 
 // The pins the manifest named before `pin`, read from the project's history at `rev` (the sync's HEAD, the proof's
 // base), newest first, `rev` itself first: each other commit of the core's main, fetched to `dir`, that a "Core:" line
 // of it named, the first the pin before. Their kits are how the one process, and the proof that renders it, know a file
 // an earlier kit wrote and no sync since wrote again, as one before the process came (#1246, point 5).
 export function pinsBefore(manifest, pin, dir, rev = "HEAD") {
-  const run = args => { try { return gitExec(args, { encoding: "utf8", env: plainEnv(), stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 }); } catch { return null; } };
-  const commits = (run(["log", "--format=%H", "-n", "200", rev, "--", manifest]) ?? "").split("\n").filter(Boolean), pins = [];
-  for (const c of [rev, ...commits]) {
-    const text = run(["show", `${c}:${manifest}`]);
-    let was = null;
-    try { was = text === null ? null : readCore(text).pin; } catch { /* (a line out of its form names no pin) */ }
-    if (was && was !== pin && !pins.includes(was) && past(was, "refs/heads/main", dir)) pins.push(was);
+  const pins = [];
+  for (const c of manifestCommits(manifest, rev)) {
+    const was = manifestPin(manifest, c);
+    if (was && was !== pin && !pins.includes(was) && pinOnLine(was, "refs/heads/main", dir)) pins.push(was);
   }
   return pins;
+}
+
+export class ReleaseHistoryError extends Error {}
+const unreadable = name => new ReleaseHistoryError(own`Git could not verify the history of ${name}. Mend: check that main and the release tags were fetched with their full history, then try again.`);
+
+// Only an ordinary exit 1 can be a negative answer. Keep Git's own guard refusal and its mend intact.
+function readHistory(dir, name, args) {
+  try { return git(args, dir); }
+  catch (e) {
+    if (e.refused) throw e;
+    if (args[0] === "merge-base" && (e.stderr || e.stdout)) throw unreadable(name);
+    if (e.status === 1 && !e.signal && !e.code) return null;
+    throw unreadable(name);
+  }
+}
+
+// Both revisions are required. A negative answer here can authorise a write.
+const projectPin = "the project pin";
+export const pinAncestor = (older, newer, dir) =>
+  readHistory(dir, projectPin, ancestry(older, newer)) !== null;
+
+// A manifest can name an object the fetched core does not hold. Only Git's
+// explicit answer excludes it. A failed lookup is not evidence of absence.
+const objectTypes = ["cat-file", "--batch-check=%(objecttype)"];
+function pinIsCommit(pin, type) {
+  if (type === "commit\n") return true;
+  if ([`${pin} missing\n`, "tree\n", "blob\n", "tag\n"].includes(type)) return false;
+  throw unreadable(projectPin);
+}
+
+export function pinOnLine(pin, line, dir) {
+  if (!SHA.test(pin)) return false;
+  const result = gitSync([`--git-dir=${dir}`, ...objectTypes],
+    historyOptions({ cwd: dir, encoding: "utf8", input: `${pin}\n` }));
+  if (result.error || result.signal || result.status !== 0 || result.stderr) throw unreadable(projectPin);
+  return pinIsCommit(pin, result.stdout) && pinAncestor(pin, line, dir);
+}
+
+// A supplied repository's commit graph can outlive the objects it describes.
+// Both reports need evidence from the objects still available locally.
+function suppliedRead(dir, args, input = "") {
+  // Older Git ignores GIT_NO_LAZY_FETCH. Allow no transport to a promisor remote.
+  const env = { ...plainEnv(), GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+  return gitSync([`--git-dir=${dir}`, "-c", "core.commitGraph=false", ...args],
+    historyOptions({ cwd: dir, env, input, encoding: "utf8",
+      timeout: 10000, killSignal: "SIGKILL", maxBuffer: MIB }));
+}
+
+// Revision parsing can substitute a different branch or tag for a missing main.
+function suppliedMain(dir) {
+  const ref = suppliedRead(dir, ["show-ref", "--verify", "--hash", "refs/heads/main"]);
+  if (!answered(ref) || !/^[0-9a-f]{40}\n$/u.test(ref.stdout)) throw unreadable("the core's main");
+  return ref.stdout.slice(0, -1);
+}
+
+function visibleAncestor(pin, tip, dir) {
+  const types = suppliedRead(dir, objectTypes, `${tip}\n${pin}\n`);
+  if (!answered(types) || !types.stdout.startsWith("commit\n")) throw unreadable(projectPin);
+  if (!pinIsCommit(pin, types.stdout.slice("commit\n".length))) return false;
+  const match = suppliedRead(dir, ancestry(pin, tip));
+  if (match.error || match.signal || match.stdout || match.stderr || ![0, 1].includes(match.status)) throw unreadable(projectPin);
+  return match.status === 0;
+}
+
+// Even a nonshallow repository can lack the line or a parent. Count reachable
+// roots without reading their messages. In a shallow repository Git can list
+// a cutoff as a root, so inspect the real parent lines in --header instead.
+// At a true root the author follows the tree immediately.
+function reachesOnlyRoots(line, dir) {
+  const shallow = shallowCore(dir);
+  const roots = suppliedRead(dir, ["rev-list", "--max-parents=0", shallow ? "--header" : "--count", line, "--"]);
+  if (!answered(roots)) return false;
+  const records = roots.stdout;
+  if (!shallow) return /^[1-9][0-9]*\n$/u.test(records);
+  return records.endsWith("\0") && records.slice(0, -1).split("\0")
+    .every(record => /^[0-9a-f]{40}\ntree [0-9a-f]{40}\nauthor /u.test(record));
+}
+
+// A visible path proves ancestry. Excluding the pin requires readable
+// history on the compared line, regardless of other branches.
+export function pinInSuppliedHistory(pin, line, dir) {
+  const tip = line === "refs/heads/main" ? suppliedMain(dir) : line;
+  if (!SHA.test(tip) || !SHA.test(pin)) throw unreadable(projectPin);
+  if (visibleAncestor(pin, tip, dir)) return true;
+  if (!reachesOnlyRoots(tip, dir)) throw unreadable(projectPin);
+  return false;
+}
+
+function releaseCommit(dir, name) {
+  const ref = `refs/tags/${name}`;
+  const sha = readHistory(dir, name, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  if (sha && SHA.test(sha)) return sha;
+  // A failed commit lookup alone cannot distinguish a noncommit tag from a missing object.
+  if (sha === null && ["tree", "blob"].includes(readHistory(dir, name, ["cat-file", "-t", `${ref}^{}`]))) return null;
+  throw unreadable(name);
 }
 
 // Every tag there with a release's name, by its number, lowest first, with the commit it stands on: followed through
 // to a commit however the tag was made (a tag of a tag too), so a release is never anything but a commit; null where
 // it leads to none.
 export function namedReleases(dir) {
-  return git(["for-each-ref", "--format=%(refname:strip=2)", "refs/tags/"], dir).split("\n")
+  const tags = readHistory(dir, "the release tags", ["for-each-ref", "--format=%(refname:strip=2)", "refs/tags/"]);
+  if (tags === null) throw unreadable("the release tags");
+  return tags.split("\n")
     .map(name => ({ name, n: Number(RELEASE.exec(name)?.[1]) })).filter(r => Number.isSafeInteger(r.n))
-    .map(r => { let sha = null; try { sha = git(["rev-parse", "--verify", "--quiet", `refs/tags/${r.name}^{commit}`], dir); } catch { /* (no commit) */ } return { ...r, sha: SHA.test(sha ?? "") ? sha : null }; })
+    .map(r => ({ ...r, sha: releaseCommit(dir, r.name) }))
     .sort((a, b) => a.n - b.n);
 }
 
@@ -155,11 +339,14 @@ export function namedReleases(dir) {
 // counts only where its name is a release's, its commit is one of `line` (main, or another commit whose history is
 // read, as adoption.mjs reads a commit measured), and it is at or past the release numbered before it: a tag on
 // anything else, or one numbered high on an older commit by mistake, is no release, so the newest by number is always
-// the newest in that history too.
+// the newest in that history too. Unlike a project pin, each release's history must be readable.
 export function releasesIn(dir, line = "refs/heads/main") {
+  requireFullHistory(dir);
   const kept = [];
   for (const r of namedReleases(dir)) {
-    if (r.sha && past(r.sha, line, dir) && (!kept.length || past(kept.at(-1).sha, r.sha, dir))) kept.push(r);
+    if (!r.sha || readHistory(dir, r.name, ancestry(r.sha, line)) === null) continue;
+    if (kept.length && readHistory(dir, r.name, ancestry(kept.at(-1).sha, r.sha)) === null) continue;
+    kept.push(r);
   }
   return kept.reverse();
 }
@@ -168,16 +355,16 @@ export function releasesIn(dir, line = "refs/heads/main") {
 // the core has cut none. A pin at or past the newest release has nothing to take: a project never goes back.
 export function newestRelease(pin, dir) {
   const [newest] = releasesIn(dir);
-  return newest ? { ...newest, moved: newest.sha !== pin && past(pin, newest.sha, dir) } : null;
+  return newest ? { ...newest, moved: newest.sha !== pin && pinOnLine(pin, newest.sha, dir) } : null;
 }
 
 // Whether a copy at `old` is older than the core's last two releases: a commit of main from before the second newest
 // release, so that a sync from it jumps past two at least (tasks/core-reading.md, "A project is read against the core
 // once, then for what each release changes"; #464). False where the core has cut fewer than two, or `old` is no
 // commit of main there.
-export function jumped(old, dir) {
-  const [, second] = releasesIn(dir);
-  return !!second && past(old, "refs/heads/main", dir) && !past(second.sha, old, dir);
+export function jumped(old, dir, releases = releasesIn(dir)) {
+  const [, second] = releases;
+  return !!second && pinOnLine(old, "refs/heads/main", dir) && !pinAncestor(second.sha, old, dir);
 }
 
 // A trial may reach further back than the usual search. Keep every newer first parent: a release job
@@ -220,11 +407,11 @@ export function greenMain(dir, ask = undefined, depth = 30, now = () => performa
 // one that failed or was cancelled, a list read only in part, and a commit no check has run on yet each hold it, so a
 // release never stands on a commit whose checks the core's own main has not passed. Nothing is guessed: a list in any
 // other form holds it too.
-export function held(list, own = OWN) {
+export function held(list, excludedPath = OWN) {
   const runs = list?.workflow_runs;
   if (!Array.isArray(runs) || !Number.isSafeInteger(list.total_count)) return ["the list of the checks on it could not be read"];
   if (list.total_count !== runs.length) return [`${list.total_count} runs stand on it and ${runs.length} were read`];
-  const checks = runs.filter(r => r?.path !== own);
+  const checks = runs.filter(r => r?.path !== excludedPath);
   const reasons = checks.filter(r => !passed(r)).map(r => `${r?.name ?? "a check"}: ${r?.status === "completed" ? r.conclusion : r?.status ?? "unreadable"}`);
   if (!reasons.length && !checks.some(r => r.conclusion === "success")) reasons.push("no check has passed on it yet");
   return reasons;

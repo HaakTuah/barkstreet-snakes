@@ -30,12 +30,17 @@
 //                                                the time, as the sync runs it, so the sync's pull request stays a pure
 //                                                sync (sync.mjs, beside this file)
 //   node core/scripts/steps.mjs --done           the leads of the steps read done, as JSON, for the sync's report
+// Last line: yes
+// Done: account for partial writes and refuse recovery that could discard a later change.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { differencesOf } from "./manifest-reads.mjs";
 import { FOLDER as NOTES_FOLDER, NOTES } from "./sync-notes.mjs";
 import { READ_MOST, ownFiles } from "./own-files.mjs";
+import { LARGE_LIST, gitPaths } from "./shape-files.mjs";
+import { named, setupFiles } from "./mutation-tools.mjs";
+import { selectionRuns, strengthNamed } from "./step-checks-tests.mjs";
 import { readNothing, saidOf } from "./read-nothing.mjs";
 import { started } from "./started.mjs";
 import { parseYaml } from "./parse-yaml.mjs";
@@ -45,7 +50,7 @@ import { Busy, held, writeShrunk, writeTotal } from "./step-writers.mjs";
 import { ASIDE, asideName, pinsBack, pinsOf, stashed } from "./sync-pins.mjs";
 import { installed, listed, notInstalled } from "./packages.mjs";
 import { guardProcess } from "./revision.mjs";
-import { gitExec } from "./git-entry.mjs";
+import { Unwritten, recovery, writtenSoFar } from "./step-targets.mjs";
 import { own as ownMend } from "./own-mend.mjs";
 guardProcess();
 
@@ -59,9 +64,27 @@ export { callers } from "./step-checks-ready.mjs";
 // The entries' leads, in the order the notes hold them: "12 November 2026, builders named by role" (sync-notes.mjs).
 export { leads } from "./sync-notes.mjs";
 
+// Keep the names Git can hide even from a clean status (skip-worktree and
+// assume-unchanged). An ordinary deletion still leaves the working list.
+function checkout(root) {
+  const skipped = new Set();
+  const paths = gitPaths(["ls-files", "-v", "-z", "--cached", "--others", "--exclude-standard"], root, LARGE_LIST);
+  const names = paths.map(row => {
+    const file = row.slice(2);
+    if (!row.startsWith("H ") && !row.startsWith("? ")) skipped.add(file);
+    return file;
+  });
+  const inventory = ownFiles(root, names);
+  // safe() accepts an absent path but rejects a dangling or unreadable entry.
+  for (const f of inventory.missing) if (!skipped.has(f) && !inventory.safe(f)) skipped.add(f);
+  return { ...inventory, skipped: [...skipped] };
+}
+
 // The project at `root`, as the checks read it: its files as git lists them (committed or not, ignored ones left out),
 // a file's text (null where it is not there), its manifest's slots and differences, and its workflows' YAML.
-export function project(root, { listed, read, safe, unread } = ownFiles(root)) {
+/** @param {ReturnType<typeof ownFiles> & { skipped?: string[] }} [inventory] */
+export function project(root, inventory = checkout(root)) {
+  const { listed, read, safe, unread, skipped = [] } = inventory;
   const manifest = read("core-manifest.md") ?? "";
   const differences = differencesOf(manifest);
   const workflows = Object.fromEntries(listed.filter(f => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f)).map(f => {
@@ -70,7 +93,7 @@ export function project(root, { listed, read, safe, unread } = ownFiles(root)) {
     try { yaml = parseYaml(text); } catch { /* (a workflow this reader cannot read: a check that needs it says so) */ }
     return [f.slice(".github/workflows/".length), { text, yaml }];
   }));
-  return { root, files: listed, read, safe, unread, manifest, differences, workflows };
+  return { root, files: listed, skipped, read, safe, unread, manifest, differences, workflows };
 }
 
 // Where the project's run of each check finds its config, and its calls to the core's workflows: check-configs.mjs,
@@ -92,11 +115,19 @@ export const declared = (p, step) => p.differences.some(l => l.includes(`"${step
 // A step's check run where the session fetched its tools ("fetched"), or null where one is not there.
 export const fetched = (step, env = process.env) => step.fetched?.tools.every(t => env[t]) ? step.fetched.check : null;
 
+// These checks need the inventory to identify project choices and render their own commands at the declared copy.
+const testSetup = step => [named, strengthNamed, selectionRuns].includes(step.check);
+const forSteps = (root, steps) => project(root, steps.some(testSetup) ? setupFiles(root) : undefined);
+
 // The steps not done in the project at `root`: each { lead, owner, work, cost, mend }. A check that throws is not read as
 // done: it is reported, with what went wrong. `host`, what GitHub answered (host.mjs's readHost), runs the steps read on
 // the host too; one of those that cannot read what it needs is listed in `hostUnread`, { lead, why }, and not reported.
 export function notDone(root, steps = STEPS, host = null) {
-  const p = project(root), copy = copyAt(p);
+  return pending(forSteps(root, steps), steps, host);
+}
+
+function pending(p, steps, host) {
+  const { root } = p, copy = copyAt(p);
   // (a path of the project's own files outside the copy, a file or a folder: what a mend names as the core's is the copy's
   // and never that)
   const mine = p.files.filter(f => !f.startsWith(copy)), own = at => mine.some(f => f === at || f.startsWith(`${at}/`));
@@ -111,12 +142,14 @@ export function notDone(root, steps = STEPS, host = null) {
     }
     // (the entries and the checks say core/, the starter kit's path for the copy; a project that keeps it elsewhere is
     // told its own: #628. `unread`: its check could not read the project, which attached.mjs counts neither way)
-    if (mend) out.push({ lead: step.lead, owner: typeof step.owner === "function" ? !!step.owner(host) : !!step.owner, work: !!step.work, cost: step.cost, mend: mendAt(mend, copy, own), unread });
+    // Translating an already located command can double a path like core/scripts/.
+    const located = !unread && testSetup(step);
+    if (mend) out.push({ lead: step.lead, owner: typeof step.owner === "function" ? !!step.owner(host) : !!step.owner, work: !!step.work, cost: step.cost, mend: located ? mend : mendAt(mend, copy, own), unread });
   }
   out.unread = p.unread;
   out.hostUnread = hostUnread;
   out.copy = copy;
-  try { out.nothing = readNothing(p.root, p.manifest, p.read); } catch (e) { out.nothing = null; out.nothingWhy = plain(e.message, root); }
+  try { out.nothing = readNothing(p.root, p.manifest, p.read, p); } catch (e) { out.nothing = null; out.nothingWhy = plain(e.message, root); }
   return out;
 }
 
@@ -124,7 +157,7 @@ export function notDone(root, steps = STEPS, host = null) {
 // by its lead alone (sync.mjs; #1264, point 2). A step read on the host alone, by no check, by one that leaves a part to
 // a review (`partly`), or that the manifest's "Differences" leaves undone, is none, and its entry is given in full.
 export function doneLeads(root, steps = STEPS) {
-  const p = project(root), missed = new Set(notDone(root, steps).map(m => m.lead));
+  const p = forSteps(root, steps), missed = new Set(pending(p, steps, null).map(m => m.lead));
   return steps.filter(s => !declared(p, s) && (s.check ?? fetched(s)) && !s.partly && !missed.has(s.lead)).map(s => s.lead);
 }
 
@@ -148,7 +181,10 @@ function writeStep(root, copy, busy, step) {
   if (declared(p, step)) return null;
   try { if (step.check && !step.check(p)) return null; } catch (e) { return { lead, why: `its check could not read the project (${plain(e.message, root)})` }; }
   let wrote;
-  try { wrote = step.write(p, busy); } catch (e) { return { lead, why: lower(plain(e.message, root)), ...(e instanceof Busy ? { busy: e.file } : {}) }; }
+  try { wrote = step.write(p, busy); } catch (e) {
+    const partial = writtenSoFar(p), why = lower(plain(e.message, root));
+    return partial.length ? { lead, wrote: partial, mend: why } : { lead, why, ...(e instanceof Busy ? { busy: e.file } : {}) };
+  }
   if (!wrote.length) return null;
   let mend;
   try { mend = step.check ? step.check(project(root)) : null; } catch (e) { mend = `its check could not read the project after it (${plain(e.message, root)})`; }
@@ -168,8 +204,8 @@ function measuredAgain(first, last) {
 // each { lead, wrote (the files it wrote), mend (what is left of the step, null where it is done now), left (its step's
 // `left`, which no check reads and never throws; #1289) } or { lead, why } where it wrote nothing (it could not run, or its
 // check could not read the project). `merge` is the one process's key merge (converge.mjs, `merged`; #1095, point 5).
-export function written(root, steps = STEPS, merge = null) {
-  const busy = held(root), copy = copyAt(project(root));
+export function written(root, steps = STEPS, merge = null, busy = held(root)) {
+  const copy = copyAt(project(root));
   // (a writer runs the copy's own scripts and reads what the copy holds: this script must be the copy's)
   if (path.resolve(root, copy) !== HERE) throw new Error(`the writers run only as the copy's own script, from the project's root: node ${copy}scripts/steps.mjs --write`);
   const writers = steps.filter(s => s.write), run = step => writeStep(root, copy, busy, step);
@@ -195,31 +231,28 @@ export function writeReport(done, how = null, name = ASIDE) {
     ...done.map(d => d.busy ? `- ${d.lead}: to write once this sync merges, since \`${shown(d.busy)}\` has changes not yet committed.` : d.why ? `- ${d.lead}: wrote nothing, since ${d.why}.` : `- ${d.lead}: to write once this sync merges (\`core/scripts/steps.mjs --write\` wrote ${d.wrote.map(f => `\`${shown(f)}\``).join(", ")}, and it was put back).`)].join("\n");
   const head = !wrote ? "The steps' writers wrote nothing (`core/scripts/steps.mjs --write`)."
     : how === "aside" ? `Written by the steps' writers (\`core/scripts/steps.mjs --write\`), then set aside in the stash "${name}", so this sync stays a pure one: ${later} run \`git stash list\` and \`git stash pop stash@{N}\`, N the number it gives the stash "${name}", never another of the writers' from an earlier run (or \`node core/scripts/steps.mjs --write\` again, with the same \`--writers <n>\` if the sync had one) and commit them in a pull request of its own, with the usual reviews.${kept}`
-    : how === "put back" ? `Written by the steps' writers (\`core/scripts/steps.mjs --write\`), and put back as they stood, since git could not set them aside, so this sync stays a pure one: ${later} run \`node core/scripts/steps.mjs --write\` and commit what it writes in a pull request of its own, with the usual reviews.${kept}`
+    : how === "put back" ? `Written by the steps' writers (\`core/scripts/steps.mjs --write\`), and put back as they stood, since git could not safely set them aside, so this sync stays a pure one: ${later} run \`node core/scripts/steps.mjs --write\` and commit what it writes in a pull request of its own, with the usual reviews.${kept}`
     : `Written by the steps' writers (\`core/scripts/steps.mjs --write\`): commit them in a pull request of their own, with the usual reviews.${kept}`;
   return [head, ...done.map(d => d.why ? `- ${d.lead}: wrote nothing, since ${d.why}.` : `- ${d.lead}: wrote ${d.wrote.map(f => `\`${shown(f)}\``).join(", ")}${d.mend ? `; still to do: ${d.mend}` : "; the step is done"}${d.left ? `; left to the project: ${d.left}` : ""}.`)].join("\n");
 }
 // What the writers wrote set aside in a stash, so the tree stands as it stood before them; where git cannot make one (no
-// name to make it under, a file it refuses), each file put back as it stood, and false: a file git holds taken back from
-// its last commit, index and tree, since a writer writes none with changes not yet committed, and a new one taken out.
-// Paths are read as written, never as patterns. The pins as they stood, the manifest's `Core:` line and each call to the
-// core's workflows, are put back after either, so a pin the sync moved stays in its pull request (#1094; #1248, point 4). (`push`, git's own, is given another only by the test, to fail.)
-export function setAside(root, files, push = stashed(root, files, ASIDE)) {
-  const pins = pinsOf(root, files), back = () => {
-    for (const f of pinsBack(root, pins)) console.log(ownMend`note ${f}: the sync's pins in it were not put back, since the writers changed how many it holds. Mend: set its \`Core:\` line and each call to the core's workflows to the commit the sync moved the core's copy to, before the sync's pull request is committed`);
+// name to make it under, a file it refuses or permissions it would lose), return false after putting back each
+// verified original directly and removing the new files. Any failure to finish recovery must reach the caller.
+// Paths are literal. After a successful stash restore the pins so the sync's move stays in its pull request.
+export function setAside(root, files, push = stashed(root, files, ASIDE), busy = undefined) {
+  const pins = pinsOf(root, files), back = verify => {
+    for (const f of pinsBack(root, pins, verify)) console.log(ownMend`note ${f}: the sync's pins in it were not put back, since the writers changed how many it holds. Mend: set its \`Core:\` line and each call to the core's workflows to the commit the sync moved the core's copy to, before the sync's pull request is committed`);
   };
+  const { canStash, restore } = recovery(root, files, busy);
+  let pushed = canStash;
+  try { if (canStash) push(); } catch { pushed = false; }
   try {
-    push();
-    back();
-    return true;
+    const verify = restore(pushed);
+    if (pushed) back(verify);
   } catch {
-    const tracked = gitExec(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...files], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
-    gitExec(["--literal-pathspecs", "reset", "-q", "--", ...files], { cwd: root, stdio: "ignore" });
-    if (tracked.length) gitExec(["--literal-pathspecs", "checkout", "-q", "HEAD", "--", ...tracked], { cwd: root, stdio: "ignore" });
-    for (const f of files.filter(f => !tracked.includes(f))) fs.rmSync(path.join(root, f), { force: true });
-    back();
-    return false;
+    throw new Unwritten("recovery stopped before all writes were put back. Preserve local work and check the index, working tree and stash list before retrying");
   }
+  return pushed;
 }
 const lower = text => text.replace(/^[A-Z](?=[a-z ])/u, c => c.toLowerCase());
 export { ASIDE };
@@ -238,12 +271,12 @@ const stop = started(import.meta.url) ? packagesFirst() : null;
 if (stop) { if (!process.argv.includes("--aside")) console.log(stop); } // (the sync's run of the writers, after the steps', does not say it twice)
 else if (started(import.meta.url) && process.argv.includes("--write")) {
   import("./converge.mjs").then(({ merged }) => {
-    const root = process.cwd(), done = written(root, STEPS, merged), aside = process.argv.includes("--aside"), files = [...new Set(done.flatMap(d => d.wrote ?? []))];
+    const root = process.cwd(), busy = held(root), done = written(root, STEPS, merged, busy), aside = process.argv.includes("--aside"), files = [...new Set(done.flatMap(d => d.wrote ?? []))];
     // (at a sync, a writer kept from a file the sync changed: all are put back, never a part set aside, and written once it merges)
     const again = aside && done.some(d => d.busy);
-    if (again && files.length) setAside(root, files, () => { throw new Error("put back: written again once the sync merges"); });
+    if (again && files.length) setAside(root, files, () => { throw new Error("put back: written again once the sync merges"); }, busy);
     const name = asideName(root);
-    console.log(writeReport(done, again ? "again" : !aside || !files.length ? null : setAside(root, files, stashed(root, files, name)) ? "aside" : "put back", name));
+    console.log(writeReport(done, again ? "again" : !aside || !files.length ? null : setAside(root, files, stashed(root, files, name), busy) ? "aside" : "put back", name));
   }).catch(e => {
     console.error(ownMend`FAIL: the steps' writers could not run here (${plain(e.message)}). Mend: run it as the copy's own script, node core/scripts/steps.mjs --write, from the project's root, a git repository`);
     process.exitCode = 1;

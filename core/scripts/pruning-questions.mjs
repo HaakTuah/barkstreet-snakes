@@ -2,17 +2,15 @@
 // each from a record, never a guess, and the step that follows from them. Pure functions over a rule, what holds it,
 // the workflows' steps, the staged cases and the prunings' counts (pruning-record.mjs's record); pruning-list.mjs
 // prints them. Node's own modules.
-//   - Does it change what happens? Yes where a staged case that holds it failed with it taken out, a step that runs its
-//     check failed on a pull request in any span the record counts ("fired", summed by ever()), or an issue marked
-//     `correction` names it on a line "Rule:" as one that would have prevented it ("prevented", summed alike); no where
-//     its cases passed without it and at least one holds it whole. A workflow can mention a check without running
-//     it on core pull requests, and an exemption can work without failing. The record proves neither execution of
-//     the check nor its purpose from a quiet step. Rare and severe harm is judged by staged cases alone.
-//   - Does it reach the session when its case comes up? Yes where it is read at a role's or its tool's start, its file
+//   - Does it change what happens? A verified failure without it or a preventive correction naming it supports
+//     yes. A no needs every case passing without it, at least one holding it whole, and no evidence gaps.
+//     Step counts alone cannot identify a rule violation or exclude one. Rare and severe harm is judged by
+//     staged cases alone.
+//   - Does it reach the session when its case comes up? Yes where it is classified as startup reading, its file
 //     says when scripts/reading.mjs picks it for a task, or a check holds it. These routes indicate possible reach.
 //     A script path in Claude settings gives no evidence that a hook ran.
-//   - What does it cost where it lives? Its bytes, read at a start by each merged pull request of the span ("merged";
-//     at a tool's start, by at most each), or on need each time a merged pull request's line "Read for it:" named its
+//   - What does it cost where it lives? Estimate one copy per merged PR at startup ("merged", an upper bound
+//     for a tool), or on need one per merged PR whose line "Read for it:" named its
 //     file ("picked", by file); its checks' run time (the median seconds of each step that runs one, check-cost.mjs's);
 //     the bugs of the span from the owner's account whose text names one of its checks or a check's test ("bugs", by
 //     path); and the review rounds its findings caused ("rounds").
@@ -83,7 +81,7 @@ function sumFires(done, steps, unread) {
   return done.some(x => x.fired) ? fired : undefined;
 }
 
-// The counts that say a rule changed what happens, over every recorded pruning `p` (pruning-record.mjs's ordered()):
+// The counts used by the first question over every recorded pruning `p` (pruning-record.mjs's ordered()):
 // the newest, with `fired` and `prevented` summed over each that counted them and `from` the start of the first;
 // `whole`, whether that start reaches back to the core's start, `since` (a day, or null where git cannot say).
 export function ever(p, since, steps) {
@@ -100,9 +98,9 @@ const times = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const counted = x => typeof x === "number";
 
 // Keep the sources of a yes for the short note, which omits the detailed reasons.
-function yesFrom(cases, steps = [], corrections = []) {
-  const sources = [cases.length && "case", steps.length && "step", corrections.length && "correction"].filter(Boolean);
-  return { answer: "yes", why: [...cases, ...steps, ...corrections], sources };
+function yesFrom(cases, corrections = [], observations = []) {
+  const sources = [cases.length && "case", corrections.length && "correction"].filter(Boolean);
+  return { answer: "yes", why: [...cases, ...corrections, ...observations], sources };
 }
 
 // Does it change what happens: { answer: "yes" | "no" | "unread", why: [...], sources? }. `checks`, the rule's checks;
@@ -115,8 +113,8 @@ export function changes({ key, checks, partial, runs, cases, harm, now, texts })
     : { answer: "unread", why: ["it guards against rare and severe harm, judged by its staged case alone, and no case that holds it ran without it"] };
   const steps = [...new Set(runs.flat())];
   const failures = byFires(steps, now), corrections = byCorrections(now.prevented?.[key] ?? 0);
-  if (yes.length || failures.length || corrections.length) return yesFrom(yes, failures, corrections);
-  const unread = gapsForNo({ checks, partial, runs, cases, now }, unrun);
+  if (yes.length || corrections.length) return yesFrom(yes, corrections, failures);
+  const unread = gapsForNo({ checks, partial, runs, cases, now }, [...unrun, ...failures]);
   if (unread.length) return { answer: "unread", why: unread };
   if (steps.length) no.push(`no recorded step failure from ${now.from} to ${now.to ?? now.at} (${steps.join("; ")})`);
   return { answer: "no", why: [...no, "no correction names it"] };
@@ -148,19 +146,21 @@ function byCases(key, cases, now, texts) {
   return { yes, no, gaps };
 }
 
-// That a step of `steps`, which run a rule's checks, failed on a pull request in the span, or nothing.
+// Even a step naming just one script can fail during setup or while checking another rule (#3357).
 function byFires(steps, now) {
   const fired = steps.filter(x => (now.fired?.[x] ?? 0) > 0);
-  return fired.length ? [`${times(fired.reduce((sum, x) => sum + now.fired[x], 0), "recorded step failure")} on pull requests (${fired.join("; ")})`] : [];
+  if (!fired.length) return [];
+  const total = fired.reduce((sum, x) => sum + now.fired[x], 0);
+  return [`${times(total, "recorded step failure")} on pull requests (${fired.join("; ")}). The count cannot identify which rule mattered`];
 }
 
 // That `n` corrections name a rule as one that would have prevented them, or nothing.
 const byCorrections = n => (n ? [`${times(n, "correction")} name${n === 1 ? "s" : ""} it as one that would have prevented ${n === 1 ? "it" : "them"}`] : []);
 
 // Collect the gaps that prevent a no, including limits on what silence can show.
-function gapsForNo({ checks, partial, runs, cases, now }, unrun) {
+function gapsForNo({ checks, partial, runs, cases, now }, unresolved) {
   if (!checks.length && !cases.length) return ["no check or staged case holds it, and a correction, its one record left, says only yes: it is judged once a check or staged case holds it"];
-  const gaps = [...unrun, ...countGaps(checks, runs, now)];
+  const gaps = [...unresolved, ...countGaps(checks, runs, now)];
   if (!gaps.length && cases.length) return gaps;
   if (checks.length && partial) gaps.push("its checks hold it only in part");
   return gaps.length ? gaps : ["the record does not prove a check ran on a core pull request to enforce a requirement or prohibition. An exemption can work without a failure"];
@@ -180,14 +180,17 @@ function countGaps(checks, runs, now) {
   ];
 }
 
+// The pruning groups all tools/ rules together, including guides selected only for some tasks.
+export const DELIVERY = { role: "classified as role startup", tool: "tool startup assumed from the file path", need: "read on need" };
+
 // Does it reach the session when its case comes up: { answer: "yes" | "no", why: [...] }. `where`: "start" (a role's),
 // "tool" (its tool's) or "need"; `called`, what its file's opening says picks it for a task, or null; `picks`, how often a
 // merged pull request named its file; `hooks`, the script paths found by hooksOf.
 export function reaches({ checks, where, called, picks, hooks }) {
   const how = [], hooked = checks.filter(c => hooks.has(c)), failing = checks.filter(c => !hooks.has(c));
-  if (where === "start") how.push("read at a role's start");
-  if (where === "tool") how.push("read at its tool's start");
-  if (called) how.push(`picked for the task by scripts/reading.mjs, for ${called}${counted(picks) ? `, ${times(picks, "time")} in the span` : ""}`);
+  if (where === "start") how.push(DELIVERY.role);
+  if (where === "tool") how.push(DELIVERY.tool);
+  if (called) how.push(`scripts/reading.mjs can select it for ${called}${counted(picks) ? ` (${times(picks, "merged PR")} listed the file)` : ""}`);
   if (hooked.length) how.push(`Claude settings mention ${hooked.join(", ")}`);
   if (failing.length) how.push(`said by its check's failure, which names the mend (${failing.join(", ")})`);
   return how.length ? { answer: "yes", why: how } : { answer: "no", why: ["read at no start, picked for no task, said by no hook or check"] };
@@ -218,7 +221,7 @@ export function step(r, a) {
   if (a.changes.answer === "no" || a.reaches.answer === "no") {
     const question = a.changes.answer === "no" ? "does it change what happens" : "does it reach the session when its case comes up";
     return atStart
-      ? { step: "moves", question, what: `step 1, read at a start, it moves to a file read on need.${floor}` }
+      ? { step: "moves", question, what: `step 1, move from assumed startup to a file read on need.${floor}` }
       : { step: "goes", question, what: `step 2, read on need, it goes to the archive with its reason and its last numbers, free to return; one moved there goes only where nothing changed after its move.${floor}` };
   }
   if (atStart) return { step: "cheaper", question: "what does it cost where it lives", what: `it stays, and may be made cheaper: moved to a file read on need where its case still reaches it there, or its text made a check or a hook that says the mend.${floor}` };
@@ -227,13 +230,17 @@ export function step(r, a) {
 }
 
 // Whether a rule's checks cost anything the record counts: run time, bugs against them, review rounds its findings
-// caused. costOrder: the order of the rules that may be made cheaper, by those, then the bytes read.
+// caused. costOrder: the order of the rules that may be made cheaper, by those, then the estimated bytes.
 export const checkCost = c => [c.bugs, c.rounds, c.seconds].some(x => counted(x) && x > 0);
 export const costOrder = (x, y) => (y.bugs ?? 0) - (x.bugs ?? 0) || (y.rounds ?? 0) - (x.rounds ?? 0) || (y.seconds ?? 0) - (x.seconds ?? 0) || (y.read ?? -1) - (x.read ?? -1);
 
 // The cost as the list says it.
 export function costSaid(c) {
-  const where = c.where === "need" ? `read on need, its file picked ${counted(c.picks) ? times(c.picks, "time") : "an uncounted number of times"}` : `read at ${c.where === "tool" ? "its tool's start by at most" : "a role's start by"} each of ${counted(c.merged) ? c.merged : "an uncounted number of"} merged pull requests`;
+  const prs = n => counted(n) ? times(n, "merged PR") : "an uncounted number of merged PRs";
+  const where = c.where === "need" ? `on need × ${prs(c.picks)} listing the file under "Read for it:"`
+    : `assuming ${c.where === "tool" ? "tool" : "role"} startup × ${prs(c.merged)}`;
   const or = (x, say) => (counted(x) ? say(x) : "not counted");
-  return `${c.size} bytes, ${where}: ${or(c.read, x => `${c.where === "tool" ? "at most " : ""}${x} bytes`)} read in the span; its checks' run, ${or(c.seconds, x => `${x} s`)}; bugs against its check, script or test, ${or(c.bugs, x => String(x))}; review rounds its findings caused, ${or(c.rounds, x => x ? `at least ${x}` : "0")}`;
+  const estimate = c.where === "tool" ? `Estimated maximum ${or(c.read, x => `${x} bytes at one copy per PR`)}`
+    : `Span estimate ${or(c.read, x => `${x} bytes`)}`;
+  return `${c.size} bytes ${where}. ${estimate}; its checks' run, ${or(c.seconds, x => `${x} s`)}; bugs against its check, script or test, ${or(c.bugs, x => String(x))}; review rounds its findings caused, ${or(c.rounds, x => x ? `at least ${x}` : "0")}`;
 }

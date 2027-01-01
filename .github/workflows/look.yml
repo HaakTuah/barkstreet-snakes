@@ -24,6 +24,6 @@ jobs:
       pull-requests: read # the pull requests that stand idle, and the late review findings
       checks: read # the checks failed on the default branch
       statuses: read # the statuses on the default branch's newest commit
-    uses: HaakTuah/agent-core/.github/workflows/look.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    uses: HaakTuah/agent-core/.github/workflows/look.yml@16731a9c5eb47dc8cc8d43d41584340c26ac2bde
     secrets:
       PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
