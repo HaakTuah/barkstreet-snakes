@@ -39,6 +39,14 @@ These and the named Chromium components are test tools in `tools/licences.json`.
 Only the game's own fonts ship. Check the actual runner image, runtime packages and their terms before relying
 on a new image. The browser's licence does not cover every library its executable loads.
 
+Before import the host logs sorted `isolated-runtime` records for the files prepared for the test.
+Check `complete`, consecutive offsets and the total (up to 384 sources in batches of eight). Compare
+SHA-256 hashes for pinned Node and the unpackaged Chromium files against trusted releases. For system
+files, match the resolved `/usr` paths, hashes and installed package versions from `dpkg-query` against
+Ubuntu's package contents and copyright files. Package ownership alone cannot authenticate installed
+bytes. Missing or ambiguous attribution stops the run. A partial inventory can help locate a setup
+failure. Even a complete one cannot show that the container started or that a library loaded.
+
 The non-root test has loopback only. The connections suite alone lets Chromium use loopback for WebRTC.
 It still checks a real round trip between two windows. The launcher limits output and checks completion
 before reporting a summary or simulation fingerprint. Every invocation shares the job's first 18 minutes,
@@ -46,7 +54,10 @@ including checkout and setup, leaving two minutes for cleanup within the 20-minu
 
 The core's single-file timing reader cannot attribute a wrapped command. The launcher writes an
 `isolated-test` JSON record to the step log with job, commit, file, arguments, layout where applicable,
-elapsed milliseconds including setup and cleanup, and result. A killed step can leave no record.
+elapsed milliseconds including setup and cleanup, cleanup status and result. Cleanup is `never-started`
+when no Docker mutation began and no scratch remains, or `verified` after confirmed daemon and scratch
+removal. Either can accompany a failed test. Treat `uncertain` or a missing final record as unconfirmed
+cleanup and discard the VM.
 
 `node tools/isolation-test.mjs` checks the wiring and rejection paths with invented data. For live verification,
 use the first-party workflow on a disposable hosted Ubuntu x64 runner with cgroups v2. Check the selected tests,

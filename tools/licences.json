@@ -27,11 +27,12 @@
     { "name": "Docker Engine and CLI", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "Apache-2.0", "used": "scripts/isolated.mjs runs the game and its tests in disposable containers without pulling any image" },
     { "name": "GNU tar", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "GPL-3.0-or-later", "used": "scripts/isolated.mjs packs the temporary runtime, pages.yml extracts the site" },
     { "name": "GNU libc ldd", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "LGPL-2.1-or-later", "used": "scripts/isolated.mjs finds libraries for installed Node and browser binaries" },
+    { "name": "dpkg-query", "kind": "tool", "version": "Ubuntu runner's dpkg", "licence": "GPL-2.0-or-later", "used": "scripts/isolated.mjs reads the installed owners and versions of system files prepared for tests" },
 
     { "name": "actions/checkout", "kind": "action", "licence": "MIT", "used": "pages.yml, tests.yml and licences.yml" },
     { "name": "actions/download-artifact", "kind": "action", "licence": "MIT", "used": "pages.yml: main's built site, for its publish" },
     { "name": "actions/setup-node", "kind": "action", "licence": "MIT", "used": "tests.yml and licences.yml" },
     { "name": "actions/upload-artifact", "kind": "action", "licence": "MIT", "used": "pages.yml: the built site, and a pull request's preview for the core's preview workflow" }
   ],
-  "runnerAudit": "The 2 November 2026 date applies only to the original package audit. On 1 January 2027 the isolation tool review checked published terms for Git, Docker, GNU tar and ldd, Chromium and its named components, NSS, NSPR and the test fonts. The installed versions and transitive system libraries still depend on the runner image. No runner tool or test font ships with the game."
+  "runnerAudit": "The 2 November 2026 date applies only to the original package audit. On 1 January 2027 the isolation tool review checked published terms for Git, Docker, GNU tar, ldd, dpkg-query, Chromium and its named components, NSS, NSPR and the test fonts. The installed versions and transitive system libraries still depend on the runner image. No runner tool or test font ships with the game."
 }

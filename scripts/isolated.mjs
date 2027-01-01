@@ -56,6 +56,7 @@ function trustedFile(file, io, executable = false) {
 // Resolve Ubuntu's /lib links before passing a system file to the loader.
 function system(src) {
   const file = fs.realpathSync(src);
+  if (src === '/usr/bin/dpkg-query') need(file === src);
   need(/^\/usr\/(?:bin|lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?|share\/fonts\/truetype\/(?:liberation|noto))\/[\w.+-]+$/.test(file));
   return trustedFile(file, fs);
 }
@@ -63,6 +64,10 @@ function system(src) {
 // The runner image makes these two links to its Chromium snapshot. Require
 // a direct link and validate the target separately, all the way up to /.
 const chromiumDir = '/usr/local/share/chromium/chrome-linux/';
+const packs = ['resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudtl.dat', 'locales/en-US.pak'];
+const helpers = ['chrome_crashpad_handler', 'libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'libvulkan.so.1'];
+const snapshots = ['v8_context_snapshot.bin', 'snapshot_blob.bin', 'vk_swiftshader_icd.json'];
+const chromiumFiles = new Set(['chrome', ...packs, ...helpers, ...snapshots].map(name => chromiumDir + name));
 export function chromium(io) {
   let found = false;
   for (const link of ['/usr/bin/chromium', '/usr/bin/chromium-browser']) {
@@ -81,11 +86,10 @@ export function chromium(io) {
     if (binary) binaries.push(file);
   }
   include('chrome', true, true);
-  for (const name of ['resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudtl.dat', 'locales/en-US.pak'])
-    include(name);
-  for (const name of ['chrome_crashpad_handler', 'libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'libvulkan.so.1'])
+  for (const name of packs) include(name);
+  for (const name of helpers)
     if (io.lstatSync(chromiumDir + name, { throwIfNoEntry: false })) include(name, true, name === 'chrome_crashpad_handler');
-  for (const name of ['v8_context_snapshot.bin', 'snapshot_blob.bin', 'vk_swiftshader_icd.json'])
+  for (const name of snapshots)
     if (io.lstatSync(chromiumDir + name, { throwIfNoEntry: false })) include(name);
   return { programs, binaries };
 }
@@ -102,6 +106,7 @@ const budget = () => remaining(process.env.TEST_START, Number(fs.readFileSync('/
 function execute(file, args, options = {}) {
   const r = spawnSync(system(file), args, { cwd: '/', env, encoding: 'utf8', maxBuffer: MiB, timeout: Math.min(budget(), 30000), killSignal: 'SIGKILL', ...options });
   need(!r.error && r.status === 0);
+  if (file === '/usr/bin/dpkg-query') need(!r.stderr);
   return r.stdout;
 }
 
@@ -153,20 +158,99 @@ function snapshot(work, sha) {
   return sum;
 }
 
+// Record only the fixed browser files and resolved public system sources.
+// Never record a loader line, staging path, checkout file or process environment.
+const library = /^\/usr\/(?:lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?)\/(?:lib|ld-)[\w.+-]+\.(?:so(?:\.[\w.+-]+)?|chk)$/;
+const font = /^\/usr\/share\/fonts\/truetype\/(?:liberation\/Liberation(?:Mono|Sans|Serif)-(?:Regular|Bold|Italic|BoldItalic)|noto\/NotoColorEmoji)\.ttf$/;
+const notices = ['/usr/share/doc/fonts-liberation/copyright', '/usr/share/doc/fonts-noto-color-emoji/copyright'];
+function rows(text, count) {
+  const lines = text.split('\n');
+  need(lines.pop() === '' && lines.length === count);
+  return lines;
+}
+
+// Query the host database once for literal canonical /usr paths, once for
+// their exact installed owners. Reject diversions, missing and shared files.
+function packages(paths, query) {
+  const files = paths.filter(file => file !== 'node' && !chromiumFiles.has(file));
+  need(files.length);
+  const owners = new Map(), versions = new Map();
+  for (const row of rows(query(['--search', '--', ...files]), files.length)) {
+    const m = /^([a-z0-9][a-z0-9+.-]{1,79}(?::(?:amd64|all))?): (\/usr\/.*)$/.exec(row);
+    need(m && files.includes(m[2]) && !owners.has(m[2]));
+    owners.set(m[2], m[1]);
+  }
+  const names = [...new Set(owners.values())].sort();
+  need(new Set(names.map(name => name.split(':')[0])).size === names.length);
+  const format = '--showformat=${binary:Package}\\t${Architecture}\\t${Version}\\t${db:Status-Status}\\n';
+  for (const row of rows(query(['--show', format, '--', ...names]), names.length)) {
+    const fields = row.split('\t'), [name, arch, version, status] = fields;
+    need(fields.length === 4 && names.includes(name) && !versions.has(name) && status === 'installed');
+    need(['amd64', 'all'].includes(arch) && (!name.includes(':') || name.endsWith(':' + arch)));
+    need(version.length <= 96 && /^(?:\d+:)?[0-9][a-zA-Z0-9.+~-]*$/.test(version));
+    versions.set(name, { package: name, arch, version });
+  }
+  return new Map(files.map(file => [file, versions.get(owners.get(file))]));
+}
+
+export function inventory(stage, query, emit) {
+  const inputs = new Map();
+  function add(file, sum) {
+    need(typeof file === 'string' && file.length <= 160 && !file.includes('..'));
+    need(file === 'node' || chromiumFiles.has(file) || library.test(file) || font.test(file) || notices.includes(file));
+    need(typeof sum === 'string' && /^[0-9a-f]{64}$/.test(sum));
+    need(inputs.has(file) ? inputs.get(file) === sum : inputs.size < 384);
+    inputs.set(file, sum);
+  }
+  let attribution;
+  try {
+    stage(add);
+    need(inputs.has('node'));
+    attribution = packages([...inputs.keys()].sort(), query);
+  } finally {
+    const keys = [...inputs.keys()].sort(), complete = !!attribution;
+    for (let offset = 0; offset < Math.max(1, keys.length); offset += 8) {
+      const items = keys.slice(offset, offset + 8).map(source => ({
+        source, sha256: inputs.get(source), ...attribution?.get(source)
+      }));
+      emit(JSON.stringify({ event: 'isolated-runtime', complete, offset, total: keys.length, items }));
+    }
+  }
+}
+
+// Browser files are bound, never copied. Hash them with constant memory and
+// the same deadline as the rest of setup, without running the browser.
+export function browserSum(file, io, check) {
+  need(chromiumFiles.has(file));
+  const hash = createHash('sha256'), block = Buffer.alloc(MiB);
+  const fd = io.openSync(file, 'r');
+  try {
+    for (;;) {
+      check();
+      const n = io.readSync(fd, block, 0, block.length, null);
+      if (!n) return hash.digest('hex');
+      hash.update(block.subarray(0, n));
+    }
+  } finally { io.closeSync(fd); }
+}
+
 // Import only the installed runtime. ldd sees trusted binaries only, never a file
 // supplied by the checkout. No shell, package manager, Chrome setuid helper or home.
-function runtime(dir, spec, pin) {
+function runtime(dir, spec, pin, record) {
   const root = dir + '/root', lib = '/usr/lib/x86_64-linux-gnu/';
   const binaries = new Set();
   function copy(src, dest = src, binary = false) {
-    if (src !== import.meta.filename) {
-      const file = system(src);
+    const file = src === import.meta.filename ? null : system(src);
+    if (file) {
       if (src.startsWith('/usr/share/fonts/')) need(file === src);
       else need(file.startsWith(lib) || file.startsWith('/usr/lib64/'));
     }
-    const stat = fs.statSync(src);
+    const source = file ?? src;
+    const stat = fs.statSync(source);
     need(stat.isFile() && !(stat.mode & 0o6000));
-    write(root + dest, fs.readFileSync(src), binary ? 0o555 : 0o444);
+    const bytes = fs.readFileSync(source);
+    write(root + dest, bytes, binary ? 0o555 : 0o444);
+    if (file) record(file, createHash('sha256').update(bytes).digest('hex'));
     if (binary) binaries.add(src);
   }
   // Keep large executables out of repeated imports. Stage the pinned Node
@@ -174,6 +258,7 @@ function runtime(dir, spec, pin) {
   fs.copyFileSync(process.execPath, dir + '/node', fs.constants.COPYFILE_EXCL);
   fs.chmodSync(dir + '/node', 0o555);
   need(createHash('sha256').update(fs.readFileSync(dir + '/node')).digest('hex') === pin);
+  record('node', pin);
   binaries.add(dir + '/node');
   copy(import.meta.filename, '/guard.mjs');
   write(root + '/etc/passwd', 'test:x:65532:65532:test:/tmp:/bin/false\n');
@@ -182,8 +267,9 @@ function runtime(dir, spec, pin) {
   if (spec.browser) {
     const installed = chromium(fs);
     spec.programs = installed.programs;
+    for (const file of Object.keys(spec.programs)) record(file, browserSum(file, fs, budget));
     for (const binary of installed.binaries) binaries.add(binary);
-    browserSupport(root, lib, copy);
+    browserSupport(root, lib, copy, record);
   }
   dependencies(spec, binaries, root, copy);
   execute('/usr/bin/tar', ['-cf', dir + '/runtime.tar', '--owner=0', '--group=0', '--numeric-owner', '-C', root, '.']);
@@ -203,17 +289,18 @@ export function fontNotice(family, bytes) {
   return bytes;
 }
 
-function copyFontNotice(root, family) {
-  const file = family === 'liberation' ? '/usr/share/doc/fonts-liberation/copyright' :
-    '/usr/share/doc/fonts-noto-color-emoji/copyright';
+function copyFontNotice(root, family, record) {
+  const file = family === 'liberation' ? notices[0] : notices[1];
   trustedFile(file, fs);
   need(fs.statSync(file).size <= 128 * 1024);
-  write(root + '/fonts/' + family + '/copyright', fontNotice(family, fs.readFileSync(file)));
+  const bytes = fontNotice(family, fs.readFileSync(file));
+  write(root + '/fonts/' + family + '/copyright', bytes);
+  record(file, createHash('sha256').update(bytes).digest('hex'));
 }
 
 // NSS loads these modules at runtime. Keep their adjacent integrity files.
 // Use only the named Ubuntu fonts. The game's own fonts remain in /work.
-function browserSupport(root, lib, copy) {
+function browserSupport(root, lib, copy, record) {
   for (const name of ['libsoftokn3', 'libfreebl3', 'libfreeblpriv3']) {
     copy(lib + name + '.so', lib + name + '.so', true);
     copy(lib + name + '.chk');
@@ -221,14 +308,14 @@ function browserSupport(root, lib, copy) {
   copy(lib + 'libnssckbi.so', lib + 'libnssckbi.so', true);
   write(root + '/etc/fonts/fonts.conf', '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>');
   const fonts = '/usr/share/fonts/truetype/';
-  copyFontNotice(root, 'liberation');
+  copyFontNotice(root, 'liberation', record);
   for (const face of ['Sans', 'Serif', 'Mono']) for (const style of ['Regular', 'Bold', 'Italic', 'BoldItalic']) {
     const name = 'liberation/Liberation' + face + '-' + style + '.ttf';
     copy(fonts + name, '/fonts/' + name);
   }
   const emoji = 'noto/NotoColorEmoji.ttf';
   if (fs.existsSync(fonts + emoji)) {
-    copyFontNotice(root, 'noto');
+    copyFontNotice(root, 'noto', record);
     copy(fonts + emoji, '/fonts/' + emoji);
   }
   need(fs.existsSync(root + '/fonts'));
@@ -375,11 +462,22 @@ async function isolatedRun(spec, dir, label, owned, docker, signal) {
   return outcome(spec, (await inspect()).State, out);
 }
 
-async function run(spec, sha) {
+// A failed daemon sweep must still remove scratch. Neither a failed removal
+// nor a lost daemon acknowledgement can be recorded as verified.
+export async function teardown(owned, remove, erase) {
+  owned.cleanup = 'uncertain';
+  try {
+    if (owned.started) await remove();
+  } finally { erase(); }
+  need(!owned.pending);
+  owned.cleanup = owned.started ? 'verified' : 'never-started';
+}
+
+async function run(spec, sha, owned) {
   need(process.platform === 'linux' && process.arch === 'x64' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
   need(process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === 'HaakTuah/barkstreet-snakes');
   const cli = system('/usr/bin/docker');
-  const label = 'snakes.test=' + randomUUID(), owned = { stage: 'tracked files' };
+  const label = 'snakes.test=' + randomUUID();
   const controller = new AbortController(), cancel = () => controller.abort();
   const timer = setTimeout(cancel, budget());
   let dir, result;
@@ -404,7 +502,7 @@ async function run(spec, sha) {
     fs.mkdirSync(dir + '/config');
     write(dir + '/resolver', '');
     write(dir + '/hosts', '127.0.0.1 localhost tests\n');
-    runtime(dir, spec, pin);
+    inventory(add => runtime(dir, spec, pin, add), args => execute('/usr/bin/dpkg-query', args), line => console.error(line));
     result = await isolatedRun(spec, dir, label, owned, docker, controller.signal);
   } catch (err) {
     const reason = controller.signal.aborted ? 'cancelled or timed out' :
@@ -412,18 +510,21 @@ async function run(spec, sha) {
     console.error('Isolation failed during ' + owned.stage + ' (' + reason + ').');
     throw new Error();
   } finally {
-    try {
+    await teardown(owned, () => {
       const limit = AbortSignal.timeout(6500);
-      if (owned.started) await clean(args => docker(args, limit), label, owned, () => new Promise(resolve => setTimeout(resolve, 400)));
-    } finally {
-      clearTimeout(timer);
-      if (dir) {
-        fs.rmSync(dir, { recursive: true });
-        need(!fs.lstatSync(dir, { throwIfNoEntry: false }));
+      return clean(args => docker(args, limit), label, owned, () => new Promise(resolve => setTimeout(resolve, 400)));
+    }, () => {
+      try {
+        if (dir) {
+          fs.rmSync(dir, { recursive: true });
+          need(!fs.lstatSync(dir, { throwIfNoEntry: false }));
+        }
+      } finally {
+        clearTimeout(timer);
+        process.off('SIGINT', cancel);
+        process.off('SIGTERM', cancel);
       }
-      process.off('SIGINT', cancel);
-      process.off('SIGTERM', cancel);
-    }
+    });
   }
   controller.signal.throwIfAborted();
   budget();
@@ -434,11 +535,12 @@ if (import.meta.filename === '/guard.mjs') {
   if (isMainThread) preflight();
 } else if (import.meta.filename === process.argv[1]) {
   const start = performance.now(), job = process.env.GITHUB_JOB, sha = process.env.GITHUB_SHA;
+  const owned = { stage: 'tracked files', cleanup: 'never-started' };
   let spec, passed = false;
   try {
     need(['node-tests', 'headless', 'layout', 'ui'].includes(job) && /^[0-9a-f]{40}$/.test(sha));
     spec = command(process.argv.slice(2), process.env.LAYOUT_JOB);
-    await run(spec, sha);
+    await run(spec, sha, owned);
     passed = true;
   }
   catch {
@@ -447,6 +549,7 @@ if (import.meta.filename === '/guard.mjs') {
   }
   finally {
     if (spec) console.error(JSON.stringify({ event: 'isolated-test', job, sha, file: spec.argv[0], layout: spec.layout,
-      args: spec.argv.slice(1), elapsedMs: Math.round(performance.now() - start), passed }));
+      args: spec.argv.slice(1), elapsedMs: Math.round(performance.now() - start), cleanup: owned.cleanup, passed }));
+    else console.error(JSON.stringify({ event: 'isolated-cleanup', cleanup: owned.cleanup }));
   }
 }

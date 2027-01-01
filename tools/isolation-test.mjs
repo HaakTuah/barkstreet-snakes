@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
-import { chromium, remaining, clean, command, files, fingerprint, fontNotice, options, outcome, verify } from '../scripts/isolated.mjs';
+import {
+  browserSum, chromium, remaining, clean, command, files, fingerprint, fontNotice, inventory, options, outcome, teardown, verify
+} from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
 const suites = 'rules online net chatter records sw scope csp render input layout ui'.split(' ');
@@ -223,6 +225,62 @@ for (const change of [
   { [base + 'chrome_crashpad_handler']: { ...executable, mode: 0o777 } },
 ]) assert.throws(() => selected(change));
 
+// Invent the bytes, filenames and both database replies. No host queries.
+{
+  const chunks = ['a', 'bc', ''];
+  let closed = 0;
+  const io = {
+    openSync: file => { assert.equal(file, base + 'chrome'); return 4; },
+    readSync: (fd, buf) => buf.write(chunks.shift()),
+    closeSync: fd => { assert.equal(fd, 4); closed++; }
+  };
+  const hash = browserSum(base + 'chrome', io, () => {});
+  assert.equal(hash, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.throws(() => browserSum(base + 'chrome', io, assert.fail));
+  assert.equal(closed, 2);
+
+  const lib = '/usr/lib/x86_64-linux-gnu/', so = lib + 'libexample.so.1';
+  const emoji = '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf', notice = '/usr/share/doc/fonts-noto-color-emoji/copyright';
+  const sources = ['node', ...Object.keys(chosen.programs), so, emoji, notice];
+  const stage = add => [...sources, so].forEach(file => add(file, hash));
+  const owner = 'libexample:amd64: ' + so + '\n', fonts = 'fonts-example: ' + emoji + '\nfonts-example: ' + notice + '\n';
+  const search = fonts + owner, show = 'libexample:amd64\tamd64\t1:2.4~rc1-1+build1\tinstalled\nfonts-example\tall\t3\tinstalled\n';
+  const log = [], calls = [];
+  inventory(stage, args => { calls.push(args); return calls.length === 1 ? search : show; }, line => log.push(JSON.parse(line)));
+  const format = '--showformat=${binary:Package}\\t${Architecture}\\t${Version}\\t${db:Status-Status}\\n';
+  assert.deepEqual(calls, [['--search', '--', so, notice, emoji], ['--show', format, '--', 'fonts-example', 'libexample:amd64']]);
+  const items = sources.sort().map(source => {
+    if (source === so) return { source, sha256: hash, package: 'libexample:amd64', arch: 'amd64', version: '1:2.4~rc1-1+build1' };
+    if ([notice, emoji].includes(source)) return { source, sha256: hash, package: 'fonts-example', arch: 'all', version: '3' };
+    return { source, sha256: hash };
+  });
+  assert.deepEqual(log, [0, 8].map(offset => ({
+    event: 'isolated-runtime', complete: true, offset, total: sources.length, items: items.slice(offset, offset + 8)
+  })));
+  function rejected(prepare, answers = []) {
+    const output = [];
+    assert.throws(() => inventory(prepare, () => answers.shift(), line => output.push(line)), /isolation check failed/);
+    assert.ok(output.length > 0 && output.length <= 48);
+    assert.ok(output.every(line => line.length <= 4096 && !line.includes('::') && !JSON.parse(line).complete));
+    return output.flatMap(line => JSON.parse(line).items);
+  }
+  for (const invalid of [fonts, search + owner, search.trim(), fonts + owner.replace(so, emoji),
+    search.replace(so, '/lib/libexample.so.1'), search.replace('libexample', 'two, libexample'),
+    search.replace('libexample', '--flag'), search.replace('amd64', 'arm64'), search.replace('libexample', '::bad')])
+    assert.deepEqual(rejected(stage, [invalid]), sources.map(source => ({ source, sha256: hash })));
+  for (const invalid of ['', show + show, show.trim(), show.replace('installed', 'unpacked'), show.replace('1:2', '1::2'),
+    show.replace('\tamd64', '\tall'), show.replace('fonts-example', 'libexample:amd64'), show.replace('fonts-example', 'other')])
+    rejected(stage, [search, invalid]);
+  for (const file of ['/home/test', '/tmp/runner', '/work/file', '/usr/bin/test', '/lib/liba.so', base + 'chrome_sandbox',
+    lib + 'lib*.so', lib + 'lib::test.so', lib + '../libx.so', lib + 'lib' + 'x'.repeat(160) + '.so'])
+    assert.deepEqual(rejected(add => add(file, hash)), []);
+  assert.deepEqual(rejected(add => add('node', 'bad')), []);
+  assert.deepEqual(rejected(add => add('node', hash)), [{ source: 'node', sha256: hash }]);
+  assert.deepEqual(rejected(add => add(so, hash)), [{ source: so, sha256: hash }]);
+  assert.deepEqual(rejected(add => { add(so, hash); add(so, '0'.repeat(64)); }), [{ source: so, sha256: hash }]);
+  assert.equal(rejected(add => { for (let i = 0; i < 385; i++) add(lib + 'libx' + i + '.so', hash); }).length, 384);
+}
+
 const spec = command(['node', 'tools/input-test.js']);
 const withBrowser = options({ ...spec, programs: chosen.programs }, '/temp', 'test=owned', 'image');
 for (const [src, dst] of Object.entries(chosen.programs))
@@ -300,6 +358,32 @@ const layout = command(['node', 'tools/layout-test.js'], '3');
 assert.throws(() => outcome(layout, exited, 'all passed (8 checks, job 2 of 5)'));
 assert.equal(outcome(layout, exited, 'all passed (8 checks, job 3 of 5)'), 'Passed tools/layout-test.js (8 checks)');
 assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with spaces.md');
+
+for (const failure of ['none', 'before import', 'pending', 'daemon', 'scratch']) {
+  const state = { started: failure !== 'before import', pending: failure === 'pending' };
+  const order = [];
+  const result = teardown(state, async () => {
+    order.push('daemon');
+    if (failure === 'daemon') throw new Error();
+  }, () => {
+    order.push('scratch');
+    if (failure === 'scratch') throw new Error();
+  });
+  if (['none', 'before import'].includes(failure)) await result;
+  else await assert.rejects(result);
+  assert.deepEqual(order, state.started ? ['daemon', 'scratch'] : ['scratch']);
+  assert.equal(state.cleanup, failure === 'none' ? 'verified' : state.started ? 'uncertain' : 'never-started');
+}
+
+{
+  const state = { started: false }, order = [];
+  await assert.rejects(teardown(state, async () => order.push('daemon'), () => {
+    order.push('scratch');
+    throw new Error('scratch removal failed');
+  }), /scratch removal failed/);
+  assert.deepEqual(order, ['scratch']);
+  assert.equal(state.cleanup, 'uncertain');
+}
 
 const id = 'b'.repeat(64), image = 'sha256:' + id, owned = { container: id, image };
 const responses = [id, '', '', image, '', ''], removed = [];
