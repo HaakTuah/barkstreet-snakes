@@ -16,3 +16,26 @@ reads both. Rules cited: `SECURITY.md`'s, whose numbers are the floor's.
   make the room leave them, so that friends join through the broker only; friends already in stay. That is all.
 - **Lower stakes:** the floor's slowdown or crash from input someone else shaped includes one reached by another player
   online. Cheating against the rivals in a single-player game is not a security matter.
+
+## Submitted code in tests
+
+Game scripts, including `game/input.js`, `game/screen.js` and `version.js`, execute on the page. Rules and service-worker tests also
+run game code in Node. Browser test parts run in the Node driver itself. The driver, Chrome (without its own
+sandbox on CI) and their output are all untrusted. The launcher in `scripts/isolated.mjs` keeps them away from
+the runner account, Git credentials, network, Docker socket, host caches and Actions command files. Only the
+launcher controls Docker. A shared kernel remains, so use only disposable VMs without private resources.
+
+Before allowing external code to run, independently review the whole diff on the exact base, head and merge
+tree, including all workflows, the launcher, host tools and locked inputs. Repeat after any change. A changed
+workflow cannot vouch for itself. The tests workflow additionally rejects external changes to host commands,
+their configuration, module resolution and the page manifest used by the static crossings check. Static
+source readers inspect game scripts as text. A submitted test can report success without checking the intended
+behavior. Require independent evidence for that behavior.
+
+The host fixture imports the reviewed browser driver to check its argument selection with invented values.
+It loads no suite, runs no page code and starts no browser or server. Keep the driver free of startup effects.
+The external path check protects the driver, fixture and package metadata. The actual driver runs with the
+game and browser inside the isolated test.
+
+An interrupted daemon request can finish after cleanup appears complete. An uncertain result fails the job.
+Discard the VM even if later checks found nothing. Never reuse a runner after cancellation.

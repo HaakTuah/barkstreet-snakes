@@ -42,6 +42,12 @@ function serve(root = ROOT) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
+// Only the isolated WebRTC round trip has no interface besides loopback.
+function peerConnectionArgs(loopback, chrome, entry) {
+  return loopback === '1' && chrome === '/chrome/chrome' && entry === path.join(__dirname, 'net-test.js')
+    ? ['--allow-loopback-in-peer-connection'] : [];
+}
+
 async function launch() {
   // Chrome says where its DevTools endpoint is on stderr. A cold start on a
   // fresh CI runner can take longer than the 15 s that's plenty here (the
@@ -63,6 +69,7 @@ async function launch() {
       '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
       '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
       '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+      ...peerConnectionArgs(process.env.BARKBITE_LOOPBACK_ICE, process.env.CHROME, process.argv[1]),
       ...(process.env.CI ? ['--no-sandbox'] : []), // (a CI runner's Linux can't give Chrome its sandbox)
       'about:blank',
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -220,4 +227,4 @@ function reporter() {
   return report;
 }
 
-module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter };
+module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter, peerConnectionArgs };

@@ -7,10 +7,12 @@
 # headless four for any change to the game or its tools, and the page on every screen and the playtest for a change to
 # what the page shows (index.html, style/, fonts/, render/, game/, chatter/, audio/, online.js, net.js, records.js,
 # lineup.js, scores-screen.js, sw.js, update.js, version.js, the layout and playtest tests and their parts, the parts'
-# loader, the browser driver or this file). "browser", which main requires, gathers the browser jobs' results.
+# loader, the browser driver, the isolated launcher or this file). "browser", which main requires, gathers the browser jobs' results.
 # Changes to the core's Node version count as code. Its scripts alone run the versions, unused code and
 # crossings checks. The rest of the copy does not count (core.yml checks it against the core), nor does a
 # workflow in which only the pin of a call to a core workflow moved.
+# The hosted VM has network access and runner credentials. Keep the game, Node
+# test parts and browser inside scripts/isolated.mjs on main as well as PRs.
 # Last line: yes
 # Done: withhold "node" and "browser" on drafts. Each requires a successful selection and all its selected tests.
 name: tests
@@ -49,15 +51,37 @@ jobs:
         id: what
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EXTERNAL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
+          trap 'echo "FAIL: tests.yml could not select the changed files. Mend: check the base and merge tree in the full checkout, fix the failing selector and verify the current revision."' ERR
+          # Mandatory whole-diff review comes first. Also fail here if an external
+          # submission changes a host program, its controls or what it loads as code.
+          # index.html selects files for the static crossings check. Reject links anywhere.
+          if [ "$EXTERNAL" = true ]; then
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || {
+              echo "FAIL: tests.yml cannot verify the external revision. Mend: confirm the base SHA and check out the matching merge commit before testing."
+              exit 1
+            }
+            git diff --quiet --no-renames "$BASE" HEAD -- \
+              .github core scripts checks .gitattributes .gitmodules types jsconfig.json index.html net.js net-relays.js online.js \
+              tools/browser.js tools/ok.js tools/dev/audit tools/crossings-test.js tools/crossings.json tools/unused.json tools/versions.json \
+              tools/licences.js tools/licences-test.js tools/licences.json tools/isolation-test.mjs tools/pages-green-test.mjs \
+              ':(glob)**/node_modules/**' ':(glob)**/.npmrc' ':(glob)**/package*.json' ':(glob)**/npm-shrinkwrap.json' || {
+              echo "FAIL: tests.yml cannot confirm unchanged host inputs. Mend: check the diff against the base and isolate host changes for separate review before execution."
+              exit 1
+            }
+            git ls-tree -r HEAD | awk '$1 != "100644" && $1 != "100755" { exit 1 }' || {
+              echo "FAIL: tests.yml cannot verify a regular-file tree. Mend: check the merge tree and replace links or submodules with reviewed regular files."
+              exit 1
+            }
+          fi
           # (no base to compare with, such as a new branch: run everything)
           if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             { echo "code=true"; echo "copy=false"; echo "page=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # (--no-renames: a file moved shows as one deleted and one added, so the place it left still counts)
           files=$(git diff --no-renames --name-only "$BASE" HEAD)
-          echo "$files"
           norm='s#(haaktuah/agent-core/\.github/workflows/[a-z0-9._-]+\.ya?ml@)[0-9a-f]{40}#\1<pin>#Ig'
           own=$(echo "$files" | while IFS= read -r f; do
             case $f in
@@ -72,7 +96,7 @@ jobs:
           done)
           code=$(echo "$own" | grep -v -P '^(docs/|tools/dev/(?!audit/(uses|free-names)\.js$)|\.claude/|core/scripts/)|\.md$' | grep -c . || true) # (the part check reads those two)
           copy=$(echo "$own" | grep -c '^core/scripts/' || true)
-          page=$(echo "$files" | grep -E '^(index\.html|style/|fonts/|render/|game/|chatter/|audio/|online\.js|net\.js|records\.js|lineup\.js|scores-screen\.js|sw\.js|update\.js|version\.js|tools/layout-test\.js|tools/layout/|tools/ui-test\.js|tools/ui/|tools/parts\.js|tools/browser\.js|\.github/workflows/tests\.yml)' | grep -c . || true)
+          page=$(echo "$files" | grep -E '^(index\.html|style/|fonts/|render/|game/|chatter/|audio/|online\.js|net\.js|records\.js|lineup\.js|scores-screen\.js|sw\.js|update\.js|version\.js|tools/layout-test\.js|tools/layout/|tools/ui-test\.js|tools/ui/|tools/parts\.js|tools/browser\.js|scripts/isolated\.mjs|\.github/workflows/tests\.yml)' | grep -c . || true)
           echo "code=$([ "$code" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "copy=$([ "$code" -eq 0 ] && [ "$copy" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "page=$([ "$page" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -83,6 +107,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - &budget
+        name: Reserve time for cleanup within this job
+        run: |
+          trap 'echo "FAIL: tests.yml cannot start the job clock. Mend: verify /proc/uptime and the runner environment file on a fresh hosted Linux runner."' ERR
+          read -r start _ </proc/uptime
+          echo "TEST_START=$start" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -92,15 +122,22 @@ jobs:
       - name: Pages publication checks
         if: github.event_name == 'pull_request'
         run: node tools/pages-green-test.mjs
+      - name: Verify test isolation
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          node tools/isolation-test.mjs || {
+            echo "FAIL: tools/isolation-test.mjs could not verify isolation. Mend: check the failing assertion against the workflow and launcher, correct the mismatch and rerun the fixture."
+            exit 1
+          }
       - name: Rules
         if: needs.changes.outputs.code == 'true'
-        run: node tools/rules-test.js
+        run: exec node scripts/isolated.mjs node tools/rules-test.js
       - name: Online
         if: needs.changes.outputs.code == 'true'
-        run: node tools/online-test.js
+        run: exec node scripts/isolated.mjs node tools/online-test.js
       - name: Connections
         if: needs.changes.outputs.code == 'true'
-        run: node tools/net-test.js
+        run: exec node scripts/isolated.mjs node tools/net-test.js
       # The online messages' types (net.js and online.js, see jsconfig.json): a
       # check only, with TypeScript installed for this step at tools/package.json's
       # version. Nothing is built or shipped.
@@ -111,13 +148,13 @@ jobs:
           tools/node_modules/.bin/tsc --noEmit -p jsconfig.json
       - name: Chatter
         if: needs.changes.outputs.code == 'true'
-        run: node tools/chatter-test.js
+        run: exec node scripts/isolated.mjs node tools/chatter-test.js
       - name: Records
         if: needs.changes.outputs.code == 'true'
-        run: node tools/records-test.js
+        run: exec node scripts/isolated.mjs node tools/records-test.js
       - name: Service worker
         if: needs.changes.outputs.code == 'true'
-        run: node tools/sw-test.js
+        run: exec node scripts/isolated.mjs node tools/sw-test.js
       - name: The versions Dependabot cannot see, each found once
         run: scripts/test.sh versions
       - name: Code nothing uses
@@ -133,10 +170,11 @@ jobs:
       - name: The same rounds with and without thinking ahead
         if: needs.changes.outputs.code == 'true'
         run: |
+          trap 'echo "FAIL: tests.yml could not verify matching simulation fingerprints. Mend: inspect both isolated results for the failing seed, fix any failed check or divergence and verify both modes."' ERR
           set -o pipefail # (a round that stalls fails --check: so does the step)
           for run in "1 --seed 229654" "2 --seed 293006" "1 --seed 372196"; do
-            a=$(node tools/simulate.js $run --check | grep fingerprint)
-            b=$(node tools/simulate.js $run --check --ahead | grep fingerprint)
+            a=$(node scripts/isolated.mjs node tools/simulate.js $run --check | grep fingerprint)
+            b=$(node scripts/isolated.mjs node tools/simulate.js $run --check --ahead | grep fingerprint)
             echo "$run: plain $a, ahead $b"
             test -n "$a"
             test "$a" = "$b"
@@ -148,6 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - *budget
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -155,13 +194,13 @@ jobs:
         with:
           node-version-file: core/.node-version # the core's one exact Node ("Node" in core/tasks/updates.md)
       - name: The page's shared scope
-        run: node tools/scope-test.js
+        run: exec node scripts/isolated.mjs node tools/scope-test.js
       - name: The content security policy
-        run: node tools/csp-test.js
+        run: exec node scripts/isolated.mjs node tools/csp-test.js
       - name: Render
-        run: node tools/render-test.js
+        run: exec node scripts/isolated.mjs node tools/render-test.js
       - name: Controls
-        run: node tools/input-test.js
+        run: exec node scripts/isolated.mjs node tools/input-test.js
 
   # The page on every screen has jobs of its own, beside the others: about
   # thirteen minutes of screens, sizes and states in all, run as five jobs side
@@ -188,6 +227,7 @@ jobs:
           - job: 5
             what: upright heights, every 10 px held upright, the bigger woodpecker
     steps:
+      - *budget
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -197,7 +237,7 @@ jobs:
       - name: The page on every screen
         env:
           LAYOUT_JOB: ${{ matrix.job }}
-        run: node tools/layout-test.js
+        run: exec node scripts/isolated.mjs node tools/layout-test.js
 
   # The owner's playtest (tools/ui-test.js): a desktop and two phones with a real mouse, keys and touch, about seven
   # minutes, beside the others.
@@ -207,6 +247,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - *budget
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -214,7 +255,7 @@ jobs:
         with:
           node-version-file: core/.node-version # the core's one exact Node ("Node" in core/tasks/updates.md)
       - name: The owner's playtest
-        run: node tools/ui-test.js
+        run: exec node scripts/isolated.mjs node tools/ui-test.js
 
   # GitHub accepts a skipped required check. Keep both required names out of draft jobs and their IDs.
   # On ready PRs and main, check the results even after a failure or cancellation. Only an explicit

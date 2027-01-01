@@ -13,6 +13,33 @@ For people working on the game: how to run it locally, the checks and experiment
 - Optional: `SIM_WORKERS` sets the simulation's cores, `BARKBITE_PRIORITY=normal` for timing runs, `ONLINE_SEEN=1`
   makes online-test print what it saw, `LAYOUT_JOB=N` runs one of the layout suite's five CI jobs.
 
+## CI isolation
+
+Use the local commands above only for trusted code. On every selected run, including main, `tests.yml` calls
+`scripts/isolated.mjs` for each game suite and simulation. The launcher verifies the checkout against
+`GITHUB_SHA` and prints the tested commit and tree. For a PR this is the merge tree. It reads regular tracked
+blobs directly from Git, so local edits and installed packages never enter a test.
+
+Each command gets a new offline container. Its temporary image contains system runtime files and a guard.
+The launcher checks Node against the core's binary checksum and mounts it, the tracked source and the
+required files of the installed browser read-only. The runner's Google Chrome remains under its own terms.
+The Chromium licence in the audit covers Chromium. Neither browser is packaged here.
+
+The non-root test has loopback only. The connections suite alone lets Chrome use loopback for WebRTC.
+It still checks a real round trip between two windows. The launcher limits output and checks completion
+before reporting a summary or simulation fingerprint. Every invocation shares the job's first 18 minutes,
+including checkout and setup, leaving two minutes for cleanup within the 20-minute job limit.
+
+The core's single-file timing reader cannot attribute a wrapped command. The launcher writes an
+`isolated-test` JSON record to the step log with job, commit, file, arguments, layout where applicable,
+elapsed milliseconds including setup and cleanup, and result. A killed step can leave no record.
+
+`node tools/isolation-test.mjs` checks the wiring and rejection paths with invented data. For live verification,
+use the first-party workflow on a disposable hosted Ubuntu x64 runner with cgroups v2. Check the selected tests,
+including the real two-window WebRTC round trip and all five layouts. Check resource use and cleanup on success,
+failure and cancellation. A missing runtime, unusable loopback or failed cleanup stops the run. Discard the VM
+after use. Read `docs/threat-model.md` before authorizing a run.
+
 ## Updates: what this game adds
 
 The REST calls from a cloud session: `core/tasks/github-calls.md`. Updates, Dependabot, Node and CodeQL:
