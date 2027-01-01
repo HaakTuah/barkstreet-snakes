@@ -43,9 +43,17 @@ function serve(root = ROOT) {
 }
 
 // Only the isolated WebRTC round trip has no interface besides loopback.
-function peerConnectionArgs(loopback, chrome, entry) {
-  return loopback === '1' && chrome === '/chrome/chrome' && entry === path.join(__dirname, 'net-test.js')
-    ? ['--allow-loopback-in-peer-connection'] : [];
+function launchArgs(profile, env, entry) {
+  const loopback = env.BARKBITE_LOOPBACK_ICE === '1' && env.CHROME === '/chrome/chrome' && entry === path.join(__dirname, 'net-test.js');
+  return [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+    '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+    ...(loopback ? ['--allow-loopback-in-peer-connection'] : []),
+    ...(env.CI ? ['--no-sandbox'] : []), // (a CI runner's Linux can't give Chrome its sandbox)
+    'about:blank',
+  ];
 }
 
 async function launch() {
@@ -64,15 +72,7 @@ async function launch() {
     const pr = os.constants.priority, low = process.env.BARKBITE_PRIORITY !== 'normal';
     let was = null;
     if (low) try { was = os.getPriority(); os.setPriority(pr.PRIORITY_BELOW_NORMAL); } catch {}
-    proc = spawn(findChrome(), [
-      '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-      '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
-      '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
-      '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
-      ...peerConnectionArgs(process.env.BARKBITE_LOOPBACK_ICE, process.env.CHROME, process.argv[1]),
-      ...(process.env.CI ? ['--no-sandbox'] : []), // (a CI runner's Linux can't give Chrome its sandbox)
-      'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    proc = spawn(findChrome(), launchArgs(profile, process.env, process.argv[1]), { stdio: ['ignore', 'ignore', 'pipe'] });
     if (was != null) try { os.setPriority(was); } catch {}
     try {
       port = await new Promise((resolve, reject) => {
@@ -227,4 +227,4 @@ function reporter() {
   return report;
 }
 
-module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter, peerConnectionArgs };
+module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter, launchArgs };

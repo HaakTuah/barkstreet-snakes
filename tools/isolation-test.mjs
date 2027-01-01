@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
-import { remaining, clean, command, files, fingerprint, options, outcome, verify } from '../scripts/isolated.mjs';
+import { chromium, remaining, clean, command, files, fingerprint, fontNotice, options, outcome, verify } from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
 const suites = 'rules online net chatter records sw scope csp render input layout ui'.split(' ');
@@ -95,7 +95,61 @@ for (const bad of ['../secret', '.git/config', 'x/.git/hooks', 'x//foo', '/absol
 for (const bad of ['', row('link', '120000'), row('nested', '160000'), row('big', '100644', 500000000)])
   assert.throws(() => files(bad));
 
+// Invented marker samples, including unrelated package text and mixed
+// whitespace. The bytes copied must retain those details too.
+for (const family of ['noto', 'liberation']) {
+  const holder = family === 'liberation' ? 'Google and Red Hat' : 'Google';
+  const sampleText = 'Fixture • copyright marker for ' + holder + '\r\nSIL OPEN FONT LICENSE, Version 1.1\n' +
+    'PERMISSION & CONDITIONS\nTERMINATION\nDISCLAIMER\nOTHER DEALINGS IN THE\r\n FONT SOFTWARE.\nOther terms\t\n';
+  assert.deepEqual(fontNotice(family, Buffer.from(sampleText)), Buffer.from(sampleText));
+  assert.throws(() => fontNotice(family, undefined));
+  for (const invalid of ['', sampleText.split('OTHER DEALINGS')[0], sampleText.replace('TERMINATION', ''),
+    sampleText.replace('copyright', ''), sampleText.replace('Google', ''), sampleText.replace('Version 1.1', 'Version 1.0'),
+    sampleText.replace('SIL OPEN FONT LICENSE', 'Other licence'), sampleText + '\0', sampleText + 'x'.repeat(128 * 1024)])
+    assert.throws(() => fontNotice(family, Buffer.from(invalid)));
+  if (family === 'liberation') assert.throws(() => fontNotice(family, Buffer.from(sampleText.replace('Red Hat', ''))));
+}
+
+// Mirror the runner installer using invented directory entries. A present
+// but different second link is a conflict, even if the first is correct.
+const base = '/usr/local/share/chromium/chrome-linux/';
+const aliases = ['/usr/bin/chromium', '/usr/bin/chromium-browser'];
+const regular = { isFile: () => true, uid: 0, mode: 0o644 };
+const folder = { isDirectory: () => true, uid: 0, mode: 0o755 };
+const executable = { ...regular, mode: 0o755 };
+const link = { isSymbolicLink: () => true, uid: 0 };
+const sample = {
+  ...Object.fromEntries(['/', '/usr', '/usr/bin', '/usr/local', '/usr/local/share', '/usr/local/share/chromium',
+    base.slice(0, -1), base + 'locales'].map(name => [name, folder])),
+  ...Object.fromEntries(['resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'locales/en-US.pak', 'icudtl.dat',
+    'libEGL.so', 'v8_context_snapshot.bin'].map(name => [base + name, regular])),
+  [aliases[0]]: link, [aliases[1]]: link, [base + 'chrome']: executable, [base + 'chrome_crashpad_handler']: executable,
+  [base + 'chrome_sandbox']: executable, '/opt/google/chrome/chrome': executable,
+};
+function selected(change = {}, target = base + 'chrome') {
+  const entries = { ...sample, ...change };
+  return chromium({ lstatSync: p => entries[p], readlinkSync: p => p === aliases[1] ? target : base + 'chrome' });
+}
+const chosen = selected();
+for (const alias of aliases) assert.deepEqual(selected({ [alias]: undefined }), chosen);
+assert.equal(chosen.programs[base + 'chrome'], '/chrome/chrome');
+assert.deepEqual(chosen.binaries, [base + 'chrome', base + 'chrome_crashpad_handler', base + 'libEGL.so']);
+assert.ok(Object.keys(chosen.programs).every(p => p.startsWith(base) && !p.includes('sandbox')));
+for (const target of ['/opt/google/chrome/chrome', '/usr/lib/chromium/chromium', '/tmp/chrome', base + 'other', aliases[0]])
+  assert.throws(() => selected({}, target));
+for (const change of [
+  { [aliases[0]]: undefined, [aliases[1]]: undefined }, { [aliases[0]]: executable }, { [aliases[0]]: { ...link, uid: 1 } },
+  { [base + 'chrome']: undefined }, { [base + 'chrome']: regular }, { [base + 'chrome']: { ...executable, mode: 0o4755 } },
+  { [base + 'chrome']: { ...executable, uid: 1 } }, { [base + 'libEGL.so']: link }, { [base + 'icudtl.dat']: undefined },
+  { [base + 'locales']: link }, { '/usr/local': { ...folder, mode: 0o775 } }, { '/usr/bin': { ...folder, uid: 1 } },
+  { [base + 'chrome_crashpad_handler']: { ...executable, mode: 0o777 } },
+]) assert.throws(() => selected(change));
+
 const spec = command(['node', 'tools/input-test.js']);
+const withBrowser = options({ ...spec, programs: chosen.programs }, '/temp', 'test=owned', 'image');
+for (const [src, dst] of Object.entries(chosen.programs))
+  assert.ok(withBrowser.includes('--mount=type=bind,src=' + src + ',dst=' + dst + ',readonly,bind-recursive=disabled'));
+assert.ok(!withBrowser.some(arg => arg.includes('/opt/google/') || arg.includes('chrome_sandbox')));
 const args = options(spec, '/temp', 'test=owned', 'image');
 for (const arg of ['--pull=never', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges=true',
   '--user=65532:65532', '--pids-limit=320', '--log-driver=none', '--memory=3g', '--cpus=2', '--shm-size=512m'])
@@ -139,21 +193,30 @@ const ice = '--env=BARKBITE_LOOPBACK_ICE=1';
 // invented input only. No suite is loaded and no browser or server starts here.
 const entry = join(import.meta.dirname, 'net-test.js');
 const chrome = '/chrome/chrome';
+const normal = [
+  '--headless=new', '--remote-debugging-port=0', '--user-data-dir=/tmp/profile',
+  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+  '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+];
+const ordinary = [...normal, '--no-sandbox', 'about:blank'];
+const argsFor = (flag, path, file) => browser.launchArgs('/tmp/profile', { CI: '1', BARKBITE_LOOPBACK_ICE: flag, CHROME: path }, file);
+assert.deepEqual(browser.launchArgs('/tmp/profile', {}, entry), [...normal, 'about:blank']);
 for (const name of suites) {
   const file = name + '-test.js';
   const suite = command(['node', 'tools/' + file], name === 'layout' ? '1' : undefined);
   const flags = options(suite, '/temp', 't=owned', 'image');
   assert.equal(flags.includes(ice), name === 'net');
   if (name === 'net') assert.ok(flags.includes('--env=CHROME=' + chrome));
-  assert.deepEqual(browser.peerConnectionArgs('1', chrome, join(import.meta.dirname, file)),
-    name === 'net' ? ['--allow-loopback-in-peer-connection'] : []);
+  assert.deepEqual(argsFor('1', chrome, join(import.meta.dirname, file)),
+    name === 'net' ? [...normal, '--allow-loopback-in-peer-connection', '--no-sandbox', 'about:blank'] : ordinary);
 }
 for (const flag of [undefined, '', '0', 'true', 1])
-  assert.deepEqual(browser.peerConnectionArgs(flag, chrome, entry), []);
-for (const executable of [undefined, '/usr/bin/chromium', chrome + '-other'])
-  assert.deepEqual(browser.peerConnectionArgs('1', executable, entry), []);
+  assert.deepEqual(argsFor(flag, chrome, entry), ordinary);
+for (const path of [undefined, '/usr/bin/chromium', chrome + '-other'])
+  assert.deepEqual(argsFor('1', path, entry), ordinary);
 for (const file of [undefined, 'net-test.js', join(import.meta.dirname, 'other', 'net-test.js'), entry + '.bak'])
-  assert.deepEqual(browser.peerConnectionArgs('1', chrome, file), []);
+  assert.deepEqual(argsFor('1', chrome, file), ordinary);
 assert.equal(outcome(net, exited, 'ok   no errors in the page\n'), 'Passed tools/net-test.js');
 const layout = command(['node', 'tools/layout-test.js'], '3');
 assert.throws(() => outcome(layout, exited, 'all passed (8 checks, job 2 of 5)'));

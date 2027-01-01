@@ -22,10 +22,24 @@ blobs directly from Git, so local edits and installed packages never enter a tes
 
 Each command gets a new offline container. Its temporary image contains system runtime files and a guard.
 The launcher checks Node against the core's binary checksum and mounts it, the tracked source and the
-required files of the installed browser read-only. The runner's Google Chrome remains under its own terms.
-The Chromium licence in the audit covers Chromium. Neither browser is packaged here.
+required files of the installed Chromium snapshot read-only. No browser is packaged here.
 
-The non-root test has loopback only. The connections suite alone lets Chrome use loopback for WebRTC.
+The [Ubuntu image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md)
+lists Chromium. Its [installer](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/install-google-chrome.sh)
+links `/usr/bin/chromium` and `/usr/bin/chromium-browser` to `/usr/local/share/chromium/chrome-linux/chrome`.
+The launcher requires at least one such link and checks each present link. It fails on a different target,
+unsafe ownership or permissions, or missing required files. There is no download or Google Chrome fallback.
+
+The [Ubuntu NSS package](https://packages.ubuntu.com/resolute/amd64/libnss3/filelist) supplies the browser's
+security modules and integrity files. The test fonts are Liberation 2 Sans, Serif and Mono, plus Noto Color
+Emoji where present. The launcher checks for copyright and OFL 1.1 markers through the disclaimer and
+stops if a required notice or marker is missing. It preserves the whole supplied file byte for byte beside
+the font copies in the disposable image. The markers cannot establish authenticity or completeness.
+These and the named Chromium components are test tools in `tools/licences.json`.
+Only the game's own fonts ship. Check the actual runner image, runtime packages and their terms before relying
+on a new image. The browser's licence does not cover every library its executable loads.
+
+The non-root test has loopback only. The connections suite alone lets Chromium use loopback for WebRTC.
 It still checks a real round trip between two windows. The launcher limits output and checks completion
 before reporting a summary or simulation fingerprint. Every invocation shares the job's first 18 minutes,
 including checkout and setup, leaving two minutes for cleanup within the 20-minute job limit.

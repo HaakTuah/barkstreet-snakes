@@ -10,9 +10,20 @@
     { "name": "fonts/fredoka-latin.woff2", "kind": "font", "version": "Fredoka, Google Fonts v17", "licence": "OFL-1.1", "used": "the lettering (Latin), served from this site by style/font.css", "ships": true },
     { "name": "fonts/fredoka-latin-ext.woff2", "kind": "font", "version": "Fredoka, Google Fonts v17", "licence": "OFL-1.1", "used": "the lettering (more Latin letters), served from this site by style/font.css", "ships": true },
 
-    { "name": "Chromium", "kind": "tool", "version": "Playwright's or the system's Chromium", "licence": "BSD-3-Clause", "files": ["scripts/cloud-setup.sh"], "used": "headless browser suites where Chromium is installed. The runner's preinstalled Google Chrome is used under its separate Google Chrome terms. Its files are mounted read-only and never packaged or distributed." },
+    { "name": "Chromium", "kind": "tool", "version": "Playwright's or the system's Chromium", "licence": "BSD-3-Clause", "files": ["scripts/cloud-setup.sh"], "used": "hosted suites bind only the runner's Chromium snapshot read-only. Google Chrome is excluded. Chromium LICENSE covers its own code. Components have their own terms." },
+    { "name": "Crashpad", "kind": "tool", "version": "bundled with Chromium", "licence": "Apache-2.0", "used": "chrome_crashpad_handler where present, chromium/crashpad LICENSE" },
+    { "name": "ANGLE", "kind": "tool", "version": "bundled with Chromium", "licence": "BSD-3-Clause", "used": "libEGL and libGLESv2 where present, google/angle LICENSE" },
+    { "name": "SwiftShader", "kind": "tool", "version": "bundled with Chromium", "licence": "Apache-2.0", "used": "libvk_swiftshader and its driver manifest where present, google/swiftshader LICENSE.txt" },
+    { "name": "Vulkan Loader", "kind": "tool", "version": "bundled with Chromium", "licence": "Apache-2.0", "used": "libvulkan.so.1 where present, KhronosGroup/Vulkan-Loader LICENSE.txt with permissive exceptions" },
+    { "name": "V8", "kind": "tool", "version": "bundled with Chromium", "licence": "BSD-3-Clause", "used": "browser script engine and snapshot data, v8/v8 LICENSE for V8's own code" },
+    { "name": "ICU", "kind": "tool", "version": "bundled with Chromium", "licence": "Unicode-3.0", "used": "internationalisation data in icudtl.dat, unicode-org/icu LICENSE" },
+    { "name": "Mozilla NSS", "kind": "tool", "version": "Ubuntu libnss3", "licence": "MPL-2.0", "used": "browser security libraries including softokn, freebl and trust data, Mozilla security/nss and Ubuntu libnss3 file list" },
+    { "name": "Mozilla NSPR", "kind": "tool", "version": "Ubuntu libnspr4", "licence": "MPL-2.0", "used": "runtime supporting NSS, Mozilla nsprpub/pr/include/nspr.h" },
+    { "name": "Liberation fonts", "kind": "tool", "version": "Ubuntu fonts-liberation 2", "licence": "OFL-1.1", "used": "CI fallback Sans, Serif and Mono, Liberation Fonts 2.1.5 LICENSE" },
+    { "name": "Noto Color Emoji", "kind": "tool", "version": "Ubuntu fonts-noto-color-emoji", "licence": "OFL-1.1", "used": "optional CI emoji font, googlefonts/noto-emoji fonts/LICENSE" },
     { "name": "Node.js", "kind": "tool", "version": "26", "licence": "MIT", "used": "every suite and tool: the core's exact pin, core/.node-version, which CI reads and core/scripts/node.sh fetches for the cloud as node-linux-<arch>" },
     { "name": "npm", "kind": "tool", "version": "bundled with Node", "licence": "Artistic-2.0", "used": "npm ci installs tools/package.json's packages" },
+    { "name": "Git", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "GPL-2.0-only", "used": "scripts/isolated.mjs verifies the tested revision and reads its tracked blobs. Git COPYING specifies version 2 unless expressly stated otherwise." },
     { "name": "Docker Engine and CLI", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "Apache-2.0", "used": "scripts/isolated.mjs runs the game and its tests in disposable containers without pulling any image" },
     { "name": "GNU tar", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "GPL-3.0-or-later", "used": "scripts/isolated.mjs packs the temporary runtime, pages.yml extracts the site" },
     { "name": "GNU libc ldd", "kind": "tool", "version": "Ubuntu runner's installation", "licence": "LGPL-2.1-or-later", "used": "scripts/isolated.mjs finds libraries for installed Node and browser binaries" },
@@ -21,5 +32,6 @@
     { "name": "actions/download-artifact", "kind": "action", "licence": "MIT", "used": "pages.yml: main's built site, for its publish" },
     { "name": "actions/setup-node", "kind": "action", "licence": "MIT", "used": "tests.yml and licences.yml" },
     { "name": "actions/upload-artifact", "kind": "action", "licence": "MIT", "used": "pages.yml: the built site, and a pull request's preview for the core's preview workflow" }
-  ]
+  ],
+  "runnerAudit": "The 2 November 2026 date applies only to the original package audit. On 1 January 2027 the isolation tool review checked published terms for Git, Docker, GNU tar and ldd, Chromium and its named components, NSS, NSPR and the test fonts. The installed versions and transitive system libraries still depend on the runner image. No runner tool or test font ships with the game."
 }

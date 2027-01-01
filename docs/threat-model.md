@@ -20,10 +20,15 @@ reads both. Rules cited: `SECURITY.md`'s, whose numbers are the floor's.
 ## Submitted code in tests
 
 Game scripts, including `game/input.js`, `game/screen.js` and `version.js`, execute on the page. Rules and service-worker tests also
-run game code in Node. Browser test parts run in the Node driver itself. The driver, Chrome (without its own
+run game code in Node. Browser test parts run in the Node driver itself. The driver, Chromium (without its own
 sandbox on CI) and their output are all untrusted. The launcher in `scripts/isolated.mjs` keeps them away from
 the runner account, Git credentials, network, Docker socket, host caches and Actions command files. Only the
 launcher controls Docker. A shared kernel remains, so use only disposable VMs without private resources.
+
+The trusted image supplies Chromium. Only its direct root-owned links and fixed snapshot path qualify.
+The launcher checks the selected files and parent directories before using the loader. It excludes setuid
+helpers and writable or redirected browser files. These checks depend on the image publisher for the actual
+contents and licences. They cannot establish the provenance of a replacement installed by root.
 
 Before allowing external code to run, independently review the whole diff on the exact base, head and merge
 tree, including all workflows, the launcher, host tools and locked inputs. Repeat after any change. A changed

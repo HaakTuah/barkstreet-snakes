@@ -37,16 +37,57 @@ export function fingerprint(stdout) {
   return found[0];
 }
 
-// Fixed platform files only. Resolve links (including /lib on Ubuntu) before
-// passing a path to the loader or daemon. Do not honour executable overrides.
-function system(src) {
-  const resolved = fs.realpathSync(src);
-  need(/^\/(?:usr\/(?:local\/bin|bin|lib(?:64)?|share\/fonts)|opt\/google\/chrome)\//.test(resolved));
-  for (let p = resolved; p !== '/'; p = path.dirname(p)) {
-    const info = fs.lstatSync(p);
-    need(info.uid === 0 && !(info.mode & 0o6022) && (p === resolved ? info.isFile() : info.isDirectory()));
+function trustedParents(file, io) {
+  for (let p = path.dirname(file); ; p = path.dirname(p)) {
+    const info = io.lstatSync(p);
+    need(info.isDirectory() && info.uid === 0 && !(info.mode & 0o6022) && (info.mode & 1));
+    if (p === '/') return;
   }
-  return resolved;
+}
+
+function trustedFile(file, io, executable = false) {
+  trustedParents(file, io);
+  const info = io.lstatSync(file);
+  need(info.isFile() && info.uid === 0 && !(info.mode & 0o6022) && (info.mode & 4));
+  if (executable) need(info.mode & 1);
+  return file;
+}
+
+// Resolve Ubuntu's /lib links before passing a system file to the loader.
+function system(src) {
+  const file = fs.realpathSync(src);
+  need(/^\/usr\/(?:bin|lib64|lib\/x86_64-linux-gnu(?:\/pulseaudio)?|share\/fonts\/truetype\/(?:liberation|noto))\/[\w.+-]+$/.test(file));
+  return trustedFile(file, fs);
+}
+
+// The runner image makes these two links to its Chromium snapshot. Require
+// a direct link and validate the target separately, all the way up to /.
+const chromiumDir = '/usr/local/share/chromium/chrome-linux/';
+export function chromium(io) {
+  let found = false;
+  for (const link of ['/usr/bin/chromium', '/usr/bin/chromium-browser']) {
+    trustedParents(link, io);
+    const info = io.lstatSync(link, { throwIfNoEntry: false });
+    if (!info) continue;
+    need(info.isSymbolicLink() && info.uid === 0 && io.readlinkSync(link) === chromiumDir + 'chrome');
+    found = true;
+  }
+  need(found);
+  const programs = {}, binaries = [];
+  function include(name, binary = false, executable = false) {
+    const file = trustedFile(chromiumDir + name, io, executable);
+    need(!file.includes(','));
+    programs[file] = '/chrome/' + name;
+    if (binary) binaries.push(file);
+  }
+  include('chrome', true, true);
+  for (const name of ['resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudtl.dat', 'locales/en-US.pak'])
+    include(name);
+  for (const name of ['chrome_crashpad_handler', 'libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'libvulkan.so.1'])
+    if (io.lstatSync(chromiumDir + name, { throwIfNoEntry: false })) include(name, true, name === 'chrome_crashpad_handler');
+  for (const name of ['v8_context_snapshot.bin', 'snapshot_blob.bin', 'vk_swiftshader_icd.json'])
+    if (io.lstatSync(chromiumDir + name, { throwIfNoEntry: false })) include(name);
+  return { programs, binaries };
 }
 
 export function remaining(start, now) {
@@ -118,7 +159,11 @@ function runtime(dir, spec, pin) {
   const root = dir + '/root', lib = '/usr/lib/x86_64-linux-gnu/';
   const binaries = new Set();
   function copy(src, dest = src, binary = false) {
-    if (![process.execPath, import.meta.filename].includes(src)) system(src);
+    if (src !== import.meta.filename) {
+      const file = system(src);
+      if (src.startsWith('/usr/share/fonts/')) need(file === src);
+      else need(file.startsWith(lib) || file.startsWith('/usr/lib64/'));
+    }
     const stat = fs.statSync(src);
     need(stat.isFile() && !(stat.mode & 0o6000));
     write(root + dest, fs.readFileSync(src), binary ? 0o555 : 0o444);
@@ -134,34 +179,62 @@ function runtime(dir, spec, pin) {
   write(root + '/etc/passwd', 'test:x:65532:65532:test:/tmp:/bin/false\n');
   write(root + '/etc/group', 'test:x:65532:\n');
   write(root + '/etc/nsswitch.conf', 'hosts: files\n');
-  // The browser stays a runner-provided program. Bind the specific files
-  // read-only for this invocation. No browser distribution enters an image.
   if (spec.browser) {
-    spec.programs = {};
-    function installed(src, dest, binary = false) {
-      const file = system(src);
-      need(!file.includes(','));
-      spec.programs[file] = dest;
-      if (binary) binaries.add(file);
-    }
-    const chrome = ['/opt/google/chrome/chrome', '/usr/lib/chromium/chromium'].find(p => fs.existsSync(p));
-    need(chrome);
-    const base = path.dirname(chrome) + '/';
-    installed(chrome, '/chrome/chrome', true);
-    for (const file of ['chrome_crashpad_handler', 'libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'libvulkan.so.1'])
-      if (fs.existsSync(base + file)) installed(base + file, '/chrome/' + file, true);
-    for (const file of ['resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudtl.dat', 'locales/en-US.pak',
-      'v8_context_snapshot.bin', 'snapshot_blob.bin', 'vk_swiftshader_icd.json'])
-      if (fs.existsSync(base + file)) installed(base + file, '/chrome/' + file);
-    for (const file of ['libsoftokn3.so', 'libfreeblpriv3.so', 'libnssckbi.so']) copy(lib + file, lib + file, true);
-    write(root + '/etc/fonts/fonts.conf', '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>');
-    for (const family of ['dejavu', 'liberation', 'liberation2', 'noto']) {
-      const fonts = '/usr/share/fonts/truetype/' + family;
-      if (fs.existsSync(fonts)) for (const name of fs.readdirSync(fonts))
-        if (/^(DejaVu|Liberation|NotoColorEmoji)[\w-]*\.ttf$/.test(name)) copy(fonts + '/' + name, '/fonts/' + family + '/' + name);
-    }
-    need(fs.existsSync(root + '/fonts'));
+    const installed = chromium(fs);
+    spec.programs = installed.programs;
+    for (const binary of installed.binaries) binaries.add(binary);
+    browserSupport(root, lib, copy);
   }
+  dependencies(spec, binaries, root, copy);
+  execute('/usr/bin/tar', ['-cf', dir + '/runtime.tar', '--owner=0', '--group=0', '--numeric-owner', '-C', root, '.']);
+}
+
+// The markers catch missing or cut-off notices. Authenticity depends on
+// the trusted runner package. Preserve all its bytes, including other terms.
+export function fontNotice(family, bytes) {
+  need(family === 'liberation' || family === 'noto');
+  need(Buffer.isBuffer(bytes) && bytes.length <= 128 * 1024);
+  const text = bytes.toString('utf8').replace(/\s+/g, ' ').toLowerCase();
+  need(!/[\0\ufffd]/.test(text) && text.includes('copyright') && text.includes('google'));
+  if (family === 'liberation') need(text.includes('red hat'));
+  need(/sil open font license,? version 1\.1\b(?!\.\d)/.test(text));
+  for (const part of ['permission & conditions', 'termination', 'disclaimer', 'other dealings in the font software'])
+    need(text.includes(part));
+  return bytes;
+}
+
+function copyFontNotice(root, family) {
+  const file = family === 'liberation' ? '/usr/share/doc/fonts-liberation/copyright' :
+    '/usr/share/doc/fonts-noto-color-emoji/copyright';
+  trustedFile(file, fs);
+  need(fs.statSync(file).size <= 128 * 1024);
+  write(root + '/fonts/' + family + '/copyright', fontNotice(family, fs.readFileSync(file)));
+}
+
+// NSS loads these modules at runtime. Keep their adjacent integrity files.
+// Use only the named Ubuntu fonts. The game's own fonts remain in /work.
+function browserSupport(root, lib, copy) {
+  for (const name of ['libsoftokn3', 'libfreebl3', 'libfreeblpriv3']) {
+    copy(lib + name + '.so', lib + name + '.so', true);
+    copy(lib + name + '.chk');
+  }
+  copy(lib + 'libnssckbi.so', lib + 'libnssckbi.so', true);
+  write(root + '/etc/fonts/fonts.conf', '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>');
+  const fonts = '/usr/share/fonts/truetype/';
+  copyFontNotice(root, 'liberation');
+  for (const face of ['Sans', 'Serif', 'Mono']) for (const style of ['Regular', 'Bold', 'Italic', 'BoldItalic']) {
+    const name = 'liberation/Liberation' + face + '-' + style + '.ttf';
+    copy(fonts + name, '/fonts/' + name);
+  }
+  const emoji = 'noto/NotoColorEmoji.ttf';
+  if (fs.existsSync(fonts + emoji)) {
+    copyFontNotice(root, 'noto');
+    copy(fonts + emoji, '/fonts/' + emoji);
+  }
+  need(fs.existsSync(root + '/fonts'));
+}
+
+function dependencies(spec, binaries, root, copy) {
   const libs = new Set();
   for (const file of binaries) {
     const list = execute('/usr/bin/ldd', [file]);
@@ -173,7 +246,6 @@ function runtime(dir, spec, pin) {
     }
   }
   for (const src of libs) if (!fs.existsSync(root + src)) copy(src, src, true);
-  execute('/usr/bin/tar', ['-cf', dir + '/runtime.tar', '--owner=0', '--group=0', '--numeric-owner', '-C', root, '.']);
 }
 
 const fixed = { PATH: '/bin', HOME: '/tmp', HOSTNAME: 'tests', LANG: 'C.UTF-8', CI: '1' };
@@ -196,15 +268,24 @@ export function verify({ Config: c, HostConfig: h, Mounts: mounts, Image, State 
   need(Image === image && State.Status === 'created' && c.User === '65532:65532' && c.WorkingDir === '/work');
   need(same(c.Env, entries(environment(spec))) && !c.Entrypoint?.length && !c.Volumes);
   need(JSON.stringify(c.Cmd) === JSON.stringify(['/bin/node', '--import', '/guard.mjs', ...spec.argv]));
-  need(h.ReadonlyRootfs && !h.Privileged && !h.CapAdd?.length && same(h.CapDrop, ['ALL']) && same(h.SecurityOpt, ['no-new-privileges=true']));
-  need(h.Ulimits.some(u => u.Name === 'core' && u.Hard === 0 && u.Soft === 0));
-  need(h.Ulimits.some(u => u.Name === 'nofile' && u.Hard === 4096 && u.Soft === 4096));
-  need(!h.PidMode && !h.UTSMode && h.IpcMode === 'private' && h.CgroupnsMode === 'private' && h.NetworkMode === 'none');
-  need(h.NanoCpus === 2e9 && h.Memory === 3072 * MiB && h.MemorySwap === h.Memory && h.PidsLimit === 320);
-  need(!h.Devices?.length && !h.DeviceRequests?.length && h.ShmSize === 512 * MiB && h.LogConfig.Type === 'none');
-  need(Object.keys(h.Tmpfs).length === 1 && h.Tmpfs['/tmp'] === 'rw,noexec,nodev,nosuid,size=512m,mode=1777');
+  verifyPrivileges(h);
+  verifyLimits(h);
   need(mounts.length === binds(spec, dir).length && binds(spec, dir).every(([from, to]) =>
     mounts.some(m => m.Source === from && m.Destination === to && m.Type === 'bind' && m.RW === false)));
+}
+
+function verifyPrivileges(h) {
+  need(h.ReadonlyRootfs && !h.Privileged && !h.CapAdd?.length && same(h.CapDrop, ['ALL']) && same(h.SecurityOpt, ['no-new-privileges=true']));
+  need(!h.PidMode && !h.UTSMode && h.IpcMode === 'private' && h.CgroupnsMode === 'private' && h.NetworkMode === 'none');
+  need(!h.Devices?.length && !h.DeviceRequests?.length);
+}
+
+function verifyLimits(h) {
+  need(h.Ulimits.some(u => u.Name === 'core' && u.Hard === 0 && u.Soft === 0));
+  need(h.Ulimits.some(u => u.Name === 'nofile' && u.Hard === 4096 && u.Soft === 4096));
+  need(h.NanoCpus === 2e9 && h.Memory === 3072 * MiB && h.MemorySwap === h.Memory && h.PidsLimit === 320);
+  need(h.ShmSize === 512 * MiB && h.LogConfig.Type === 'none');
+  need(Object.keys(h.Tmpfs).length === 1 && h.Tmpfs['/tmp'] === 'rw,noexec,nodev,nosuid,size=512m,mode=1777');
 }
 
 // Node imports this copy inside the container before reading the suite.
@@ -270,14 +351,38 @@ export function outcome(spec, state, out) {
   return 'Passed ' + spec.argv[0];
 }
 
+async function isolatedRun(spec, dir, label, owned, docker, signal) {
+  owned.stage = 'import';
+  signal.throwIfAborted();
+  owned.started = owned.pending = true;
+  const image = (await docker(['image', 'import', '--change=LABEL ' + label, dir + '/runtime.tar'])).trim();
+  need(/^sha256:[0-9a-f]{64}$/.test(image));
+  owned.image = image;
+  owned.pending = false;
+  signal.throwIfAborted();
+  owned.stage = 'create';
+  owned.pending = true;
+  const id = (await docker(options(spec, dir, label, image))).trim();
+  need(/^[0-9a-f]{64}$/.test(id));
+  owned.container = id;
+  owned.pending = false;
+  owned.stage = 'container controls';
+  const inspect = async () => JSON.parse(await docker(['container', 'inspect', id]))[0];
+  verify(await inspect(), spec, dir, image);
+  owned.stage = 'isolated suite';
+  const out = await docker(['start', '--attach', id]);
+  owned.stage = 'completion check';
+  return outcome(spec, (await inspect()).State, out);
+}
+
 async function run(spec, sha) {
   need(process.platform === 'linux' && process.arch === 'x64' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
   need(process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === 'HaakTuah/barkstreet-snakes');
   const cli = system('/usr/bin/docker');
-  const label = 'snakes.test=' + randomUUID(), owned = {};
+  const label = 'snakes.test=' + randomUUID(), owned = { stage: 'tracked files' };
   const controller = new AbortController(), cancel = () => controller.abort();
   const timer = setTimeout(cancel, budget());
-  let dir, started = false, stage = 'tracked files', result;
+  let dir, result;
   const docker = async (args, cleanup) => {
     if (!cleanup) controller.signal.throwIfAborted();
     // Do not detach from a mutation on cancellation. Await its returned ID,
@@ -295,41 +400,21 @@ async function run(spec, sha) {
     process.umask(0o022);
     dir = fs.mkdtempSync('/tmp/snakes-');
     const pin = snapshot(dir + '/work', sha);
-    stage = 'runtime';
+    owned.stage = 'runtime';
     fs.mkdirSync(dir + '/config');
     write(dir + '/resolver', '');
     write(dir + '/hosts', '127.0.0.1 localhost tests\n');
     runtime(dir, spec, pin);
-    stage = 'import';
-    controller.signal.throwIfAborted();
-    started = owned.pending = true;
-    const image = (await docker(['image', 'import', '--change=LABEL ' + label, dir + '/runtime.tar'])).trim();
-    need(/^sha256:[0-9a-f]{64}$/.test(image));
-    owned.image = image;
-    owned.pending = false;
-    controller.signal.throwIfAborted();
-    stage = 'create';
-    owned.pending = true;
-    const id = (await docker(options(spec, dir, label, image))).trim();
-    need(/^[0-9a-f]{64}$/.test(id));
-    owned.container = id;
-    owned.pending = false;
-    stage = 'container controls';
-    const inspect = async () => JSON.parse(await docker(['container', 'inspect', id]))[0];
-    verify(await inspect(), spec, dir, image);
-    stage = 'isolated suite';
-    const out = await docker(['start', '--attach', id]);
-    stage = 'completion check';
-    result = outcome(spec, (await inspect()).State, out);
+    result = await isolatedRun(spec, dir, label, owned, docker, controller.signal);
   } catch (err) {
     const reason = controller.signal.aborted ? 'cancelled or timed out' :
       err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output limit' : Number.isInteger(err.code) ? 'exit ' + err.code : 'unverified';
-    console.error('Isolation failed during ' + stage + ' (' + reason + ').');
+    console.error('Isolation failed during ' + owned.stage + ' (' + reason + ').');
     throw new Error();
   } finally {
     try {
       const limit = AbortSignal.timeout(6500);
-      if (started) await clean(args => docker(args, limit), label, owned, () => new Promise(resolve => setTimeout(resolve, 400)));
+      if (owned.started) await clean(args => docker(args, limit), label, owned, () => new Promise(resolve => setTimeout(resolve, 400)));
     } finally {
       clearTimeout(timer);
       if (dir) {
