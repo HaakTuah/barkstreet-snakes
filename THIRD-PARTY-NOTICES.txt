@@ -1,8 +1,7 @@
 Barkstreet Snakes: third-party notices
 
-The game's own code is the owner's, all rights reserved. It uses the works below, each under its own licence, whose
-notices are kept here as those licences ask. Every licence the game and its tools use, with how each was checked, is
-in tools/licences.json (SECURITY.md, point 10).
+The owner reserves all rights to their own work. Each notice below applies only to the work it names.
+The licence audit for the game and its tools is in tools/licences.json (SECURITY.md, point 10).
 
 What reaches a player's browser:
 
@@ -262,3 +261,32 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+==============================================================================
+Bark chatter keyboard controls and tests by forsakenhug (MIT)
+==============================================================================
+
+Where included, this grant covers only the original work by forsakenhug
+on the Bark chatter keyboard controls and their tests. It does not extend
+to the rest of Barkstreet Snakes.
+
+Copyright in each included portion remains with its respective rights holders.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

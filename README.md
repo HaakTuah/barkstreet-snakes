@@ -56,4 +56,14 @@ How to run it, the checks and how it is put together: [docs/developing.md](docs/
 
 ## Licences
 
-The game is its maker's, all rights reserved. What it borrows, PeerJS for online play and the Fredoka lettering, is under free licences, whose notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+The owner reserves all rights to their own work and grants permission to modify and test that work solely
+to propose a contribution to Barkstreet Snakes. Third-party works remain under their own licences.
+
+When submitting, explicitly grant the MIT licence for your original work alone and confirm that you hold
+all the rights needed to grant that licence.
+
+Including a contribution in Barkstreet Snakes requires separate authorisation, verification of those rights,
+independent testing and review in an isolated copy of the project. Submission does not guarantee acceptance.
+
+See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for credits and the terms that apply to each contribution,
+PeerJS and the Fredoka lettering.
