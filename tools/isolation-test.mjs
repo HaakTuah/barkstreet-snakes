@@ -8,8 +8,79 @@ import { chromium, remaining, clean, command, files, fingerprint, fontNotice, op
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
 const suites = 'rules online net chatter records sw scope csp render input layout ui'.split(' ');
+
+// Read the actual job predicates, carried fields and ordered checkout checks.
+// No Actions expression or shell from the file is executed.
+function events(jobs) {
+  const pr = 'github.event.pull_request', draft = 'toJSON(' + pr + '.draft)';
+  const selector = jobs.changes.split('    if: >-\n')[1].split('\n    runs-on:')[0].trim().replace(/\s+/g, ' ');
+  const flag = selector.match(/toJSON\(github\.event\.pull_request\.draft\) == '([^']+)'/);
+  for (const value of [false, true, undefined, null, 0, '', 'false', 'true'])
+    assert.equal(JSON.stringify(value) === flag[1], value === false);
+  const push = "github.event_name == 'push'", pull = "github.event_name == 'pull_request' && " + flag[0];
+  assert.equal(selector, [
+    "github.repository == 'HaakTuah/barkstreet-snakes' && github.repository_id == '1414779050'",
+    'github.event.repository.full_name == github.repository && toJSON(github.event.repository.id) == github.repository_id',
+    'github.sha',
+    '((' + push + " && github.ref == 'refs/heads/main'",
+    'github.event.ref == github.ref && github.event.after == github.sha && github.event.before) || (' + pull,
+    pr + ".state == 'open'", `contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action)`,
+    pr + '.number > 0 && github.event.number == ' + pr + '.number',
+    "github.ref == format('refs/pull/{0}/merge', github.event.number)",
+    'toJSON(' + pr + '.base.repo.id) == github.repository_id', pr + '.base.repo.full_name == github.repository',
+    pr + '.head.repo.id > 0 && ' + pr + '.head.repo.full_name', pr + '.base.sha && ' + pr + '.head.sha))',
+  ].join(' && '));
+  const ready = '(' + push + ' || (' + pull + '))';
+  for (const name of ['node', 'browser']) {
+    const gate = jobs[name + '-gate'];
+    assert.equal(gate.match(/^    if: (.*)$/m)[1], name === 'node' ? '&ready always() && ' + ready : '*ready');
+    assert.equal(gate.match(/^    name: (.*)$/m)[1], '${{ ' + ready + " && '" + name + "' || " + draft +
+      " == 'true' && 'draft, " + name + " expected' || 'unverified, " + name + " expected' }}");
+  }
+  const fields = { BEFORE: 'github.event.before', AFTER: 'github.event.after', PR_BASE: pr + '.base.sha',
+    PR_HEAD: pr + '.head.sha', HEAD_ID: pr + '.head.repo.id', HEAD_NAME: pr + '.head.repo.full_name' };
+  const step = jobs.changes.split('        id: what\n        env:\n')[1];
+  assert.match(step, /invalid\(\) \{\s+echo "FAIL: [^"\n]*Mend: [^"\n]*"\s+exit 1\s+\}/);
+  assert.equal(step.split('        run: |')[0].trim(), Object.entries(fields)
+    .map(([key, source]) => key + ': ${{ ' + source + ' }}').join('\n          '));
+  const check = step.split('          }\n')[1].split('          # Mandatory')[0].trim().split('\n').map(line => line.trim());
+  const sha = ' =~ ^[0-9a-f]{40}$', reject = test => '[[ ' + test + ' ]] || invalid';
+  assert.deepEqual(check, [
+    reject('"$GITHUB_SHA"' + sha + ' && $(git --no-replace-objects rev-parse HEAD) == "$GITHUB_SHA"'),
+    'EXTERNAL=false', 'if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then', 'BASE=$PR_BASE',
+    reject('"$BASE"' + sha + ' && "$PR_HEAD"' + sha),
+    reject('$(git --no-replace-objects rev-list --parents -n 1 HEAD) == "$GITHUB_SHA $BASE $PR_HEAD"'),
+    reject('"$HEAD_ID" =~ ^[1-9][0-9]*$ && "$HEAD_NAME" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$'),
+    'if [[ "$HEAD_ID" == "$GITHUB_REPOSITORY_ID" ]]; then', reject('"$HEAD_NAME" == "$GITHUB_REPOSITORY"'),
+    'else', reject('"${HEAD_NAME,,}" != "${GITHUB_REPOSITORY,,}"'), 'EXTERNAL=true', 'fi', 'else',
+    reject('"$GITHUB_EVENT_NAME" == push && "$AFTER" == "$GITHUB_SHA" && "$BEFORE"' + sha), 'BASE=$BEFORE', 'fi',
+  ]);
+  assert.ok(step.includes('if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git cat-file -e "$BASE^{commit}"'));
+}
+
+function triggersAndGates(text, jobs) {
+  const triggers = text.split('\non:\n');
+  assert.equal(triggers.length, 2);
+  assert.deepEqual(triggers[1].split('\nconcurrency:')[0].split('\n').filter(line => line && !line.startsWith('#')), [
+    '  push:', '    branches: [main]', '  pull_request:',
+    '    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]',
+  ]);
+  // Match the first step of each gate. A later failure in a different step
+  // cannot stand in for the shared rejection of incomplete selection.
+  const first = gate => gate.split('    steps:\n      - ')[1].split('\n      - ')[0];
+  const [condition, body] = first(jobs['node-gate']).split('\n        run: |\n');
+  assert.equal(condition.replace(/\s+/g, ' '), '&selection name: Reject a cancelled run or incomplete selection if: >- ' +
+    "cancelled() || needs.changes.result != 'success' || needs.changes.outputs.code == '' || " +
+    "needs.changes.outputs.copy == '' || needs.changes.outputs.page == ''");
+  assert.match(body, /^ +echo "::error::[^"\n]*" \\\n +"Mend: [^"\n]*"\n +exit 1$/);
+  assert.equal(first(jobs['browser-gate']), '*selection');
+  for (const gate of [jobs['node-gate'], jobs['browser-gate']]) assert.doesNotMatch(gate, /continue-on-error:/);
+}
+
 function coverage(text) {
   const jobs = Object.fromEntries([...text.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:|(?![\s\S]))/gm)].map(m => [m[1], m[2]]));
+  triggersAndGates(text, jobs);
+  events(jobs);
   for (const name of ['changes', 'node-tests', 'headless', 'layout', 'ui']) {
     assert.equal(jobs[name].match(/uses: actions\/checkout@/g)?.length, 1);
     const depth = name === 'changes' ? '          fetch-depth: 0\n' : '';
@@ -41,6 +112,7 @@ function coverage(text) {
   assert.ok(skipCode.test('docs/example.md') && !page.test('docs/example.md'));
   assert.ok(!skipCode.test('tools/input/new part.js') && !page.test('tools/input/new part.js'));
   const guard = jobs.changes.split('if [ "$EXTERNAL" = true ]; then')[1].split('\n          fi')[0];
+  assert.ok(guard.includes(`git ls-tree -r HEAD | awk '$1 != "100644" && $1 != "100755" { exit 1 }' || {`));
   const sensitive = guard.split('git diff --quiet --no-renames "$BASE" HEAD --')[1].split('|| {')[0]
     .replace(/[\\']/g, '').trim().split(/\s+/);
   const held = f => sensitive.some(p => p.startsWith(':(glob)') ? matchesGlob(f, p.slice(7)) : f === p || f.startsWith(p + '/'));
@@ -51,7 +123,13 @@ function coverage(text) {
     assert.ok(held(f), f);
 }
 coverage(workflow);
-for (const [src, dest] of [['--seed 229654', '--seed 1'], ['--check --ahead', '--check'], ['test "$a" = "$b"', 'true'],
+for (const [src, dest] of [["toJSON(github.event.pull_request.draft) == 'false'", '!github.event.pull_request.draft'],
+  ['branches: [main]', 'branches: [other]'], [', ready_for_review', ''], [', converted_to_draft', ''],
+  ['exit 1\n      - name: The selected Node', 'exit 0\n      - name: The selected Node'], ['- *selection', '- run: true'],
+  ['github.event.pull_request.base.sha }}', 'github.event.before }}'], ['head.repo.id > 0', 'true'],
+  ['$GITHUB_SHA $BASE $PR_HEAD', '$GITHUB_SHA $PR_HEAD $BASE'], ['EXTERNAL=true', 'EXTERNAL=false'],
+  ['always() &&', ''], ['unverified, node expected', 'node'], ['*ready', 'always()'], ['exit 1', 'exit 0'],
+  ['--seed 229654', '--seed 1'], ['--check --ahead', '--check'], ['test "$a" = "$b"', 'true'],
   ['job: 5', 'job: 4'], ['persist-credentials: false', 'persist-credentials: true'], ['scripts/isolated\\.mjs|', ''],
   ['tools/browser.js tools/', 'tools/'], ['tools/dev/audit tools/', 'tools/']]) assert.throws(() => coverage(workflow.replace(src, dest)));
 for (const name of [...suites.map(s => s + '-test'), 'simulate'])

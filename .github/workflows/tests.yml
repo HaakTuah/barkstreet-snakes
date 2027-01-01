@@ -34,8 +34,23 @@ permissions:
 
 jobs:
   changes:
-    # Every test job needs this one, so a draft starts no runner.
-    if: ${{ !github.event.pull_request.draft }}
+    # Missing fields compare loosely equal to false. Require a JSON boolean
+    # and complete event identity before checking out any pull request.
+    if: >-
+      github.repository == 'HaakTuah/barkstreet-snakes' && github.repository_id == '1414779050' &&
+      github.event.repository.full_name == github.repository && toJSON(github.event.repository.id) == github.repository_id &&
+      github.sha &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        github.event.ref == github.ref && github.event.after == github.sha && github.event.before) ||
+       (github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false' &&
+        github.event.pull_request.state == 'open' &&
+        contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) &&
+        github.event.pull_request.number > 0 && github.event.number == github.event.pull_request.number &&
+        github.ref == format('refs/pull/{0}/merge', github.event.number) &&
+        toJSON(github.event.pull_request.base.repo.id) == github.repository_id &&
+        github.event.pull_request.base.repo.full_name == github.repository &&
+        github.event.pull_request.head.repo.id > 0 && github.event.pull_request.head.repo.full_name &&
+        github.event.pull_request.base.sha && github.event.pull_request.head.sha))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -50,19 +65,40 @@ jobs:
       - name: What changed
         id: what
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          EXTERNAL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_ID: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_NAME: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
           trap 'echo "FAIL: tests.yml could not select the changed files. Mend: check the base and merge tree in the full checkout, fix the failing selector and verify the current revision."' ERR
+          invalid() {
+            echo "FAIL: tests.yml cannot verify the event and checkout. Mend: check the repository identities, revision and ordered merge parents before testing."
+            exit 1
+          }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && $(git --no-replace-objects rev-parse HEAD) == "$GITHUB_SHA" ]] || invalid
+          EXTERNAL=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$PR_BASE
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]] || invalid
+            [[ $(git --no-replace-objects rev-list --parents -n 1 HEAD) == "$GITHUB_SHA $BASE $PR_HEAD" ]] || invalid
+            [[ "$HEAD_ID" =~ ^[1-9][0-9]*$ && "$HEAD_NAME" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$ ]] || invalid
+            if [[ "$HEAD_ID" == "$GITHUB_REPOSITORY_ID" ]]; then
+              [[ "$HEAD_NAME" == "$GITHUB_REPOSITORY" ]] || invalid
+            else
+              [[ "${HEAD_NAME,,}" != "${GITHUB_REPOSITORY,,}" ]] || invalid
+              EXTERNAL=true
+            fi
+          else
+            [[ "$GITHUB_EVENT_NAME" == push && "$AFTER" == "$GITHUB_SHA" && "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || invalid
+            BASE=$BEFORE
+          fi
           # Mandatory whole-diff review comes first. Also fail here if an external
           # submission changes a host program, its controls or what it loads as code.
           # index.html selects files for the static crossings check. Reject links anywhere.
           if [ "$EXTERNAL" = true ]; then
-            [[ "$BASE" =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || {
-              echo "FAIL: tests.yml cannot verify the external revision. Mend: confirm the base SHA and check out the matching merge commit before testing."
-              exit 1
-            }
             git diff --quiet --no-renames "$BASE" HEAD -- \
               .github core scripts checks .gitattributes .gitmodules types jsconfig.json index.html net.js net-relays.js online.js \
               tools/browser.js tools/ok.js tools/dev/audit tools/crossings-test.js tools/crossings.json tools/unused.json tools/versions.json \
@@ -76,8 +112,8 @@ jobs:
               exit 1
             }
           fi
-          # (no base to compare with, such as a new branch: run everything)
-          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+          # Only a push can lack a previous commit, for example on branch creation.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             { echo "code=true"; echo "copy=false"; echo "page=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # (--no-renames: a file moved shows as one deleted and one added, so the place it left still counts)
@@ -262,9 +298,9 @@ jobs:
   # false from the selector permits a skip. Verify the run after the latest readiness before merging
   # (core/tasks/reviews.md, point 10), since a previous success can remain visible on the same commit.
   node-gate:
-    name: ${{ github.event.pull_request.draft && 'draft, node expected' || 'node' }}
+    name: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false')) && 'node' || toJSON(github.event.pull_request.draft) == 'true' && 'draft, node expected' || 'unverified, node expected' }}
     needs: [changes, node-tests]
-    if: &ready always() && !github.event.pull_request.draft
+    if: &ready always() && (github.event_name == 'push' || (github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -291,7 +327,7 @@ jobs:
           fi
 
   browser-gate:
-    name: ${{ github.event.pull_request.draft && 'draft, browser expected' || 'browser' }}
+    name: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false')) && 'browser' || toJSON(github.event.pull_request.draft) == 'true' && 'draft, browser expected' || 'unverified, browser expected' }}
     needs: [changes, headless, layout, ui]
     if: *ready
     runs-on: ubuntu-latest
