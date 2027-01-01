@@ -5,6 +5,8 @@
 // read, no base is told (on main, on a schedule, before a release) or the files the change holds, or the project's files
 // all together, are more than the readers take in time (hurry.mjs), the whole suite runs. A pull request needs a
 // complete checkout even on a rerun (GITHUB_EVENT_NAME identifies it when SELECT_BASE is empty).
+// Last line: yes
+// Done: Refuse selection on a failed working tree listing, a listing diagnostic or a known incomplete pull request checkout.
 //
 // A tree that passed is not run again (tasks/test-runs.md; #457): on a push, given --passed and the name of the check that
 // gates the tests, where HEAD merges a pull request's head whose tree it holds (the head was up to date), the change it
@@ -34,18 +36,18 @@ import { DEFAULT, MANIFEST, OWN, readCore } from "./core-path.mjs";
 import { asText, loggedAlone } from "./guards.mjs";
 import { Late, hurry } from "./hurry.mjs";
 import { ownText, readOwn } from "./own-read.mjs";
-import { notLinked, parseConfig, standing, where } from "./shape.mjs";
-import { selection } from "./select-reach.mjs";
+import { notLinked, parseFields, standing, where } from "./shape.mjs";
+import { rustAffected, rustSelection, selection } from "./select-reach.mjs";
 import { pinMovesOnly } from "./select-copy.mjs";
 import { git, passedWhole } from "./select-passed.mjs";
 import { REVISION } from "./revision.mjs";
 import { guard } from "./mend.mjs";
-import { own } from "./own-mend.mjs";
+import { refuse, Refused } from "./shape-config.mjs";
+import { LARGE_LIST } from "./shape-files.mjs";
+import { rustPaths } from "./rust-source.mjs";
 import { HIDDEN, andHidden } from "./hidden.mjs";
 import { regular } from "./reading.mjs";
 
-class Refused extends Error {}
-const refuse = (what, mend) => { throw new Refused(own`${what}. Mend: ${mend}`); };
 const PLAIN = /^[\w@+.,=-][\w@+./,=-]*$/u;
 
 // The conftest.py files git holds that the config's pathspecs leave out: pytest runs them all the same.
@@ -72,6 +74,7 @@ function readFailed(file) {
 }
 
 function said(s, total) {
+  if (s.rust) return [`The selection: the whole suite. ${s.why}.`];
   if (s.all) return [`The selection: the whole suite, ${total} tests: ${s.why}.`];
   if (s.none) return [`The selection: none of ${total} tests: ${s.why}.`];
   const lines = [`The selection: ${s.tests.length} of ${total} tests, those the change can reach.`];
@@ -107,7 +110,7 @@ function baseOf() {
 function configOf(at) {
   try {
     const text = ownText(notLinked(at), { linked: false });
-    return text === null ? null : parseConfig(text, at);
+    return text === null ? null : parseFields(text, at);
   } catch { return null; }
 }
 
@@ -115,8 +118,20 @@ function configOf(at) {
 function selectedFrom(from, { now, config, failed, copy }) {
   const changes = changedSince(from), changed = [...changes.keys()], watch = hurry({ files: new Set(changed) });
   const before = f => changes.get(f) === "A" ? null : textAt(from, f);
-  const pinned = pinMovesOnly(from, changed.filter(f => changes.get(f) === "M"), textAt);
-  return selection({ changed, texts: now.texts, tests: now.tests, unread: unreadConftests(now.texts), failed, config, watch, before, copy, pinned });
+  const input = { changed, texts: now.texts, tests: now.tests, failed, config, watch, before, copy };
+  try {
+    const pinned = pinMovesOnly(from, changed.filter(f => changes.get(f) === "M"), textAt);
+    return selection({ ...input, unread: unreadConftests(now.texts), pinned });
+  } catch (e) {
+    if (!(e instanceof Late || e instanceof Unread)) throw e;
+    // Keep the diff's evidence even when a limit or a failed read stops the selection.
+    // Neither can prove a whole run for replay.
+    if (rustAffected(input)) {
+      const s = rustSelection(now.tests);
+      return { ...s, why: `${s.why}. ${e.message}` };
+    }
+    return { all: true, incomplete: true, why: e.message, tests: [...now.tests].sort() };
+  }
 }
 
 // What a run takes, { all, why, tests }: the whole suite where the config cannot be read or no base is told, what the
@@ -145,16 +160,12 @@ function checkPullRequest(passed, missing) {
   if (missing) refuse(`${missing} is missing or marked skip-worktree in the pull request's checkout`, mend);
 }
 
-// Catch failed reads and limits outside passedWhole: neither proves the pull request ran the whole suite.
-async function selectOrRunAll({ config, at, base, passed, now, failed, unread, copy }) {
+function selectOrRunAll({ config, at, base, passed, now, failed, unread, copy }) {
   if (base || process.env.GITHUB_EVENT_NAME?.startsWith("pull_request")) checkPullRequest(passed, now?.missing);
   if (now?.missing) return { all: true, why: `${now.missing} is listed by git but missing from the checkout` };
+  if (!unread && now && rustPaths(".", copy, LARGE_LIST).size) return rustSelection(now.tests);
   const select = from => selectedFrom(from, { now, config, failed, copy });
-  try { return await chosen({ config, at, base, passed, select, unread }); }
-  catch (e) {
-    if (!(e instanceof Late || e instanceof Unread)) throw e;
-    return { all: true, why: e.message, tests: [...now.tests].sort() };
-  }
+  return chosen({ config, at, base, passed, select, unread });
 }
 
 // The PR and its replay need the same settings. A missing file is optional only if the tree
@@ -193,7 +204,7 @@ async function main(argv) {
   const named = argv[0] && !argv[0].startsWith("--") ? argv[0] : null, opts = options(named ? argv.slice(1) : argv, self);
   const base = baseOf(), passed = opts["--passed"], read = rulesRead(named, base || passed);
   const at = named ?? where(read.text), config = configOf(at);
-  const now = config ? standing(config, ".", read.aside) : null, failed = readFailed(opts["--failed"]);
+  const now = config ? standing(config, ".", read.aside, LARGE_LIST) : null, failed = readFailed(opts["--failed"]);
   const s = await selectOrRunAll({ config, at, base, passed, now, failed, unread: read.unread, copy: read.copy });
   // (a name the variable cannot hold as one word, a space or a line's end in it, runs the whole suite: no file's name
   // sets another variable for later steps)

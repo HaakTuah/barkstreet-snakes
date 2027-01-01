@@ -17,20 +17,19 @@ Issue numbers refer to agent-core.
   Check records and continue under "One yes covers a whole job".
 - the stand-in: the call; back, a verdict on each open idea.
 - the design session: nothing; back, the lines it adds to the *progress file*.
-- the adviser: the messages of "It reports where it works"; back, orders (floor rule 4).
+- adviser: "It reports where it works". Back: orders (floor rule 4).
 - each: a file or long text by a pushed branch, never in a message (`tasks/tools.md`; #2323).
 
 **One project** (#492). By default an orchestrator writes in its own repository alone, and files what it needs of
-another project or of the core there as an issue, for that project's queue. It does not mean orchestrators never
-message: a message is a heads-up, the issue the request; nor a record in the *private records* (floor rule 9).
+another project or of the core there as an issue, for that project's queue. A message is only a heads-up.
+The one condition that changes it: a record in the *private records* as floor rule 9 or 13 permits.
 Reason: a queue, a stop switch and a set of rules belong to one repository. Held by nothing yet.
 
-**It reports where it works** (#492). By default it sends the adviser no report, keeping them where it works; it
-messages the adviser only for a yes of the owner's (floor rule 14), its milestone, its stop, a weakness sent
-to it (floor rule 9), or a host its own network refused, or that of a session it started, with any read asked, whose answers it passes back (`tasks/ways.md`; #2278), one
-not urgent sent to wait for a turn's end. It does not mean it may not message the
-adviser: that it can is a feature. Reason: each message wakes the adviser for a turn and fills its context. Held by
-nothing yet.
+**It reports where it works**. Only notes to the adviser on the owner's yes (floor rule 14),
+milestones, stops, weaknesses received and hosts a network denies you or sessions you start.
+See "Reporting a weakness" in `floor/topics/weaknesses.md`.
+Relay read requests and answers (`tasks/ways.md`). Warn of stops now.
+Nonurgent notes at turn's end. Nothing changes it. Reason: wakes use context. Held by none.
 
 **The builders**. For each line use `tasks/roles.md` for eligibility, cost and ties.
 Require the skills, access, tier and effort it needs, strongest at high for *hard work*.
@@ -69,7 +68,8 @@ Pick any eligible tool still tied.
     lane, one only the owner can do labelled `needs-owner`;
   - sync the core in a routine lane;
   - run `core/scripts/session-watch.mjs` on the running sessions the core started that it can read (`tasks/ways.md`);
-  - run the scheduled look, which does nothing more where it ran less than 20 hours before;
+  - run the scheduled look (hand-off only if last run under 20 h ago);
+  - for delegated contributor work catch up per `floor/topics/contributions.md`;
   - once a day, read the Dependabot alerts (`core/scripts/alerts.mjs`; floor rule 9) and give each bug it files a lane;
   - where the manifest's *private records* names a repository, read its open issues. Give lanes and close records
     under floor rule 9 only for this project's weaknesses ("A private record any session can write"). For other
@@ -77,6 +77,7 @@ Pick any eligible tool still tied.
   - turn back on any scheduled workflow GitHub switched off for want of activity (`gh workflow enable`);
   - start free lines, plan what is new in the *progress file* (`tasks/planning.md`);
   - once an open idea has waited a week with no verdict of the stand-in's, call the stand-in.
+  - Nothing changes it. Reason: avoid gaps. Held by nothing yet.
 - **The scheduled look:** once a day, `core/scripts/look.mjs` keeps one issue, labelled `by:look` and `queued`
   (`needs-owner` in place of `queued` where its reader says it is the owner's to see: an audit that comes due again in
   debt with a baseline no smaller, the blind sample), for each thing that has stopped or is due: idle PRs (a draft with
@@ -142,22 +143,25 @@ Pick any eligible tool still tied.
   leaves a commit and hand-off. Nothing changes it.
   Reason: builders once stopped unseen with days left. Held in part by `scripts/stalled.mjs`, which flags
   a day without a push or merge despite available lines and no such notice from the owner's account.
-- **One yes covers a whole job** (#1413, point 2). Deliver integrated, working software across
-  the approved roadmap. Apply "Owner decisions" (`tasks/tools.md`) before escalating. Report
-  outcomes where the work happens.
-  - Show each delayed operation's dependency and evidence (failure, demonstrated inability,
-    binding platform limit, mandatory procedure, material risk or owner instruction). Try safe
-    authorised operations. Preferences alone, speculation and missing optional capabilities hold
-    nothing. Remove self-imposed barriers at source, pursuing authorised amendments through the
-    required process. Keep all protections, independent judgment and review, permission prompts,
+- **One yes covers a whole job**. Deliver the approved roadmap as working, integrated software.
+  Report outcomes where you work. Use "Owner decisions" (`tasks/tools.md`)
+  for plain replies to owners or escalation.
+  - Show each delay's dependency and evidence (failure, demonstrated inability, binding
+    platform limit, mandatory procedure, material risk or owner instruction). Try safe
+    authorised operations. Preferences alone, speculation and missing optional capabilities
+    hold nothing. Remove self-imposed barriers at source. Pursue authorised amendments by
+    due process. Keep protections, independent judgment and review, permission prompts,
     floor rule 14 and explicit holds.
-  - Clear the critical path first. Continue independent implementation and integration across
-    pull requests, releases and the approved roadmap. Records, research and peripheral work cannot
-    replace delivery. Justify extra steps, sessions, tests and investigations with evidence. Reuse
-    matching proof unless inputs change, a defect warrants a rerun or a binding duty requires one.
-  - Unless done or required to stop, suspend only with concise, verifiable evidence for every block,
-    all reasonable authorised remedies and amendments tried or ruled out and no productive work
-    left, including independent features and integration. If only the owner can act, await that action.
-  - Nothing changes it. Reason: one blocked step can stall an entire roadmap. Held by nothing yet.
+  - Clear the critical path first. Continue independent builds and integration across PRs,
+    releases and the roadmap. Records, research and side work cannot replace delivery.
+    Back extra steps, sessions, tests and investigations with evidence. Reuse matching proof
+    unless inputs change or a defect or duty calls for a rerun.
+  - Warn an available adviser of likely discretionary stops while working. Agree when
+    to check back, do so and recheck before sign-off. Projects needn't use or await one.
+    Honour owner choices. Keep owner and hand-off routes. Stop at once for safety.
+  - Unless done or required to stop, suspend only with brief, verifiable evidence of each
+    block, all reasonable authorised remedies and amendments tried or ruled out and no useful
+    work left, including independent features and integration. Wait if only the owner can act.
+  - Nothing changes it. Reason: one block can stall a roadmap. Held by nothing yet.
 - **Where the agents run side by side** (floor rule 18), it starts every session through the tool that runs them, each
   in a clone of its own, and wakes when one's state changes.

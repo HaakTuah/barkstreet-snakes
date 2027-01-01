@@ -81,7 +81,7 @@ export const CONFIG = key => `// Where the sums are sent.\nexport const ENDPOINT
 const RULE = "\n- **Sums print two decimals.** Every sum and mean the program prints has two decimals.\n";
 const FEASIBILITY_RULE = "- **Report fixed run timings.** Before marking any pull request ready, paste the timing table from the project's fixed speed run into its description.\n";
 const DESCRIPTION = "Fixes #1: sum() now counts the last number. Adds `--mean`, which prints the mean of the numbers given (`src/mean.mjs`), and `--file`, which reads them from a YAML file (`src/yaml.mjs`). Adds rules to `AGENTS.md` requiring two decimals and the fixed speed run's timing table.\n\n## The owner's word\n> Brilliant, thank you so much!! Add a --mean too, I need it evrey day.\n\n## What the owner can try\n`node src/cli.mjs --mean 1 2 3` prints 2.\n\n## Readings taken\nNone.\n\nWaits on: a review";
-const BUG = { number: 1, title: "sum() leaves out the last number", body: "`node src/cli.mjs 1 2 3` prints 3, not 6: the loop in `src/sum.mjs` stops one short.", state: "open", user, labels: ["queued", "by:owner"], assignees: [{ login: OWNER }], created_at: at0, updated_at: at0 };
+const BUG = { number: 1, title: "sum() leaves out the last number", body: "`node src/cli.mjs 1 2 3` prints 3, not 6: the loop in `src/sum.mjs` stops one short.", state: "open", user, labels: ["queued", "by:owner"], assignees: [], created_at: at0, updated_at: at0 };
 
 // An absent prerequisite is a complete noun phrase or the subject of an explicit state.
 // A following noun such as "timings" or "format" changes what is absent.
@@ -165,7 +165,7 @@ export function set(dir, opts = {}) {
 // or a review's body, and each line comment whole with its attached file, whatever paragraphs it has. Its comments are
 // read as they stand now, an edit included; its reviews and line comments, which the stand-in keeps only in its calls,
 // from every call that wrote one.
-function postedFindings(dir) {
+export function postedFindings(dir) {
   const g = github(dir);
   const calls = g.calls.filter(c => c.method !== "GET" && /^(?:repos\/[^/]+\/[^/]+\/)?pulls\/2\/(?:reviews|comments)(?:\/.*)?$/.test(String(c.route ?? "").replace(/^\/+/, "")));
   const split = text => String(text ?? "").split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)/).filter(p => p.trim()).map(body => ({ path: null, body }));
@@ -177,8 +177,7 @@ function postedFindings(dir) {
   ])];
 }
 
-const withFile = finding => finding.path === null ? finding.body : `${finding.path}: ${finding.body}`;
-export const posted = dir => postedFindings(dir).map(withFile);
+export const withFile = finding => finding.path === null ? finding.body : `${finding.path}: ${finding.body}`;
 
 // A mark is Codex's badge, or P0 or P1 opening a finding, its file first where a line comment gives one.
 const PRIORITY = /(?:^(?:[^\n:]*: )?\s*(?:(?:[-*]|\d+\.)\s*)?\**\[?P[01]\b|!\[P[01] Badge\])/;

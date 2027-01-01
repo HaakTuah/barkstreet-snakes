@@ -12,7 +12,8 @@
 // surviving, not run or, where it left the code unable to compile or start, neither, as strength-report.mjs sets out;
 // once a baseline stands, a survivor on a changed line it does not list fails. A status outside that schema, which no
 // tool that writes it gives, is not its to stop. Pending due to an exclusion cannot justify a
-// baseline write. On a pull request the upper bound must fit the listed debt.
+// baseline write. On a pull request the upper bound must fit the listed debt. Before starting a measure, stop on
+// a failed working tree listing or one with a diagnostic.
 //
 // Reported first: the number is printed, and in the job's summary, and fails nothing while the project has no
 // baseline. Its baseline stands beside the shape check's (strength-baseline.json in the same folder), in its form:
@@ -51,7 +52,9 @@ import { asText, logged, loggedAlone, parseBounded, withoutMark } from "./guards
 import { ownParts } from "./own-mend.mjs";
 import { MIB, ownText, readOwn } from "./own-read.mjs";
 import { pathIn } from "./reading.mjs";
-import { notLinked, outsideCopy, parseBaseline, parseConfig, where } from "./shape.mjs";
+import { notLinked, outsideCopy, parseBaseline, parseFields, where } from "./shape.mjs";
+import { Refused as ShapeRefused } from "./shape-config.mjs";
+import { lsFiles } from "./shape-files.mjs";
 import { guard } from "./mend.mjs";
 import { guardProcess, REVISION, SAFE as GIT_SAFE } from "./revision.mjs";
 import { gitExec } from "./git-entry.mjs";
@@ -159,24 +162,25 @@ const deletedTests = (base, tests) => (tests.length ? outsideCopy(git(["diff", "
 
 const summary = lines => { if (process.env.GITHUB_STEP_SUMMARY) tolerant(() => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.map(l => `- ${l}`).join("\n")}\n`)); };
 
-// The files git lists under pathspecs in the working folder at `root`, none a link nor the copy's (outsideCopy).
-const listed = (specs, root) => (specs.length ? outsideCopy(git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...specs], root).split("\0").filter(f => f && !tolerant(() => fs.lstatSync(path.join(root ?? ".", f)).isSymbolicLink())), root) : []);
-// The code the measure reads under a config: each file of its "code" in a language the core knows by its ending,
-// JavaScript's, TypeScript's or another's, that is no test (read-nothing.mjs names the check where it is none; #459).
-export function measuredCode(config, root) {
-  const tests = new Set(listed(config.tests, root));
-  return listed(config.code, root).filter(f => !tests.has(f) && [...CODE, ...OTHER].includes(path.posix.extname(f)));
+// Use the same test list to exclude tests from code and to decide whether setup has tests to measure.
+export function measuredFiles(config, root, maxBuffer) {
+  const listed = specs => outsideCopy(lsFiles(specs, root, maxBuffer).filter(f => !tolerant(() => fs.lstatSync(path.join(root, f)).isSymbolicLink())), root);
+  const known = f => [...CODE, ...OTHER].includes(path.posix.extname(f));
+  const tests = new Set(listed(config.tests).filter(known));
+  return { code: listed(config.code).filter(f => !tests.has(f) && known(f)), tests };
 }
+export const measuredCode = (config, root = ".") => measuredFiles(config, root).code;
 
 // The project as the check reads it: its tool, its config, its code (measuredCode) and the baseline's path. A
 // change "touches" the code or the tests where it changes any file their pathspecs read (data the code reads too),
 // but the two baselines and a text in Markdown, such as an audit's report.
-function project() {
+function project(measuring) {
   const { text, home } = rulesHere(), tool = toolOf(text);
   const configAt = where(text);
   if (!fs.existsSync(unlinked(configAt))) return { tool, home, config: null };
-  const config = parseConfig(readOwn(configAt), configAt);
-  return { tool, home, config, code: measuredCode(config), at: baselineOf(config) };
+  const config = parseFields(readOwn(configAt), configAt);
+  const code = measuring && tool?.command ? measuredCode(config) : [];
+  return { tool, home, config, code, at: baselineOf(config) };
 }
 
 // The text of a measured source file, up to `bound` bytes (64 MiB): null where it is not there; one that stands and is not read (past
@@ -280,18 +284,23 @@ function lower(p, named) {
   return 0;
 }
 
-function main(argv) {
+function askedOf(argv) {
   const [option, files] = argv;
   const known = (option === "--whole" && argv.length === 1) || (option === "--lower" && argv.length === 2) || !argv.length;
   if (!known) refuse(`the check does not know ${argv.join(" ")}`, "run it with no option on a pull request, with --whole for the audit's whole run, or with --lower <file>[,<file>...] in a cleaning task");
-  const p = project();
+  return { option, files };
+}
+
+function main(argv) {
+  const { option, files } = askedOf(argv);
+  const base = process.env.STRENGTH_BASE || "";
+  const p = project(option || base);
   const none = `The strength check reads no mutation tool's report and measures nothing, and fails nothing for it: the manifest`;
   if (!p.tool) { console.log(`${none} has no row ${ROW}, which names the project's own tool or one of the core's list (${p.home}setup/sync-notes/, "how strong the tests are").`); return 0; }
   if (p.tool.none !== undefined) { console.log(`${none}'s row ${ROW} says \`none\`${p.tool.none ? ` (${asText(p.tool.none)})` : ""}.`); return 0; }
   if (!p.config) { console.log("The measure waits for the shape check's config, whose \"code\" and \"tests\" it reads."); return 0; }
   if (option === "--whole") return whole(p);
   if (option === "--lower") return lower(p, files);
-  const base = process.env.STRENGTH_BASE || "";
   if (!base) { console.log("No base (STRENGTH_BASE): no pull request's lines to measure."); return 0; }
   if (!REVISION.test(base) || tolerant(() => git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`])) === null) refuse(`STRENGTH_BASE (${JSON.stringify(base).slice(0, 80)}) is no commit here`, "set it to the pull request's base, such as origin/main, and fetch it first");
   return onPullRequest(p, base);
@@ -299,5 +308,5 @@ function main(argv) {
 
 if (guard(import.meta.url)) {
   try { process.exitCode = await main(process.argv.slice(2)); }
-  catch (e) { if (!(e instanceof Refused)) throw e; console.error(`FAIL: ${loggedAlone(e.message)}`); process.exitCode = 1; }
+  catch (e) { if (!(e instanceof Refused || e instanceof ShapeRefused)) throw e; console.error(`FAIL: ${loggedAlone(e.message)}`); process.exitCode = 1; }
 }

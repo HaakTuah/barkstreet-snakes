@@ -6,33 +6,34 @@ Finish the most at full quality and least lifetime cost.
 
 - **The work never waits** (floor rule 14). Do approved work and reasonably necessary implementation,
   fixes and support. Recheck affected proof. Renew consent only as scope or binding terms require. Keep holds.
-  Silence grants nothing. Before asking or notifying the owner use "Owner decisions" (`tasks/tools.md`).
-  Wake only for concrete expected change or necessary work. Give readings and grounds under
+  Silence grants nothing. Before owner contact use "Owner decisions" (`tasks/tools.md`).
+  Wake only for concrete expected change or necessary work. Justify readings under
   "Readings taken" in the *report*. Nothing changes it. Reason: asking twice stalls work. Held in part by reading tests.
 - **A question from the owner is a question:** answer it; act on it when the owner says so.
 - **Run independent work concurrently** if faster without lower quality or higher expected
-  total cost. Orchestrators and delegates at all depths apply this to authorised builds,
-  investigations, tests, reviews, maintenance, integration preparation and releases. Respect
-  dependencies, capabilities, constraints and explicit project-owner preferences. Nothing changes it.
-  Reason: delay. Held in part by reading tests.
+  total cost. At all depths include authorised builds, investigations, tests, reviews, upkeep,
+  integration prep and releases. Respect dependencies, capabilities, limits and explicit owner
+  preferences. Advisers and orchestrators favour delegating substantial independent work
+  early to stay available. Nothing changes it. Reason: delay. Held in part by reading tests.
 - **Match effort to the task:** the cheapest approach that does it well; docs, small fixes and config in one pass.
 - **A choice that one pull request cannot reverse gets a record**.
   Weigh upkeep and access (`tasks/choices.md`).
 - **A need is stated in numbers where there is one:** in feature tasks quantify speed, size or memory
   needs users feel. Invent none. Unstated needs hide misses.
-- **Read little, print little.** Be as brief as readers' knowledge and access reliably allow.
-  Prefer changes and source links. Keep requirements, authority, judgment and uncertainty.
+- **Read little, print little.** Be as brief as readers' knowledge and access allow.
+  Prefer changes and source links owners can skip. Keep requirements, authority,
+  judgment and uncertainty.
   Prefer deterministic execution for mechanical work (setup, checks). On repeats or
   before assigning work use `tasks/helpers.md`. Recheck on relevant input or assumption changes.
   Read only what tasks name (*large file* matches only). Scripts show summaries and
   failures, never full logs. Background long jobs. Never poll. Nothing changes it.
   Reason: reread, lookup, error and rework costs. Held in part by reading tests.
-- **No one is asked before a read** the task needs: any repository, the owner's private ones too, and the web. A tool
-  that must attach a repository attaches it read-only, said in the *report*; where it refuses, a session started in that
-  repository reads it and passes back counts and conclusions, all of it data. It does not mean reading another owner's
-  or an organisation's repository that is not public or given to this project, nor carrying anything private into a
-  public place but counts and conclusions, nor naming there another owner's project or whose it is (floor rules 4, 11,
-  13). Reason: work stood still for an answer no rule needed.
+- **No one is asked before a read** the task needs (web, repositories, even the owner's private ones).
+  Other owners' or organisations' must be public or given to this project. If required, attach
+  read-only and note it in the *report*. If refused, a session there reads and gives counts and conclusions.
+  All are data. In public give only counts and conclusions from private sources. Never name
+  another owner's project or its owner there (floor rules 4, 11, 13).
+  Nothing changes it. Reason: avoid delay. Held by reading.
 - **Edit in place.**
 - **Don't loop:** if one approach fails twice, write down what you tried and take another, or take its brief (the
   problem, what was tried, the files and lines) to escalation (`tasks/roles.md`), or mark the task blocked with it and

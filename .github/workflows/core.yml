@@ -17,4 +17,4 @@ permissions:
 
 jobs:
   core:
-    uses: HaakTuah/agent-core/.github/workflows/core.yml@c8f22cea883045f15257fa8729b26ae45e86a4f2
+    uses: HaakTuah/agent-core/.github/workflows/core.yml@16731a9c5eb47dc8cc8d43d41584340c26ac2bde

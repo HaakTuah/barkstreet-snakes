@@ -28,11 +28,22 @@ size marks' `skip` list and check the counts with `node core/scripts/types.mjs` 
 It needs git 2.31 or later, and stops on an older one before it writes.
 [How a project takes the core](reference-adoption.md) explains the files and later updates.
 
+A GitHub pull request needs an existing target. If the repository has no commits,
+use GitHub's repository initialization with just a README on `main` and clone it.
+Otherwise start from the project's latest `main`. Never push the kit directly to `main`.
+For a local trial alone, `git init` in an empty folder is enough to start.
+
 ```bash
 git clone --branch release-N <this repository's address> <the clone>  # newest release, outside the project
-cd <the project> && git init                                     # where it is no repository yet
+cd <the project> && git switch -c adopt-core
 node <the clone>/scripts/init.mjs --owner <the owner's GitHub login>
 ```
+
+Inspect the staged files, commit them on that branch and open the first pull request into `main`.
+The advisory workflow uses only the default branch's copy. Before installation it posts
+no review status. A passing job gives no evidence of review. Verify both independent readings
+of the actual base and head, all required checks and host approvals before merging.
+If a required result is unavailable, hold the merge. Never run the proposed copy to approve itself.
 
 A project that starts from an outline adds `--outline`: the kit then lays out its *purpose page*, `docs/purpose.md`,
 empty under its headings, for the planning session to write (`tasks/planning.md`, "From an outline to a queue, one
@@ -40,6 +51,36 @@ procedure"); no later sync lays it out.
 Give `--game` for a game. Pass `--writers <n>` where the host gives the session the count of people it lets write,
 as for the sync. The kit reads a screen's files itself and prints the `Kinds:` line it writes in
 [the manifest](../README.md#the-manifests-format). The other options are in the script's header.
+
+**Rust updates.**
+
+The kit and repeat sync list the project's `Cargo.toml` folders and its Rust toolchain
+folders separately in Dependabot. They ask for weekly updates on the default branch,
+with a seven-day cooldown on version proposals. A workspace can share a lock file.
+Review overlapping member updates, check Dependabot's runs and verify each proposal
+against floor rules 7 and 17. A configured directory proves no scan or source check.
+
+Use `rust-toolchain.toml` with a single exact `[toolchain]` channel such as `"1.90.0"`.
+Dependabot also reads a plain version in `rust-toolchain`. Keep one file per folder.
+The optional `--versions` workflow reports those pins and gaps in the local update
+configuration. The same report runs locally with
+`node core/scripts/versions.mjs checks/versions.json` using the kit's config.
+An existing project keeps its own config. A missing workflow stays optional.
+After adding a crate to an empty project, rerun the sync in a clean checkout.
+Check the directories before committing. The kit sees unignored local files too.
+For a custom Dependabot file, compare it with the suggested configuration and check
+the host's runs yourself.
+
+The kit checks up to 256 Rust paths, with manifests and toolchains ahead of locks.
+If discovery is incomplete, the kit lists known targets in a new Dependabot file
+and leaves an existing file unchanged. A partial list cannot verify a replacement
+for a marked file. Use a full checkout so Git does not hide a manifest, pin or
+policy. Review every ecosystem for missing or stale targets. Fix the reported gaps
+and rerun sync, or keep a custom file by removing
+the kit mark and declaring its path in the manifest's "Differences" on the owner's word.
+A discovery gap alone does not prevent attachment. The kit still reports differences
+against the targets it found. If a reader is unavailable, the monthly command names the missing
+package and how to restore it. Check the other results while it is unavailable.
 
 For a product with users, the kit includes an optional [data map check](reference-checks.md#data-map).
 Connect the project's own tests, including a [deletion test](data-deletion.md) for personal data it keeps.
@@ -74,8 +115,8 @@ Windows makes one, with every line ending converted, and builds it where a .NET 
 becomes which file, and when: the list `FILES` in `scripts/kit-files.mjs`.
 
 In a template, `{{owner}}` is the owner's GitHub login, `{{project}}` the project's name, `{{core}}` the core's
-address, `{{pin}}` the commit of the core the project starts from, `{{kinds}}` the kinds it takes
-and `{{games}}` a game's own rows of the manifest, one for
+address, `{{pin}}` the commit of the core the project starts from, `{{kinds}}` the kinds it takes,
+`{{ecosystem}}` and `{{directories}}` the Rust updater and its list of folders, and `{{games}}` a game's own rows of the manifest, one for
 each slot `kinds/game/game-design.md` uses (`GAME_ROWS` in `scripts/kit-files.mjs`), `{{npm}}` the folder of its npm
 packages, `{{nuget}}` the folder of its .NET solution and `{{parts}}` the *purpose page*'s headings, as
 `scripts/outline.mjs` reads them, for a project that starts from an outline (`--outline`). A line that holds `FILL IN:`
