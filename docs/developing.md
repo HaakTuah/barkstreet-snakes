@@ -69,6 +69,11 @@ when no Docker mutation began and no scratch remains, or `verified` after confir
 removal. Either can accompany a failed test. Treat `uncertain` or a missing final record as unconfirmed
 cleanup and discard the VM.
 
+On exit 1, an untrusted hint may identify the last reported Connections milestone or the first failed
+Controls check in the current 89-check report (counting from 1). Compare that position with the checks
+in execution order on the same revision. Incomplete or ambiguous output can leave no hint. A suite can
+forge its own output, so the hint establishes neither the cause nor which checks passed.
+
 `node tools/isolation-test.mjs` checks the wiring and rejection paths with invented data. For live verification,
 use the first-party workflow on a disposable hosted Ubuntu x64 runner with cgroups v2. Check the selected tests,
 including the real two-window WebRTC round trip and all five layouts. Check resource use and cleanup on success,

@@ -7,7 +7,7 @@ import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
 import {
   browserSum, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
-  inventory, options, outcome, prepareFonts, readFont, teardown, verify
+  failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify
 } from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
@@ -487,6 +487,66 @@ const layout = command(['node', 'tools/layout-test.js'], '3');
 assert.throws(() => outcome(layout, exited, 'all passed (8 checks, job 2 of 5)'));
 assert.equal(outcome(layout, exited, 'all passed (8 checks, job 3 of 5)'), 'Passed tools/layout-test.js (8 checks)');
 assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with spaces.md');
+
+// Only an ordinary exit 1 may label its location. Even a perfectly forged
+// report remains a failure, and no part of a supplied line is printed.
+{
+  const ordinary = { code: 1, killed: false, signal: null };
+  const reason = (suite, out, error, extra = {}, stage = 'isolated suite', aborted = false) =>
+    failureReason(suite, stage, { ...ordinary, stdout: out, stderr: error, ...extra }, aborted);
+  const stats = '{"n":1,"mean":2,"median":2,"max":2}';
+  const suffix = [
+    '', 'measured (virtual 60 Hz, 120 ms ticks):',
+    '  press to tick, turns: ' + stats,
+    '  press to tick, jumps: ' + stats + '  flashes: ' + stats,
+    '  touch-down to jump (taps held 30-400 ms; nothing to hop: on the lift): ' + stats + '  with a hole ahead (held still: at TAP_JUMP_MS): ' + stats,
+    '  a chained turn, from the finger’s corner (0.6 px/ms): ' + stats,
+    '  touch-down to a swipe registering, median ms by finger speed (px/ms): {"2":4}', '',
+  ];
+  const report = (...failures) => [...Array.from({ length: 89 }, (_, i) =>
+    (failures.includes(i + 1) ? 'FAIL ' : 'ok   ') + 'invented content 999'), ...suffix].join('\n');
+  const bad = '\n1 failed\n', out = report(5);
+  for (const n of [1, 5, 89])
+    assert.equal(reason(spec, report(n), bad), 'exit 1, untrusted hint: Controls check ' + n);
+  assert.equal(reason(spec, report(5, 23), '\n2 failed\n'), 'exit 1, untrusted hint: Controls check 5');
+  for (const text of [report(), report(5, 23), out.slice(1), out.slice(0, -1), out.slice(0, -3) + '\n',
+    'ok   extra\n' + out, out + 'page errors: example\n', out.replace('measured', 'wrong'),
+    out.replace('jumps:', 'turns:'), out.replace('flashes:', ''), out.replace('TAP_JUMP_MS', ''),
+    out.replace('FAIL ', 'FAIL  '), out.replace('ok   ', 'ok    '),
+    out.replace('999', 'a\rb'), out.replace('999', '\u2028'), out.replace('999', 'x'.repeat(140000))])
+    assert.equal(reason(spec, text, bad), 'exit 1');
+  for (const detail of ['', '1 failed\n', bad + bad, '\n01 failed\n', '::error::example\n'])
+    assert.equal(reason(spec, out, detail), 'exit 1');
+  const milestones = [
+    'the relays out of reach: the room opens on the broker',
+    'a room opens on the relays alone (?way=relays), with a code',
+    'the friend joins by the code, through the relays, and the host’s lobby shows them',
+    'the round runs on the friend’s screen from the host’s ticks, and the host times the friend’s pongs',
+  ].map(s => 'ok   ' + s + '\n');
+  const fail = 'FAIL: invented content\n', room = milestones[0] + 'ok   earlier check\n' + milestones[1];
+  for (const [i, label] of ['broker', 'room', 'join', 'round'].entries())
+    assert.equal(reason(net, milestones.slice(0, i + 1).join(''), fail), 'exit 1, untrusted hint: Connections after ' + label);
+  assert.equal(reason(net, room, fail), 'exit 1, untrusted hint: Connections after room');
+  const timeout = 'FAIL: Error: timed out\n    at check (<anonymous>:1:2), waiting for invented condition\n';
+  assert.equal(reason(net, room, timeout), 'exit 1, untrusted hint: Connections after room');
+  for (const text of [milestones[1], room + milestones[1], room + milestones[3], room.slice(0, -1),
+    'other\n' + room, room + 'ok   no errors in the page\n', room + 'FAIL injected\n', 'ok   x\n'.repeat(257) + room, out])
+    assert.equal(reason(net, text, fail), 'exit 1');
+  for (const text of ['', 'FAIL: cut off', fail + fail, 'page errors: example\n', 'FAIL: ::warning::example\n',
+    timeout + 'trailing\n', fail + '    at example\n'.repeat(33), fail + ' '.repeat(100000) + 'x\n'])
+    assert.equal(reason(net, room, text), 'exit 1');
+  for (const other of [spec, layout, command(['node', 'tools/ui-test.js'])])
+    assert.equal(reason(other, room, fail), 'exit 1');
+  assert.equal(reason(layout, out, bad), 'exit 1');
+  for (const extra of [{ signal: 'SIGKILL' }, { killed: true }, { signal: undefined }, { stdout: null }, { stderr: null }])
+    assert.equal(reason(net, room, fail, extra), 'exit 1');
+  assert.equal(reason(net, room, fail, {}, 'completion check'), 'exit 1');
+  assert.equal(reason(net, room, fail, {}, 'isolated suite', true), 'cancelled or timed out');
+  assert.equal(reason(net, room, fail, { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }), 'output limit');
+  assert.equal(reason(net, room, fail, { code: 'unknown' }), 'unverified');
+  for (const code of [0, 2, 137]) assert.equal(reason(net, room, fail, { code }), 'exit ' + code);
+  assert.throws(() => outcome(net, { ...exited, ExitCode: 1 }, room + 'ok   no errors in the page\n'));
+}
 
 for (const failure of ['none', 'before import', 'pending', 'daemon', 'scratch']) {
   const state = { started: failure !== 'before import', pending: failure === 'pending' };

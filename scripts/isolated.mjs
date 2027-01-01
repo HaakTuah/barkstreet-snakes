@@ -568,6 +568,69 @@ export async function teardown(owned, remove, erase) {
   owned.cleanup = owned.started ? 'verified' : 'never-started';
 }
 
+// Failure reports are untrusted. Count complete records on the host and
+// return only fixed labels or a position in the known Controls report.
+function controlsHint(lines, stderr) {
+  const checks = lines.slice(0, 89), metrics = lines.slice(89);
+  const headings = [
+    '  press to tick, turns: ', '  press to tick, jumps: ',
+    '  touch-down to jump (taps held 30-400 ms; nothing to hop: on the lift): ',
+    '  a chained turn, from the finger’s corner (0.6 px/ms): ',
+    '  touch-down to a swipe registering, median ms by finger speed (px/ms): ',
+  ];
+  if (metrics.length !== 7 || metrics[0] !== '' || metrics[1] !== 'measured (virtual 60 Hz, 120 ms ticks):') return '';
+  if (!headings.every((prefix, i) => metrics[i + 2].startsWith(prefix + '{') && metrics[i + 2].endsWith('}'))) return '';
+  if (!metrics[3].includes('}  flashes: {') || !metrics[4].includes('}  with a hole ahead (held still: at TAP_JUMP_MS): {')) return '';
+  if (!checks.every(line => /^(?:ok   |FAIL )\S/u.test(line))) return '';
+  const failures = checks.filter(line => line.startsWith('FAIL '));
+  if (!failures.length || stderr !== '\n' + failures.length + ' failed\n') return '';
+  return 'Controls check ' + (checks.indexOf(failures[0]) + 1);
+}
+
+function connectionsHint(lines, stderr) {
+  // b.ev can include the browser stack in the message. The wait helper
+  // appends its condition to the last line. Never interpret those details.
+  const [failure, ...stack] = stderr.slice(0, -1).split('\n', 34);
+  if (!/^FAIL: \S/u.test(failure) || stack.length > 32 || !stack.every(line => /^ +at \S/u.test(line))) return '';
+  const markers = [
+    'ok   the relays out of reach: the room opens on the broker',
+    'ok   a room opens on the relays alone (?way=relays), with a code',
+    'ok   the friend joins by the code, through the relays, and the host’s lobby shows them',
+    'ok   the round runs on the friend’s screen from the host’s ticks, and the host times the friend’s pongs',
+  ];
+  let next = 0;
+  for (const line of lines) {
+    if (!/^ok   \S/u.test(line) || line === 'ok   no errors in the page') return '';
+    const index = markers.indexOf(line);
+    if (index < 0) continue;
+    if (index !== next) return '';
+    next++;
+  }
+  return next ? 'Connections after ' + ['broker', 'room', 'join', 'round'][next - 1] : '';
+}
+
+function reportHint(file, stdout, stderr) {
+  for (const text of [stdout, stderr]) {
+    if (typeof text !== 'string' || Buffer.byteLength(text) > 128 * 1024 || !text.endsWith('\n')) return '';
+    if (/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\ufffd]|::/u.test(text)) return '';
+  }
+  const lines = stdout.slice(0, -1).split('\n', 257);
+  if (lines.length > 256) return '';
+  if (file === 'tools/input-test.js') return controlsHint(lines, stderr);
+  if (file === 'tools/net-test.js') return connectionsHint(lines, stderr);
+  return '';
+}
+
+export function failureReason(spec, stage, err, aborted) {
+  if (aborted) return 'cancelled or timed out';
+  if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'output limit';
+  if (stage === 'isolated suite' && err.code === 1 && err.signal === null && err.killed === false) {
+    const hint = reportHint(spec.argv[0], err.stdout, err.stderr);
+    if (hint) return 'exit 1, untrusted hint: ' + hint;
+  }
+  return Number.isInteger(err.code) ? 'exit ' + err.code : 'unverified';
+}
+
 async function run(spec, sha, owned) {
   need(process.platform === 'linux' && process.arch === 'x64' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
   need(process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === 'HaakTuah/barkstreet-snakes');
@@ -600,8 +663,7 @@ async function run(spec, sha, owned) {
     inventory(add => runtime(dir, spec, pin, add, owned), args => execute('/usr/bin/dpkg-query', args), line => console.error(line));
     result = await isolatedRun(spec, dir, label, owned, docker, controller.signal);
   } catch (err) {
-    const reason = controller.signal.aborted ? 'cancelled or timed out' :
-      err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output limit' : Number.isInteger(err.code) ? 'exit ' + err.code : 'unverified';
+    const reason = failureReason(spec, owned.stage, err, controller.signal.aborted);
     console.error('Isolation failed during ' + owned.stage + ' (' + reason + ').');
     throw new Error();
   } finally {
