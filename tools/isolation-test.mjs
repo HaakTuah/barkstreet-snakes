@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
 import {
-  browserSum, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
+  browserSum, browserSupport, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
   failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify
 } from '../scripts/isolated.mjs';
 
@@ -216,6 +216,22 @@ for (const family of ['noto', 'liberation']) {
     sampleText.replace('SIL OPEN FONT LICENSE', 'Other licence'), sampleText + '\0', sampleText + 'x'.repeat(128 * 1024)])
     assert.throws(() => fontNotice(family, Buffer.from(invalid)));
   if (family === 'liberation') assert.throws(() => fontNotice(family, Buffer.from(sampleText.replace('Red Hat', ''))));
+}
+
+// Check the entire file passed to the writer. No host configuration,
+// additional search paths, family substitutions or size overrides.
+{
+  const written = [];
+  browserSupport('/image', '/lib/', () => {}, (...args) => written.push(args));
+  const defaults = [
+    ['hintstyle', 'const', 'hintslight'], ['rgba', 'const', 'rgb'],
+    ['antialias', 'bool', 'true'], ['lcdfilter', 'const', 'lcddefault'],
+  ];
+  const edits = defaults.map(([name, type, value]) =>
+    `<edit name="${name}" mode="append"><${type}>${value}</${type}></edit>`);
+  assert.deepEqual(written, [['/image/etc/fonts/fonts.conf',
+    '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir>' +
+    '<match target="pattern">' + edits.join('') + '</match></fontconfig>']]);
 }
 
 // Fixed public inventory from the image SBOM. Only invented bytes below.

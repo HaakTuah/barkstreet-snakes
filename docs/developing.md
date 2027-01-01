@@ -36,6 +36,12 @@ Noto Color Emoji and both packages' copyright files. The launcher checks SHA-256
 copyright and OFL 1.1 markers through the disclaimer. It preserves each full notice beside the fonts
 in the disposable image. Only the verified bytes are staged, with no execute permission.
 
+The launcher writes four Fontconfig defaults from
+[Ubuntu 26.04's amd64 configuration](https://packages.ubuntu.com/resolute/amd64/fontconfig-config/filelist)
+(`fontconfig-config` 2.17.1-3ubuntu1). It appends slight hinting, RGB subpixel order, antialiasing and
+the default LCD filter to the font pattern. Fontconfig still searches only `/fonts` and caches in
+`/tmp/fonts`. The launcher imports no host rules and changes no font family or size.
+
 The 15 hashes in `scripts/isolated.mjs` come from the
 [GitHub image release](https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261220.41)
 `ubuntu26/20261220.41`, image build `20261220.41.1`. Its SBOM archive has SHA-256

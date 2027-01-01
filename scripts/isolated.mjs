@@ -296,7 +296,7 @@ function runtime(dir, spec, pin, record, owned) {
     spec.programs = installed.programs;
     for (const file of Object.keys(spec.programs)) record(file, browserSum(file, fs, budget));
     for (const binary of installed.binaries) binaries.add(binary);
-    browserSupport(root, lib, copy);
+    browserSupport(root, lib, copy, write);
     owned.stage = 'font data';
     fonts = prepareFonts(record, (file, sum) => readFont(file, sum, fs, budget));
     owned.stage = 'runtime';
@@ -407,13 +407,20 @@ export function prepareFonts(record, read) {
 
 // NSS loads these modules at runtime. Keep their adjacent integrity files.
 // Use only the named Ubuntu fonts. The game's own fonts remain in /work.
-function browserSupport(root, lib, copy) {
+export function browserSupport(root, lib, copy, save) {
   for (const name of ['libsoftokn3', 'libfreebl3', 'libfreeblpriv3']) {
     copy(lib + name + '.so', lib + name + '.so', true);
     copy(lib + name + '.chk');
   }
   copy(lib + 'libnssckbi.so', lib + 'libnssckbi.so', true);
-  write(root + '/etc/fonts/fonts.conf', '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>');
+  // Keep Ubuntu's outline rendering defaults without importing host rules.
+  const config = '<fontconfig><dir>/fonts</dir><cachedir>/tmp/fonts</cachedir><match target="pattern">' +
+    '<edit name="hintstyle" mode="append"><const>hintslight</const></edit>' +
+    '<edit name="rgba" mode="append"><const>rgb</const></edit>' +
+    '<edit name="antialias" mode="append"><bool>true</bool></edit>' +
+    '<edit name="lcdfilter" mode="append"><const>lcddefault</const></edit>' +
+    '</match></fontconfig>';
+  save(root + '/etc/fonts/fonts.conf', config);
 }
 
 function dependencies(spec, binaries, root, copy) {
