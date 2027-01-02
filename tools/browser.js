@@ -42,7 +42,37 @@ function serve(root = ROOT) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
+// Only the isolated WebRTC round trip has no interface besides loopback.
+function loopbackIce(env, entry, fixture) {
+  return typeof fixture === 'function' && env.CI === '1' && env.BARKBITE_LOOPBACK_ICE === '1' &&
+    env.CHROME === '/chrome/chrome' && entry === '/work/tools/net-test.js';
+}
+
+function launchArgs(profile, env, entry, fixture) {
+  // Chromium resolves P2P hosts as fully qualified names with lookup port
+  // zero. The actual STUN datagrams still use the game's UDP port 19302.
+  const loopback = loopbackIce(env, entry, fixture);
+  return [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
+    '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+    ...(loopback ? ['--allow-loopback-in-peer-connection',
+      '--host-resolver-rules=MAP stun.l.google.com.:0 127.0.0.1, MAP stun1.l.google.com.:0 127.0.0.1'] : []),
+    ...(env.CI ? ['--no-sandbox'] : []), // (a CI runner's Linux can't give Chrome its sandbox)
+    'about:blank',
+  ];
+}
+
+function checkedFixture(proc) {
+  if (proc.barkbiteStun === undefined && proc.env.BARKBITE_LOOPBACK_ICE === undefined &&
+      !(proc.env.CHROME === '/chrome/chrome' && proc.argv[1] === '/work/tools/net-test.js')) return;
+  if (!loopbackIce(proc.env, proc.argv[1], proc.barkbiteStun)) throw new Error('missing Connections preflight');
+  return proc.barkbiteStun;
+}
+
 async function launch() {
+  const fixture = checkedFixture(process);
   // Chrome says where its DevTools endpoint is on stderr. A cold start on a
   // fresh CI runner can take longer than the 15 s that's plenty here (the
   // layout job's first Chrome missed it twice in a row), so on CI it waits
@@ -58,14 +88,7 @@ async function launch() {
     const pr = os.constants.priority, low = process.env.BARKBITE_PRIORITY !== 'normal';
     let was = null;
     if (low) try { was = os.getPriority(); os.setPriority(pr.PRIORITY_BELOW_NORMAL); } catch {}
-    proc = spawn(findChrome(), [
-      '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-      '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio',
-      '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding',
-      '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
-      ...(process.env.CI ? ['--no-sandbox'] : []), // (a CI runner's Linux can't give Chrome its sandbox)
-      'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    proc = spawn(findChrome(), launchArgs(profile, process.env, process.argv[1], fixture), { stdio: ['ignore', 'ignore', 'pipe'] });
     if (was != null) try { os.setPriority(was); } catch {}
     try {
       port = await new Promise((resolve, reject) => {
@@ -220,4 +243,4 @@ function reporter() {
   return report;
 }
 
-module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter };
+module.exports = { launch, serve, sleep, HELPERS, HEADER_ROWS, reporter, launchArgs, checkedFixture };

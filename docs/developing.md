@@ -13,6 +13,93 @@ For people working on the game: how to run it locally, the checks and experiment
 - Optional: `SIM_WORKERS` sets the simulation's cores, `BARKBITE_PRIORITY=normal` for timing runs, `ONLINE_SEEN=1`
   makes online-test print what it saw, `LAYOUT_JOB=N` runs one of the layout suite's five CI jobs.
 
+## CI isolation
+
+Use the local commands above only for trusted code. On every selected run, including main, `tests.yml` calls
+`scripts/isolated.mjs` for each game suite and simulation. The launcher verifies the checkout against
+`GITHUB_SHA` and prints the tested commit and tree. For a PR this is the merge tree. It reads regular tracked
+blobs directly from Git, so local edits and installed packages never enter a test.
+
+Each command gets a new offline container. Its temporary image contains system runtime files and a guard.
+The launcher checks Node against the core's binary checksum and mounts it, the tracked source and the
+required files of the installed Chromium snapshot read-only. No browser is packaged here.
+
+The [Ubuntu image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md)
+lists Chromium. Its [installer](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/install-google-chrome.sh)
+links `/usr/bin/chromium` and `/usr/bin/chromium-browser` to `/usr/local/share/chromium/chrome-linux/chrome`.
+The launcher requires at least one such link and checks each present link. It fails on a different target,
+unsafe ownership or permissions, or missing required files. There is no download or Google Chrome fallback.
+
+The [Ubuntu NSS package](https://packages.ubuntu.com/resolute/amd64/libnss3/filelist) supplies the browser's
+security modules and integrity files. Browser tests require the 12 Liberation 2 Sans, Serif and Mono faces,
+Noto Color Emoji and both packages' copyright files. The launcher checks SHA-256 before reading the
+copyright and OFL 1.1 markers through the disclaimer. It preserves each full notice beside the fonts
+in the disposable image. Only the verified bytes are staged, with no execute permission.
+
+The launcher writes four Fontconfig defaults from
+[Ubuntu 26.04's amd64 configuration](https://packages.ubuntu.com/resolute/amd64/fontconfig-config/filelist)
+(`fontconfig-config` 2.17.1-3ubuntu1). It appends slight hinting, RGB subpixel order, antialiasing and
+the default LCD filter to the font pattern. Fontconfig still searches only `/fonts` and caches in
+`/tmp/fonts`. The launcher imports no host rules and changes no font family or size.
+
+The 15 hashes in `scripts/isolated.mjs` come from the
+[GitHub image release](https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261220.41)
+`ubuntu26/20261220.41`, image build `20261220.41.1`. Its SBOM archive has SHA-256
+`70d280e1011ccebac6f08f633a1170029235c44d0ba0df58058d8dd1b44c7721`.
+This identifies the published image inventory. It provides no Ubuntu package signature verification.
+On a change, independently check the new release's archive digest, each exact path and hash, the two
+package versions and their terms. Update the pins, the fixture's sorted inventory digest and the licence
+audit together. A missing input or mismatch stops setup. There is no online fallback.
+
+These fonts and the named Chromium components are test tools in `tools/licences.json`.
+Only the game's own fonts ship. Check the actual runner image, runtime packages and their terms before relying
+on a new image. The browser's licence does not cover every library its executable loads.
+
+Before import the host logs sorted `isolated-runtime` records for the files prepared for the test.
+Check `complete`, consecutive offsets and the total (up to 384 sources in batches of eight). Compare
+SHA-256 hashes for pinned Node and the unpackaged Chromium files against trusted releases. For system
+files, match the resolved `/usr` paths, hashes and installed package versions from `dpkg-query` against
+Ubuntu's package contents and copyright files. Package ownership alone cannot authenticate installed
+bytes. Missing or ambiguous attribution stops the run. A partial inventory can help locate a setup
+failure. Even a complete one cannot show that the container started or that a library loaded.
+
+The non-root test has loopback only. Connections alone lets Chromium use loopback for WebRTC. Its disposable
+browser maps the game's two STUN names to a local UDP responder. Chromium's P2P resolver looks up each
+fully qualified name with a trailing dot at port zero. The datagrams still go to port 19302. The responder
+returns each sender's own address and port so the browsers can find a route without a default interface.
+No permission or media device is needed. Extra test connections that need a working route use the same
+responder directly.
+
+The first join requires successful replies to two distinct ports as well as the guest role and two players
+in the host lobby together. The real game still runs directly between two windows. The responder never
+relays their data. A missing close event fails the suite. The launcher limits output and checks completion
+before reporting a summary or simulation fingerprint. Every invocation shares the job's first 18 minutes,
+including checkout and setup, leaving two minutes for cleanup within the 20-minute job limit.
+
+The core's single-file timing reader cannot attribute a wrapped command. The launcher writes an
+`isolated-test` JSON record to the step log with job, commit, file, arguments, layout where applicable,
+elapsed milliseconds including setup and cleanup, cleanup status and result. Cleanup is `never-started`
+when no Docker mutation began and no scratch remains, or `verified` after confirmed daemon and scratch
+removal. Either can accompany a failed test. Treat `uncertain` or a missing final record as unconfirmed
+cleanup and discard the VM.
+
+On exit 1, an untrusted hint may identify the last reported Connections milestone or the first failed
+Controls check in the current 89-check report (counting from 1). Compare that position with the checks
+in execution order on the same revision. Incomplete or ambiguous output can leave no hint. A suite can
+forge its own output, so the hint establishes neither the cause nor which checks passed.
+
+On the isolated first join's timeout, the hint can list observations from that attempt. Submit means
+the guest form fired. Offer and answer mean the test relay saw the respective posts, which may follow
+the game's gathering timeout. Neither proves delivery, complete ICE gathering or a usable route. Guest
+role and two players on the host can be seen on different polls. The test still requires both together.
+An omitted observation is unknown. The hint carries no message bodies or player details.
+
+`node tools/isolation-test.mjs` checks the wiring and rejection paths with invented data. For live verification,
+use the first-party workflow on a disposable hosted Ubuntu x64 runner with cgroups v2. Check the selected tests,
+including the real two-window WebRTC round trip and all five layouts. Check resource use and cleanup on success,
+failure and cancellation. A missing runtime, unusable loopback or failed cleanup stops the run. Discard the VM
+after use. Read `docs/threat-model.md` before authorizing a run.
+
 ## Updates: what this game adds
 
 The REST calls from a cloud session: `core/tasks/github-calls.md`. Updates, Dependabot, Node and CodeQL:

@@ -17,8 +17,14 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const ok = require('./ok.js');
-const { launch, serve } = require('./browser');
+const report = require('./ok.js');
+const { launch, serve, checkedFixture } = require('./browser');
+const fixture = checkedFixture(process), isolated = !!fixture;
+// Stop at the first failure. In isolation throw so the socket closes before exit.
+function ok(cond, what, detail) {
+  if (isolated && !cond) throw new Error(what);
+  report(cond, what, detail);
+}
 
 const FAST = 100;
 const root = path.join(__dirname, '..');
@@ -181,6 +187,24 @@ async function inNode() {
   h.room.close();
 }
 
+// In the host window during the first real join only. Repeated posts are
+// normal. A missed observation is unknown, never evidence of absence.
+function observeJoin(form, friend, host) {
+  let submitted = false, offered = false, answered = false, guest = false, two = false, ordered = true;
+  form.addEventListener('submit', e => { submitted = e.isTrusted === true; }, { once: true, passive: true });
+  return {
+    offer() { if (!submitted) ordered = false; offered = true; },
+    answer() { if (!offered) ordered = false; answered = true; },
+    sample() {
+      try { guest ||= friend.SnakeDebug.online()?.role === 'guest'; } catch {}
+      try { two ||= host.SnakeDebug.online()?.players.length === 2; } catch {}
+      if (!answered && (guest || two)) ordered = false;
+      if (!ordered || !submitted) return '';
+      return [submitted, offered, answered, guest, two].map(seen => seen ? '1' : '?').join('');
+    },
+  };
+}
+
 // A stand-in for every relay at once, in the host's window: sockets that speak Nostr's REQ and EVENT, passing each
 // event to every subscription of its kind and topic (the relays' own checks of a signature are left to the preview).
 const HUB = `(() => {
@@ -193,6 +217,10 @@ const HUB = `(() => {
         if (m[0] !== 'EVENT') return;
         (window.relayed ||= new Set()).add(m[1].id); // (each note once, however many relays it went to)
         (window.posted ||= new Map()).set(m[1].id, m[1].content);
+        ${isolated ? `try {
+          if (hub.join && m[1].content.startsWith('{"k":"offer",')) hub.join.offer();
+          if (hub.join && m[1].content.startsWith('{"k":"answer",')) hub.join.answer();
+        } catch {}` : ''}
         for (const s of subs) if (s.ws.readyState === 1 && s.f.kinds.includes(m[1].kind) && m[1].tags.some(t => t[0] === 'x' && s.f['#x'].includes(t[1])))
           setTimeout(() => s.ws.onmessage?.({ data: JSON.stringify(['EVENT', s.sub, m[1]]) }), 5);
       },
@@ -203,8 +231,19 @@ const HUB = `(() => {
 })()`;
 
 async function inChrome() {
-  const site = await serve(), b = await launch();
+  const site = await serve();
+  let b, closed;
   try {
+    b = await launch();
+    if (isolated) closed = await fixture(play);
+    else await play();
+  } finally { try { await b?.close(); } finally { site.close(); } }
+  if (isolated) ok(closed, 'loopback STUN replied to two ports and closed');
+
+  async function play(join) {
+    // Only additional connections that need a working channel use this.
+    // The original windows still use the game's unmodified ICE configuration.
+    const routes = isolated ? '[{ urls: "stun:127.0.0.1:19302" }]' : '[]';
     await b.go(site.url + 'index.html?debug&way=relays', { settle: 0 });
     await b.ev(`new Promise(r => { const t = setInterval(() => { if (window.SnakeDebug && window.SnakeRelays) { clearInterval(t); r(); } }, 20); })`);
     // BIP-340's test vectors 0 to 3: secret key, public key's x, aux, message, signature.
@@ -227,16 +266,36 @@ async function inChrome() {
 
     // The round trip: the host here, the friend in a window of its own, both on the stand-in.
     // (cond: this file's own code, waited for in the page; nothing from the page is ever built into code here)
-    const until = (cond, ms = 30000) => b.ev(`new Promise((res, rej) => { const t0 = performance.now(); (function check() { let v; try { v = ${cond}; } catch {} if (v) return res(v); if (performance.now() - t0 > ${ms}) return rej(new Error('timed out')); setTimeout(check, 50); })(); })`)
+    const until = (cond, ms = 30000, observe = '') => b.ev(`new Promise((res, rej) => {
+      const t0 = performance.now();
+      (function check() {
+        let v, hint = '';
+        try { v = ${cond}; } catch {}
+        ${observe}
+        if (v) return res(v);
+        if (performance.now() - t0 > ${ms}) return rej(new Error('timed out' + hint));
+        setTimeout(check, 50);
+      })();
+    })`)
       .catch(err => { throw new Error(`${err.message}, waiting for ${cond}`); });
     await b.ev(`window.hub = ${HUB}; SnakeRelays.useSockets(hub); window.friendWin = window.open('index.html?debug&way=relays'); 'ok'`);
     await until(`friendWin.SnakeDebug && friendWin.SnakeRelays && friendWin.document.readyState === 'complete'`);
     await b.ev(`friendWin.SnakeRelays.useSockets(hub); document.getElementById('friends').click(); document.getElementById('start').click(); 'ok'`);
     const roomCode = await until(`SnakeDebug.online()?.code`);
     ok(/^[A-Z0-9]{5}$/.test(roomCode), 'a room opens on the relays alone (?way=relays), with a code', roomCode);
-    await b.ev(`friendWin.document.getElementById('friends').click(); friendWin.document.getElementById('lobby-code').value = SnakeDebug.online().code; friendWin.document.getElementById('lobby-join').requestSubmit(); 'ok'`);
-    const joined = await until(`friendWin.SnakeDebug.online()?.role === 'guest' && SnakeDebug.online().players.length === 2 && SnakeDebug.online()`);
+    const listen = isolated ? `try { hub.join = (${observeJoin})(friendWin.document.getElementById('lobby-join'), friendWin, window); } catch {}` : '';
+    const observe = isolated ? `try {
+      if (v) delete hub.join;
+      else {
+        const bits = hub.join?.sample();
+        if (typeof bits === 'string' && /^[1?]{5}$/.test(bits)) hint = ' [join ' + bits + ']';
+      }
+    } catch {}` : '';
+    join?.begin();
+    await b.ev(`friendWin.document.getElementById('friends').click(); friendWin.document.getElementById('lobby-code').value = SnakeDebug.online().code; ${listen} friendWin.document.getElementById('lobby-join').requestSubmit(); 'ok'`);
+    const joined = await until(`friendWin.SnakeDebug.online()?.role === 'guest' && SnakeDebug.online().players.length === 2 && SnakeDebug.online()`, undefined, observe);
     ok(joined.players.length === 2, 'the friend joins by the code, through the relays, and the host’s lobby shows them', JSON.stringify(joined.players.map(p => p.name)));
+    join?.confirm();
     await b.ev(`document.getElementById('start').click(); 'ok'`);
     const ticks = await until(`friendWin.SnakeDebug.state() === 'running' && friendWin.SnakeDebug.game().tick >= 30 && SnakeDebug.online().rtt > 0 && [friendWin.SnakeDebug.game().tick, SnakeDebug.game().tick, SnakeDebug.online().rtt]`, 60000);
     ok(ticks[0] <= ticks[1], 'the round runs on the friend’s screen from the host’s ticks, and the host times the friend’s pongs', `friend at tick ${ticks[0]}, host at ${ticks[1]}, round trip ${Math.round(ticks[2])} ms`);
@@ -260,7 +319,7 @@ async function inChrome() {
       const name = 'barkbite-' + SnakeDebug.online().code.toLowerCase(), sleep = ms => new Promise(r => setTimeout(r, ms));
       const people = () => SnakeDebug.online().players.length, V = SnakeOnline.VERSION;
       const ask = async sent => {
-        const { conn } = await friendWin.SnakeRelays.connect(name, [], 15000), heard = [];
+        const { conn } = await friendWin.SnakeRelays.connect(name, ${routes}, 15000), heard = [];
         conn.on('data', m => { if (m?.t !== 'ping' && m?.t !== 'k') heard.push(m?.t + (m?.why ? ' ' + m.why : '')); });
         for (const m of sent) conn.send(m);
         await sleep(1500);
@@ -330,8 +389,8 @@ async function inChrome() {
     const limits = await b.ev(`(async () => {
       const R = SnakeRelays, F = friendWin.SnakeRelays, name = 'barkbite-limit', sleep = ms => new Promise(r => setTimeout(r, ms));
       let inRoom = null, heard = 0;
-      const room = await R.listen(name, [], c => c.on('open', () => { inRoom = c; c.on('data', () => heard++); }));
-      const { conn } = await F.connect(name, [], 15000);
+      const room = await R.listen(name, ${routes}, c => c.on('open', () => { inRoom = c; c.on('data', () => heard++); }));
+      const { conn } = await F.connect(name, ${routes}, 15000);
       for (let i = 0; i < 100 && !inRoom; i++) await sleep(50);
       const { w, topic } = await R.roomOf(name), { M } = await R.spake(), ws = hub();
       await sleep(30);
@@ -416,7 +475,7 @@ async function inChrome() {
     await until(`SnakeDebug.online().players.length === 1`);
     ok(relayed >= 4 && relayed < 20, 'the friend leaving frees their seat; the relays carried only the handshake, the offer and the answer (and their repeats), the game went straight between the windows', `${relayed} notes relayed`);
     ok(!b.errors.length, 'no errors in the page', b.errors.join('; '));
-  } finally { await b.close(); site.close(); }
+  }
 }
 
 (async () => {
