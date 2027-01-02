@@ -559,7 +559,7 @@ assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with s
     assert.equal(reason(net, room, hint(bits)), 'exit 1');
   for (const text of [detail + detail, detail.slice(0, -1), detail.replace(joinWait, 'other'), detail.replace('timed out', 'invented'),
     detail.replace('at check', 'at other'), detail.replace(' (<anonymous>', ' sample-private (<anonymous>'),
-    detail.replace(']', '] sample-private'), detail.replace(']', '] ::warning::x'), detail.replace(']', ']\n    at other')])
+    detail.replaceAll(']', '] sample-private'), detail.replaceAll(']', '] ::warning::x'), detail.replaceAll(']', ']\n    at other')])
     assert.equal(reason(net, room, text), 'exit 1');
   for (const text of [milestones[1], milestones[0], room + milestones[1], room + milestones[2], room + 'ok   extra\n', room + detail])
     assert.equal(reason(net, text, detail), 'exit 1');
