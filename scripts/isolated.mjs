@@ -17,6 +17,72 @@ const suites = ['rules', 'online', 'net', 'chatter', 'records', 'sw', 'scope', '
 const rounds = ['1 --seed 229654', '2 --seed 293006', '1 --seed 372196'];
 function need(ok) { if (!ok) throw new Error('isolation check failed'); }
 
+function pathName(name) {
+  need(name.length <= 512 && !/[\x00-\x1f\x7f\ufffd]/.test(name) && !name.includes('::'));
+  need(!name.split('/').some(p => ['', '.', '..', '.git', 'node_modules'].includes(p.toLowerCase())));
+}
+
+// Use only raw Git data. No shell counts, quoted filenames or partly read
+// records can stand in for an affirmative decision to skip a test.
+function changedPaths(data) {
+  const fields = data.split('\0', 40002), paths = new Map();
+  need(fields.pop() === '' && fields.length <= 40000 && fields.length % 2 === 0);
+  for (let i = 0; i < fields.length; i += 2) {
+    const status = fields[i], name = fields[i + 1];
+    pathName(name);
+    need(/^[ADMT]$/.test(status) && !paths.has(name));
+    paths.set(name, status);
+  }
+  return paths;
+}
+
+function selection(paths, base, sha, read) {
+  const pages = ['index.html', 'style/', 'fonts/', 'render/', 'game/', 'chatter/', 'audio/', 'online.js', 'net.js',
+    'records.js', 'lineup.js', 'scores-screen.js', 'sw.js', 'update.js', 'version.js', 'tools/layout-test.js', 'tools/layout/',
+    'tools/ui-test.js', 'tools/ui/', 'tools/parts.js', 'tools/browser.js', 'scripts/isolated.mjs', '.github/workflows/tests.yml'];
+  const skip = /^(docs\/|tools\/dev\/(?!audit\/(uses|free-names)\.js$)|\.claude\/)|\.md$/;
+  const pin = /(haaktuah\/agent-core\/\.github\/workflows\/[a-z0-9._-]+\.ya?ml@)[0-9a-f]{40}/gi;
+  let code = false, copy = false, page = false;
+  for (const [name, status] of paths) {
+    if (pages.some(prefix => name.startsWith(prefix))) page = true;
+    if (name.startsWith('core/scripts/')) copy = true;
+    if (name.startsWith('core/') && name !== 'core/.node-version') continue;
+    if (status === 'M' && name.startsWith('.github/workflows/')) {
+      const normalized = rev => {
+        const text = read(['cat-file', 'blob', rev + ':' + name]);
+        need(!text.includes('\0'));
+        return text.replace(pin, '$1\0');
+      };
+      const old = normalized(base), current = normalized(sha);
+      if (old && old === current) continue;
+    }
+    if (!skip.test(name)) code = true;
+  }
+  return 'code=' + code + '\ncopy=' + (!code && copy) + '\npage=' + page + '\n';
+}
+
+export function selectChanges(base, sha, push, git) {
+  need(typeof push === 'boolean');
+  for (const id of [base, sha]) need(typeof id === 'string' && /^[0-9a-f]{40}$/.test(id));
+  function read(args, input) {
+    const r = git(args, input);
+    need(!r.error && r.signal === null && r.status === 0 && Buffer.isBuffer(r.stderr) && !r.stderr.length);
+    need(Buffer.isBuffer(r.stdout) && r.stdout.length <= 8 * MiB);
+    const data = r.stdout.toString('utf8');
+    need(!data.includes('\ufffd'));
+    return data;
+  }
+  // The batch protocol distinguishes an absent previous commit from a failed lookup.
+  if (push) {
+    const type = read(['cat-file', '--batch-check=%(objecttype)'], base + '\n');
+    if (type === base + ' missing\n') return 'code=true\ncopy=false\npage=true\n';
+    need(type === 'commit\n');
+  }
+  // A move must count at both its old and new paths.
+  const data = read(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-status', '-z', base, sha, '--']);
+  return selection(changedPaths(data), base, sha, read);
+}
+
 export function command(args, layout) {
   const [node, file, ...rest] = args;
   const sim = file === 'tools/simulate.js';
@@ -112,12 +178,14 @@ function execute(file, args, options = {}) {
 
 // No working tree, archive filters, symlinks, submodules or untracked package installs.
 export function files(list) {
-  const all = list.split('\0');
+  need(typeof list === 'string' && Buffer.byteLength(list) <= 4 * MiB);
+  const all = list.split('\0', 10002);
   need(all.pop() === '' && all.length > 0 && all.length <= 10000);
   let total = 0;
   return all.map(row => {
     const m = /^100(?:644|755) blob ([0-9a-f]{40}) +(\d+)\t([^\x00-\x1f\x7f\ufffd]+)$/.exec(row);
-    need(m && m[3].length <= 512 && !m[3].includes('::') && !m[3].split('/').some(p => ['', '.', '..', '.git', 'node_modules'].includes(p.toLowerCase())));
+    need(m);
+    pathName(m[3]);
     need((total += Number(m[2])) <= 48 * MiB);
     return { oid: m[1], size: Number(m[2]), name: m[3] };
   });
@@ -612,6 +680,7 @@ export async function clean(docker, label, owned, delay) {
 // attest to the behaviour under test. Never print a line supplied by a suite.
 export function outcome(spec, state, out) {
   need(state.Status === 'exited' && state.ExitCode === 0 && !state.OOMKilled && !state.Error);
+  need(typeof out === 'string' && Buffer.byteLength(out) <= 2 * MiB);
   if (spec.sim) return fingerprint(out);
   const last = out.trimEnd().split('\n').at(-1);
   const name = spec.argv[0].split('/')[1].split('-')[0];
@@ -800,6 +869,19 @@ if (import.meta.filename === '/guard.mjs') {
   if (isMainThread && preflight()) {
     const { createSocket } = await import('node:dgram');
     Object.defineProperty(process, 'barkbiteStun', { value: connectionFixture(process, createSocket) });
+  }
+} else if (import.meta.filename === process.argv[1] && process.argv[2] === '--changes') {
+  try {
+    need(process.env.GITHUB_JOB === 'changes' && process.argv.length === 4);
+    need(process.versions.node === fs.readFileSync('core/.node-version', 'utf8').trim());
+    const event = process.env.GITHUB_EVENT_NAME;
+    need(event === 'pull_request' || event === 'push');
+    const git = (args, input) => spawnSync('/usr/bin/git', ['--no-replace-objects', ...args],
+      { env, input, maxBuffer: 8 * MiB, timeout: 30000, killSignal: 'SIGKILL' });
+    fs.writeFileSync(1, selectChanges(process.argv[3], process.env.GITHUB_SHA, event === 'push', git));
+  } catch {
+    console.error('FAIL: tests.yml could not select the changed files. Mend: verify the checkout, Node pin and complete Git results.');
+    process.exitCode = 1;
   }
 } else if (import.meta.filename === process.argv[1]) {
   const start = performance.now(), job = process.env.GITHUB_JOB, sha = process.env.GITHUB_SHA;

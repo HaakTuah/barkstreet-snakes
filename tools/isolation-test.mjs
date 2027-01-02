@@ -1,5 +1,7 @@
 // Guard every test entry point and prove missing isolation or cleanup fails.
 // Synthetic data only. This check never starts a container or executes game code.
+// Last line: yes
+// Done: reject broken test selection, missing isolation, invalid results or unverified cleanup in the fixtures.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -8,7 +10,7 @@ import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
 import {
   browserSum, browserSupport, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
-  failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify, connectionFixture
+  failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify, connectionFixture, selectChanges
 } from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
@@ -44,23 +46,31 @@ function events(jobs) {
   }
   const fields = { BEFORE: 'github.event.before', AFTER: 'github.event.after', PR_BASE: pr + '.base.sha',
     PR_HEAD: pr + '.head.sha', HEAD_ID: pr + '.head.repo.id', HEAD_NAME: pr + '.head.repo.full_name' };
-  const step = jobs.changes.split('        id: what\n        env:\n')[1];
+  const step = jobs.changes.split('        id: pair\n        env:\n')[1];
   assert.match(step, /invalid\(\) \{\s+echo "FAIL: [^"\n]*Mend: [^"\n]*"\s+exit 1\s+\}/);
   assert.equal(step.split('        run: |')[0].trim(), Object.entries(fields)
     .map(([key, source]) => key + ': ${{ ' + source + ' }}').join('\n          '));
   const check = step.split('          }\n')[1].split('          # Mandatory')[0].trim().split('\n').map(line => line.trim());
   const sha = ' =~ ^[0-9a-f]{40}$', reject = test => '[[ ' + test + ' ]] || invalid';
   assert.deepEqual(check, [
-    reject('"$GITHUB_SHA"' + sha + ' && $(git --no-replace-objects rev-parse HEAD) == "$GITHUB_SHA"'),
+    'actual=$(git --no-replace-objects rev-parse HEAD)', reject('"$GITHUB_SHA"' + sha + ' && "$actual" == "$GITHUB_SHA"'),
     'EXTERNAL=false', 'if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then', 'BASE=$PR_BASE',
     reject('"$BASE"' + sha + ' && "$PR_HEAD"' + sha),
-    reject('$(git --no-replace-objects rev-list --parents -n 1 HEAD) == "$GITHUB_SHA $BASE $PR_HEAD"'),
+    'parents=$(git --no-replace-objects rev-list --parents -n 1 HEAD)', reject('"$parents" == "$GITHUB_SHA $BASE $PR_HEAD"'),
     reject('"$HEAD_ID" =~ ^[1-9][0-9]*$ && "$HEAD_NAME" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$'),
     'if [[ "$HEAD_ID" == "$GITHUB_REPOSITORY_ID" ]]; then', reject('"$HEAD_NAME" == "$GITHUB_REPOSITORY"'),
     'else', reject('"${HEAD_NAME,,}" != "${GITHUB_REPOSITORY,,}"'), 'EXTERNAL=true', 'fi', 'else',
     reject('"$GITHUB_EVENT_NAME" == push && "$AFTER" == "$GITHUB_SHA" && "$BEFORE"' + sha), 'BASE=$BEFORE', 'fi',
   ]);
-  assert.ok(step.includes('if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git cat-file -e "$BASE^{commit}"'));
+  const setup = jobs['node-tests'].match(/- uses: actions\/setup-node@[0-9a-f]{40} # v[\d.]+/)[0];
+  const end = step.indexOf('          echo "base=');
+  assert.ok(end > step.indexOf('git ls-tree') && step.slice(0, end).endsWith('          fi\n'));
+  assert.deepEqual(step.slice(end).trim().split('\n').map(s => s.trim()), [
+    'echo "base=$BASE" >> "$GITHUB_OUTPUT"', setup,
+    'with:', 'node-version-file: core/.node-version', 'package-manager-cache: false',
+    '- name: Select tests', 'id: what', 'env:', 'BASE: ${{ steps.pair.outputs.base }}',
+    'run: node scripts/isolated.mjs --changes "$BASE" >> "$GITHUB_OUTPUT"',
+  ]);
 }
 
 function triggersAndGates(text, jobs) {
@@ -75,8 +85,8 @@ function triggersAndGates(text, jobs) {
   const first = gate => gate.split('    steps:\n      - ')[1].split('\n      - ')[0];
   const [condition, body] = first(jobs['node-gate']).split('\n        run: |\n');
   assert.equal(condition.replace(/\s+/g, ' '), '&selection name: Reject a cancelled run or incomplete selection if: >- ' +
-    "cancelled() || needs.changes.result != 'success' || needs.changes.outputs.code == '' || " +
-    "needs.changes.outputs.copy == '' || needs.changes.outputs.page == ''");
+    "cancelled() || needs.changes.result != 'success' || " + ['code', 'copy', 'page'].map(key =>
+      "(needs.changes.outputs." + key + " != 'true' && needs.changes.outputs." + key + " != 'false')").join(' || '));
   assert.match(body, /^ +echo "::error::[^"\n]*" \\\n +"Mend: [^"\n]*"\n +exit 1$/);
   assert.equal(first(jobs['browser-gate']), '*selection');
   for (const gate of [jobs['node-gate'], jobs['browser-gate']]) assert.doesNotMatch(gate, /continue-on-error:/);
@@ -108,14 +118,9 @@ function coverage(text) {
     'b=$(node scripts/isolated.mjs node tools/simulate.js $run --check --ahead | grep fingerprint)',
     'echo "$run: plain $a, ahead $b"', 'test -n "$a"', 'test "$a" = "$b"', 'done',
   ]);
-  const cut = name => new RegExp(jobs.changes.split('          ' + name + '=$(')[1].split(" '")[1].split("'")[0]);
-  const page = cut('page'), skipCode = cut('code');
-  for (const f of ['game/screen.js', 'game/input.js', 'version.js', 'scripts/isolated.mjs', 'tools/browser.js']) {
-    assert.ok(page.test(f));
-    assert.ok(!skipCode.test(f));
-  }
-  assert.ok(skipCode.test('docs/example.md') && !page.test('docs/example.md'));
-  assert.ok(!skipCode.test('tools/input/new part.js') && !page.test('tools/input/new part.js'));
+  assert.ok(jobs.changes.includes('          set -euo pipefail\n'));
+  const output = 'steps.what.outputs.';
+  for (const key of ['code', 'copy', 'page']) assert.ok(jobs.changes.includes('      ' + key + ': $' + '{{ ' + output + key + ' }}'));
   const guard = jobs.changes.split('if [ "$EXTERNAL" = true ]; then')[1].split('\n          fi')[0];
   assert.ok(guard.includes(`git ls-tree -r HEAD | awk '$1 != "100644" && $1 != "100755" { exit 1 }' || {`));
   const sensitive = guard.split('git diff --quiet --no-renames "$BASE" HEAD --')[1].split('|| {')[0]
@@ -128,6 +133,67 @@ function coverage(text) {
     assert.ok(held(f), f);
 }
 coverage(workflow);
+{
+  const base = '1'.repeat(40), sha = '2'.repeat(40);
+  const ok = str => ({ status: 0, signal: null, stdout: Buffer.from(str), stderr: Buffer.alloc(0) });
+  const diff = (...names) => ok(names.map(f => 'M\0' + f + '\0').join(''));
+  const select = (...results) => selectChanges(base, sha, false, () => results.shift());
+  for (const args of [['', sha, false], [base, null, true], [base, sha, 'false'], [base, sha + '0', false]])
+    assert.throws(() => selectChanges(...args, () => diff()));
+  const all = 'code=true\ncopy=false\npage=true\n', none = 'code=false\ncopy=false\npage=false\n';
+  const code = none.replace('code=false', 'code=true'), copy = none.replace('copy=false', 'copy=true');
+  for (const f of ['game/screen.js', 'game/input.js', 'version.js', 'scripts/isolated.mjs', 'tools/browser.js', 'render/é.js'])
+    assert.equal(select(diff(f)), all);
+  for (const f of ['tools/input/new part.js', 'tools/dev/audit/uses.js', 'tools/dev/audit/free-names.js', 'core/.node-version'])
+    assert.equal(select(diff(f)), code);
+  assert.equal(select(diff()), none);
+  assert.equal(select(diff('docs/example.md', 'core/roles/a', 'tools/dev/check.js', '.claude/a', 'a.md')), none);
+  assert.equal(select(diff('core/scripts/a', 'docs/a')), copy);
+  assert.equal(select(diff('core/scripts/a', 'tools/a')), code);
+  assert.equal(select(diff('core/scripts/a', 'game/notes.md')), copy.replace('page=false', 'page=true'));
+  assert.equal(select(ok('D\0game/a\0A\0docs/a\0')), all);
+  const pin = id => ok('uses: HaakTuah/agent-core/.github/workflows/a.yml@' + id + '\n');
+  const test = diff('.github/workflows/tests.yml');
+  assert.equal(select(test, pin(base), pin(sha)), none.replace('page=false', 'page=true'));
+  assert.equal(select(test, pin(base), ok('changed')), all);
+  assert.equal(select(diff('.github/workflows/core.yml'), pin(base), pin(sha)), none);
+  assert.equal(select(test, pin(base), pin('<pin>')), all);
+  assert.throws(() => select(test, pin(base), pin('\0')));
+  assert.equal(select(ok('A\0.github/workflows/new.yml\0')), code);
+  const many = Array.from({ length: 20000 }, (_, i) => 'docs/' + i);
+  assert.equal(select(diff(...many)), none);
+  assert.throws(() => select(diff(...many, 'docs/extra')));
+  const largest = 'a'.repeat(8 * 1024 ** 2);
+  assert.equal(select(test, ok(largest), pin(sha)), all);
+  assert.throws(() => select(test, ok(largest + 'a'), pin(sha)));
+  assert.equal(select(diff('docs/'.padEnd(512, 'a'))), none);
+  assert.throws(() => select(diff('docs/'.padEnd(513, 'a'))));
+  assert.equal(selectChanges(base, sha, false, args => {
+    assert.deepEqual(args, ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-status', '-z', base, sha, '--']);
+    return diff();
+  }), none);
+  const push = result => selectChanges(base, sha, true, ([op], input) => {
+    if (op === 'diff') return diff();
+    assert.equal(op, 'cat-file');
+    assert.equal(input, base + '\n');
+    return result;
+  });
+  assert.equal(push(ok(base + ' missing\n')), all);
+  assert.equal(push(ok('commit\n')), none);
+  assert.throws(() => push(ok('')));
+  assert.throws(() => push(ok('tag\n')));
+  assert.throws(() => selectChanges(base, sha, false, () => { throw Error('read failed'); }), /read failed/);
+  for (const bad of [{ status: 1 }, { status: 2 }, { status: null }, { error: Error() }, { signal: 'SIGKILL' },
+    { stderr: Buffer.from('warning') }, { stdout: null }, { stdout: '0' }]) {
+    assert.throws(() => select({ ...diff(), ...bad }));
+    assert.throws(() => select({ ...diff('docs/a'), ...bad }));
+    assert.throws(() => select(test, pin(base), { ...pin(sha), ...bad }));
+    assert.throws(() => push({ ...ok(base + ' missing\n'), ...bad }));
+  }
+  for (const bad of ['0\n', '-1', '<tag>', 'M\0docs/a', 'M\0\0', 'X\0docs/a\0', 'M\0docs/a\ngame/b\0',
+    'M\0../a\0', 'M\0docs/\ufffd\0', 'M\0docs/a\0M\0docs/a\0'])
+    assert.throws(() => select(ok(bad)));
+}
 for (const [src, dest] of [["toJSON(github.event.pull_request.draft) == 'false'", '!github.event.pull_request.draft'],
   ['branches: [main]', 'branches: [other]'], [', ready_for_review', ''], [', converted_to_draft', ''],
   ['exit 1\n      - name: The selected Node', 'exit 0\n      - name: The selected Node'], ['- *selection', '- run: true'],
@@ -135,7 +201,8 @@ for (const [src, dest] of [["toJSON(github.event.pull_request.draft) == 'false'"
   ['$GITHUB_SHA $BASE $PR_HEAD', '$GITHUB_SHA $PR_HEAD $BASE'], ['EXTERNAL=true', 'EXTERNAL=false'],
   ['always() &&', ''], ['unverified, node expected', 'node'], ['*ready', 'always()'], ['exit 1', 'exit 0'],
   ['--seed 229654', '--seed 1'], ['--check --ahead', '--check'], ['test "$a" = "$b"', 'true'],
-  ['job: 5', 'job: 4'], ['persist-credentials: false', 'persist-credentials: true'], ['scripts/isolated\\.mjs|', ''],
+  ['job: 5', 'job: 4'], ['persist-credentials: false', 'persist-credentials: true'], ['scripts/isolated.mjs --changes', 'true'],
+  ['actual=$(git', 'actual=$(false || git'], ['parents=$(git', 'parents=$(false || git'], ["page != 'false'", "page != ''"],
   ['tools/browser.js tools/', 'tools/'], ['tools/dev/audit tools/', 'tools/']]) assert.throws(() => coverage(workflow.replace(src, dest)));
 for (const name of [...suites.map(s => s + '-test'), 'simulate'])
   assert.throws(() => coverage(workflow.replace('scripts/isolated.mjs node tools/' + name, 'tools/' + name)));
@@ -175,8 +242,25 @@ const row = (name, mode = '100644', size = 1) => mode + ' blob ' + oid + '  ' + 
 assert.equal(files(row('game/input.js') + row('version.js') + row('tools/input/part.js')).length, 3);
 for (const bad of ['../secret', '.git/config', 'x/.git/hooks', 'x//foo', '/absolute', 'node_modules/test.js', '::annotation'])
   assert.throws(() => files(row(bad)));
-for (const bad of ['', row('link', '120000'), row('nested', '160000'), row('big', '100644', 500000000)])
+for (const bad of ['', null, 1, row('a', '<tag>'), row('a').slice(0, -1), row('a', '100644', -1), row('link', '120000'),
+  row('nested', '160000'), row('big', '100644', 500000000)])
   assert.throws(() => files(bad));
+{
+  const name = 'a/'.repeat(255) + 'ab';
+  const rows = Array.from({ length: 10000 }, (_, i) => row(String(i))).join('');
+  const bytes = 48 * 1024 ** 2;
+  const batch = n => row('a', '100644', bytes - 1) + row('b', '100755', n);
+  assert.equal(files(row(name))[0].name, name);
+  assert.throws(() => files(row(name + 'c')));
+  assert.equal(files(rows).length, 10000);
+  assert.throws(() => files(rows + row('extra')));
+  assert.equal(files(batch(1)).length, 2);
+  assert.throws(() => files(batch(2)));
+  const wide = Array.from({ length: 8192 }, (_, i) => row(String(i).padEnd(512 - row('').length, 'a'))).join('');
+  assert.equal(Buffer.byteLength(wide), 4 * 1024 ** 2);
+  assert.equal(files(wide).length, 8192);
+  assert.throws(() => files(wide.replace('\0', 'a\0')));
+}
 
 // Check the exact batch request and preserve NUL, invalid UTF-8 and a final
 // newline in the first blob, distinct from Git's newline between records.
@@ -304,6 +388,8 @@ for (const family of ['noto', 'liberation']) {
     { writableUsr: true }, { redirect: true }, { data: data.subarray(1) }, { data: Buffer.alloc(4) }, { sum: fontPins[file] }])
     assert.throws(() => capture(file, change), /isolation check failed/);
   assert.throws(() => capture('/usr/share/another'), /isolation check failed/);
+  for (const invalid of [null, '', '<font>', '../path', 100])
+    assert.throws(() => readFont(invalid, sum, {}, () => {}), /isolation check failed/);
   assert.throws(() => capture(file, { check: () => { throw Error('deadline'); } }), /deadline/);
 
   // Use the same two package queries as the launcher. No partial copies.
@@ -462,8 +548,21 @@ for (const change of [
   assert.throws(() => verify(c, spec, '/temp', 'image'));
 }
 assert.equal(remaining('1.00', 1079), 2000);
+assert.equal(remaining('1.00', 1), 1080000);
+assert.throws(() => remaining('1.00', 1081));
 for (const start of ['5', 'bad', '1234.00', '0.20']) assert.throws(() => remaining(start, 1081));
 const exited = { Status: 'exited', ExitCode: 0 };
+assert.equal(outcome(spec, exited, 'all passed (999999999 checks)'), 'Passed tools/input-test.js (999999999 checks)');
+{
+  const sim = command('node tools/simulate.js 1 --seed 229654 --check'.split(' '));
+  const end = report('fingerprint 1000000006');
+  const full = 'x'.repeat(2 * 1024 ** 2 - Buffer.byteLength(end)) + end;
+  assert.equal(outcome(sim, exited, full), 'fingerprint 1000000006');
+  assert.throws(() => outcome(sim, exited, 'x' + full));
+  for (const bad of [null, 0, '', '<tag>', '../other', report('fingerprint ../other'), report('fingerprint <b>')])
+    assert.throws(() => outcome(sim, exited, bad));
+  assert.throws(() => outcome(sim, { ...exited, OOMKilled: true }, end));
+}
 assert.equal(outcome(spec, exited, '::warning::synthetic\nall passed (12 checks)\n'), 'Passed tools/input-test.js (12 checks)');
 for (const bad of [{ Status: 'running' }, { ExitCode: 1 }, { ExitCode: 137 }, { Error: 'timeout' }, { OOMKilled: true }])
   assert.throws(() => outcome(spec, { ...exited, ...bad }, 'all passed (12 checks)'));
@@ -647,6 +746,15 @@ assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with s
     'the round runs on the friend’s screen from the host’s ticks, and the host times the friend’s pongs',
   ].map(s => 'ok   ' + s + '\n');
   const fail = 'FAIL: invented content\n', room = milestones[0] + 'ok   earlier check\n' + milestones[1];
+  const location = 'exit 1, untrusted hint: Connections after room';
+  for (const [stdout, stderr] of [
+    [room + 'ok   x\n'.repeat(253), fail], [room, fail + '    at x\n'.repeat(32)],
+    [room + 'ok   x'.padEnd(131071 - Buffer.byteLength(room), 'a') + '\n', fail],
+    [room, 'FAIL: x'.padEnd(131071, 'a') + '\n'],
+  ]) assert.equal(reason(net, stdout, stderr), location);
+  assert.equal(reason(net, room + 'ok   x\n'.repeat(254), fail), 'exit 1');
+  assert.equal(reason(net, room + 'ok   x'.padEnd(131072 - Buffer.byteLength(room), 'a') + '\n', fail), 'exit 1');
+  assert.equal(reason(net, room, 'FAIL: x'.padEnd(131072, 'a') + '\n'), 'exit 1');
   for (const [i, label] of ['broker', 'room', 'join', 'round'].entries())
     assert.equal(reason(net, milestones.slice(0, i + 1).join(''), fail), 'exit 1, untrusted hint: Connections after ' + label);
   assert.equal(reason(net, room, fail), 'exit 1, untrusted hint: Connections after room');
@@ -680,7 +788,7 @@ assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with s
   for (const text of [milestones[1], room + milestones[1], room + milestones[3], room.slice(0, -1),
     'other\n' + room, room + 'ok   no errors in the page\n', room + 'FAIL injected\n', 'ok   x\n'.repeat(257) + room, out])
     assert.equal(reason(net, text, fail), 'exit 1');
-  for (const text of ['', 'FAIL: cut off', fail + fail, 'page errors: example\n', 'FAIL: ::warning::example\n',
+  for (const text of ['', '<tag>\n', '../file\n', 'FAIL: cut off', fail + fail, 'page errors: example\n', 'FAIL: ::warning::example\n',
     timeout + 'trailing\n', fail + '    at example\n'.repeat(33), fail + ' '.repeat(100000) + 'x\n'])
     assert.equal(reason(net, room, text), 'exit 1');
   for (const other of [spec, layout, command(['node', 'tools/ui-test.js'])])
@@ -733,6 +841,11 @@ assert.deepEqual(removed, [['container', 'rm', '-f', id], ['image', 'rm', image]
 await assert.rejects(clean(async () => id, 'test=owned', owned));
 await assert.rejects(clean(async () => '', 'test=owned', owned));
 await assert.rejects(clean(async () => { throw new Error('unavailable'); }, 'test=owned', owned));
+for (const entry of ['../other', '<tag>', id + '\n' + id, id + 'a', null, 0]) {
+  const calls = [];
+  await assert.rejects(clean(async args => { calls.push(args[1]); return entry; }, 'test=owned', {}));
+  assert.deepEqual(calls, ['ls']);
+}
 // The first scan misses an interrupted operation. A later one finds it.
 // Even after removal we cannot prove no more daemon activity.
 for (const kind of ['image', 'container']) {

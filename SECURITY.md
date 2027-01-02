@@ -44,6 +44,24 @@ floor's numbers, what only this game has and what the floor leaves to it; who mi
      same commit. Only this repository's push workflows and their own GitHub Actions jobs can supply the required
      passes. Limits: 8 MiB and 15 seconds per response, 999 runs and 999 checks, 100 commit statuses, 240 API
      requests or 30 minutes waiting, 32 requests per push attempt. Hostile tests: `tools/pages-green-test.mjs`.
+   - **Changed paths and workflow pins** (`scripts/isolated.mjs`). The selector reads NUL-delimited changes and
+     compares workflow blobs for pin-only edits. A failed Git read stops selection. Limits: 20,000 changes, 512
+     UTF-16 code units per path, 8 MiB and 30 seconds per Git read in the selector, 5 minutes for the changes job.
+     Hostile tests: `tools/isolation-test.mjs`.
+   - **Submitted test tree** (`scripts/isolated.mjs`). Only tracked regular files at safe relative paths enter
+     the snapshot. The launcher checks blob headers, lengths and object IDs. Limits: 10,000 files, 512 UTF-16
+     code units per path, 48 MiB of file data in total, 4 MiB for the listing and 50 MiB for the batch response.
+     Each Git call has 30 seconds within the job's 18-minute test budget. Hostile tests: `tools/isolation-test.mjs`.
+   - **Test fonts and notices** (`scripts/isolated.mjs`). The launcher verifies the file, package and pinned
+     digest before use. Limits: 12 Liberation fonts up to 1 MiB each, 1 emoji font up to 16 MiB and 2 notices up
+     to 128 KiB each, within the 18-minute test budget. Hostile tests: `tools/isolation-test.mjs`.
+   - **Isolated test results** (`scripts/isolated.mjs`). A passing exit needs a suite-specific completion marker
+     and confirmed cleanup. The host prints only checked fields. Limits: 2 MiB per output stream per call within
+     the 18-minute test budget. Each simulation needs 1 fingerprint from 0 through 1,000,000,006 and a final
+     verdict. The workflow compares 3 pairs. Hostile tests: `tools/isolation-test.mjs`.
+   - **Isolated failure diagnostics** (`scripts/isolated.mjs`). Only an ordinary exit 1 can yield a fixed hint,
+     which never changes the failure. Limits: 128 KiB per stream, 256 stdout lines, 32 stack frames, 89 Controls
+     checks or 4 Connections milestones, within the same 18-minute test budget. Hostile tests: `tools/isolation-test.mjs`.
    - **STUN in the isolated Connections test** (`scripts/isolated.mjs`): the test accepts only bare IPv4 Binding
      requests on loopback and replies only to the sender. Limits: 20 bytes per request, 32 per reply, 256 requests
      in 180 seconds, 3 seconds to confirm closure. Source ports 1024 to 65535 except the test's own 19302.
