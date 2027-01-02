@@ -1,0 +1,174 @@
+# Cleaning, and the audit of how code is put together
+
+Read by a builder that takes a cleaning task or cuts or joins files, by the session that takes an audit's task or the
+state report and by its auditor, by the orchestrator handing out lanes, and by whoever writes or builds an issue that
+asks something of every or all of a kind (#593): the kinds `cleaning`, `audit` and `sweep`. What the
+code is held to: `tasks/code-shape.md`; the reading of a project against the core: `tasks/core-reading.md`.
+
+Issue numbers refer to agent-core.
+
+- **The state of a codebase sets the dose.** By default a codebase is in one of three states, which
+  `core/scripts/dose.mjs` reads from the shape check's baseline: the share of the functions and imports the check
+  reads that the baseline lists.
+
+  | State | The baseline lists | The cleaning lane's share | An audit by a reader |
+  | --- | --- | --- | --- |
+  | In debt | more than 5% | most of the work | after each cleaning batch (the baseline a tenth smaller than at the last audit), and 30 days after the last at the latest |
+  | Paying down | less | a fixed part, a quarter | every 30 days |
+  | In standard | 0.5% or less | nothing beyond "Never worse" | only once what the check reads has moved by a quarter since the last |
+
+  The numbers are first guesses, which use tunes. The one condition that changes the state: the project's owner names it
+  in one line of the manifest, its *dose*, and is not asked to. The trigger is the scheduled look
+  (`roles/orchestrator.md`): it keeps one issue for the cleaning the state makes due and one for each audit that is due,
+  each a task an agent takes alone, and the orchestrator hands out lanes by the share, to the cleanups alone that
+  "Choose work before starting builders" (`tasks/planning.md`) chooses, the share left unspent where it chooses none.
+  The share is shown: the cleaning issue says what the lane got, of the changes of the last 30 days those
+  that lowered the baseline, against its target. In debt the baseline is smaller at each audit than at the last; where
+  an audit comes due by its days and it is not, the look labels the audit's issue `needs-owner`, which, where the share
+  went unspent because that rule chose no cleanup, shows the owner the debt and asks no word to leave it so. It does not
+  mean that a check blocks a feature for a missed share, that anything fails or waits where the baseline did not shrink,
+  or that all work goes to cleaning: some of a project's own work goes on in every state. What is hard, in every state,
+  is "Never worse" and that the measures run on every pull request, so the state is always current. Reason: a codebase
+  already in standard needs little auditing, one in debt gives cleaning most of its work for a time, and neither should
+  rest on someone remembering to measure. Held by the shape check and by the scheduled look, which opens the tasks; the
+  share by no check, on purpose.
+- **How cleaning is done.** By default a cleaning task is a small pull request that proves, by the project's tests,
+  that behaviour is unchanged, and takes what it mended out of the baseline; a fault the tests' strength baseline lists
+  is mended by a test that catches it, and taken out by `core/scripts/strength.mjs --lower <its file>`. Its builder
+  picks and shapes it so:
+  - **worst first,** which means where change meets tangle: a hub or a long file that is changed often, as the look's
+    issue lists them (listed entries times (changes + 1), counting history for the configured source and test paths);
+  - **where the work is:** ahead of those, the files the next entries of the *progress file* will touch, so that each
+    task pays back at once;
+  - **safe first:** before a boundary moves, the project's tests must be able to prove that nothing changed; where
+    they cannot, those tests are the first task, and whether they can is the first thing a project's audit answers;
+  - **in stages, where the refactor is large:** a stage may leave a bridge, a named piece that lets old and new stand
+    side by side, with the task that removes it already in the queue. "No stopgaps", a rule of design for what a
+    product offers its users, does not forbid a bridge;
+  - **a package that binds the code to one platform, swapped for one that does not,** is ordinary cleaning where the
+    tests prove behaviour kept: no choice that is hard to undo (`tasks/choices.md`), and nothing changes in what
+    the product is sold or shipped for.
+
+  A part that is rewritten instead states what it keeps (`tasks/code-shape.md`). It does not mean that the numbers
+  are the aim: a baseline can empty while the code stays one piece, so the audit's reader judges what no number
+  shows. Reason: the owner wants a codebase that cleans itself, by rules that are there for a reason and pay off in
+  the long run. Held by the reviews ("a split goes in its own PR, behaviour proven unchanged",
+  `roles/shared/how-to-work.md`), by the shape check, which fails a mended entry left in the baseline, and by the audit.
+- **The audit's reader has a fixed brief and fixed questions.** By default an audit is a run of the measures
+  (`core/scripts/code-shape.mjs`) read by an auditor (`roles/auditor.md`). The session that takes the audit's task
+  starts that reader, writes its answers as a report in the *audits*, named by its day, beside the
+  last one's, and records the audit in the baseline (`core/scripts/dose.mjs --audited`), in one pull request.
+  - **The brief:** it answers for the project's owner and for the cleaning lane: where the code resists change, what to clean up first, and what no check sees.
+  - The same thirteen questions at every audit, on this scale: 0, nothing found; 1, found, and it costs no work
+    yet; 2, it costs work today; 3, it stops a lane or makes work merge one change after another.
+    1. Can what each system offers be said in a sentence, and do the others use only that?
+    2. How many systems would each of the next three entries of the queue touch?
+    3. Where do change and complexity meet?
+    4. Which files always change together and live apart?
+    5. Can each part be tested alone, and how long does it take?
+    6. Does any data have two owners?
+    7. What ties the code to one platform, and is each tie needed? And where do the tests of the code outside the
+       domain `platform` run, and what does that cost beside the cheapest place they could run (#457)?
+    8. What does a reader see that no check does? Apply "Keep it lean" to existing work,
+       including dependencies, abstractions, workflows, documentation, rules and these audits.
+       Apply "Weigh upkeep and access" (`tasks/choices.md`) to trial tools, checks and evidence.
+       Compare what each adds with execution, upkeep, changes elsewhere, coordination and delay.
+       Check actual use outside tests and whether upkeep ran and helped. Look for simpler ways
+       to keep behaviour and protection. Prioritise by cost and risk, never by a removal target.
+    9. Which of the project's *descriptions* (its README, its design notes, what it tells a user, the pointers in its
+       rule files) no longer say what the code does, each by its document and line and the file or behaviour it no
+       longer matches? Each it finds is a task of the cleaning lane, taken at the dose (#563).
+    10. What here is a version built by hand of something maintained, free to use, that does its job (a package, a
+       tool, a standard), each with what would replace it? Each it finds is an ordinary task of the project's, taken at
+       the dose, and a move among them is built in steps or capped and passes the same gates, as `tasks/moves.md`
+       says of any move (#534). In the core's own repository the inventory (`INVENTORY.md`) is that answer, and the
+       reader names only what it lacks.
+    11. Which systems run as a process or a service of their own, and does each one's choice record name the need
+       that forced it (`tasks/code-shape.md`, "One program by default"; #310)?
+    12. Can someone who knows the language and not the project follow a sample of files, one from each system, without
+       the session that wrote them? Each place the reader, reading as a newcomer, loses the thread is a finding, by its
+       file and line ("Code is written for a person to read").
+    13. Which interfaces, layers or generics have a single use outside a declared boundary, and which behaviours are
+       spread over a chain of classes ("No layer without a second use", "Calls go one way through a hierarchy")?
+  - **A limit on its own proposals:** beyond the auditor's, it proposes one too where a finding costs work today.
+  - The same reader compares individual test cases (`tasks/tests.md`), even without mutation data.
+    The one condition that changes it is a project naming a *mutation tool*. Then the
+    session that takes the audit's task also runs that tool on the whole codebase,
+    outside the suite and on a machine where the project's tests may run
+    (floor rule 18), with `core/scripts/strength.mjs --whole`, which writes the tests' strength baseline in the same
+    pull request, one that changes no code or test; the reader reads its number beside the last one's
+    (`tasks/test-strength.md`, #253). That session runs `core/scripts/test-record.mjs` too, with a whole run's report
+    that names every test that caught a fault (for tests run by Node, add `--every` to `stryker.mjs`), and
+    puts its table in the report. The reader decides on each proposal.
+
+  It does not mean that an audit made before these questions stood is made again: what it left unanswered is answered at the next. Nor does it mean that a dated record is brought up to date
+  (`roles/shared/how-to-work.md`, "No description left untrue"), or that a job is added for the ninth. Nor does the
+  tenth rewrite anything or turn anything red, put a project's code on the core's inventory, or ask the project's owner,
+  whose dose it is to change. Reason: what was measured was fixed and what was judged had no standard, so two audits
+  could not be compared; checks piled on make code harder to change; a description a change missed stays untrue until
+  someone happens to read it; and code written before "A job a maintained package does is done by it"
+  (`tasks/code-shape.md`) was asked by nothing whether something maintained does its job. Held in part by
+  `core/scripts/shape.mjs`, which checks a new audit record for its dated report and, where it can identify the
+  scores, checks each question against the scale, by the scheduled look, which gives this brief in the audit issue,
+  and by the reviewers, who read each answer and its evidence.
+- **A sweep's scope is read, not listed**. By default an issue names what it covers. The one condition that
+  changes it: an issue asks something of every or all of a kind (an inventory, an audit, a sorting, a check of each
+  file), a *sweep*. The trigger is such an issue written: whoever writes it names the source a script counts that kind
+  from (the tracked files, a workflow's steps, the manifest's rows, `core/scripts/holders/`), and whoever builds the
+  check that holds the sweep has it read its coverage from that source: each thing the source holds has its line in the
+  sweep, or lies under a path the sweep marks as left out, with the reason, and the check fails each that has neither,
+  saying the mend. It does not mean a sweep may leave nothing out: what it leaves out is said. Reason: a scope written
+  as a list is as complete as its writer's memory, and nothing reads what a list forgot. Held by each sweep's own check,
+  which reads from the source its issue names.
+- **An inventory or an audit is challenged once for what it missed**. By default one session makes an inventory
+  or an audit. The trigger is its record written: the session that took its task then starts a fresh session that wrote
+  no part of it, which reads the whole once and asks what it lacks: a part not listed, a tool not weighed, a question
+  not put. Its finds are written into the record, with a line that opens `Challenged` and gives the day. It does not
+  mean the trials of a choice that is hard to undo (`tasks/choices.md`), which stay for such a choice, nor that the
+  audit's fixed questions change: the challenge asks what they did not. Reason: whoever builds a sweep builds what its
+  issue names, and nothing in the flow asks what the issue itself left out. Held, in part, where a check reads that the
+  line is there, as the core's does of its own inventory; whether the challenge was made, no check can read, and
+  `core/scripts/holders.mjs` counts it among the rules held in part.
+- **A pass is a sweep** (#593). By default a pass, a reading made once of each thing of a kind (the challenge above,
+  the first reading of a part for its whole input, `core/tasks/bugs.md`, a reading of the open queue or of the
+  sweeps already built), is made by the session its task names, as that task says. Nothing changes it. The trigger is
+  its record written: that session names there the source the pass covers (the open queued issues, the closed sweeps,
+  an inventory's lines, a part's bugs) and the one command that counts it, or the check that holds the sweep, gives
+  each thing the source holds a line of its own, "nothing" where it found nothing, and sets the count the command gives
+  beside the count of its lines, on a line that opens `Both counts:`. It does not mean a script written for one pass
+  alone. Reason: a pass that skips is the fault "A sweep's scope is read, not listed" is about, one level up. Held by
+  nothing yet: the record's two counts, which a review reads.
+- **The state report leads with the outcomes**. By default the monthly state report names the five outcomes the
+  owner named, the product does what was asked, is fast, can be read and changed by a newcomer, can be used by a new
+  user, does not break, each with its direct measure first or the words that it has none yet, every other number under
+  the outcome it stands for, and what the work cost last; each count stands with the range chance alone gives it, twice
+  its square root, and where one is under 30 the months before are added; while a move from one stack to another is
+  open, the share of its code moved, which the session adds from the move's issue (`tasks/moves.md`, "A move has an
+  end and states its cost"). `core/scripts/outcomes.mjs` writes the rest so, and whoever changes that script keeps the
+  form. It does not mean a number is shown under an outcome it does not measure. Reason: most of what was counted were
+  stand-ins, and a small count read as a trend misleads. Held by `core/scripts/outcomes.mjs`, which writes the report
+  so, its test holding the form.
+- **No process number is a builder's goal** (#302). By default the state report's numbers are read
+  by the owner and the audits; whoever writes a brief, a rule or an entry sets none of them as a target, and only a
+  property of the code keeps a baseline that may not get worse (`tasks/code-shape.md`). It does not mean a session may
+  not read them. Reason: a number made a goal stops measuring what it stood for. Held by no check: none reads a target
+  set in prose without guessing; the brief's rule (`tasks/helpers.md`) and the reviews carry it.
+- **Size asks; a reader who reads less answers**. By default a file past the *size marks*' split mark (about 20
+  KB where they name none) sets whoever changes it one question: in what ways could it be split so that someone reads
+  less? That builder lists the ways found in the pull request, each with the reader who would read
+  less, a role or a kind of task. Where there is one, the file is split along it, in a pull request of its own with
+  behaviour proven unchanged; where none, it stays whole, its line in the marks' baseline (`"past"`) giving the reason
+  or the split's issue, and the question is not asked again until it has grown by a quarter or a new kind of reader
+  comes. A split leaves no reader reading more: where whoever reads one part needs the other every time, it is no
+  split. A dated record (the reports) is cut by month where it is cut at all, those that stand kept as they are. It
+  does not mean a file is cut to meet a number, nor that the caps on what a role reads at its start go, where size is
+  the cost itself (the core's `core-changes/rules.md`, on its size caps), nor that a line of `"past"` that stood is written again
+  before its file is next changed, nor that the pull request that changes it fails for it: a question
+  it leaves open the scheduled look keeps as a task, as it keeps a cap the default branch stands past. Reason: a mark on
+  size is a weak sign that a file holds two things, and files were cut where nothing was gained; failing a pull request
+  for it sent back work whose own change was sound. Held by the reading-size check (`core/scripts/reading-size.mjs`),
+  which notes a file past its mark that a pull request changes with no line in `"past"`, one whose new line names
+  neither a split's issue nor why it stays whole, and one grown a quarter past its line's mark, or past a mark alone
+  that stood, and a mark a pull request raises on a line that stood, for the reviews to read that its why still holds;
+  and by the look's reader (`core/scripts/look-split.mjs`), which keeps each such file the default branch changed in
+  one issue until it is answered.

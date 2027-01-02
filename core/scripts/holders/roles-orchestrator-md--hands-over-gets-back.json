@@ -1,0 +1,5 @@
+{
+  "rule": "roles/orchestrator.md: Hands over, gets back",
+  "holder": "describes",
+  "behind": ["#2391"]
+}

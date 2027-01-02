@@ -1,0 +1,25 @@
+# The PyPI packages of other publishers the core's scripts run, each at one exact version and the SHA-256 of each of its
+# wheels, installed by scripts/install.mjs pypi into .packages/pypi/, which git does not track (#654): Semgrep's engine,
+# which the code scan runs (scripts/code-scan.mjs; #546), installed only in the scan's own step; and zizmor, which the
+# workflow check runs (scripts/workflows.mjs; #580), installed alone by scripts/workflow-tools.sh outside the repository.
+semgrep==1.188.0 \
+    --hash=sha256:0dbff156fc6212c4d9975927c03b986fb61c1d04b1df15058977fb0e8ee9a6d9 \
+    --hash=sha256:0e3090a2e50762f8fb2f36f298a1c2ae8dac84f5be5b2af941ad327d682fb12e \
+    --hash=sha256:3f735055464fd2d3737b479d4e965d47e93803c59c872678efce552e84c69d9f \
+    --hash=sha256:50f8a51e9bdf620772218b94c27eeb1effbbb5130ed6945aa585cab40ad88194 \
+    --hash=sha256:6ed5b3ab6542d5b6ca29d44e227362160427ab13019c52a03ebfcc8f63c4087d \
+    --hash=sha256:8d3fa81e5481ea5ca1b6992baa31eba9bf8a1e3d8b2f9357a4ea5dc087430ea5 \
+    --hash=sha256:b4cbd8064c1143446edd69e359e9561758d0d656f8293c508838fd93089b7bca
+zizmor==1.33.1 \
+    --hash=sha256:05d49c0ba1ba20531b1abe24d839dac3a6d5600d81944547015195d7cfccf336 \
+    --hash=sha256:0927b0f2f86d67a98444ae7fe2529963e29ffc3acff73e588f479f33361c926c \
+    --hash=sha256:17d3f0f563943493711cd94312ac5ba9ade0bd97d21a91c5d3a617a43cae5c78 \
+    --hash=sha256:1ebbb1111f5d98e6d0a3643afed1d808f880c7b7cbe671b0d08f37a26f0b7b0b \
+    --hash=sha256:3ed1dba4e9bbe590515a35359abbbe926c9cbd5f5fe52eb2f7e791250bdc536f \
+    --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151 \
+    --hash=sha256:807b7f8b86fe23ad6431f1663c37f707467f3996887c6cf91dfc378621a89fa0 \
+    --hash=sha256:9ad301363e4f7df39d6924ed5b3aabf09958817ef891c740c26680b5f9656851 \
+    --hash=sha256:d4ec8974b3cbd6e997ceac7cd788b0d49392d1683bb509cd4a897fcccf79c71a \
+    --hash=sha256:e31d5e0950fbbabd7b499a63950f10565c30c50ca8a1937a1121f547e2ce3c94 \
+    --hash=sha256:eaaeb5c4c4947fe4a29d69e90f45cd31bd68a7cb99f3171e4d32199761cb8aba \
+    --hash=sha256:f4458e4d845075a2238aee01874d1fbab4e4ba3983d844415dcb4f7bcd61ee08

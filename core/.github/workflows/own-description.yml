@@ -1,0 +1,153 @@
+# The description check on this repository's own pull requests: the same script projects run from their copy
+# (scripts/pr-description.mjs), here from its source, with the line that says what a pull request opened since it came
+# waits on, and the line that lists what its changed paths called for (PR_CREATED, read against the base's history through the read-only token). A description put right is checked again by itself (the type
+# "edited"). A pull request that changes a rule file (the floor, a role's file, a module, or the core's own AGENTS.md or
+# core-changes/; #1708, point 1) is asked for one more, "What holds it" (core-changes/holders.md, "Every rule says what holds it"), and one that changes the floor, a module, a script (the checks), the
+# setup (the starter kit and the sync notes) or a workflow, "What it asks of a project" (core-changes/projects.md, "Nothing locks a
+# project"): whether it does is read from git alone, the merge commit against its first parent, the base, and nothing
+# of the pull request's own text reaches that step's script. One that changes the floor or the review guidelines quotes
+# the owner's yes found word for word on its issue, from an account the host gives maintain or admin and edited, where
+# at all, by such accounts alone, which the script reads with this run's token (scripts/owner-yes.mjs; floor rule 3;
+# #549). One that changes QUEUE.md leaves no line of a closed issue there (scripts/queue.mjs; AGENTS.md, "The queue";
+# #750, point 1). One that cuts or joins the rule files fails where the total read, the core's half and a project's,
+# does not go down, a reader reads more (save in a split by place, #1778) or loses a file it read, save one the
+# description's line "Never needed:" names and says why of, the one line of it read (scripts/read-total.mjs; #469):
+# here, not in size.yml, so that a line written in an edit is read (#2561). On a draft it reports what it would fail and passes, so a draft's builder sees it early and is stopped
+# by nothing (#750, point 4). One that closes an issue labelled bug, or a feature's whose "Done when" names a test
+# written first as its proof, has the test files it adds or changes run on its base, where at least one must fail (the
+# job bugs; scripts/bug-fails-first.mjs; tasks/bugs.md, "A bug is made to happen before it is mended"; #1807;
+# tasks/done-when.md; #1109), here so that a "Fixes #n" put in by an edit is read too, and the check fails unless that
+# job passed (skipped on a draft). One into main fails where the hidden place holds anything, a draft too, since a
+# change of base reruns this check (scripts/hidden.mjs; #692, point 13's plan, step 4). This repository only;
+# no project calls it. Reads only, with no secret: the description reaches the script through env and is never
+# written into a run line (floor rule 2).
+# Last line: yes
+# Done: on PRs other than Dependabot's, require an empty hidden place when targeting main, even on drafts.
+# On ready PRs also require the description, changed queue and total read checks to pass and the bugs job to succeed.
+name: own-description
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-description-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # (a pull request that closes an issue labelled bug, or a feature's whose "Done when" names a test written first: the
+  # test files it adds or changes run on its base, where at least one must fail, save a bug's where it changes nothing
+  # but test files, and the baseline entries their `not run:` lines need (#2403), and its description holds the line
+  # "No test:" (#2205) (scripts/bug-fails-first.mjs;
+  # tasks/bugs.md, "A bug is made to happen before it is mended"; #1807; tasks/done-when.md; #1109).
+  # In two steps: the first runs the pull request's own scripts, as every job on a pull request here does, with the
+  # run's token, read only, to read the issues the description closes, and runs none of its tests; the second runs them,
+  # in a working copy of the base, with no token. A job of its own, so that the tests run with no token in their
+  # environment or git config, and here, not in the tests' workflow, so that an edit of the description runs it again
+  # without running the suites)
+  bugs:
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # (the install, and the test files run until one fails, each stopped at 300 s)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge a pull request's run checks out, and its base, which the tests run on
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: The issues the description closes, read for a bug's or a feature's whose proof is a test written first
+        id: bugs
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }} # (read only: the labels of each issue the description closes)
+        run: node scripts/printer.mjs node scripts/bug-fails-first.mjs --bugs --output "$GITHUB_OUTPUT"
+      - name: The core's packages, installed from its lock files for the tests run on the base (#654, #719)
+        if: ${{ steps.bugs.outputs.bugs != '' }}
+        run: node scripts/printer.mjs node scripts/install.mjs all
+      - name: The test files a bug's or such a feature's pull request adds or changes, run on its base, where one must fail
+        if: ${{ steps.bugs.outputs.bugs != '' }}
+        env:
+          BUGS: ${{ steps.bugs.outputs.bugs }}
+        run: node scripts/printer.mjs node scripts/bug-fails-first.mjs --run
+
+  # (always, as the tests' gate on a pull request: a required check whose job is skipped passes, so a run cancelled
+  # whole, by hand or by merge-line.mjs --cancel, would pass it; it runs and fails instead, at its last step)
+  own-description:
+    needs: [bugs]
+    if: ${{ always() && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the merge commit against the base, and the history whose merged pull requests the total read reads
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version # the one exact Node ("Node" in the core's tasks/updates.md)
+          package-manager-cache: false # (no cache restored over the checkout before the check: the proof of path-only.mjs runs main's code)
+      - name: The core's packages, installed from its lock file for the core's description check (#654)
+        run: node scripts/printer.mjs node scripts/install.mjs
+      # (here, since this required check runs again when a pull request's base changes, an edit, so one opened into a
+      # trial's branch and turned to main is checked; on a pull request into main alone, keyed on its base: a trial's
+      # branches hold rules there by design; #692, point 13's plan, step 4)
+      - name: The hidden place stands empty on a pull request into main
+        if: ${{ github.base_ref == 'main' }}
+        run: node scripts/printer.mjs node scripts/hidden.mjs --empty
+      - name: The description has its parts, and where the rules change, what holds the change and what it asks
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_CREATED: ${{ github.event.pull_request.created_at }}
+          PR_HARDENING: ${{ contains(github.event.pull_request.labels.*.name, 'hardening') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }} # (read through GitHub's API alone, never from the checkout: #1231)
+          GH_TOKEN: ${{ github.token }} # (read only: the base's commits and copy, for the day it gained a line, the issues a pull request queues or closes, and the right of each account that wrote or edited the texts of the issue it names)
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          # (a diff that cannot be read counts as a change: each heading is asked for, never waived)
+          parts=""
+          if ! git diff --quiet HEAD^1 HEAD -- floor modules roles tasks tools kinds AGENTS.md core-changes; then parts="What holds it"; fi
+          if ! git diff --quiet HEAD^1 HEAD -- floor modules roles tasks tools kinds scripts setup .github/workflows; then
+            parts="${parts:+$parts|}What it asks of a project"
+          fi
+          if [ "$DRAFT" != true ]; then node scripts/printer.mjs node scripts/pr-description.mjs "+$parts"
+          elif ! node scripts/printer.mjs node scripts/pr-description.mjs "+$parts"; then
+            echo "::notice::A draft: each FAIL above is reported, not failed; it fails once the pull request is marked ready unless mended."
+          fi
+      - name: A pull request that changes the queue takes out the lines of closed issues (scripts/queue.mjs)
+        env:
+          GH_TOKEN: ${{ github.token }} # (read only: the state of each issue the queue names)
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- QUEUE.md; then echo "ok   the queue is not changed"
+          elif [ "$DRAFT" != true ]; then node scripts/printer.mjs node scripts/queue.mjs --check
+          elif ! node scripts/printer.mjs node scripts/queue.mjs --check; then
+            echo "::notice::A draft: the FAIL above is reported, not failed; it fails once the pull request is marked ready unless mended."
+          fi
+      - name: A cut or a join of the rule files lowers the total read
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }} # (read as data: only its line "Never needed:", for file names)
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$DRAFT" != true ]; then node scripts/printer.mjs node scripts/read-total.mjs --compare HEAD^1
+          elif ! node scripts/printer.mjs node scripts/read-total.mjs --compare HEAD^1; then
+            echo "::notice::A draft: each FAIL above is reported, not failed; it fails once the pull request is marked ready unless mended."
+          fi
+      - name: A bug's test was seen to fail on its base, or no bug is closed (the job bugs)
+        if: ${{ always() }}
+        env:
+          BUGS: ${{ needs.bugs.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$DRAFT" = true ]; then echo "ok   a draft: a bug's test is run on its base once it is marked ready"
+          elif [ "$BUGS" = success ]; then echo "ok   the job bugs passed"
+          else
+            echo "::error::FAIL the job bugs did not pass ($BUGS): a bug's test was not seen to fail on the base, or the job" \
+              "stopped. Mend: read the job bugs above, whose failing line says its own mend, and re-run it where it was cancelled"
+            exit 1
+          fi

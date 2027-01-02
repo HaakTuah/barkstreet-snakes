@@ -1,0 +1,162 @@
+# The site on GitHub Pages, served from the gh-pages branch: main at its root, exactly as main has it, and every open
+# pull request playable beside it at pr-<number>/ (https://haaktuah.github.io/barkstreet-snakes/pr-<number>/). Pages
+# must serve the gh-pages branch (Settings, Pages, "Deploy from a branch": gh-pages, / (root)).
+# Branch protection covers the merge. GitHub Pages does not wait for the resulting commit's checks, so the read-only
+# green job verifies them before publish can write the root. A manual run on main needs the same push evidence.
+# Only build runs on same-repository pull requests. It uploads a preview for main's preview.yml to publish or remove.
+# Last line: yes
+# Done: stop a root publication before its main checks pass or after a newer main commit supersedes it.
+# sw.js keeps main's offline copy and each preview's apart.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A rerun of an old commit must not replace the newest main run in GitHub's one waiting slot.
+# A newer push to the same pull request still replaces the older preview.
+concurrency:
+  group: gh-pages-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    # (a fork's pull request gets no preview)
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event.action != 'closed'
+        with:
+          persist-credentials: false # nothing after the checkout needs the token
+          # (a pull request's own head, not the merge GitHub makes of it)
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: The site
+        if: github.event.action != 'closed'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir site
+          if [ -n "$PR" ]; then
+            # A preview: the game's own files, without the core, the tools and the notes.
+            git archive HEAD | tar -x -C site --exclude=core --exclude=tools --exclude=docs --exclude=scripts --exclude=.claude --exclude=.github --exclude='*.md'
+          else
+            git archive HEAD | tar -x -C site # main at the root, exactly as main has it
+          fi
+          # (each copy's version.js names its commit, so an open page can tell a newer one is out: see update.js)
+          [ ! -f site/version.js ] || sed -i "s/build: 'dev'/build: '$(git rev-parse --short=7 HEAD)'/" site/version.js
+
+      # What the publisher reads: the PR's number (checked against the PR itself before use) and, unless it closed,
+      # its site.
+      - name: Hand the preview to the publisher
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: mkdir -p preview && echo "$PR" > preview/pr-number && { [ ! -d site ] || mv site preview/site; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: preview
+          path: preview
+          include-hidden-files: true
+          retention-days: 3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: site
+          path: site
+          include-hidden-files: true
+          retention-days: 3
+
+  green:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: core/.node-version
+      - run: node tools/pages-green-test.mjs
+      - name: Wait for all checks on this main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pages-green.mjs --wait
+
+  publish:
+    needs: [build, green]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read # recheck the runs, their checks and commit statuses at each actual push
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: core/.node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site
+      - name: Publish to the root of gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          test "$head" = "$GITHUB_SHA"
+          test -n "${GH_TOKEN:-}"
+          command -v gh >/dev/null
+          origin=$(git remote get-url --all origin)
+          push=$(git remote get-url --push --all origin)
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          [[ "$origin" == "$repo" || "$origin" == "$repo.git" ]]
+          test "$push" = "$origin"
+          # The publisher can be rerun alone. Its lease may also retry after a concurrent preview.
+          # Only this command's Git processes use the hook, including on those retries.
+          hooks=$(mktemp -d)
+          cat > "$hooks/pre-push" <<'HOOK'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/scripts/pages-green.mjs"
+          main=$(git ls-remote --exit-code origin refs/heads/main)
+          test "$main" = "$GITHUB_SHA"$'\trefs/heads/main'
+          HOOK
+          chmod 700 "$hooks/pre-push"
+          test -x "$hooks/pre-push"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks"
+          active=$(git rev-parse --git-path hooks/pre-push)
+          test "$active" = "$hooks/pre-push"
+          # Clear inherited helpers. Only this command can ask gh for credentials, only for this repository.
+          GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1='' \
+          GIT_CONFIG_KEY_2="credential.$origin.helper" GIT_CONFIG_VALUE_2='!gh auth git-credential' \
+          GIT_ASKPASS=false GIT_TERMINAL_PROMPT=0 \
+          bash core/scripts/site-publish.sh root site

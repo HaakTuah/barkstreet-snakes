@@ -1,0 +1,56 @@
+# The security-review check on this repository's own pull requests: the core's workflow (security-review.yml, beside
+# this file), with the script from its source (scripts/security-review.mjs on main). It marks each open pull
+# request's head commit with whether its security review has run, when the pull request opens, at each push and
+# whenever a review's comment arrives, and at each push to main sets a pure revert's pass back to waiting (#309). This repository only; no project calls it. What it may do and what keeps it
+# safe is in that workflow's header: it reads, and writes two commit statuses, with no secret. Both statuses report actual waits.
+# The core's ruleset does not require them. The session merging verifies both against the latest
+# independent assessment, base and head. A project's caller can still make them advisory.
+# Before it, the core's queue-only.yml proves a pull request queue-only (floor rule 8; #750), in a job of its own whose
+# token may read issues, which the shared workflow's may not, and hands the head it proved to that workflow (its input
+# "queue"), as a project's caller does (setup/template/workflows/security-review.yml.tmpl).
+# Every run of it is of the workflow the default branch holds, never a pull request's own copy (#1858, point 2): a
+# comment's and a push to main's always are, and at a pull request's push it runs on workflow_run, once
+# own-security-review-start.yml (beside this file), which does nothing, completes on that push, the shared workflows
+# checking that the run's head repository is this one (floor rule 2). So a pull request that changes this file or a
+# workflow it calls changes its own check only once it has merged. Such a run reads the first pull request its event
+# names, and only where it is into the default branch: where one branch is the head of two pull requests, the status
+# of each the run does not read is written by a comment's run.
+name: own-security-review
+
+on:
+  workflow_run:
+    workflows: [own-security-review-start]
+    types: [completed]
+  issue_comment:
+    types: [created, edited]
+  push: # to the default branch: a pure revert proved before it is proved afresh (#309, point 1)
+    branches: [main]
+
+permissions:
+  contents: read
+
+# (the run as a whole joins no group, since every comment's run would join it before any job's condition is read, and
+# GitHub cancels a waiting run once a newer one queues, so anyone's comment could lose a run that records a review;
+# each run's proof feeds only its own review job, which honours it only where it names the head that job reads itself)
+jobs:
+  queue:
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/queue-only.yml
+    with:
+      root: .
+
+  security-review:
+    needs: queue
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/security-review.yml
+    with:
+      root: .
+      advisory: false
+      queue: ${{ needs.queue.outputs.head }}

@@ -1,0 +1,47 @@
+{
+  "baseline": ".github/shape-baseline.json",
+  "code": ["scripts", "core-changes"],
+  "tests": ["tests/*-test.mjs", "tests/round-trip-writers.mjs"],
+  "processes": ["scripts/check-runs.mjs"],
+  "select": {
+    "whole": ["tests/init-test.mjs", "tests/kit-types-test.mjs", "tests/init-dotnet-test.mjs", "tests/upgrade-test.mjs", "tests/staged-first-test.mjs", "tests/staged-second-test.mjs", "tests/staged-third-test.mjs", "tests/staged-steps-test.mjs", "tests/core-yml-test.mjs", "tests/pure-sync-test.mjs", "tests/pure-sync-later-test.mjs", "tests/copy-tree-test.mjs", "tests/copy-left-out-test.mjs", "tests/parse-errors-test.mjs"],
+    "none": [":(glob)reports/*.md", ":(exclude)reports/*-the-floor-s-start-file-measured.md", ":(exclude)reports/*-the-review-guidelines-measured.md"]
+  },
+  "wait": 1200,
+  "systems": {
+    "tools": { "domain": "tools", "paths": ["scripts/", "tests/", "core-changes/"] }
+  },
+  "suites": {
+    "suites-kit-core-licences": { "linux": 240 },
+    "suites": { "linux": 240 },
+    "suites-rest-steps": { "linux": 240 },
+    "suites-steps-fresh": { "linux": 450 },
+    "suites-rest-writes": { "linux": 240 },
+    "suites-rest-two-three": { "linux": 450 },
+    "suites-sync-converge-hostile": { "linux": 600 },
+    "suites-projects": { "win32": 600 },
+    "suites-sync": { "win32": 300 },
+    "suites-converge": { "win32": 450 },
+    "suites-hostile": { "win32": 300 },
+    "suites-kit": { "win32": 600 },
+    "suites-steps": { "win32": 450 },
+    "suites-writes": { "win32": 450 },
+    "suites-starter": { "win32": 810 },
+    "suites-core": { "win32": 450 },
+    "suites-core-places": { "win32": 450 },
+    "suites-licences": { "win32": 450 },
+    "suites-rest": { "win32": 480 },
+    "suites-rest-two": { "linux": 675, "win32": 480 },
+    "suites-rest-three": { "win32": 480 },
+    "suites-scans": { "win32": 450 },
+    "suites-tools": { "win32": 450 },
+    "suites-network": { "linux": 240, "win32": 600 },
+    "upgrade": { "linux": 240, "win32": 700 },
+    "upgrade-older-npm": { "win32": 1500 },
+    "upgrade-older-dotnet": { "win32": 1400 },
+    "upgrade-older-pre": { "win32": 3300 },
+    "upgrade-newer-npm": { "win32": 1500 },
+    "upgrade-newer-dotnet": { "win32": 1400 },
+    "staged": { "linux": 240, "win32": 900 }
+  }
+}
