@@ -44,6 +44,10 @@ floor's numbers, what only this game has and what the floor leaves to it; who mi
      same commit. Only this repository's push workflows and their own GitHub Actions jobs can supply the required
      passes. Limits: 8 MiB and 15 seconds per response, 999 runs and 999 checks, 100 commit statuses, 240 API
      requests or 30 minutes waiting, 32 requests per push attempt. Hostile tests: `tools/pages-green-test.mjs`.
+   - **STUN in the isolated Connections test** (`scripts/isolated.mjs`): the test accepts only bare IPv4 Binding
+     requests on loopback and replies only to the sender. Limits: 20 bytes per request, 32 per reply, 256 requests
+     in 180 seconds, 3 seconds to confirm closure. Source ports 1024 to 65535 except the test's own 19302.
+     Hostile tests: `tools/isolation-test.mjs`.
    - **URL parameters and room codes:** cleaned to their own alphabet and length (`cleanCode`); `?acts=` taken only as
      three rising times, `?way=` only as one of its two words. Limits: a code of 5 characters of 31; three times for
      `?acts=`; none in time, since a link holds no clock; hostile tests: `tools/online-test.js` and

@@ -43,7 +43,14 @@ their configuration, module resolution and the page manifest used by the static 
 source readers inspect game scripts as text. A submitted test can report success without checking the intended
 behavior. Require independent evidence for that behavior.
 
+Connections uses a temporary STUN responder inside that same container. Only its preflight supplies a socket
+factory, once, to the test process. The browser's two exact name mappings do not change the runner or the
+container's resolver. The responder handles no player data and accepts no destination from a packet.
+See [the input limits](../SECURITY.md). Two source ports show separate sockets, not the identity of the
+senders or a successful connection. The real two-window checks remain necessary.
+
 The host fixture imports the reviewed browser driver to check its argument selection with invented values.
+It exercises STUN packet handling and cleanup with a fake socket and clock.
 It loads no suite, runs no page code and starts no browser or server. Keep the driver free of startup effects.
 The external path check protects the driver, fixture and package metadata. The actual driver runs with the
 game and browser inside the isolated test.

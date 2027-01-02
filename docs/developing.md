@@ -63,8 +63,16 @@ Ubuntu's package contents and copyright files. Package ownership alone cannot au
 bytes. Missing or ambiguous attribution stops the run. A partial inventory can help locate a setup
 failure. Even a complete one cannot show that the container started or that a library loaded.
 
-The non-root test has loopback only. The connections suite alone lets Chromium use loopback for WebRTC.
-It still checks a real round trip between two windows. The launcher limits output and checks completion
+The non-root test has loopback only. Connections alone lets Chromium use loopback for WebRTC. Its disposable
+browser maps the game's two STUN names to a local UDP responder. Chromium's P2P resolver looks up each
+fully qualified name with a trailing dot at port zero. The datagrams still go to port 19302. The responder
+returns each sender's own address and port so the browsers can find a route without a default interface.
+No permission or media device is needed. Extra test connections that need a working route use the same
+responder directly.
+
+The first join requires successful replies to two distinct ports as well as the guest role and two players
+in the host lobby together. The real game still runs directly between two windows. The responder never
+relays their data. A missing close event fails the suite. The launcher limits output and checks completion
 before reporting a summary or simulation fingerprint. Every invocation shares the job's first 18 minutes,
 including checkout and setup, leaving two minutes for cleanup within the 20-minute job limit.
 

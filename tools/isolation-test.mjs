@@ -1,13 +1,14 @@
 // Guard every test entry point and prove missing isolation or cleanup fails.
 // Synthetic data only. This check never starts a container or executes game code.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import browser from './browser.js';
 import {
   browserSum, browserSupport, chromium, remaining, clean, command, copyBlobs, files, fingerprint, fontNotice, fontPins,
-  failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify
+  failureReason, inventory, options, outcome, prepareFonts, readFont, teardown, verify, connectionFixture
 } from '../scripts/isolated.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
@@ -472,7 +473,7 @@ const net = command(['node', 'tools/net-test.js']);
 const ice = '--env=BARKBITE_LOOPBACK_ICE=1';
 // Exercise the launcher's environment and the driver's argument decision with
 // invented input only. No suite is loaded and no browser or server starts here.
-const entry = join(import.meta.dirname, 'net-test.js');
+const entry = '/work/tools/net-test.js';
 const chrome = '/chrome/chrome';
 const normal = [
   '--headless=new', '--remote-debugging-port=0', '--user-data-dir=/tmp/profile',
@@ -481,7 +482,7 @@ const normal = [
   '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
 ];
 const ordinary = [...normal, '--no-sandbox', 'about:blank'];
-const argsFor = (flag, path, file) => browser.launchArgs('/tmp/profile', { CI: '1', BARKBITE_LOOPBACK_ICE: flag, CHROME: path }, file);
+const argsFor = (flag, path, file) => browser.launchArgs('/tmp/profile', { CI: '1', BARKBITE_LOOPBACK_ICE: flag, CHROME: path }, file, () => {});
 assert.deepEqual(browser.launchArgs('/tmp/profile', {}, entry), [...normal, 'about:blank']);
 for (const name of suites) {
   const file = name + '-test.js';
@@ -489,8 +490,10 @@ for (const name of suites) {
   const flags = options(suite, '/temp', 't=owned', 'image');
   assert.equal(flags.includes(ice), name === 'net');
   if (name === 'net') assert.ok(flags.includes('--env=CHROME=' + chrome));
-  assert.deepEqual(argsFor('1', chrome, join(import.meta.dirname, file)),
-    name === 'net' ? [...normal, '--allow-loopback-in-peer-connection', '--no-sandbox', 'about:blank'] : ordinary);
+  assert.deepEqual(argsFor('1', chrome, '/work/tools/' + file),
+    name === 'net' ? [...normal, '--allow-loopback-in-peer-connection',
+      '--host-resolver-rules=MAP stun.l.google.com.:0 127.0.0.1, MAP stun1.l.google.com.:0 127.0.0.1',
+      '--no-sandbox', 'about:blank'] : ordinary);
 }
 for (const flag of [undefined, '', '0', 'true', 1])
   assert.deepEqual(argsFor(flag, chrome, entry), ordinary);
@@ -498,7 +501,100 @@ for (const path of [undefined, '/usr/bin/chromium', chrome + '-other'])
   assert.deepEqual(argsFor('1', path, entry), ordinary);
 for (const file of [undefined, 'net-test.js', join(import.meta.dirname, 'other', 'net-test.js'), entry + '.bak'])
   assert.deepEqual(argsFor('1', chrome, file), ordinary);
-assert.equal(outcome(net, exited, 'ok   no errors in the page\n'), 'Passed tools/net-test.js');
+const launched = { pid: 1, execPath: '/bin/node', execArgv: ['--import', '/guard.mjs'], argv: ['/bin/node', entry],
+  env: { CI: '1', BARKBITE_LOOPBACK_ICE: '1', CHROME: chrome } };
+assert.deepEqual(browser.launchArgs('/tmp/profile', launched.env, entry), ordinary);
+assert.throws(() => browser.checkedFixture(launched));
+assert.throws(() => browser.checkedFixture({ ...launched, env: { CHROME: chrome } }));
+assert.equal(browser.checkedFixture({ ...launched, env: {} }), undefined);
+const scoped = { ...launched, barkbiteStun: () => {} };
+assert.equal(browser.checkedFixture(scoped), scoped.barkbiteStun);
+for (const key of ['CI', 'CHROME', 'BARKBITE_LOOPBACK_ICE']) {
+  const changed = { ...scoped, env: { ...launched.env, [key]: undefined } };
+  assert.throws(() => browser.checkedFixture(changed));
+  assert.throws(() => connectionFixture(changed, () => {}));
+}
+for (const change of [{ pid: 2 }, { execPath: 'node' }, { execArgv: [] }, { execArgv: ['--import', '/other.mjs'] },
+  { argv: ['node', entry] }, { execArgv: [...launched.execArgv, '--inspect'] },
+  { argv: ['/bin/node', entry, 'more'] }, { argv: ['/bin/node', '/work/tools/ui-test.js'] }])
+  assert.throws(() => connectionFixture({ ...launched, ...change }, () => {}));
+// No socket or clock. Fixed transaction id and independently encoded
+// IPv4 XOR-MAPPED-ADDRESS for the observed source port 50000.
+const request = Buffer.from('000100002112a44200112233445566778899aabb', 'hex');
+const answer = Buffer.from('0101000c2112a44200112233445566778899aabb002000080001e2425e12a443', 'hex');
+async function bindings(fault) {
+  const udp = new EventEmitter(), sent = [], timers = new Map();
+  let closed = 0, opened = 0, played = false;
+  const socket = type => { assert.equal(type, 'udp4'); opened++; return udp; };
+  const run = connectionFixture(launched, socket, {
+    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
+  });
+  assert.equal(opened, 0);
+  udp.bind = (options, ready) => {
+    assert.deepEqual(options, { address: '127.0.0.1', port: 19302, exclusive: true });
+    if (fault === 'bind') udp.emit('error', new Error());
+    else ready();
+  };
+  udp.address = () => ({ family: 'IPv4', address: '127.0.0.1', port: fault === 'wrong port' ? 19303 : 19302 });
+  udp.send = (bytes, port, ip, done) => {
+    sent.push([bytes, port, ip]);
+    if (fault === 'throw') throw new Error();
+    if (fault !== 'pending' || sent.length < 3)
+      done(fault === 'send' ? new Error() : null, fault === 'short' ? 31 : bytes.length);
+  };
+  udp.close = () => {
+    closed++;
+    if (fault === 'close') timers.get(3000)();
+    else if (fault === 'close throws') throw new Error();
+    else udp.emit('close');
+  };
+  const packet = (port, bytes = request, address = '127.0.0.1', family = 'IPv4') =>
+    udp.emit('message', bytes, { address, port, family });
+  const result = run(async join => {
+    played = true;
+    if (fault === 'early') packet(50000);
+    join.begin();
+    if (fault === 'timeout') { timers.get(180000)(); return new Promise(() => {}); }
+    if (fault === 'suite') throw new Error('suite failed');
+    if (fault?.bad) fault.bad(packet);
+    packet(50000);
+    packet(fault === 'repeat' ? 50000 : 50001);
+    if (fault !== 'missing join') join.confirm();
+    if (fault === 'pending') packet(50002);
+    if (fault === 'later error') udp.emit('error', new Error());
+    if (fault === 'second join') join.begin();
+    if (fault === 'bound' || fault === 'overflow')
+      for (let i = 2; i < (fault === 'bound' ? 256 : 257); i++) packet(50001);
+  });
+  if (!fault || fault === 'bound') {
+    assert.equal(await result, true);
+    assert.deepEqual(sent[0], [answer, 50000, '127.0.0.1']);
+    assert.deepEqual(sent[1], [Buffer.from('0101000c2112a44200112233445566778899aabb002000080001e2435e12a443', 'hex'), 50001, '127.0.0.1']);
+    assert.equal(sent.length, fault ? 256 : 2);
+  } else await assert.rejects(result);
+  if (fault?.bad) assert.equal(sent.length, 0);
+  if (fault === 'early') assert.equal(sent.length, 0);
+  if (fault === 'overflow') assert.equal(sent.length, 256);
+  assert.equal(played, fault !== 'bind' && fault !== 'wrong port');
+  assert.equal(closed, 1);
+  assert.equal(timers.size, 0);
+  await assert.rejects(run(() => {}));
+  assert.equal(opened, 1);
+}
+for (const fault of ['', 'bind', 'wrong port', 'send', 'short', 'throw', 'pending', 'suite', 'early', 'timeout', 'close', 'close throws', 'repeat',
+  'missing join', 'later error', 'second join', 'bound', 'overflow']) await bindings(fault);
+for (const bytes of [null, '', '<img>', '../file', Buffer.alloc(0), request.subarray(0, 19), Buffer.concat([request, Buffer.alloc(1)]),
+  ...[0, 1, 2, 3, 4, 7].map(i => { const bad = Buffer.from(request); bad[i]++; return bad; })])
+  await bindings({ bad: emit => emit(50000, bytes) });
+for (const port of [0, 1023, 19302, 65536, '50000', 1.5]) await bindings({ bad: emit => emit(port) });
+await bindings({ bad: emit => emit(50000, request, '127.0.0.1', 'IPv6') });
+for (const address of ['::1', '127.0.0.2', '127.0.0.1.', '192.0.2.1'])
+  await bindings({ bad: emit => emit(50000, request, address) });
+const end = 'ok   no errors in the page\n';
+const evidence = 'ok   loopback STUN replied to two ports and closed\n';
+for (const incomplete of [end, evidence, evidence + end, '\n' + end + evidence.trim(), 'extra' + end + evidence])
+  assert.throws(() => outcome(net, exited, incomplete));
+assert.equal(outcome(net, exited, 'ok   earlier check\n' + end + evidence), 'Passed tools/net-test.js');
 const layout = command(['node', 'tools/layout-test.js'], '3');
 assert.throws(() => outcome(layout, exited, 'all passed (8 checks, job 2 of 5)'));
 assert.equal(outcome(layout, exited, 'all passed (8 checks, job 3 of 5)'), 'Passed tools/layout-test.js (8 checks)');

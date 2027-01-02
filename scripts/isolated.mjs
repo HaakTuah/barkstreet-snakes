@@ -494,6 +494,87 @@ function preflight() {
     const stats = fs.statfsSync(dir);
     need(stats.bsize * stats.blocks === 512 * MiB);
   }
+  return spec.argv[0] === 'tools/net-test.js';
+}
+
+// The fixture only answers Chromium's bare IPv4 STUN Binding request (RFC
+// 8489). Reflect the kernel's observed source, never a destination in data.
+function bindingReply(bytes, peer) {
+  need(peer.family === 'IPv4' && peer.address === '127.0.0.1');
+  need(Number.isInteger(peer.port) && peer.port >= 1024 && peer.port <= 65535 && peer.port !== 19302);
+  need(Buffer.isBuffer(bytes) && bytes.length === 20 && bytes.readUInt32BE(0) === 0x00010000);
+  const cookie = 0x2112a442;
+  need(bytes.readUInt32BE(4) === cookie);
+  const reply = Buffer.alloc(32);
+  reply.writeUInt32BE(0x0101000c, 0); // Binding success, one 12-byte attribute
+  bytes.copy(reply, 4, 4); // cookie and transaction id
+  reply.writeUInt32BE(0x00200008, 20); // XOR-MAPPED-ADDRESS
+  reply.writeUInt16BE(1, 24); // reserved byte and IPv4 family
+  reply.writeUInt16BE(peer.port ^ (cookie >>> 16), 26);
+  reply.writeUInt32BE(0x7f000001 ^ cookie, 28);
+  return reply;
+}
+
+// Only the main-thread guard below supplies a real socket, once. Keep one
+// port just until the second distinct sender, during the first join alone.
+export function connectionFixture(proc, create, clock = globalThis) {
+  need(proc.pid === 1 && proc.execPath === '/bin/node' && proc.argv[0] === '/bin/node');
+  need(proc.argv.length === 2 && proc.argv[1] === '/work/tools/net-test.js');
+  need(proc.execArgv.length === 2 && proc.execArgv[0] === '--import' && proc.execArgv[1] === '/guard.mjs');
+  need(proc.env.CI === '1' && proc.env.CHROME === '/chrome/chrome' && proc.env.BARKBITE_LOOPBACK_ICE === '1');
+  let used = false;
+  return async run => {
+    need(!used);
+    used = true;
+    const socket = create('udp4'), ready = Promise.withResolvers(), failure = Promise.withResolvers();
+    let phase = 'waiting', first, count = 0, pending = 0, failed = false;
+    const fail = () => { failed = true; failure.reject(new Error('loopback STUN failed')); };
+    socket.on('error', fail);
+    socket.on('message', (bytes, peer) => {
+      if (failed || phase === 'closing') return;
+      try {
+        need(phase !== 'waiting' && ++count <= 256);
+        const reply = bindingReply(bytes, peer);
+        pending++;
+        const port = peer.port;
+        socket.send(reply, port, '127.0.0.1', (err, size) => {
+          pending--;
+          if (err || size !== 32) return fail();
+          if (phase !== 'joining') return;
+          first ??= port;
+          if (port !== first) { first = undefined; phase = 'both'; }
+        });
+      } catch { fail(); }
+    });
+    const timeout = clock.setTimeout(fail, 180000);
+    try {
+      socket.bind({ address: '127.0.0.1', port: 19302, exclusive: true }, ready.resolve);
+      await Promise.race([ready.promise, failure.promise]);
+      const bound = socket.address();
+      need(bound.family === 'IPv4' && bound.address === '127.0.0.1' && bound.port === 19302);
+      await Promise.race([failure.promise, run({
+        begin() { need(phase === 'waiting'); phase = 'joining'; },
+        confirm() { need(phase === 'both'); phase = 'confirmed'; },
+      })]);
+      need(phase === 'confirmed');
+    } finally {
+      phase = 'closing';
+      clock.clearTimeout(timeout);
+      await closeBinding(socket, clock);
+      need(!failed && pending === 0);
+    }
+    return true;
+  };
+}
+
+async function closeBinding(socket, clock) {
+  const closed = Promise.withResolvers();
+  const timer = clock.setTimeout(() => closed.reject(new Error('STUN close unconfirmed')), 3000);
+  try {
+    socket.once('close', closed.resolve);
+    socket.close();
+    await closed.promise;
+  } finally { clock.clearTimeout(timer); }
 }
 
 // An interrupted create/import can finish after the client disappears. Settle
@@ -528,8 +609,9 @@ export function outcome(spec, state, out) {
   if (spec.sim) return fingerprint(out);
   const last = out.trimEnd().split('\n').at(-1);
   const name = spec.argv[0].split('/')[1].split('-')[0];
-  const fixedEnd = { scope: 'all scope checks passed', records: 'all good', sw: 'all sw checks passed', net: 'ok   no errors in the page' };
-  if (name in fixedEnd) need(last === fixedEnd[name]);
+  const fixedEnd = { scope: 'all scope checks passed', records: 'all good', sw: 'all sw checks passed' };
+  if (name === 'net') need(out.endsWith('\nok   no errors in the page\nok   loopback STUN replied to two ports and closed\n'));
+  else if (name in fixedEnd) need(last === fixedEnd[name]);
   else if (name === 'online') need(last.startsWith('ok: crossed, once at least:') && out.includes('guest matched the host every tick'));
   else if (name === 'rules' || name === 'chatter') need(/^all good \([1-9]\d* checks\)$/.test(last));
   else {
@@ -709,7 +791,10 @@ async function run(spec, sha, owned) {
 }
 
 if (import.meta.filename === '/guard.mjs') {
-  if (isMainThread) preflight();
+  if (isMainThread && preflight()) {
+    const { createSocket } = await import('node:dgram');
+    Object.defineProperty(process, 'barkbiteStun', { value: connectionFixture(process, createSocket) });
+  }
 } else if (import.meta.filename === process.argv[1]) {
   const start = performance.now(), job = process.env.GITHUB_JOB, sha = process.env.GITHUB_SHA;
   const owned = { stage: 'tracked files', cleanup: 'never-started' };
