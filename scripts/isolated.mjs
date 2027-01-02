@@ -594,6 +594,18 @@ function controlsHint(lines, stderr) {
   return 'Controls check ' + (checks.indexOf(failures[0]) + 1);
 }
 
+// Only the initial two-window join can have this timeout. Its first three
+// observations are ordered. Either lobby may change before the other.
+function joinHint(failure, stack) {
+  const wait = ", waiting for friendWin.SnakeDebug.online()?.role === 'guest' && SnakeDebug.online().players.length === 2 && SnakeDebug.online()";
+  if (stack.length !== 1 || !stack[0].endsWith(wait) ||
+      !/^    at check \(<anonymous>:\d{1,8}:\d{1,8}\)$/.test(stack[0].slice(0, -wait.length))) return '';
+  const bits = /^FAIL: Error: timed out \[join (1\?\?\?\?|11\?\?\?|111[1?]{2})\]$/.exec(failure)?.[1];
+  if (!bits) return '';
+  const seen = ['submit', 'offer', 'answer', 'guest role', 'host two'].filter((_, i) => bits[i] === '1');
+  return 'Connections after room, observed: ' + seen.join(', ');
+}
+
 function connectionsHint(lines, stderr) {
   // b.ev can include the browser stack in the message. The wait helper
   // appends its condition to the last line. Never interpret those details.
@@ -613,6 +625,7 @@ function connectionsHint(lines, stderr) {
     if (index !== next) return '';
     next++;
   }
+  if (stderr.includes('[join ')) return next === 2 && lines.at(-1) === markers[1] ? joinHint(failure, stack) : '';
   return next ? 'Connections after ' + ['broker', 'room', 'join', 'round'][next - 1] : '';
 }
 

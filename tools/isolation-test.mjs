@@ -545,6 +545,31 @@ assert.equal(files(row('docs/notes with spaces.md'))[0].name, 'docs/notes with s
   assert.equal(reason(net, room, fail), 'exit 1, untrusted hint: Connections after room');
   const timeout = 'FAIL: Error: timed out\n    at check (<anonymous>:1:2), waiting for invented condition\n';
   assert.equal(reason(net, room, timeout), 'exit 1, untrusted hint: Connections after room');
+  const joinWait = "friendWin.SnakeDebug.online()?.role === 'guest' && SnakeDebug.online().players.length === 2 && SnakeDebug.online()";
+  const hint = bits => timeout.replace('timed out', 'timed out [join ' + bits + ']').replace('invented condition', joinWait);
+  const prefix = 'exit 1, untrusted hint: Connections after room, observed: ';
+  for (const [bits, seen] of Object.entries({
+    '1????': 'submit', '11???': 'submit, offer', '111??': 'submit, offer, answer',
+    '1111?': 'submit, offer, answer, guest role', '111?1': 'submit, offer, answer, host two',
+    '11111': 'submit, offer, answer, guest role, host two',
+  })) assert.equal(reason(net, room, hint(bits)), prefix + seen);
+  const detail = hint('111??');
+  for (const bits of ['', '?????', '?1???', '1?1??', '11?1?', '1???1', '111', '111111', '11100', '111??] [join 11111',
+    'sample-private', 'x'.repeat(140000)])
+    assert.equal(reason(net, room, hint(bits)), 'exit 1');
+  for (const text of [detail + detail, detail.slice(0, -1), detail.replace(joinWait, 'other'), detail.replace('timed out', 'invented'),
+    detail.replace('at check', 'at other'), detail.replace(' (<anonymous>', ' sample-private (<anonymous>'),
+    detail.replace(']', '] sample-private'), detail.replace(']', '] ::warning::x'), detail.replace(']', ']\n    at other')])
+    assert.equal(reason(net, room, text), 'exit 1');
+  for (const text of [milestones[1], milestones[0], room + milestones[1], room + milestones[2], room + 'ok   extra\n', room + detail])
+    assert.equal(reason(net, text, detail), 'exit 1');
+  assert.equal(reason(net, room, detail, { killed: true }), 'exit 1');
+  assert.equal(reason(net, room, detail, { signal: 'SIGKILL' }), 'exit 1');
+  assert.equal(reason(net, room, detail, {}, 'isolated suite', true), 'cancelled or timed out');
+  assert.equal(reason(net, room, detail, {}, 'completion check'), 'exit 1');
+  assert.equal(reason(spec, room, detail), 'exit 1');
+  assert.throws(() => outcome(net, exited, room + detail));
+  assert.throws(() => outcome(net, { ...exited, ExitCode: 1 }, room + detail + 'ok   no errors in the page\n'));
   for (const text of [milestones[1], room + milestones[1], room + milestones[3], room.slice(0, -1),
     'other\n' + room, room + 'ok   no errors in the page\n', room + 'FAIL injected\n', 'ok   x\n'.repeat(257) + room, out])
     assert.equal(reason(net, text, fail), 'exit 1');

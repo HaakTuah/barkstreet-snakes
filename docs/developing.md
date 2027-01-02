@@ -80,6 +80,12 @@ Controls check in the current 89-check report (counting from 1). Compare that po
 in execution order on the same revision. Incomplete or ambiguous output can leave no hint. A suite can
 forge its own output, so the hint establishes neither the cause nor which checks passed.
 
+On the isolated first join's timeout, the hint can list observations from that attempt. Submit means
+the guest form fired. Offer and answer mean the test relay saw the respective posts, which may follow
+the game's gathering timeout. Neither proves delivery, complete ICE gathering or a usable route. Guest
+role and two players on the host can be seen on different polls. The test still requires both together.
+An omitted observation is unknown. The hint carries no message bodies or player details.
+
 `node tools/isolation-test.mjs` checks the wiring and rejection paths with invented data. For live verification,
 use the first-party workflow on a disposable hosted Ubuntu x64 runner with cgroups v2. Check the selected tests,
 including the real two-window WebRTC round trip and all five layouts. Check resource use and cleanup on success,
