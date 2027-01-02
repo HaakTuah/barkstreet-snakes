@@ -523,16 +523,25 @@ for (const change of [{ pid: 2 }, { execPath: 'node' }, { execArgv: [] }, { exec
 const request = Buffer.from('000100002112a44200112233445566778899aabb', 'hex');
 const answer = Buffer.from('0101000c2112a44200112233445566778899aabb002000080001e2425e12a443', 'hex');
 async function bindings(fault) {
-  const udp = new EventEmitter(), sent = [], timers = new Map();
+  const udp = new EventEmitter(), sent = [], scheduled = [], cancelled = [];
+  let expire;
   let closed = 0, opened = 0, played = false;
   const socket = type => { assert.equal(type, 'udp4'); opened++; return udp; };
-  const run = connectionFixture(launched, socket, {
-    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
+  const run = connectionFixture(launched, socket, (ms, onExpiry) => {
+    assert.equal(expire, undefined);
+    scheduled.push(ms);
+    expire = onExpiry;
+    return () => {
+      assert.equal(expire, onExpiry);
+      cancelled.push(ms);
+      expire = undefined;
+    };
   });
   assert.equal(opened, 0);
   udp.bind = (options, ready) => {
     assert.deepEqual(options, { address: '127.0.0.1', port: 19302, exclusive: true });
     if (fault === 'bind') udp.emit('error', new Error());
+    else if (fault === 'bind timeout') expire();
     else ready();
   };
   udp.address = () => ({ family: 'IPv4', address: '127.0.0.1', port: fault === 'wrong port' ? 19303 : 19302 });
@@ -544,7 +553,7 @@ async function bindings(fault) {
   };
   udp.close = () => {
     closed++;
-    if (fault === 'close') timers.get(3000)();
+    if (fault === 'close') expire();
     else if (fault === 'close throws') throw new Error();
     else udp.emit('close');
   };
@@ -554,7 +563,7 @@ async function bindings(fault) {
     played = true;
     if (fault === 'early') packet(50000);
     join.begin();
-    if (fault === 'timeout') { timers.get(180000)(); return new Promise(() => {}); }
+    if (fault === 'timeout') { expire(); return new Promise(() => {}); }
     if (fault === 'suite') throw new Error('suite failed');
     if (fault?.bad) fault.bad(packet);
     packet(50000);
@@ -575,13 +584,15 @@ async function bindings(fault) {
   if (fault?.bad) assert.equal(sent.length, 0);
   if (fault === 'early') assert.equal(sent.length, 0);
   if (fault === 'overflow') assert.equal(sent.length, 256);
-  assert.equal(played, fault !== 'bind' && fault !== 'wrong port');
+  assert.equal(played, !['bind', 'bind timeout', 'wrong port'].includes(fault));
   assert.equal(closed, 1);
-  assert.equal(timers.size, 0);
+  assert.deepEqual(scheduled, [180000, 3000]);
+  assert.deepEqual(cancelled, scheduled);
+  assert.equal(expire, undefined);
   await assert.rejects(run(() => {}));
   assert.equal(opened, 1);
 }
-for (const fault of ['', 'bind', 'wrong port', 'send', 'short', 'throw', 'pending', 'suite', 'early', 'timeout', 'close', 'close throws', 'repeat',
+for (const fault of ['', 'bind', 'bind timeout', 'wrong port', 'send', 'short', 'throw', 'pending', 'suite', 'early', 'timeout', 'close', 'close throws', 'repeat',
   'missing join', 'later error', 'second join', 'bound', 'overflow']) await bindings(fault);
 for (const bytes of [null, '', '<img>', '../file', Buffer.alloc(0), request.subarray(0, 19), Buffer.concat([request, Buffer.alloc(1)]),
   ...[0, 1, 2, 3, 4, 7].map(i => { const bad = Buffer.from(request); bad[i]++; return bad; })])

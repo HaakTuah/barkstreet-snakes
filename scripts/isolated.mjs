@@ -515,9 +515,15 @@ function bindingReply(bytes, peer) {
   return reply;
 }
 
+// Each phase owns the cancellation of its deadline, even after expiry.
+function scheduleDeadline(ms, expire) {
+  const timer = setTimeout(expire, ms);
+  return () => clearTimeout(timer);
+}
+
 // Only the main-thread guard below supplies a real socket, once. Keep one
 // port just until the second distinct sender, during the first join alone.
-export function connectionFixture(proc, create, clock = globalThis) {
+export function connectionFixture(proc, create, schedule = scheduleDeadline) {
   need(proc.pid === 1 && proc.execPath === '/bin/node' && proc.argv[0] === '/bin/node');
   need(proc.argv.length === 2 && proc.argv[1] === '/work/tools/net-test.js');
   need(proc.execArgv.length === 2 && proc.execArgv[0] === '--import' && proc.execArgv[1] === '/guard.mjs');
@@ -546,7 +552,7 @@ export function connectionFixture(proc, create, clock = globalThis) {
         });
       } catch { fail(); }
     });
-    const timeout = clock.setTimeout(fail, 180000);
+    const cancel = schedule(180000, fail);
     try {
       socket.bind({ address: '127.0.0.1', port: 19302, exclusive: true }, ready.resolve);
       await Promise.race([ready.promise, failure.promise]);
@@ -559,22 +565,22 @@ export function connectionFixture(proc, create, clock = globalThis) {
       need(phase === 'confirmed');
     } finally {
       phase = 'closing';
-      clock.clearTimeout(timeout);
-      await closeBinding(socket, clock);
+      cancel();
+      await closeBinding(socket, schedule);
       need(!failed && pending === 0);
     }
     return true;
   };
 }
 
-async function closeBinding(socket, clock) {
+async function closeBinding(socket, schedule) {
   const closed = Promise.withResolvers();
-  const timer = clock.setTimeout(() => closed.reject(new Error('STUN close unconfirmed')), 3000);
+  const cancel = schedule(3000, () => closed.reject(new Error('STUN close unconfirmed')));
   try {
     socket.once('close', closed.resolve);
     socket.close();
     await closed.promise;
-  } finally { clock.clearTimeout(timer); }
+  } finally { cancel(); }
 }
 
 // An interrupted create/import can finish after the client disappears. Settle
